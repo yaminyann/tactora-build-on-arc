@@ -1,24 +1,61 @@
-import { TokenBTC, TokenETH, TokenEURC, TokenUSDC } from '@web3icons/react'
+import {
+  TokenAAVE,
+  TokenADA,
+  TokenARB,
+  TokenAVAX,
+  TokenBNB,
+  TokenBTC,
+  TokenDOGE,
+  TokenDOT,
+  TokenETH,
+  TokenEURC,
+  TokenLINK,
+  TokenLTC,
+  TokenSOL,
+  TokenUNI,
+  TokenUSDC,
+  TokenUSDT,
+  TokenXRP,
+} from '@web3icons/react'
 import type { TokenInfo } from '@/trading/networks'
 
+type Icon = typeof TokenUSDC
+
+/** Logos from the @web3icons package. Test tokens (tBTC, tETH, tSOL) wear the logo of the asset they imitate. */
+const ICONS: Record<string, Icon> = {
+  USDC: TokenUSDC,
+  EURC: TokenEURC,
+  USDT: TokenUSDT,
+  BTC: TokenBTC,
+  cirBTC: TokenBTC,
+  tBTC: TokenBTC,
+  ETH: TokenETH,
+  WETH: TokenETH,
+  tETH: TokenETH,
+  SOL: TokenSOL,
+  tSOL: TokenSOL,
+  LINK: TokenLINK,
+  AVAX: TokenAVAX,
+  DOGE: TokenDOGE,
+  XRP: TokenXRP,
+  ADA: TokenADA,
+  BNB: TokenBNB,
+  LTC: TokenLTC,
+  DOT: TokenDOT,
+  UNI: TokenUNI,
+  AAVE: TokenAAVE,
+  ARB: TokenARB,
+}
+
 export function TokenBase({ token, size = 22 }: { token: Pick<TokenInfo, 'symbol'> & { logoURI?: string }; size?: number }) {
-  switch (token.symbol) {
-    case 'USDC':
-      return <TokenUSDC variant="branded" size={size} />
-    case 'EURC':
-      return <TokenEURC variant="branded" size={size} />
-    case 'cirBTC':
-      return <TokenBTC variant="branded" size={size} />
-    case 'WETH':
-      return <TokenETH variant="branded" size={size} />
-    default:
-      if ('logoURI' in token && token.logoURI) {
-        return <img src={token.logoURI} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" className="rounded-full border border-line bg-raised" style={{ width: size, height: size }} onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
-      }
-      return (
-        <span className="grid place-items-center border border-line bg-raised font-mono text-[10px] font-semibold" style={{ width: size, height: size }}>
-          {token.symbol.slice(0, 2)}
-        </span>
-      )
+  const Known = ICONS[token.symbol]
+  if (Known) return <Known variant="branded" size={size} />
+  if (token.logoURI) {
+    return <img src={token.logoURI} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" className="rounded-full border border-line bg-raised" style={{ width: size, height: size }} onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
   }
+  return (
+    <span className="grid place-items-center rounded-full border border-line bg-raised text-[10px] font-semibold" style={{ width: size, height: size }}>
+      {token.symbol.slice(0, 2)}
+    </span>
+  )
 }

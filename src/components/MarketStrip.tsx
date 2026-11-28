@@ -32,24 +32,26 @@ function Spark({ points, up }: { points: number[]; up: boolean }) {
   )
 }
 
-function Tile({ token, active, onSelect }: { token: TokenInfo; active: boolean; onSelect: () => void }) {
-  const product = token.referenceProduct as string
-  const stats = useQuery({ queryKey: ['strip-stats', product], queryFn: () => fetchStats(product), refetchInterval: 30_000, staleTime: 20_000, retry: 1 })
-  const candles = useQuery({ queryKey: ['strip-candles', product], queryFn: () => fetchCandles(product, '1h', 1), refetchInterval: 120_000, staleTime: 60_000, retry: 1 })
+interface TileModel {
+  symbol: string
+  name: string
+  product: string
+  /** The token to select on click. Absent for markets that only have a reference price on this network. */
+  token?: TokenInfo
+}
+
+function Tile({ m, active, onSelect }: { m: TileModel; active: boolean; onSelect: () => void }) {
+  const stats = useQuery({ queryKey: ['strip-stats', m.product], queryFn: () => fetchStats(m.product), refetchInterval: 30_000, staleTime: 20_000, retry: 1 })
+  const candles = useQuery({ queryKey: ['strip-candles', m.product], queryFn: () => fetchCandles(m.product, '1h', 1), refetchInterval: 120_000, staleTime: 60_000, retry: 1 })
   const points = useMemo(() => (candles.data ?? []).slice(-96).map((c) => c.close), [candles.data])
   const s = stats.data
   const up = (s?.changePct ?? 0) >= 0
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-pressed={active}
-      className={clsx('press min-w-0 rounded-[22px] bg-panel p-4 text-left shadow-card hover:shadow-hard', active && 'ring-2 ring-ink')}
-    >
+  const body = (
+    <>
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2 text-sm font-medium">
-          <TokenBase token={token} />
-          <span className="truncate">{token.symbol} / {product.split('-')[1] ?? 'USD'}</span>
+          <TokenBase token={{ symbol: m.symbol }} />
+          <span className="truncate">{m.symbol} / {m.product.split('-')[1] ?? 'USD'}</span>
         </span>
         {s && <span className={clsx('shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold', up ? 'bg-pill-up text-up' : 'bg-pill-down text-down')}>{fmtPct(s.changePct)}</span>}
       </div>
@@ -59,19 +61,55 @@ function Tile({ token, active, onSelect }: { token: TokenInfo; active: boolean; 
       <div className="mt-2">
         <Spark points={points} up={up} />
       </div>
+    </>
+  )
+  const base = 'min-w-0 rounded-[22px] bg-panel p-4 text-left shadow-card'
+  if (!m.token) {
+    return (
+      <div className={base} title={`${m.name}: reference price from Coinbase. It is not listed on this network.`}>
+        {body}
+      </div>
+    )
+  }
+  return (
+    <button type="button" onClick={onSelect} aria-pressed={active} className={clsx(base, 'press w-full hover:shadow-hard', active && 'ring-2 ring-ink')}>
+      {body}
     </button>
   )
 }
 
+/** Popular markets that fill the row when the network lists fewer than eight. Display only unless the token picker has them. */
+const FILLERS: { symbol: string; name: string; product: string }[] = [
+  { symbol: 'BTC', name: 'Bitcoin', product: 'BTC-USD' },
+  { symbol: 'ETH', name: 'Ether', product: 'ETH-USD' },
+  { symbol: 'SOL', name: 'Solana', product: 'SOL-USD' },
+  { symbol: 'LINK', name: 'Chainlink', product: 'LINK-USD' },
+  { symbol: 'AVAX', name: 'Avalanche', product: 'AVAX-USD' },
+  { symbol: 'XRP', name: 'XRP', product: 'XRP-USD' },
+  { symbol: 'DOGE', name: 'Dogecoin', product: 'DOGE-USD' },
+  { symbol: 'ADA', name: 'Cardano', product: 'ADA-USD' },
+  { symbol: 'LTC', name: 'Litecoin', product: 'LTC-USD' },
+  { symbol: 'DOT', name: 'Polkadot', product: 'DOT-USD' },
+]
+
+const COUNT = 8
+
 /** A row of the markets the app has a reference feed for. Choosing one switches the chart and the order form. */
 export function MarketStrip({ bases, selected, onSelect }: { bases: TokenInfo[]; selected: TokenInfo | undefined; onSelect: (t: TokenInfo) => void }) {
-  const tiles = bases.filter((t) => t.referenceProduct).slice(0, 4)
-  if (tiles.length < 2) return null
+  const own: TileModel[] = bases.filter((t) => t.referenceProduct).map((t) => ({ symbol: t.symbol, name: t.name, product: t.referenceProduct as string, token: t }))
+  const used = new Set(own.map((t) => t.product))
+  const fill: TileModel[] = []
+  for (const f of FILLERS) {
+    if (own.length + fill.length >= COUNT) break
+    if (used.has(f.product)) continue
+    fill.push({ ...f, token: bases.find((t) => t.symbol === f.symbol) })
+  }
+  const tiles = [...own, ...fill].slice(0, COUNT)
   return (
-    <ul className={clsx('grid gap-3', tiles.length >= 4 ? 'grid-cols-2 xl:grid-cols-4' : tiles.length === 3 ? 'grid-cols-1 min-[560px]:grid-cols-3' : 'grid-cols-2')} aria-label="Markets">
+    <ul className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Markets">
       {tiles.map((t) => (
-        <li key={t.address} className="min-w-0">
-          <Tile token={t} active={selected?.address === t.address} onSelect={() => onSelect(t)} />
+        <li key={t.product + t.symbol} className="min-w-0">
+          <Tile m={t} active={Boolean(t.token) && selected?.address === t.token?.address} onSelect={() => t.token && onSelect(t.token)} />
         </li>
       ))}
     </ul>

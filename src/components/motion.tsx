@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useLayoutEffect, type ReactNode } from 'react'
 import { motion, type HTMLMotionProps } from 'framer-motion'
 import { useSettings } from '@/trading/settings'
 
@@ -13,31 +13,34 @@ export function Reveal({ children, delay = 0, y = 22, className, as = 'div' }: {
     return <Tag className={className}>{children}</Tag>
   }
   const M = motion[as] as React.ComponentType<HTMLMotionProps<'div'>>
+  // On phones nothing slides: content only fades in, so a section never looks like it moved away from under the thumb.
+  const phone = typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+  const lift = level === 'reduced' || phone ? 0 : y
   return (
     <M
       className={className}
-      initial={{ opacity: 0, y: level === 'reduced' ? 0 : y }}
+      initial={{ opacity: 0, y: lift }}
       whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: '-60px' }}
-      transition={{ duration: level === 'reduced' ? 0.2 : 0.6, delay: level === 'reduced' ? 0 : delay, ease: [0.22, 1, 0.36, 1] }}
+      viewport={{ once: true, amount: 0.05 }}
+      transition={{ duration: level === 'reduced' || phone ? 0.2 : 0.5, delay: level === 'reduced' || phone ? 0 : delay, ease: [0.22, 1, 0.36, 1] }}
     >
       {children}
     </M>
   )
 }
 
-/** Fades and lifts a page in when it mounts. Pair with AnimatePresence in the shell. */
+/**
+ * Fades a page in when it mounts, and starts every page at the top. There is no exit animation: the old page is
+ * replaced at once, so the document never collapses to a blank screen while the scroll position is still deep.
+ */
 export function PageFade({ children, pageKey }: { children: ReactNode; pageKey: string }) {
-  const { animate, motion: level } = useSettings()
+  const { animate } = useSettings()
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior })
+  }, [pageKey])
   if (!animate) return <div key={pageKey}>{children}</div>
   return (
-    <motion.div
-      key={pageKey}
-      initial={{ opacity: 0, y: level === 'reduced' ? 0 : 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: level === 'reduced' ? 0 : -8 }}
-      transition={{ duration: level === 'reduced' ? 0.12 : 0.28, ease: [0.22, 1, 0.36, 1] }}
-    >
+    <motion.div key={pageKey} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.22, ease: 'easeOut' }}>
       {children}
     </motion.div>
   )

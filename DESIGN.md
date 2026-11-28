@@ -2,13 +2,13 @@
 
 Tactora (tactora.xyz) is an intelligent on-chain trading platform on Arc: advanced order tools and natural-language AI agents, from the user's own wallet. Read this before touching UI.
 
-Design read: a soft glass trading terminal. A lavender and peach wash behind one large rounded frame, white cards on frosted panels, pill controls, a near-black primary action. It matches the supplied Voltrex reference screens (desktop and mobile). Real product shown working, no mock windows.
+Design read: a soft glass trading terminal. A lavender and peach wash across the whole viewport (no outer frame), white cards on frosted panels, pill controls, a near-black primary action. It matches the supplied Voltrex reference screens (desktop and mobile). Real product shown working, no mock windows.
 
 ## Look
 
 | Part | Decision |
 | --- | --- |
-| Page | `.app-bg`: a pale lavender to peach wash. `.app-frame`: one large rounded (36px) translucent frame that holds the header, the page and the footer. On phones the frame has no radius |
+| Page | `.app-bg`: a pale lavender to peach wash that fills the full width and height. Header, page and footer sit directly on it; there is no outer frame or inset |
 | Panels | `.glass` (Panel `glass`): frosted white at 55 to 60 percent, blurred, no hard border. Inside it, plain white cards (`bg-panel`, 18 to 22px radius, `shadow-card`) hold inputs, tiles and tables |
 | Header | Logo left, centred pill nav (the active page is a white pill with a soft shadow), right side: wallet pill, network chip, round icon buttons. On phones: compact bar with a menu, and a floating bottom tab bar (`BottomNav.tsx`) |
 | Controls | Everything tappable is a pill (`rounded-full`): tabs, timeframe chips, quick percentages, buttons. The selected state is a near-black fill with white text (`bg-accent text-accent-ink`) |
@@ -38,6 +38,10 @@ The accent is chosen in Settings: Ink (default), or one of the logo colours `#71
 
 ## Rules
 
+- The footer is shown to visitors only. A connected wallet never sees it. It carries no backend or keeper status text.
+- The Trade page has no inner scrollbars: the right column is sticky on tall screens, the order tabs run full width under both columns, and the market row fills its grid (eight cards).
+- Pages start at the top, fade in without sliding, and phones never slide content (Reveal only fades on screens under 768px).
+- The landing page is short and visual: headline with the circled word, a prompt that runs the real parser into stacked cards, a dark live-prices band, one product card, a trust row that says the contract is not audited, four questions, a closing card.
 - Soft depth only: glass frames and white cards with `shadow-card`. No glow, no neon, no gradient fills on controls.
 - No emoji, no em dashes, no tracked or all-caps labels, no eyebrows above headings, no decorative status dots (a dot marks a real state, such as testnet or mainnet).
 - Every number on the landing page is live or a plain fact about the product. No invented users, volume, TVL, partners, audits or testimonials. Where something is not done (an audit, a mainnet contract), the page says so.

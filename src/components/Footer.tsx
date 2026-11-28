@@ -1,66 +1,87 @@
 import { useState, type ReactNode } from 'react'
 import { BRAND } from '@/brand'
-import { NETWORKS } from '@/trading/networks'
-import { useSettings } from '@/trading/settings'
-import { useBackendHealth } from '@/trading/hooks'
+import { useSettings, type Page } from '@/trading/settings'
 import { Logo } from './Logo'
 import { Modal } from './ui'
 
-function Cell({ label, value, tone }: { label: string; value: string; tone?: 'up' | 'down' }) {
-  return (
-    <div className="flex items-center gap-2 text-xs">
-      <span className="text-mute">{label}</span>
-      <span className="num flex items-center gap-1.5 font-semibold">
-        {/* The dot marks a real state: backend reachable, keeper running. */}
-        {tone && <span className={tone === 'up' ? 'h-2 w-2 rounded-full bg-up' : 'h-2 w-2 rounded-full bg-down'} aria-hidden="true" />}
-        {value}
-      </span>
-    </div>
-  )
-}
+const COPYRIGHT_YEAR = new Date().getFullYear()
+
+const link = 'inline-flex min-h-[40px] items-center text-sm text-white/65 hover:text-white'
 
 function FooterLink({ href, children, onClick }: { href?: string; children: ReactNode; onClick?: () => void }) {
-  const cls = 'inline-flex min-h-[44px] items-center text-sm text-mute hover:text-ink'
   if (href) {
     return (
-      <a href={href} target="_blank" rel="noopener noreferrer" className={cls}>
+      <a href={href} target="_blank" rel="noopener noreferrer" className={link}>
         {children}
       </a>
     )
   }
   return (
-    <button type="button" onClick={onClick} className={cls}>
+    <button type="button" onClick={onClick} className={link}>
       {children}
     </button>
   )
 }
 
+function Column({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <h3 className="text-sm font-semibold text-white">{title}</h3>
+      <div className="mt-2 flex flex-col">{children}</div>
+    </div>
+  )
+}
+
 /**
- * Footer. Built around what exists: the wordmark, the links the project really has, and live status.
+ * Footer for visitors. A signed-in wallet never sees it (the shell hides it).
  * Social links appear only when their VITE_SOCIAL_* variable is set.
  */
 export function Footer() {
-  const { networkKey, setPage } = useSettings()
-  const health = useBackendHealth()
+  const { setPage } = useSettings()
   const [legal, setLegal] = useState<'risk' | 'terms' | 'privacy' | null>(null)
-  const net = NETWORKS[networkKey]
-  const keeper = health.data?.keeper
+  const go = (p: Page) => () => {
+    setPage(p)
+    window.scrollTo({ top: 0 })
+  }
+  const socials = [
+    BRAND.links.x && { label: 'X', href: BRAND.links.x },
+    BRAND.links.discord && { label: 'Discord', href: BRAND.links.discord },
+    BRAND.links.telegram && { label: 'Telegram', href: BRAND.links.telegram },
+  ].filter(Boolean) as { label: string; href: string }[]
 
   return (
-    <footer className="mt-8 pb-24 md:pb-0">
-      <div className="border-t border-white/50 bg-white/35 md:rounded-b-[36px] dark:border-white/10 dark:bg-white/5">
-        <div className="mx-auto grid w-full max-w-[1600px] gap-8 px-4 py-10 sm:px-6 md:grid-cols-[1.2fr_1fr] lg:px-8">
+    <footer className="px-3 pb-28 sm:px-6 md:pb-6 lg:px-8">
+      <div className="relative overflow-hidden rounded-[32px] bg-[#0b0919] text-white">
+        <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-[#7138ff]/25 blur-3xl" aria-hidden="true" />
+        <div className="relative grid gap-10 px-6 py-12 sm:px-10 md:grid-cols-[1.4fr_1fr_1fr_1fr] lg:px-14">
           <div>
-            <button onClick={() => setPage('home')} className="flex min-h-[44px] items-center rounded-full" aria-label={`${BRAND.name} home`}>
-              <Logo size={28} />
+            <button onClick={go('home')} className="flex min-h-[44px] items-center rounded-full" aria-label={`${BRAND.name} home`}>
+              <Logo size={30} />
             </button>
-            <p className="mt-3 max-w-md text-sm text-mute">
-              A non-custodial trading platform for Arc. Funds stay in your wallet or in the order contract. {BRAND.name} never holds them.
+            <p className="mt-4 max-w-xs text-sm leading-relaxed text-white/60">
+              Non-custodial trading on Arc. Your wallet signs everything, and {BRAND.name} never holds your funds.
             </p>
+            <button onClick={go('trade')} className="press mt-6 inline-flex min-h-[48px] items-center rounded-full bg-white px-6 text-sm font-semibold text-[#0b0919] hover:bg-white/90">
+              Open the terminal
+            </button>
           </div>
-          <div className="grid content-start gap-x-8 gap-y-1 sm:grid-cols-2">
+          <Column title="Product">
+            <FooterLink onClick={go('trade')}>Trade</FooterLink>
+            <FooterLink onClick={go('dashboard')}>Dashboard</FooterLink>
+            <FooterLink onClick={go('agent')}>Agent</FooterLink>
+            <FooterLink onClick={go('settings')}>Settings</FooterLink>
+          </Column>
+          <Column title="Resources">
             <FooterLink href={BRAND.links.docs}>Documentation</FooterLink>
             <FooterLink href={BRAND.links.github}>Source code</FooterLink>
+            {BRAND.links.support && <FooterLink href={BRAND.links.support}>Support</FooterLink>}
+            {socials.map((x) => (
+              <FooterLink key={x.label} href={x.href}>
+                {x.label}
+              </FooterLink>
+            ))}
+          </Column>
+          <Column title="Legal">
             <FooterLink onClick={() => setLegal('risk')}>Risk notice</FooterLink>
             <FooterLink href={BRAND.links.terms} onClick={() => setLegal('terms')}>
               Terms
@@ -68,18 +89,11 @@ export function Footer() {
             <FooterLink href={BRAND.links.privacy} onClick={() => setLegal('privacy')}>
               Privacy
             </FooterLink>
-            {BRAND.links.support && <FooterLink href={BRAND.links.support}>Support</FooterLink>}
-            {BRAND.links.x && <FooterLink href={BRAND.links.x}>X</FooterLink>}
-            {BRAND.links.discord && <FooterLink href={BRAND.links.discord}>Discord</FooterLink>}
-            {BRAND.links.telegram && <FooterLink href={BRAND.links.telegram}>Telegram</FooterLink>}
-          </div>
+          </Column>
         </div>
-        <div className="border-t border-white/50 dark:border-white/10">
-          <div className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center gap-x-8 gap-y-2 px-4 py-4 sm:px-6 lg:px-8">
-            <Cell label="Backend" value={health.isSuccess ? 'Online' : health.isLoading ? 'Checking' : 'Offline'} tone={health.isSuccess ? 'up' : health.isLoading ? undefined : 'down'} />
-            <Cell label="Network" value={net.label} />
-            <Cell label="Keeper" value={keeper?.running ? 'Running' : 'Not running'} tone={keeper?.running ? 'up' : undefined} />
-          </div>
+        <div className="relative flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-white/10 px-6 py-5 text-xs text-white/50 sm:px-10 lg:px-14">
+          <span>&copy; {COPYRIGHT_YEAR} {BRAND.name}</span>
+          <span>The order contract is unaudited. Trading can lose all of its value.</span>
         </div>
       </div>
 

@@ -58,7 +58,7 @@ export function Header({ network }: { network: NetworkConfig }) {
   const balanceText = balances.isLoading ? null : `${formatToken(usdc ?? 0n, network.quote.decimals, 2)} USDC`
 
   return (
-    <header className="sticky top-0 z-40 bg-white/25 backdrop-blur-xl md:rounded-t-[36px] dark:bg-black/20">
+    <header className="sticky top-0 z-40 bg-white/30 backdrop-blur-xl dark:bg-black/25">
       <div className="relative flex h-16 w-full items-center gap-2 px-3 sm:px-6 md:h-[76px] md:gap-4 lg:px-8">
         <button onClick={() => go(isConnected ? 'trade' : 'home')} aria-label={`${BRAND.name}, ${isConnected ? 'open Trade' : 'home'}`} className="flex min-h-[44px] shrink-0 items-center rounded-full pr-1">
           <Logo size={28} />

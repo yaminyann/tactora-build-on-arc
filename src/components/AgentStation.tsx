@@ -513,11 +513,11 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       </div>
 
       <div className="mb-3 lg:hidden">
-        <Segmented className="w-full" value={view} onChange={setView} options={[{ id: 'chat', label: 'Chat' }, { id: 'permission', label: 'Permission' }, { id: 'commands', label: 'Commands' }]} />
+        <Segmented className="w-full" value={view} onChange={(v) => { setView(v); window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }) }} options={[{ id: 'chat', label: 'Chat' }, { id: 'permission', label: 'Permission' }, { id: 'commands', label: 'Commands' }]} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <Panel raised className={clsx('min-w-0 flex-col', chatHidden, 'h-[calc(100dvh-23rem)] min-h-[400px] lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px]')}>
+        <Panel raised className={clsx('min-w-0 flex-col', chatHidden, 'h-[calc(100dvh-23rem)] min-h-[400px] lg:sticky lg:top-24 lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px] lg:self-start')}>
           <div ref={scroller} className="thin-scroll flex-1 space-y-4 overflow-y-auto p-3 sm:p-5" role="log" aria-live="polite" aria-label="Agent conversation">
             {messages.length === 0 && (
               <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center gap-6 py-4">
@@ -753,19 +753,19 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
               </div>
             </Panel>
           </div>
-          <div className="hidden lg:block">
-            <Panel className="p-4">
-              <h2 className="text-lg">How it stays safe</h2>
-              <ul className="mt-2 space-y-1.5 text-xs text-mute">
-                <li>Your wallet signs every transaction. {BRAND.name} never holds keys.</li>
-                <li>Every action is read back with exact amounts, prices and fees first.</li>
-                <li>Limits per command and per day, and a switch for each kind of action.</li>
-                <li>A plan older than a minute is rebuilt and shown again.</li>
-                <li>It uses your slippage and expiry settings and the same checks as the order forms.</li>
-              </ul>
-            </Panel>
-          </div>
         </aside>
+      </div>
+      <div className="mt-4 hidden lg:block">
+        <Panel glass className="p-5">
+          <h2 className="text-lg font-semibold">How it stays safe</h2>
+          <ul className="mt-3 grid gap-x-8 gap-y-2 text-sm text-mute lg:grid-cols-3">
+            <li>Your wallet signs every transaction. {BRAND.name} never holds keys.</li>
+            <li>Every action is read back with exact amounts, prices and fees first.</li>
+            <li>Limits per command and per day, and a switch for each kind of action.</li>
+            <li>A plan older than a minute is rebuilt and shown again.</li>
+            <li>It uses your slippage and expiry settings and the same checks as the order forms.</li>
+          </ul>
+        </Panel>
       </div>
     </div>
   )
