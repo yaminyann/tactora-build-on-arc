@@ -179,9 +179,9 @@ describe('settings', () => {
     expect(s.themePref).toBe('light')
     expect(s.slippageBps).toBe(1000)
     expect(s.expiryDays).toBe(1)
-    // Retired accents (iris, teal) and unknown ones fall back to the default brand purple.
-    expect(s.accent).toBe('primary')
-    expect(sanitizeSettings({ accent: 'iris' }).accent).toBe('primary')
+    // Unknown accents fall back to the default (ink); retired names from earlier builds map to the brand purple.
+    expect(s.accent).toBe('ink')
+    expect(sanitizeSettings({ accent: 'iris' }).accent).toBe('ink')
     // Names from earlier builds map to a Tactora brand colour; a still-valid name is kept.
     expect(sanitizeSettings({ accent: 'signal' }).accent).toBe('primary')
     expect(sanitizeSettings({ accent: 'butter' }).accent).toBe('primary')
@@ -205,7 +205,7 @@ describe('settings', () => {
   test('hostile or empty input never throws and never escapes the allowed values', () => {
     for (const raw of [null, undefined, 5, 'x', [], [1, 2], { timeZone: 'Mars/Base', timeFormat: 7, privacy: 'true', shortcuts: 0, slippageBps: -5, expiryDays: 1e99 }, JSON.parse('{"__proto__":{"accent":"x"},"accent":{"a":1}}')]) {
       const s = sanitizeSettings(raw)
-      expect(s.accent).toBe('primary')
+      expect(s.accent).toBe('ink')
       expect(['local', 'utc']).toContain(s.timeZone)
       expect(['24h', '12h']).toContain(s.timeFormat)
       expect(s.privacy).toBe(false)

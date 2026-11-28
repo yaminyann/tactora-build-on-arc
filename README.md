@@ -1,6 +1,6 @@
 # Tactora
 
-Tactora (tactora.xyz): AI-powered trading on Arc. A non-custodial trading terminal: market swaps through a DEX aggregator, escrowed conditional orders (limit, stop-loss, take-profit, stop-limit, trailing stop, OCO), recurring buys (DCA), a wallet portfolio, a dashboard, a command-driven Agent Station, a settings page, an owner admin page, and a platform dashboard for the operator (statistics, users, revenue, API keys; see [docs/platform-dashboard.md](docs/platform-dashboard.md)). The interface is a premium dark fintech design built from the logo colours (see [DESIGN.md](DESIGN.md)) that works like an app on phones, with a compact header and a bottom tab bar.
+Tactora (tactora.xyz): AI-powered trading on Arc. A non-custodial trading terminal: market swaps through a DEX aggregator, escrowed conditional orders (limit, stop-loss, take-profit, stop-limit, trailing stop, OCO), recurring buys (DCA), a wallet portfolio, a dashboard, a command-driven Agent Station, a settings page, an owner admin page, and a platform dashboard for the operator (statistics, users, revenue, API keys; see [docs/platform-dashboard.md](docs/platform-dashboard.md)). The interface is a soft glass trading terminal in light and dark (see [DESIGN.md](DESIGN.md)) that works like an app on phones, with a compact header and a bottom tab bar.
 
 
 ## Testnet test assets

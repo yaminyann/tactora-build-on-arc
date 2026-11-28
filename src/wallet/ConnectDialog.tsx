@@ -166,7 +166,11 @@ export function ConnectWalletButton({ className, label = 'Connect wallet' }: { c
   return (
     <ConnectKitButton.Custom>
       {({ show, truncatedAddress }) => (
-        <button onClick={isConnected ? show : dialog.open} className={clsx('press whitespace-nowrap rounded-lg border border-transparent bg-accent font-semibold text-accent-ink', className)}>
+        <button
+          onClick={isConnected ? show : dialog.open}
+          className={clsx('press inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full font-semibold', isConnected ? 'bg-panel text-ink shadow-card hover:bg-raised' : 'bg-accent text-accent-ink hover:opacity-90', className)}
+        >
+          {isConnected && <Wallet className="h-4 w-4 text-mute" aria-hidden="true" />}
           {isConnected ? truncatedAddress : label}
         </button>
       )}

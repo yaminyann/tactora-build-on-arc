@@ -517,7 +517,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <Panel raised className={clsx('min-w-0 flex-col', chatHidden, 'h-[calc(100dvh-19rem)] min-h-[420px] lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px]')}>
+        <Panel raised className={clsx('min-w-0 flex-col', chatHidden, 'h-[calc(100dvh-23rem)] min-h-[400px] lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px]')}>
           <div ref={scroller} className="thin-scroll flex-1 space-y-4 overflow-y-auto p-3 sm:p-5" role="log" aria-live="polite" aria-label="Agent conversation">
             {messages.length === 0 && (
               <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center gap-6 py-4">

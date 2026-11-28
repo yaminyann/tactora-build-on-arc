@@ -6,7 +6,7 @@ import { timePrefs } from './format'
 
 export type ThemePref = 'dark' | 'light' | 'system'
 export type Theme = 'dark' | 'light'
-export type Accent = 'primary' | 'violet' | 'lavender' | 'glow'
+export type Accent = 'ink' | 'primary' | 'violet' | 'lavender' | 'glow'
 export type Scale = 'sm' | 'md' | 'lg'
 export type DefaultOrderType = 'market' | 'limit'
 export type Page = 'home' | 'trade' | 'dashboard' | 'agent' | 'settings' | 'admin' | 'platform'
@@ -27,6 +27,7 @@ export const PAGES: Page[] = ['home', 'trade', 'dashboard', 'agent', 'settings',
  * used as text colour.
  */
 export const ACCENTS: Record<Accent, { label: string; rgb: string; fg: string }> = {
+  ink: { label: 'Ink', rgb: '27 26 29', fg: '255 255 255' },
   primary: { label: 'Tactora purple', rgb: '113 56 255', fg: '255 255 255' },
   violet: { label: 'Electric violet', rgb: '150 59 255', fg: '255 255 255' },
   lavender: { label: 'Lavender', rgb: '193 138 255', fg: '17 14 36' },
@@ -96,8 +97,8 @@ const OLD_KEYS = ['lumarc-settings-v1', 'arc-terminal-settings-v1']
 const DEFAULT_NETWORK: NetworkKey = import.meta.env.VITE_DEFAULT_NETWORK === 'arc' ? 'arc' : 'arc-testnet'
 
 export const DEFAULTS: Settings = {
-  themePref: 'dark',
-  accent: 'primary',
+  themePref: 'light',
+  accent: 'ink',
   timeFormat: '24h',
   timeZone: 'local',
   privacy: false,
@@ -223,8 +224,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const root = document.documentElement
     root.classList.toggle('dark', theme === 'dark')
-    root.style.setProperty('--accent', ACCENTS[state.accent].rgb)
-    root.style.setProperty('--accent-fg', ACCENTS[state.accent].fg)
+    // Ink flips with the theme: a near-black pill on light, a near-white pill on dark.
+    const inkDark = state.accent === 'ink' && theme === 'dark'
+    root.style.setProperty('--accent', inkDark ? '240 238 250' : ACCENTS[state.accent].rgb)
+    root.style.setProperty('--accent-fg', inkDark ? '17 14 36' : ACCENTS[state.accent].fg)
     root.style.fontSize = `${SCALES[state.scale].px}px`
     root.dataset.density = state.density
     root.dataset.motion = animate ? state.motion : 'off'

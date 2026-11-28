@@ -31,7 +31,7 @@ export function NetworkBanner({ network }: { network: NetworkConfig }) {
           localStorage.setItem(key(network), '1')
           setHidden(true)
         }}
-        className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center text-mute hover:bg-raised hover:text-ink"
+        className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-full text-mute hover:bg-raised hover:text-ink"
       >
         <X className="h-3.5 w-3.5" />
       </button>

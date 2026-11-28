@@ -75,21 +75,21 @@ export function TestnetTools({ network, base }: { network: NetworkConfig; base: 
   }
 
   return (
-    <Panel>
+    <Panel glass>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex w-full items-center gap-2 px-4 py-3 text-left"
+        className="flex min-h-[56px] w-full items-center gap-2 px-5 py-3 text-left"
       >
         <FlaskConical className="h-4 w-4 text-warn" />
-        <span className="text-lg">Testnet tools</span>
+        <span className="text-lg font-semibold">Testnet tools</span>
         <span className="num ml-auto text-xs text-mute">{current !== null ? `${base.symbol} $${current.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : ''}</span>
         <ChevronDown className={`h-4 w-4 text-mute transition ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {open && (
-      <div className="space-y-3 border-t border-line p-4 text-xs">
+      <div className="space-y-3 border-t border-line/60 p-5 text-xs">
         <p className="text-mute">
           {base.symbol} follows a public test price. Move it to trigger your stop, limit and trailing orders; a keeper then fills them through the test router.
         </p>
@@ -104,15 +104,15 @@ export function TestnetTools({ network, base }: { network: NetworkConfig; base: 
             onChange={(e) => setPrice(e.target.value.replace(/[^0-9.]/g, ''))}
             placeholder="New price in USD"
             aria-label="New test price in USD"
-            className="num min-h-[44px] min-w-0 flex-1 border border-line bg-panel px-3 text-sm placeholder:text-mute focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            className="num min-h-[48px] min-w-0 flex-1 rounded-full bg-panel px-4 text-sm shadow-card placeholder:text-mute"
           />
-          <Button variant="ghost" className="min-h-[40px] border border-line" disabled={!address || tx.busy || !(Number(price) > 0)} onClick={() => setTo(Number(price))}>
+          <Button variant="ghost" className="min-h-[48px] bg-panel shadow-card" disabled={!address || tx.busy || !(Number(price) > 0)} onClick={() => setTo(Number(price))}>
             Set
           </Button>
         </div>
         <div className="flex gap-1.5">
           {[-10, -5, 5, 10].map((pct) => (
-            <Button key={pct} variant="ghost" className="min-h-[36px] flex-1 border border-line px-1 text-xs" disabled={!address || tx.busy || current === null} onClick={() => current !== null && setTo(current * (1 + pct / 100))}>
+            <Button key={pct} variant="ghost" className="min-h-[40px] flex-1 bg-panel px-1 text-xs shadow-card" disabled={!address || tx.busy || current === null} onClick={() => current !== null && setTo(current * (1 + pct / 100))}>
               {pct > 0 ? '+' : ''}
               {pct}%
             </Button>
@@ -121,13 +121,13 @@ export function TestnetTools({ network, base }: { network: NetworkConfig; base: 
         <div className="flex gap-1.5">
           <Button
             variant="ghost"
-            className="min-h-[40px] flex-1 border border-line"
+            className="min-h-[44px] flex-1 bg-panel shadow-card"
             disabled={!address || tx.busy}
             onClick={() => void run(`Get test ${base.symbol}`, { address: base.address, abi: faucetAbi, functionName: 'faucet', args: [] })}
           >
             Get {base.faucetAmount} {base.symbol}
           </Button>
-          <Button variant="ghost" className="min-h-[40px] border border-line" disabled={!address || tx.busy} onClick={() => void refreshFeeds()}>
+          <Button variant="ghost" className="min-h-[44px] bg-panel shadow-card" disabled={!address || tx.busy} onClick={() => void refreshFeeds()}>
             Refresh feeds
           </Button>
         </div>

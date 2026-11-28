@@ -3,50 +3,55 @@
 @tailwind utilities;
 
 /*
- * Tactora design tokens (see DESIGN.md). Every colour comes from the logo:
- *   primary #7138FF, electric violet #963BFF, lavender #C18AFF, light highlight #E5C5FF, dark purple #3510A8, background #080711.
- * Dark is the default theme; light keeps the same hues on a pale lilac-white paper.
- * Contrast (WCAG formula, checked with the contrast script): text on every surface 5:1 or better, white on primary 5.7:1,
- * ink on lavender 7.5:1, control borders at least 3.4:1 on their surface.
+ * Tactora design tokens (see DESIGN.md). The look is a soft glass terminal on a lavender and peach wash:
+ * white cards, near-black pills, big quiet numbers, mint and butter candles.
+ * Light is the default theme. Dark keeps the same shapes on the logo's near-black violet.
  * Tokens are space-separated RGB so Tailwind can add opacity. The accent pair is set at runtime from Settings.
  */
 :root {
-  --bg: 247 246 252; /* page */
+  --bg: 221 224 240; /* page wash */
   --panel: 255 255 255; /* cards */
-  --panel2: 240 238 250; /* raised and hover */
-  --line: 224 220 242; /* dividers and card edges */
-  --control: 133 127 166; /* borders of inputs and buttons, 3:1 or better */
-  --fg: 17 14 36;
-  --muted: 92 88 120;
-  --accent: 113 56 255; /* primary #7138FF */
+  --panel2: 242 242 247; /* chips, raised and hover */
+  --line: 232 232 240; /* hairlines */
+  --control: 188 188 204; /* borders of controls that need to be found */
+  --fg: 24 23 26;
+  --muted: 104 104 118;
+  --accent: 27 26 29; /* near-black pill */
   --accent-fg: 255 255 255;
-  --brand: 81 31 200; /* purple used as text or a thin accent line */
-  --ring: 113 56 255;
-  --shadow: 40 30 90;
-  --up: 4 105 54;
-  --down: 190 24 43;
-  --warn: 133 77 0;
-  --font-sans: 'Archivo', system-ui, sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --brand: 91 63 208; /* small links and marks */
+  --ring: 27 26 29;
+  --shadow: 90 90 140;
+  --up: 20 128 104; /* text and pills */
+  --down: 200 55 66;
+  --warn: 150 100 0;
+  --candle-up: 62 199 165; /* mint */
+  --candle-down: 247 209 103; /* butter */
+  --pill-up: 226 245 239;
+  --pill-down: 251 230 230;
+  --font-sans: 'DM Sans', system-ui, sans-serif;
   color-scheme: light;
 }
 
 .dark {
-  --bg: 8 7 17; /* #080711 */
-  --panel: 15 13 28;
-  --panel2: 24 21 42;
-  --line: 40 36 66;
-  --control: 110 104 143;
+  --bg: 10 8 20;
+  --panel: 23 20 43;
+  --panel2: 34 30 58;
+  --line: 48 43 78;
+  --control: 112 106 148;
   --fg: 240 238 250;
-  --muted: 150 145 178;
-  --accent: 113 56 255;
-  --accent-fg: 255 255 255;
-  --brand: 193 138 255; /* lavender #C18AFF */
+  --muted: 156 151 184;
+  --accent: 240 238 250;
+  --accent-fg: 17 14 36;
+  --brand: 193 138 255;
   --ring: 193 138 255;
   --shadow: 0 0 0;
   --up: 74 222 128;
   --down: 255 107 125;
   --warn: 251 191 36;
+  --candle-up: 62 199 165;
+  --candle-down: 247 209 103;
+  --pill-up: 22 54 48;
+  --pill-down: 66 28 36;
   color-scheme: dark;
 }
 
@@ -73,19 +78,20 @@ h2,
 h3,
 .font-display {
   font-family: var(--font-sans);
-  font-weight: 700;
-  letter-spacing: -0.025em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   text-wrap: balance;
 }
 
-/* Numbers are set in a mono so columns line up and prices read as data. */
+/* Numbers keep their columns: proportional letters, tabular digits. */
 .num {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
 }
 
 ::selection {
-  background: rgb(var(--accent) / 0.45);
+  background: rgb(var(--brand) / 0.28);
   color: rgb(var(--fg));
 }
 
@@ -95,10 +101,60 @@ svg.lucide {
   stroke-linejoin: round;
 }
 
-/* Keyboard focus is always visible, in the brand colour. Inputs draw theirs on their wrapper (see Field). */
+/* The wash behind everything, and the big frame the app lives in. */
+.app-bg {
+  min-height: 100dvh;
+  background:
+    radial-gradient(55% 45% at 0% 100%, rgba(244, 214, 196, 0.8) 0%, transparent 70%),
+    radial-gradient(45% 40% at 100% 100%, rgba(232, 208, 208, 0.65) 0%, transparent 70%),
+    linear-gradient(135deg, #cdd0e6 0%, #d9d6e6 52%, #d0cee0 100%);
+}
+.dark .app-bg {
+  background:
+    radial-gradient(55% 45% at 0% 100%, rgba(80, 40, 120, 0.35) 0%, transparent 70%),
+    radial-gradient(50% 40% at 100% 0%, rgba(60, 40, 140, 0.28) 0%, transparent 70%),
+    #090713;
+}
+.app-frame {
+  background:
+    radial-gradient(60% 55% at 88% 8%, rgba(250, 226, 206, 0.8) 0%, transparent 62%),
+    radial-gradient(60% 60% at 8% 0%, rgba(210, 220, 252, 0.95) 0%, transparent 68%),
+    linear-gradient(160deg, #dde2f6 0%, #e6e1ee 46%, #dce0f4 100%);
+  box-shadow:
+    0 50px 120px -40px rgba(90, 90, 140, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+.dark .app-frame {
+  background:
+    radial-gradient(60% 55% at 88% 8%, rgba(120, 70, 200, 0.2) 0%, transparent 62%),
+    linear-gradient(160deg, #14102a 0%, #110e22 60%, #130f26 100%);
+  box-shadow:
+    0 50px 120px -40px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+/* Frosted panel that holds white cards. */
+.glass {
+  background: rgba(255, 255, 255, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 20px 50px -30px rgba(90, 90, 140, 0.35);
+}
+.dark .glass {
+  background: rgba(34, 30, 58, 0.5);
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: 0 20px 50px -30px rgba(0, 0, 0, 0.6);
+}
+
+/* Keyboard focus is always visible. Inputs draw theirs on their wrapper (see Field). */
 :focus-visible {
   outline: 2px solid rgb(var(--ring));
   outline-offset: 2px;
+}
+
+/* A bare input that opts out with `outline-none` draws its ring on a wrapper; this rule comes after the one above, so it has to say so itself. */
+.outline-none:focus-visible {
+  outline-color: transparent;
 }
 
 button,
@@ -108,6 +164,7 @@ select {
     color 0.14s ease,
     background-color 0.14s ease,
     border-color 0.14s ease,
+    box-shadow 0.14s ease,
     opacity 0.14s ease;
 }
 
@@ -116,7 +173,8 @@ select {
   transition:
     transform 0.1s ease,
     background-color 0.14s ease,
-    border-color 0.14s ease;
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 .press:not(:disabled):active {
   transform: translateY(1px);
@@ -137,14 +195,14 @@ input[type='number']::-webkit-outer-spin-button {
   border-radius: 999px;
 }
 .thin-scroll::-webkit-scrollbar-track {
-  background: rgb(var(--panel2));
+  background: transparent;
 }
 
-/* Toasts match the cards: one thin edge, a soft lift. */
+/* Toasts match the cards. */
 [data-sonner-toast] {
-  border: 1px solid rgb(var(--control)) !important;
-  border-radius: 10px !important;
-  box-shadow: 0 12px 32px -12px rgb(var(--shadow) / 0.55) !important;
+  border: 1px solid rgb(var(--line)) !important;
+  border-radius: 18px !important;
+  box-shadow: 0 16px 40px -16px rgb(var(--shadow) / 0.5) !important;
   background: rgb(var(--panel)) !important;
   color: rgb(var(--fg)) !important;
   font-family: var(--font-sans) !important;

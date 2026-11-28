@@ -47,11 +47,11 @@ export function Footer() {
   const keeper = health.data?.keeper
 
   return (
-    <footer className="mt-12 pb-20 md:pb-0">
-      <div className="border-t border-line bg-panel">
+    <footer className="mt-8 pb-24 md:pb-0">
+      <div className="border-t border-white/50 bg-white/35 md:rounded-b-[36px] dark:border-white/10 dark:bg-white/5">
         <div className="mx-auto grid w-full max-w-[1600px] gap-8 px-4 py-10 sm:px-6 md:grid-cols-[1.2fr_1fr] lg:px-8">
           <div>
-            <button onClick={() => setPage('home')} className="flex min-h-[44px] items-center rounded-lg" aria-label={`${BRAND.name} home`}>
+            <button onClick={() => setPage('home')} className="flex min-h-[44px] items-center rounded-full" aria-label={`${BRAND.name} home`}>
               <Logo size={28} />
             </button>
             <p className="mt-3 max-w-md text-sm text-mute">
@@ -74,7 +74,7 @@ export function Footer() {
             {BRAND.links.telegram && <FooterLink href={BRAND.links.telegram}>Telegram</FooterLink>}
           </div>
         </div>
-        <div className="border-t border-line">
+        <div className="border-t border-white/50 dark:border-white/10">
           <div className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center gap-x-8 gap-y-2 px-4 py-4 sm:px-6 lg:px-8">
             <Cell label="Backend" value={health.isSuccess ? 'Online' : health.isLoading ? 'Checking' : 'Offline'} tone={health.isSuccess ? 'up' : health.isLoading ? undefined : 'down'} />
             <Cell label="Network" value={net.label} />
@@ -104,14 +104,14 @@ export function Footer() {
                 {BRAND.name} is software that helps you send transactions from your own wallet. It does not hold your keys or your funds, and it is not a broker, an exchange or an adviser.
               </p>
               <p>You are responsible for your transactions, for obeying the laws that apply to you, and for the tokens you choose to trade. The software is provided as is, without warranty.</p>
-              <p className="rounded-lg border border-line bg-raised p-3 text-xs">This is a plain-language placeholder. Have a lawyer replace it, then set VITE_TERMS_URL so this link opens your real terms.</p>
+              <p className="rounded-2xl bg-raised p-3 text-xs">This is a plain-language placeholder. Have a lawyer replace it, then set VITE_TERMS_URL so this link opens your real terms.</p>
             </>
           )}
           {legal === 'privacy' && (
             <>
               <p>The app stores your settings and recent swap hashes in your browser only. It reads public blockchain data for your wallet address.</p>
               <p>Quote requests, token lists and chart data go through this site's backend and on to KyberSwap, Coinbase market data and the RPC provider. They see your IP address and the request.</p>
-              <p className="rounded-lg border border-line bg-raised p-3 text-xs">This is a plain-language placeholder. Have a lawyer replace it, then set VITE_PRIVACY_URL so this link opens your real policy.</p>
+              <p className="rounded-2xl bg-raised p-3 text-xs">This is a plain-language placeholder. Have a lawyer replace it, then set VITE_PRIVACY_URL so this link opens your real policy.</p>
             </>
           )}
         </div>

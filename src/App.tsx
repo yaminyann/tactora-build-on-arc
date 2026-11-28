@@ -35,12 +35,13 @@ function Shell() {
   const showLanding = page === 'home' && !isConnected
 
   return (
-    <div className="min-h-dvh bg-canvas text-ink">
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:border focus:border-line focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-ink">
+    <div className="app-bg text-ink md:p-4 lg:p-6">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-full focus:bg-accent focus:px-4 focus:py-2 focus:text-accent-ink">
         Skip to content
       </a>
+      <div className="app-frame mx-auto min-h-dvh max-w-[1560px] border-white/70 md:min-h-[calc(100dvh-2rem)] md:rounded-[36px] md:border lg:min-h-[calc(100dvh-3rem)]">
       <Header network={network} />
-      <main id="main" className="w-full px-4 pb-6 pt-4 sm:px-6 lg:px-8">
+      <main id="main" className="w-full px-3 pb-6 pt-2 sm:px-6 lg:px-8">
         <AnimatePresence mode="wait" initial={false}>
           <PageFade key={page} pageKey={page}>
             <ErrorBoundary resetKey={page}>
@@ -56,6 +57,7 @@ function Shell() {
         </AnimatePresence>
       </main>
       <Footer />
+      </div>
       <BottomNav />
       {toasts !== 'off' && <Toaster position={toastPosition} offset={toastPosition === 'top-center' ? 64 : 76} duration={5000} theme={theme} />}
     </div>

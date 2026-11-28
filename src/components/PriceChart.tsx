@@ -5,6 +5,7 @@ import {
   CrosshairMode,
   HistogramSeries,
   LineSeries,
+  LineStyle,
   createChart,
   type IChartApi,
   type ISeriesApi,
@@ -25,7 +26,6 @@ interface Props {
   loading: boolean
   error: string | null
   timeframe: Timeframe
-  onTimeframe: (t: Timeframe) => void
   /** Footer text naming where the chart comes from. */
   sourceLabel: string | null
   live: boolean
@@ -34,8 +34,46 @@ interface Props {
   lastPrice?: number | null
 }
 
-export function PriceChart({ candles, loading, error, timeframe, onTimeframe, sourceLabel, live, liveLabel = 'Live', lastPrice = null }: Props) {
-  const { theme, accent, chartVolume: showVol, chartMa: showSma, chartType, set } = useSettings()
+/** Timeframe pills and the two chart toggles. They sit in the header of the chart card. */
+export function ChartToolbar({ timeframe, onTimeframe }: { timeframe: Timeframe; onTimeframe: (t: Timeframe) => void }) {
+  const { chartVolume: showVol, chartMa: showSma, set } = useSettings()
+  const toggles: [string, boolean, (v: boolean) => void][] = [
+    ['Vol', showVol, (v) => set('chartVolume', v)],
+    ['MA 20', showSma, (v) => set('chartMa', v)],
+  ]
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex gap-0.5 rounded-full bg-panel/60 p-1" role="tablist" aria-label="Timeframe">
+        {TIMEFRAMES.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={t.id === timeframe}
+            onClick={() => onTimeframe(t.id)}
+            className={clsx('num min-h-[32px] rounded-full px-3 text-xs font-medium', t.id === timeframe ? 'bg-accent text-accent-ink' : 'text-mute hover:text-ink')}
+          >
+            {t.id}
+          </button>
+        ))}
+      </div>
+      <div className="flex gap-1.5">
+        {toggles.map(([label, on, toggle]) => (
+          <button
+            key={label}
+            onClick={() => toggle(!on)}
+            aria-pressed={on}
+            className={clsx('min-h-[40px] rounded-full px-3.5 text-xs font-semibold', on ? 'bg-accent text-accent-ink' : 'bg-panel/60 text-mute hover:text-ink')}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export function PriceChart({ candles, loading, error, timeframe, sourceLabel, live, liveLabel = 'Live', lastPrice = null }: Props) {
+  const { theme, accent, chartVolume: showVol, chartMa: showSma, chartType } = useSettings()
   const host = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
@@ -48,24 +86,28 @@ export function PriceChart({ candles, loading, error, timeframe, onTimeframe, so
     if (!host.current) return
     const chart = createChart(host.current, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: cssRgb('muted'), fontFamily: 'DM Sans' },
-      grid: { vertLines: { color: cssRgb('line', 0.5) }, horzLines: { color: cssRgb('line', 0.5) } },
-      crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: cssRgb('line') },
-      timeScale: { borderColor: cssRgb('line'), timeVisible: true, secondsVisible: false },
+      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: cssRgb('muted'), fontFamily: 'DM Sans', attributionLogo: false },
+      grid: { vertLines: { visible: false }, horzLines: { color: cssRgb('fg', 0.05) } },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: { color: cssRgb('fg', 0.45), style: LineStyle.Dashed, width: 1, labelBackgroundColor: cssRgb('fg') },
+        horzLine: { color: cssRgb('fg', 0.45), style: LineStyle.Dashed, width: 1, labelBackgroundColor: cssRgb('fg') },
+      },
+      rightPriceScale: { borderVisible: false },
+      timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
     })
     chartRef.current = chart
     candleRef.current = chart.addSeries(CandlestickSeries, {
-      upColor: cssRgb('up'),
-      downColor: cssRgb('down'),
-      wickUpColor: cssRgb('up'),
-      wickDownColor: cssRgb('down'),
+      upColor: cssRgb('candle-up'),
+      downColor: cssRgb('candle-down'),
+      wickUpColor: cssRgb('candle-up'),
+      wickDownColor: cssRgb('candle-down'),
       borderVisible: false,
     })
     volRef.current = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: 'vol' })
     chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
     closeRef.current = chart.addSeries(LineSeries, { color: cssRgb('fg'), lineWidth: 2, priceLineVisible: true, lastValueVisible: true, visible: false })
-    smaRef.current = chart.addSeries(LineSeries, { color: cssRgb('warn'), lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
+    smaRef.current = chart.addSeries(LineSeries, { color: cssRgb('fg', 0.55), lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
     return () => {
       chart.remove()
       chartRef.current = null
@@ -75,12 +117,14 @@ export function PriceChart({ candles, loading, error, timeframe, onTimeframe, so
   useEffect(() => {
     chartRef.current?.applyOptions({
       layout: { textColor: cssRgb('muted') },
-      grid: { vertLines: { color: cssRgb('line', 0.5) }, horzLines: { color: cssRgb('line', 0.5) } },
-      rightPriceScale: { borderColor: cssRgb('line') },
-      timeScale: { borderColor: cssRgb('line') },
+      grid: { horzLines: { color: cssRgb('fg', 0.05) } },
+      crosshair: {
+        vertLine: { color: cssRgb('fg', 0.45), labelBackgroundColor: cssRgb('fg') },
+        horzLine: { color: cssRgb('fg', 0.45), labelBackgroundColor: cssRgb('fg') },
+      },
     })
-    candleRef.current?.applyOptions({ upColor: cssRgb('up'), downColor: cssRgb('down'), wickUpColor: cssRgb('up'), wickDownColor: cssRgb('down') })
-    smaRef.current?.applyOptions({ color: cssRgb('warn') })
+    candleRef.current?.applyOptions({ upColor: cssRgb('candle-up'), downColor: cssRgb('candle-down'), wickUpColor: cssRgb('candle-up'), wickDownColor: cssRgb('candle-down') })
+    smaRef.current?.applyOptions({ color: cssRgb('fg', 0.55) })
     closeRef.current?.applyOptions({ color: cssRgb('fg') })
   }, [theme, accent])
 
@@ -102,7 +146,7 @@ export function PriceChart({ candles, loading, error, timeframe, onTimeframe, so
     candleRef.current?.applyOptions({ visible: chartType === 'candles' })
     closeRef.current?.applyOptions({ visible: chartType === 'line' })
     volRef.current?.setData(
-      showVol ? candles.map((c) => ({ time: t(c.time), value: c.volume, color: c.close >= c.open ? cssRgb('up', 0.35) : cssRgb('down', 0.35) })) : [],
+      showVol ? candles.map((c) => ({ time: t(c.time), value: c.volume, color: c.close >= c.open ? cssRgb('candle-up', 0.3) : cssRgb('candle-down', 0.4) })) : [],
     )
     smaRef.current?.setData(showSma ? sma20.map((p) => ({ time: t(p.time), value: p.value })) : [])
     const key = `${timeframe}:${candles[0]?.time ?? 0}`
@@ -112,44 +156,11 @@ export function PriceChart({ candles, loading, error, timeframe, onTimeframe, so
     }
   }, [candles, showVol, showSma, sma20, timeframe, chartType])
 
-  const toggles: [string, boolean, (v: boolean) => void][] = [
-    ['Vol', showVol, (v) => set('chartVolume', v)],
-    ['MA 20', showSma, (v) => set('chartMa', v)],
-  ]
-
   return (
     <div className="flex flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-        <div className="flex gap-0.5" role="tablist" aria-label="Timeframe">
-          {TIMEFRAMES.map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={t.id === timeframe}
-              onClick={() => onTimeframe(t.id)}
-              className={clsx('num min-h-[30px] rounded-md px-2.5 text-xs transition', t.id === timeframe ? 'bg-raised text-ink' : 'text-mute hover:text-ink')}
-            >
-              {t.id}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex items-center gap-1.5 text-xs">
-          {toggles.map(([label, on, set]) => (
-            <button
-              key={label}
-              onClick={() => set(!on)}
-              aria-pressed={on}
-              className={clsx('min-h-[36px] border border-line px-3 font-bold', on ? 'bg-accent text-accent-ink' : 'bg-panel hover:bg-raised')}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="relative h-[300px] sm:h-[400px] lg:h-[440px]">
+      <div className="relative -mx-1 mt-2 h-[300px] sm:h-[380px] lg:h-[420px]">
         <div ref={host} className="absolute inset-0" />
-        {loading && candles.length === 0 && <Skeleton className="absolute inset-3" />}
+        {loading && candles.length === 0 && <Skeleton className="absolute inset-2 rounded-2xl" />}
         {error && (
           <div className="absolute inset-x-3 top-3">
             <Notice tone="error" title="Market data unavailable">
@@ -159,12 +170,9 @@ export function PriceChart({ candles, loading, error, timeframe, onTimeframe, so
         )}
       </div>
 
-      <div className="flex items-center justify-between border-t border-line px-3 py-1.5 text-[11px] text-mute">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-mute">
         <span>{sourceLabel ?? 'No market data for this asset.'}</span>
-        <span className={clsx('flex items-center gap-1', live && 'text-up')}>
-          <span className={clsx('h-2 w-2', live ? 'bg-up' : 'bg-mute')} aria-hidden="true" />
-          {live ? liveLabel : 'Not updating'}
-        </span>
+        <span className={clsx('inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold', live ? 'bg-pill-up text-up' : 'bg-raised')}>{live ? liveLabel : 'Not updating'}</span>
       </div>
     </div>
   )

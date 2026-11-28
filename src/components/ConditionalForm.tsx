@@ -169,14 +169,14 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
           />
         }
       />
-      <div className="flex gap-1.5">
+      <div className="flex gap-2">
         {[25, 50, 75, 100].map((pct) => (
           <button
             key={pct}
             type="button"
             disabled={balance === undefined}
             onClick={() => balance !== undefined && setAmount(toInputString((balance * BigInt(pct)) / 100n, escrowToken.decimals))}
-            className="num min-h-[30px] flex-1 rounded-md border border-line text-xs text-mute hover:text-ink disabled:opacity-40"
+            className="num min-h-[34px] flex-1 rounded-full bg-panel/70 text-xs font-medium text-mute hover:text-ink disabled:opacity-40"
           >
             {pct}%
           </button>
@@ -201,7 +201,7 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
         <Field label="Trailing distance" type="number" step="0.1" value={trail} onChange={(e) => setTrail(e.target.value)} error={problems.trail} right="%" />
       )}
 
-      <div className="rounded-lg border border-line px-3 py-1.5">
+      <div className="px-1 py-1">
         <Row label="Estimated receive" value={estimate !== null ? `${formatToken(estimate, outToken.decimals, 6)} ${outToken.symbol}` : '-'} />
         <Row label="Contract minimum" value={floor !== null ? `${formatToken(floor, outToken.decimals, 6)} ${outToken.symbol}` : '-'} />
         <Row label="Slippage" value={`${(slippageBps / 100).toFixed(2)}%`} />
