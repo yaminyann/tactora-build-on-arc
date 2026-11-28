@@ -2,41 +2,52 @@
 
 Tactora (tactora.xyz) is an intelligent on-chain trading platform on Arc: advanced order tools and natural-language AI agents, from the user's own wallet. Read this before touching UI.
 
-Design read: premium dark fintech terminal. Quiet surfaces, one brand purple, real product shown working. Dial: ENERGY 2 / RHYTHM 3 / MOTION 1.
+Design read: a soft glass trading terminal. A lavender and peach wash across the whole viewport (no outer frame), white cards on frosted panels, pill controls, a near-black primary action. It matches the supplied Voltrex reference screens (desktop and mobile). Real product shown working, no mock windows.
 
-## Identity
+## Look
 
-Every colour comes from the supplied logo (`public/tactora-mark.png`, `tactora-mark-wide.png`).
+| Part | Decision |
+| --- | --- |
+| Page | `.app-bg`: a pale lavender to peach wash that fills the full width and height. Header, page and footer sit directly on it; there is no outer frame or inset |
+| Panels | `.glass` (Panel `glass`): frosted white at 55 to 60 percent, blurred, no hard border. Inside it, plain white cards (`bg-panel`, 18 to 22px radius, `shadow-card`) hold inputs, tiles and tables |
+| Header | Logo left, centred pill nav (the active page is a white pill with a soft shadow), right side: wallet pill, network chip, round icon buttons. On phones: compact bar with a menu, and a floating bottom tab bar (`BottomNav.tsx`) |
+| Controls | Everything tappable is a pill (`rounded-full`): tabs, timeframe chips, quick percentages, buttons. The selected state is a near-black fill with white text (`bg-accent text-accent-ink`) |
+| Primary action | Full-width near-black pill (`Button` variant `primary`, `buy`, `sell`). It greys out until the form is valid |
+| Type | DM Sans for everything, regular weight for big numbers (price is 44 to 56px), tabular numerals (`.num`). No monospace, no tracked capitals |
+| Numbers | Big amount fields with the unit on the right (`Field`), plain label and value rows (`Row`), no boxes around summaries |
+| Charts | Candles in mint (`--candle-up`) and butter (`--candle-down`), a faint horizontal grid only, a dashed black crosshair with a black price label |
+| Markets row | Four white cards under the chart (`MarketStrip.tsx`): pair, change pill, price and a sparkline from the same candle feed. Click one to switch the chart and the form |
 
-| Token | Value | Use |
+## Colour
+
+Tokens live in `src/index.css` (`:root` light, `.dark` dark) as space-separated RGB so Tailwind can add opacity.
+
+| Token | Light | Use |
 | --- | --- | --- |
-| Primary purple | `#7138FF` | The accent fill: main button, active state. White text on it (5.7:1) |
-| Electric violet | `#963BFF` | Alternative accent in Settings. White text (4.8:1) |
-| Lavender | `#C18AFF` | Brand text and thin accents in dark mode (8:1 on the background); alternative accent with ink text |
-| Light highlight | `#E5C5FF` | Alternative accent with ink text (12:1) |
-| Dark purple | `#3510A8` | Reserved for pressed states and print; not used as a surface |
-| Background | `#080711` | Dark theme page. Panels `#0F0D1C`, raised `#18152A`, hairlines `#282442` |
-| Light theme | `#F7F6FC` page, white panels, `#110E24` ink | Same hues on a pale lilac paper. Both themes ship |
+| `--bg` | `221 224 240` | Page wash base |
+| `--panel` | `255 255 255` | White cards |
+| `--panel2` | `242 242 247` | Quiet fills, inputs on a card |
+| `--fg` / `--muted` | `24 23 26` / `104 104 118` | Text (muted is 5.4:1 on white) |
+| `--accent` | `27 26 29` | Near-black fill. In dark it flips to near-white |
+| `--up` / `--down` | `20 128 104` / `200 55 66` | Text for gain and loss, always next to a sign or word |
+| `--pill-up` / `--pill-down` | `226 245 239` / `251 230 230` | Change pill backgrounds |
+| `--candle-up` / `--candle-down` | `62 199 165` / `247 209 103` | Candles and sparklines |
+| `--brand` | `91 63 208` | The Tactora purple, allowed as text and in the logo |
 
-Tokens live in `src/index.css` (`:root` for light, `.dark` for dark) as space-separated RGB so Tailwind can add opacity. `--line` is the quiet hairline for cards and dividers; `--control` is the 3:1 border for inputs and buttons so they are findable; `--brand` is the purple allowed as text; `--ring` is the focus colour. The accent is chosen in Settings from four brand colours and always carries its own text colour (`ACCENTS` in `settings.tsx`).
-
-| Part | Decision | Reason |
-| --- | --- | --- |
-| Type | Archivo 700 and 800 for headings (tight tracking), Archivo for text, IBM Plex Mono for numbers | One grotesque with real weight, and a mono that aligns prices and amounts. No tracked capitals anywhere |
-| Shape | 8px controls, 12px cards, 16 to 24px for the few featured surfaces | Rounded enough to feel current, never pill-shaped except toggles |
-| Edges | 1px hairlines; no shadows for hierarchy. A soft lift only on the one featured surface per screen (`shadow-hard`, `hard-lg`: the names are old, the values are soft) | Borders carry structure; elevation marks focus |
-| Semantic | Green and red for buy and sell, gain and loss only | A trading UI needs them. They never decorate |
-| Icons | Lucide, 2px round stroke, only where they name a thing, always with text | Not decoration |
-| Motion | Page fade, press settles 1px, scroll reveal on the landing page | Nothing loops. Settings > Motion (reduced, off) removes it |
+The accent is chosen in Settings: Ink (default), or one of the logo colours `#7138FF`, `#963BFF`, `#C18AFF`, `#E5C5FF`. It always carries its own text colour (`ACCENTS` in `settings.tsx`). Names from older builds map to the brand purple. Both light and dark ship; light is the default.
 
 ## Rules
 
-- No gradient backgrounds, glow, orbs, glass panels, grids or textures. The accent is a flat fill. Elevation is lightness, not a glow.
-- No emoji, no em dashes, no tracked or all-caps labels, no eyebrows above headings, no arrows glued to link text, no decorative status dots (a dot marks a real state, such as testnet or mainnet).
-- No card inside a card. One containment layer; separate with hairlines.
+- The footer is shown to visitors only. A connected wallet never sees it. It carries no backend or keeper status text.
+- The Trade page has no inner scrollbars: the right column is sticky on tall screens, the order tabs run full width under both columns, and the market row fills its grid (eight cards).
+- Pages start at the top, fade in without sliding, and phones never slide content (Reveal only fades on screens under 768px).
+- The landing page is short and visual: headline with the circled word, a prompt that runs the real parser into stacked cards, a dark live-prices band, one product card, a trust row that says the contract is not audited, four questions, a closing card.
+- Soft depth only: glass frames and white cards with `shadow-card`. No glow, no neon, no gradient fills on controls.
+- No emoji, no em dashes, no tracked or all-caps labels, no eyebrows above headings, no decorative status dots (a dot marks a real state, such as testnet or mainnet).
 - Every number on the landing page is live or a plain fact about the product. No invented users, volume, TVL, partners, audits or testimonials. Where something is not done (an audit, a mainnet contract), the page says so.
-- The landing page answers the visitor's questions in order: who it is for, whether to trust it, whether it understands the problem, what they get, how it works, what it costs, what if it goes wrong. Price comes after value; the FAQ after price.
-- The hero shows the product doing its job: the real command parser and chat rules read a prompt at a live price, next to a real chart. Never a drawn mock window.
+- The landing page answers the visitor's questions in order: who it is for, whether to trust it, whether it understands the problem, what they get, how it works, what it costs, what if it goes wrong.
 - The Agent never looks like it executed something it only proposed. A proposal says so, and the wallet approval is a separate, visible step.
-- Mobile is an app shell: a compact header with a menu, a bottom tab bar, 44px targets, safe-area padding and 16px inputs so iOS does not zoom.
-- Focus is a 2px brand-colour ring everywhere. `overflow-x: clip` on `html` and `body`; no 100vw widths.
+- Mobile is an app shell: compact header, floating bottom tab bar, 44px targets, safe-area padding and 16px inputs so iOS does not zoom. The page never scrolls sideways.
+- Focus is a visible 2px ring everywhere (`:focus-visible`). Status is never colour only: gains and losses carry a sign, states carry words.
+- Motion goes through `components/motion.tsx` and obeys Settings > Motion and `prefers-reduced-motion`.
+- Chart colours are read from the CSS tokens (`cssRgb` in `PriceChart.tsx`), so a theme or accent change recolours the chart.

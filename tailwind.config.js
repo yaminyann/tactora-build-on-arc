@@ -5,8 +5,8 @@ export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   darkMode: 'class',
   theme: {
-    // Small, consistent radii. Controls 8px, cards 12px, the few featured surfaces 16px. Only `full` is a pill.
-    borderRadius: { none: '0', sm: '6px', DEFAULT: '8px', md: '8px', lg: '12px', xl: '16px', '2xl': '20px', '3xl': '24px', full: '9999px' },
+    // Soft shapes: pills for controls, 22px cards, a 36px frame.
+    borderRadius: { none: '0', sm: '8px', DEFAULT: '12px', md: '14px', lg: '18px', xl: '22px', '2xl': '26px', '3xl': '32px', full: '9999px' },
     // Every border is a thin 1px line unless a class says otherwise.
     borderWidth: { DEFAULT: '1px', 0: '0', 1: '1px', 2: '2px', 3: '3px', 4: '4px', 8: '8px' },
     extend: {
@@ -24,16 +24,19 @@ export default {
         up: token('up'),
         down: token('down'),
         warn: token('warn'),
+        'pill-up': token('pill-up'),
+        'pill-down': token('pill-down'),
       },
       boxShadow: {
-        // The old names are kept so every component follows: a soft lift now, not a hard offset.
-        'hard-sm': '0 1px 2px rgb(var(--shadow) / 0.28)',
-        hard: '0 8px 24px -10px rgb(var(--shadow) / 0.45)',
-        'hard-lg': '0 24px 56px -20px rgb(var(--shadow) / 0.6)',
+        // The old names are kept so every component follows: soft lifts only.
+        'hard-sm': '0 1px 2px rgb(var(--shadow) / 0.14)',
+        hard: '0 14px 36px -16px rgb(var(--shadow) / 0.32)',
+        'hard-lg': '0 34px 80px -30px rgb(var(--shadow) / 0.45)',
+        card: '0 10px 30px -18px rgb(var(--shadow) / 0.3)',
       },
       fontFamily: {
-        display: ['Archivo', 'system-ui', 'sans-serif'],
-        sans: ['Archivo', 'system-ui', 'sans-serif'],
+        display: ['"DM Sans"', 'system-ui', 'sans-serif'],
+        sans: ['"DM Sans"', 'system-ui', 'sans-serif'],
         mono: ['"IBM Plex Mono"', 'ui-monospace', 'monospace'],
       },
     },

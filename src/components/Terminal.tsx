@@ -7,7 +7,8 @@ import { useDexMarket, useMarket, type Timeframe } from '@/trading/market'
 import { useIndicativePrice, useTokenList } from '@/trading/tokens'
 import { Button, Panel, Segmented, Skeleton } from './ui'
 import { MarketHeader, TokenSelector } from './PairBar'
-import { PriceChart } from './PriceChart'
+import { ChartToolbar, PriceChart } from './PriceChart'
+import { MarketStrip } from './MarketStrip'
 import { TradePanel } from './TradePanel'
 import { OrderTabs } from './OrderTabs'
 import { NetworkBanner } from './NetworkBanner'
@@ -23,6 +24,10 @@ export function Terminal({ network }: { network: NetworkConfig }) {
   // Phones show one section at a time, like an app. Wide screens show two columns.
   const [pane, setPane] = useState<Pane>('order')
   const only = (id: Pane) => (pane === id ? '' : 'hidden lg:block')
+  const choosePane = (p: Pane) => {
+    setPane(p)
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+  }
   const list = useTokenList(network)
   const bases = list.tokens
   // Derived: an address picked on another network falls back to this network's first token.
@@ -79,62 +84,60 @@ export function Terminal({ network }: { network: NetworkConfig }) {
         : null
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <NetworkBanner network={network} />
       <div className="lg:hidden">
-        <Segmented className="w-full" value={pane} onChange={setPane} options={[{ id: 'order', label: 'Order' }, { id: 'chart', label: 'Chart' }, ...(network.ordersAddress ? [{ id: 'orders' as const, label: 'Orders' }] : []), { id: 'account', label: 'Account' }]} />
+        <Segmented className="w-full" value={pane} onChange={choosePane} options={[{ id: 'order', label: 'Order' }, { id: 'chart', label: 'Chart' }, ...(network.ordersAddress ? [{ id: 'orders' as const, label: 'Orders' }] : []), { id: 'account', label: 'Account' }]} />
       </div>
 
-      <MarketHeader
-        selector={<TokenSelector network={network} bases={bases} value={base} onChange={(t) => setBaseAddr(t.address)} feeds={feeds} />}
-        market={market}
-        oracle={oracle.data}
-        oracleLoading={oracle.isLoading}
-        indicative={{ price18: indicative.data ?? null, loading: indicative.isLoading }}
-      />
-
       {/* Two independent columns, so neither leaves a hole under the shorter one. On phones both dissolve into one list that shows a pane at a time. */}
-      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_390px] lg:items-start">
         <div className="contents lg:block lg:min-w-0 lg:space-y-4">
           <div className={clsx('order-2 min-w-0', only('chart'))}>
-            {hasChart ? (
-              <Panel>
+            <Panel glass className="p-4 sm:p-6">
+              <MarketHeader
+                selector={<TokenSelector network={network} bases={bases} value={base} onChange={(t) => setBaseAddr(t.address)} feeds={feeds} />}
+                actions={hasChart ? <ChartToolbar timeframe={tf} onTimeframe={setTf} /> : undefined}
+                market={market}
+                oracle={oracle.data}
+                oracleLoading={oracle.isLoading}
+                indicative={{ price18: indicative.data ?? null, loading: indicative.isLoading }}
+              />
+              {hasChart ? (
                 <PriceChart
                   candles={market.candles}
                   loading={market.loading}
                   error={market.error}
                   timeframe={tf}
-                  onTimeframe={setTf}
                   sourceLabel={sourceLabel}
                   live={market.live}
                   liveLabel={market.kind === 'dex' ? 'Auto-refresh' : 'Live'}
                   lastPrice={market.last}
                 />
-              </Panel>
-            ) : (
-              <Panel className="p-5 text-sm">
-                <h2 className="text-lg">No chart for {base.symbol}</h2>
-                <p className="mt-1 max-w-xl text-mute">
-                  {network.isTestnet
-                    ? `${base.symbol} is a test token that follows a public test price, so there is no market to chart. Use the Testnet tools to move its price.`
-                    : market.error
-                      ? 'The chart service did not answer. The swap form still shows a live aggregator quote and route for your exact size.'
-                      : market.loading
-                        ? 'Loading market data...'
-                        : `No DEX pool with liquidity was found for ${base.symbol}, so there is no price history to draw. You can still swap it: the form shows a live aggregator quote and the route for your exact size.`}
-                </p>
-              </Panel>
-            )}
+              ) : (
+                <div className="mt-5 rounded-2xl bg-panel/60 p-5 text-sm">
+                  <h2 className="text-lg">No chart for {base.symbol}</h2>
+                  <p className="mt-1 max-w-xl text-mute">
+                    {network.isTestnet
+                      ? `${base.symbol} is a test token that follows a public test price, so there is no market to chart. Use the Testnet tools to move its price.`
+                      : market.error
+                        ? 'The chart service did not answer. The swap form still shows a live aggregator quote and route for your exact size.'
+                        : market.loading
+                          ? 'Loading market data...'
+                          : `No DEX pool with liquidity was found for ${base.symbol}, so there is no price history to draw. You can still swap it: the form shows a live aggregator quote and the route for your exact size.`}
+                  </p>
+                </div>
+              )}
+            </Panel>
           </div>
 
-          {network.ordersAddress && (
-            <div className={clsx('order-4 min-w-0', only('orders'))}>
-              <OrderTabs network={network} />
-            </div>
-          )}
+          <div className={clsx('order-3 min-w-0', only('chart'))}>
+            <MarketStrip bases={bases} selected={base} onSelect={(t) => setBaseAddr(t.address)} />
+          </div>
+
         </div>
 
-        <div className="contents lg:thin-scroll lg:sticky lg:top-20 lg:block lg:max-h-[calc(100dvh-6rem)] lg:space-y-4 lg:overflow-y-auto lg:pr-0.5">
+        <div className="contents lg:block lg:space-y-4 lg:self-start lg:[@media(min-height:860px)]:sticky lg:[@media(min-height:860px)]:top-24">
           <div className={clsx('order-1 min-w-0', only('order'))}>
             <TradePanel network={network} base={base} oracle={oracle.data} />
           </div>
@@ -144,6 +147,13 @@ export function Terminal({ network }: { network: NetworkConfig }) {
           </aside>
         </div>
       </div>
+
+      {/* Full width under both columns, so neither column leaves a hole. */}
+      {network.ordersAddress && (
+        <div className={clsx('min-w-0', only('orders'))}>
+          <OrderTabs network={network} />
+        </div>
+      )}
     </div>
   )
 }

@@ -165,7 +165,7 @@ export function SettingsPage({ network }: { network: NetworkConfig }) {
                           aria-pressed={s.accent === a}
                           aria-label={ACCENTS[a].label}
                           title={ACCENTS[a].label}
-                          className={clsx('press grid h-11 w-11 place-items-center border border-line', s.accent === a ? 'shadow-hard-sm' : '')}
+                          className={clsx('press grid h-11 w-11 place-items-center rounded-full border border-line', s.accent === a ? 'ring-2 ring-ink ring-offset-2 ring-offset-panel' : '')}
                           style={{ background: `rgb(${ACCENTS[a].rgb})` }}
                         >
                           {s.accent === a && <Check className="h-5 w-5 text-accent-ink" />}

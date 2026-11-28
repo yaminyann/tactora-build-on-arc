@@ -188,22 +188,24 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
   }
 
   return (
-    <Panel>
-      <div className="thin-scroll flex overflow-x-auto border-b border-line" role="tablist" aria-label="Orders">
+    <Panel glass className="p-3 sm:p-5">
+      <div className="thin-scroll -mx-1 flex gap-1 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Orders">
         {TABS.map((t) => (
           <button
             key={t.id}
             role="tab"
             aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
-            className={clsx('flex min-h-[44px] items-center gap-1.5 whitespace-nowrap border-r border-line px-4 text-xs font-bold', tab === t.id ? 'bg-accent text-accent-ink' : 'bg-panel hover:bg-raised')}
+            className={clsx('flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-sm font-semibold', tab === t.id ? 'bg-accent text-accent-ink' : 'bg-panel/60 text-mute hover:text-ink')}
           >
             {t.label}
-            {counts[t.id] ? <span className="num border border-line bg-panel px-1.5 text-[10px] text-ink">{counts[t.id]}</span> : null}
+            {counts[t.id] ? <span className={clsx('num rounded-full px-1.5 text-[10px]', tab === t.id ? 'bg-white/20' : 'bg-raised text-ink')}>{counts[t.id]}</span> : null}
           </button>
         ))}
       </div>
-      {body}
+      <div className="mt-3 overflow-hidden rounded-[18px] bg-panel">
+        {body}
+      </div>
     </Panel>
   )
 }

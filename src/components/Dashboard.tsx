@@ -21,8 +21,8 @@ export function Dashboard({ network }: { network: NetworkConfig }) {
     return (
       <div className="space-y-4">
         <NetworkBanner network={network} />
-        <Panel className="mx-auto max-w-xl p-10 text-center">
-          <h1 className="text-3xl">Your dashboard</h1>
+        <Panel glass className="mx-auto max-w-xl p-8 text-center sm:p-12">
+          <h1 className="text-3xl font-semibold">Your dashboard</h1>
           <p className="mx-auto mt-2 max-w-sm text-sm text-mute">Connect a wallet to see your balances, escrowed funds, orders, plans and PnL on {network.label}.</p>
           <ConnectWalletButton className="mt-5 min-h-[48px] px-6 text-sm" />
         </Panel>
@@ -41,8 +41,9 @@ export function Dashboard({ network }: { network: NetworkConfig }) {
         <Stat label="Unrealized PnL" value={usd(a.unrealized)} tone={tone(a.unrealized)} sub="Open positions at oracle price" />
       </div>
 
-      <Panel>
-        <div className="border-b border-line px-4 py-3 text-lg">Balances</div>
+      <Panel glass className="p-3 sm:p-5">
+        <div className="px-2 pb-3 text-lg font-semibold">Balances</div>
+        <div className="overflow-hidden rounded-[18px] bg-panel">
         {a.loading ? (
           <div className="space-y-2 p-4">
             <Skeleton className="h-8" />
@@ -64,19 +65,21 @@ export function Dashboard({ network }: { network: NetworkConfig }) {
             ])}
           />
         )}
+        </div>
       </Panel>
 
       {network.ordersAddress ? (
         <OrderTabs network={network} />
       ) : (
-        <Panel>
+        <Panel glass>
           <Empty title="No order contract on this network">Orders and DCA appear here once an order contract is configured. Market swaps do not need one.</Empty>
         </Panel>
       )}
 
       {a.dcas.length > 0 && (
-        <Panel>
-          <div className="border-b border-line px-4 py-3 text-lg">DCA performance</div>
+        <Panel glass className="p-3 sm:p-5">
+          <div className="px-2 pb-3 text-lg font-semibold">DCA performance</div>
+          <div className="overflow-hidden rounded-[18px] bg-panel">
           <Table
             head={['Token', 'Status', 'Buys', 'Spent', 'Bought', 'Avg. entry', 'Oracle price', 'Vs entry']}
             empty={{ title: 'No DCA plans', body: 'Create a recurring buy from the Trade page or the Agent Station.' }}
@@ -98,6 +101,7 @@ export function Dashboard({ network }: { network: NetworkConfig }) {
               ]
             })}
           />
+          </div>
         </Panel>
       )}
 
@@ -108,9 +112,9 @@ export function Dashboard({ network }: { network: NetworkConfig }) {
 
 function Stat({ label, value, sub, tone, big }: { label: string; value: string | null; sub: string; tone?: string; big?: boolean }) {
   return (
-    <Panel className={`p-4 ${big ? 'col-span-2 lg:col-span-1' : ''}`}>
-      <div className="text-xs font-semibold text-mute">{label}</div>
-      {value === null ? <Skeleton className="mt-2 h-7 w-28" /> : <div className={`num sensitive mt-1 text-lg font-semibold sm:text-2xl ${tone ?? ''}`}>{value}</div>}
+    <Panel glass className={`p-4 sm:p-5 ${big ? 'col-span-2 lg:col-span-1' : ''}`}>
+      <div className="text-xs font-medium text-mute">{label}</div>
+      {value === null ? <Skeleton className="mt-2 h-7 w-28" /> : <div className={`num sensitive mt-1 text-xl font-medium tracking-tight sm:text-[26px] ${tone ?? ''}`}>{value}</div>}
       <div className="mt-1 text-[11px] text-mute">{sub}</div>
     </Panel>
   )

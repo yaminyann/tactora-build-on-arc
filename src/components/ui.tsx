@@ -2,18 +2,18 @@ import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes,
 import { AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react'
 import { clsx } from 'clsx'
 
-/** A bordered block. `raised` adds a soft lift, for the one featured block on a screen. */
-export function Panel({ className, children, raised }: { className?: string; children: ReactNode; raised?: boolean }) {
-  return <section className={clsx('rounded-xl border border-line bg-panel', raised && 'shadow-hard', className)}>{children}</section>
+/** A white card. `glass` is the frosted panel that holds cards; `raised` adds a deeper lift for the one featured block. */
+export function Panel({ className, children, raised, glass }: { className?: string; children: ReactNode; raised?: boolean; glass?: boolean }) {
+  return <section className={clsx(glass ? 'glass rounded-[28px]' : 'rounded-[22px] bg-panel shadow-card', raised && 'shadow-hard', className)}>{children}</section>
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={clsx('animate-pulse rounded-md bg-raised', className)} aria-hidden="true" />
+  return <div className={clsx('animate-pulse rounded-xl bg-raised', className)} aria-hidden="true" />
 }
 
 type BtnVariant = 'primary' | 'ghost' | 'buy' | 'sell' | 'danger'
 
-/** Flat fill, thin edge, settles a hair when pressed. */
+/** Pills. The main action is a near-black pill; everything else is a white one. */
 export function Button({
   variant = 'ghost',
   loading,
@@ -22,21 +22,17 @@ export function Button({
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant; loading?: boolean }) {
   const styles: Record<BtnVariant, string> = {
-    primary: 'border-transparent bg-accent text-accent-ink hover:brightness-110',
-    ghost: 'border-control bg-panel text-ink hover:bg-raised',
-    buy: 'border-transparent bg-up text-canvas hover:brightness-110',
-    sell: 'border-transparent bg-down text-canvas hover:brightness-110',
-    danger: 'border-control bg-panel text-down hover:bg-raised',
+    primary: 'bg-accent text-accent-ink hover:opacity-90',
+    buy: 'bg-accent text-accent-ink hover:opacity-90',
+    sell: 'bg-accent text-accent-ink hover:opacity-90',
+    ghost: 'bg-panel text-ink shadow-hard-sm hover:bg-raised',
+    danger: 'bg-panel text-down shadow-hard-sm hover:bg-raised',
   }
   return (
     <button
       {...rest}
       disabled={rest.disabled || loading}
-      className={clsx(
-        'press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50',
-        styles[variant],
-        className,
-      )}
+      className={clsx('press inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40', styles[variant], className)}
     >
       {loading && <Loader2 className="h-4 w-4 animate-spin" />}
       {children}
@@ -44,7 +40,21 @@ export function Button({
   )
 }
 
-/** Tabs that read as one strip. The active tab is the accent fill. */
+/** A small grey pill, for quick amounts and filters. The chosen one is near-black. */
+export function Chip({ active, className, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }) {
+  return (
+    <button
+      type="button"
+      {...rest}
+      aria-pressed={active}
+      className={clsx('num min-h-[32px] rounded-full px-3 text-xs font-medium disabled:opacity-40', active ? 'bg-accent text-accent-ink' : 'bg-raised text-mute hover:text-ink', className)}
+    >
+      {children}
+    </button>
+  )
+}
+
+/** Tabs as one pill track. The chosen tab is a near-black pill. */
 export function Segmented<T extends string | number>({
   value,
   options,
@@ -59,8 +69,8 @@ export function Segmented<T extends string | number>({
   className?: string
 }) {
   return (
-    <div className={clsx('inline-flex overflow-hidden rounded-lg border border-control bg-panel', className)} role="tablist">
-      {options.map((o, i) => (
+    <div className={clsx('inline-flex gap-1 rounded-full bg-raised/80 p-1', className)} role="tablist">
+      {options.map((o) => (
         <button
           key={String(o.id)}
           role="tab"
@@ -68,9 +78,8 @@ export function Segmented<T extends string | number>({
           disabled={o.disabled}
           onClick={() => onChange(o.id)}
           className={clsx(
-            'min-h-[40px] flex-1 px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40',
-            i > 0 && 'border-l border-line',
-            o.id === value ? clsx('bg-accent text-accent-ink') : clsx('bg-panel hover:bg-raised', tone?.(o.id) ?? 'text-ink'),
+            'min-h-[38px] flex-1 rounded-full px-4 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-40',
+            o.id === value ? 'bg-accent text-accent-ink shadow-hard-sm' : clsx('hover:bg-panel/60', tone?.(o.id) ?? 'text-ink'),
           )}
         >
           {o.label}
@@ -80,6 +89,7 @@ export function Segmented<T extends string | number>({
   )
 }
 
+/** A white card with a small label above a big number. The unit sits on the right. */
 export function Field({
   label,
   hint,
@@ -89,25 +99,27 @@ export function Field({
 }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: ReactNode; right?: ReactNode; error?: string | null }) {
   return (
     <label className="block">
-      <span className="mb-1 flex items-center justify-between gap-2 text-xs font-semibold">
-        <span>{label}</span>
-        {hint && <span className="num text-mute">{hint}</span>}
+      {/* The wrapper draws the focus ring, so the bare input can hide its own. */}
+      <span className={clsx('block rounded-[20px] bg-panel px-4 pb-3 pt-3 shadow-card focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[rgb(var(--ring))]', error && 'ring-1 ring-down')}>
+        <span className="flex items-center justify-between gap-2 text-xs text-mute">
+          <span>{label}</span>
+          {hint && <span className="num">{hint}</span>}
+        </span>
+        <span className="mt-1 flex items-center gap-2">
+          <input {...input} inputMode="decimal" autoComplete="off" className="num min-h-[44px] w-full min-w-0 bg-transparent text-[28px] font-medium leading-none text-ink outline-none placeholder:text-mute/50" />
+          {right && <span className="shrink-0 text-sm font-semibold text-ink">{right}</span>}
+        </span>
+        {error && <span className="mt-1 block text-xs font-medium text-down">{error}</span>}
       </span>
-      {/* The wrapper draws the focus outline, so the bare input can hide its own. */}
-      <span className={clsx('flex items-center rounded-lg border bg-panel px-3 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[rgb(var(--ring))]', error ? 'border-down' : 'border-control')}>
-        <input {...input} inputMode="decimal" autoComplete="off" className="num min-h-[44px] w-full bg-transparent text-sm text-ink outline-none placeholder:text-mute" />
-        {right && <span className="ml-2 shrink-0 text-xs font-semibold text-mute">{right}</span>}
-      </span>
-      {error && <span className="mt-1 block text-xs font-semibold text-down">{error}</span>}
     </label>
   )
 }
 
 export function Row({ label, value, tone }: { label: ReactNode; value: ReactNode; tone?: 'up' | 'down' | 'mute' }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1.5 text-xs">
+    <div className="flex items-baseline justify-between gap-3 py-1.5 text-[13px]">
       <span className="text-mute">{label}</span>
-      <span className={clsx('num text-right', tone === 'up' && 'text-up', tone === 'down' && 'text-down', tone === 'mute' && 'text-mute')}>{value}</span>
+      <span className={clsx('num text-right font-semibold', tone === 'up' && 'text-up', tone === 'down' && 'text-down', tone === 'mute' && 'font-medium text-mute')}>{value}</span>
     </div>
   )
 }
@@ -125,26 +137,26 @@ export function Notice({
   const Icon = tone === 'ok' ? CheckCircle2 : tone === 'info' ? Info : AlertTriangle
   const color = tone === 'ok' ? 'text-up' : tone === 'error' ? 'text-down' : tone === 'warn' ? 'text-warn' : 'text-ink'
   return (
-    <div className="flex gap-2.5 rounded-lg border border-line bg-raised p-3 text-xs">
+    <div className="flex gap-2.5 rounded-2xl bg-raised/80 p-3 text-xs">
       <Icon className={clsx('mt-0.5 h-4 w-4 shrink-0', color)} />
       <div className="min-w-0">
-        {title && <div className="mb-0.5 font-bold">{title}</div>}
+        {title && <div className="mb-0.5 font-semibold">{title}</div>}
         <div className="text-mute">{children}</div>
       </div>
     </div>
   )
 }
 
-/** A small status tag. Use it only for a real state or label. */
+/** A small status pill. Use it only for a real state or label. */
 export function Badge({ children, tone = 'mute' }: { children: ReactNode; tone?: 'up' | 'down' | 'warn' | 'mute' | 'accent' }) {
   const tones = {
-    up: 'bg-up text-canvas',
-    down: 'bg-down text-canvas',
-    warn: 'bg-warn text-canvas',
-    mute: 'bg-raised text-ink',
+    up: 'bg-pill-up text-up',
+    down: 'bg-pill-down text-down',
+    warn: 'bg-[rgb(255_236_190)] text-[rgb(120_80_0)]',
+    mute: 'bg-raised text-mute',
     accent: 'bg-accent text-accent-ink',
   }
-  return <span className={clsx('inline-flex items-center rounded-md border border-transparent px-1.5 py-0.5 font-mono text-[11px] font-semibold', tones[tone])}>{children}</span>
+  return <span className={clsx('inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none', tones[tone])}>{children}</span>
 }
 
 /** On/off switch with a label and optional hint. */
@@ -157,8 +169,8 @@ export function Switch({ checked, onChange, label, hint }: { checked: boolean; o
       </span>
       <span className="flex shrink-0 items-center gap-2">
         <span className="num w-7 text-right text-[11px] font-semibold text-mute">{checked ? 'On' : 'Off'}</span>
-        <span className={clsx('relative h-6 w-11 rounded-full border', checked ? 'border-transparent bg-accent' : 'border-control bg-raised')}>
-          <span className={clsx('absolute top-[3px] h-4 w-4 rounded-full transition-all', checked ? 'left-[1.5rem] bg-accent-ink' : 'left-[3px] bg-mute')} />
+        <span className={clsx('relative h-6 w-11 rounded-full', checked ? 'bg-accent' : 'bg-control/60')}>
+          <span className={clsx('absolute top-[3px] h-[18px] w-[18px] rounded-full bg-panel shadow-hard-sm transition-all', checked ? 'left-[23px]' : 'left-[3px]')} />
         </span>
       </span>
     </button>
@@ -181,7 +193,7 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
   }, [open, onClose])
   if (!open) return null
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-sm sm:items-center sm:p-4" onMouseDown={onClose}>
       <div
         ref={shell}
         tabIndex={-1}
@@ -189,11 +201,11 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
         aria-modal="true"
         aria-label={title}
         onMouseDown={(e) => e.stopPropagation()}
-        className={clsx('max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-line bg-panel p-5 shadow-hard-lg sm:rounded-2xl', wide ? 'max-w-xl' : 'max-w-md')}
+        className={clsx('max-h-[92dvh] w-full overflow-y-auto rounded-t-[28px] bg-panel p-5 shadow-hard-lg sm:rounded-[28px]', wide ? 'max-w-xl' : 'max-w-md')}
       >
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-lg">{title}</h2>
-          <button aria-label="Close" onClick={onClose} className="press grid h-11 w-11 place-items-center rounded-lg border border-control bg-panel hover:bg-raised">
+          <h2 className="text-xl">{title}</h2>
+          <button aria-label="Close" onClick={onClose} className="press grid h-10 w-10 place-items-center rounded-full bg-raised hover:bg-raised/70">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -206,7 +218,7 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center gap-1 px-4 py-10 text-center">
-      <div className="text-sm font-bold">{title}</div>
+      <div className="text-sm font-semibold">{title}</div>
       {children && <div className="max-w-sm text-xs text-mute">{children}</div>}
     </div>
   )

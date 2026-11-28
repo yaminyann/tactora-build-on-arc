@@ -14,7 +14,7 @@ React 18, Vite, TypeScript, Tailwind, wagmi v2 with ConnectKit (browser wallets)
 | Admin | `Admin` | Owner only. See [admin-guide.md](admin-guide.md) |
 | Platform | `Platform` | Platform admin wallets only (`PLATFORM_ADMIN_ADDRESSES`). Wallet sign-in, volume, users, revenue and fee wallet balance, daily chart, activity, API keys and the chat model. See [platform-dashboard.md](platform-dashboard.md). The header link shows only for an admin wallet; the server checks every request |
 
-The layout follows the exchange-terminal pattern: a price header, chart and order form on top, then the orders table beside an account box. The look is a premium dark terminal; see [DESIGN.md](../DESIGN.md). The brand (name, tagline, social and legal links) lives in `src/brand.ts`; the logo is `Logo.tsx`.
+The layout follows the exchange-terminal pattern: a price header, chart and order form on top, then the orders table beside an account box. The look is a soft glass terminal (light by default, dark available); see [DESIGN.md](../DESIGN.md). The brand (name, tagline, social and legal links) lives in `src/brand.ts`; the logo is `Logo.tsx`.
 
 Pages are hash routes (`/#/trade`, `/#/agent`), so any page can be linked and the back button works. Page changes fade; landing sections reveal as they scroll into view. On phones a fixed bottom tab bar (`BottomNav`) carries Home (or Trade when connected), Trade, Dashboard, Agent and Settings. Motion obeys Settings and the system "reduce motion" request (`html[data-motion]`), and "off" removes every animation and transition.
 
@@ -112,7 +112,7 @@ Keeper fees per fill come from execution logs. Wallet swaps made elsewhere are n
 
 ## Design system
 
-Premium dark fintech, written up in [DESIGN.md](../DESIGN.md): the logo's purple on a `#080711` background in dark (a pale lilac paper in light), 1px hairlines, 8 and 12px radii, flat accent fills with their own text colour, Archivo and IBM Plex Mono, no gradients or glow.
+A soft glass trading terminal, written up in [DESIGN.md](../DESIGN.md): a lavender and peach wash behind one rounded frame, frosted panels with white cards, pill controls, a near-black primary action, DM Sans with tabular numbers, mint and butter candles. Light is the default; a dark theme ships too. The Trade page is a chart card (token, big price, timeframe chips, chart), a row of market cards (`MarketStrip.tsx`) and the order tabs on the left, and the order form and account on the right.
 
 ## Accessibility and responsiveness
 

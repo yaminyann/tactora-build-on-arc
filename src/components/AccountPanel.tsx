@@ -16,10 +16,10 @@ export function AccountPanel({ network }: { network: NetworkConfig }) {
   const held = a.rows.filter((r) => r.available + r.locked > 0n && r.token.address !== q.address)
 
   return (
-    <Panel className="p-4">
+    <Panel glass className="p-5">
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-lg">Account</h3>
-        <button onClick={() => setPage('dashboard')} className="min-h-[32px] text-xs font-bold underline underline-offset-2 hover:bg-accent hover:text-accent-ink">
+        <h3 className="text-lg font-semibold">Account</h3>
+        <button onClick={() => setPage('dashboard')} className="min-h-[36px] rounded-full bg-panel px-3.5 text-xs font-semibold shadow-card hover:bg-raised">
           Dashboard
         </button>
       </div>
@@ -33,16 +33,16 @@ export function AccountPanel({ network }: { network: NetworkConfig }) {
         <Skeleton className="h-24" />
       ) : (
         <>
-          <div className="num sensitive text-2xl font-semibold">{usd(a.total)}</div>
+          <div className="num sensitive text-[32px] font-medium leading-tight tracking-tight">{usd(a.total)}</div>
           <div className="mb-2 text-[11px] text-mute">Account value{a.unpriced ? ` (${a.unpriced} unpriced token left out)` : ''}</div>
-          <div className="sensitive divide-y divide-line/40">
+          <div className="sensitive divide-y divide-line/60">
             <Row label="Available" value={usd(a.available)} />
             <Row label="In orders" value={usd(a.locked)} />
             <Row label="Realized PnL" value={usd(a.realized)} tone={a.realized > 0n ? 'up' : a.realized < 0n ? 'down' : undefined} />
             <Row label="Unrealized PnL" value={usd(a.unrealized)} tone={a.unrealized > 0n ? 'up' : a.unrealized < 0n ? 'down' : undefined} />
           </div>
           {held.length > 0 && (
-            <ul className="mt-3 space-y-1.5 border-t border-line pt-3">
+            <ul className="mt-3 space-y-2 border-t border-line/60 pt-3">
               {held.slice(0, 6).map((r) => (
                 <li key={r.token.address} className="flex items-center gap-2 text-xs">
                   <TokenBase token={r.token} size={16} />
@@ -56,7 +56,7 @@ export function AccountPanel({ network }: { network: NetworkConfig }) {
       )}
 
       {network.isTestnet && (
-        <a href="https://faucet.circle.com" target="_blank" rel="noopener noreferrer" className="press mt-3 flex min-h-[44px] items-center justify-center gap-1.5 border border-line bg-panel text-xs font-bold shadow-hard-sm hover:bg-raised">
+        <a href="https://faucet.circle.com" target="_blank" rel="noopener noreferrer" className="press mt-4 flex min-h-[48px] items-center justify-center gap-1.5 rounded-full bg-panel text-sm font-semibold shadow-card hover:bg-raised">
           Get test USDC <ExternalLink className="h-3 w-3" />
         </a>
       )}

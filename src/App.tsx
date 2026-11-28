@@ -1,6 +1,5 @@
 import { useEffect } from 'react'
 import { useAccount } from 'wagmi'
-import { AnimatePresence } from 'framer-motion'
 import { Toaster } from 'sonner'
 import { NETWORKS } from '@/trading/networks'
 import { SettingsProvider, useSettings } from '@/trading/settings'
@@ -35,14 +34,13 @@ function Shell() {
   const showLanding = page === 'home' && !isConnected
 
   return (
-    <div className="min-h-dvh bg-canvas text-ink">
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:border focus:border-line focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-ink">
+    <div className="app-bg text-ink">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-full focus:bg-accent focus:px-4 focus:py-2 focus:text-accent-ink">
         Skip to content
       </a>
       <Header network={network} />
-      <main id="main" className="w-full px-4 pb-6 pt-4 sm:px-6 lg:px-8">
-        <AnimatePresence mode="wait" initial={false}>
-          <PageFade key={page} pageKey={page}>
+      <main id="main" className={`w-full px-3 pt-2 sm:px-6 lg:px-8 ${isConnected ? 'pb-28 md:pb-8' : 'pb-6'}`}>
+        <PageFade key={page} pageKey={page}>
             <ErrorBoundary resetKey={page}>
               {page === 'home' && (reconnecting ? <Skeleton className="h-[60vh]" /> : showLanding ? <Landing /> : null)}
               {page === 'trade' && <Terminal network={network} />}
@@ -52,10 +50,9 @@ function Shell() {
               {page === 'admin' && <Admin network={network} />}
               {page === 'platform' && <Platform />}
             </ErrorBoundary>
-          </PageFade>
-        </AnimatePresence>
+        </PageFade>
       </main>
-      <Footer />
+      {!isConnected && <Footer />}
       <BottomNav />
       {toasts !== 'off' && <Toaster position={toastPosition} offset={toastPosition === 'top-center' ? 64 : 76} duration={5000} theme={theme} />}
     </div>

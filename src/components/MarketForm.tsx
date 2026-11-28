@@ -111,7 +111,7 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
         hint={<BalanceHint balance={balance} decimals={sellToken.decimals} symbol="" onMax={() => balance !== undefined && setAmount(toInputString(balance, sellToken.decimals))} />}
       />
 
-      <div className="rounded-lg border border-line px-3 py-1.5">
+      <div className="px-1 py-1">
         {price.isFetching && !q ? (
           <Skeleton className="my-2 h-16" />
         ) : q ? (

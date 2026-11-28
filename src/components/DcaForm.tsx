@@ -76,7 +76,7 @@ export function DcaForm({ ctx }: { ctx: TradeCtx }) {
         hint={oracle ? `Now ${formatPrice18(oracle.price18)}` : undefined}
       />
 
-      <div className="rounded-lg border border-line px-3 py-1.5">
+      <div className="px-1 py-1">
         <Row label="Number of buys" value={numBuys || '-'} />
         <Row label="Total budget (escrowed now)" value={total !== null ? `${formatToken(total, network.quote.decimals, 2)} ${network.quote.symbol}` : '-'} />
         <Row label="Slippage per buy" value={`${(slippageBps / 100).toFixed(2)}%`} />

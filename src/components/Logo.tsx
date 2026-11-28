@@ -9,7 +9,7 @@ export function Logo({ showName = true, size = 26 }: { showName?: boolean; size?
   return (
     <span className="flex items-center gap-2.5">
       {showName ? <img src="/tactora-mark-wide.png" alt="" aria-hidden="true" className="shrink-0 select-none" style={{ height: size, width: 'auto' }} draggable={false} /> : <LogoMark size={size} />}
-      {showName && <span className="hidden text-[1.15rem] font-bold leading-none tracking-tight min-[430px]:inline">{BRAND.name}</span>}
+      {showName && <span className="hidden text-[1.2rem] font-semibold leading-none tracking-tight min-[430px]:inline md:max-lg:hidden">{BRAND.name}</span>}
     </span>
   )
 }

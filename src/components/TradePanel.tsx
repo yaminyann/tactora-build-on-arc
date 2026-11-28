@@ -1,12 +1,11 @@
 import { useState } from 'react'
-import { clsx } from 'clsx'
 import { useAccount } from 'wagmi'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import type { OracleState } from '@/trading/hooks'
 import { useBackendHealth } from '@/trading/hooks'
 import { useSettings } from '@/trading/settings'
 import { Side } from '@/trading/types'
-import { Notice, Panel, Segmented } from './ui'
+import { Chip, Notice, Panel, Segmented } from './ui'
 import { ConditionalForm, type ConditionalKind } from './ConditionalForm'
 import { DcaForm } from './DcaForm'
 import { MarketForm } from './MarketForm'
@@ -69,45 +68,26 @@ export function TradePanel({ network, base, oracle }: { network: NetworkConfig; 
   }
 
   return (
-    <Panel className="p-4">
+    <Panel glass className="space-y-3 p-3 sm:p-4">
       {/* Buy and Sell lead: they decide everything below. Stops and DCA force a side, so the other button is disabled. */}
       <Segmented
-        className="mb-3 w-full"
+        className="w-full"
         value={side}
         onChange={setSide}
-        tone={(v) => (v === Side.BUY ? 'text-up' : 'text-down')}
         options={[
-          { id: Side.BUY, label: `Buy ${base?.symbol ?? ''}`.trim(), disabled: current.sellOnly },
-          { id: Side.SELL, label: `Sell ${base?.symbol ?? ''}`.trim(), disabled: current.buyOnly },
+          { id: Side.BUY, label: 'Buy', disabled: current.sellOnly },
+          { id: Side.SELL, label: 'Sell', disabled: current.buyOnly },
         ]}
       />
 
-      <div className="mb-3 space-y-2">
-        <div className="grid grid-cols-4 border border-line" role="tablist" aria-label="Order type">
-          {GROUPS.map((g, i) => (
-            <button
-              key={g.id}
-              role="tab"
-              aria-selected={g.id === group}
-              onClick={() => setKind(g.first)}
-              className={clsx('min-h-[40px] text-xs font-bold', i > 0 && 'border-l border-line', g.id === group ? 'bg-accent text-accent-ink' : 'bg-panel hover:bg-raised')}
-            >
-              {g.label}
-            </button>
-          ))}
-        </div>
+      <div className="space-y-2">
+        <Segmented className="w-full" value={group} onChange={(g) => setKind(GROUPS.find((x) => x.id === g)!.first)} options={GROUPS.map((g) => ({ id: g.id, label: g.label }))} />
         {group === 'stop' && (
-          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Stop order type">
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Stop order type">
             {KINDS.filter((k) => kindGroup(k.id) === 'stop').map((k) => (
-              <button
-                key={k.id}
-                role="tab"
-                aria-selected={k.id === kind}
-                onClick={() => setKind(k.id)}
-                className={clsx('min-h-[36px] border px-2.5 text-xs font-bold', k.id === kind ? 'border-line bg-raised' : 'border-line/30 hover:border-line hover:bg-raised')}
-              >
+              <Chip key={k.id} role="tab" aria-selected={k.id === kind} active={k.id === kind} onClick={() => setKind(k.id)} className="min-h-[36px] px-3.5 text-[13px]">
                 {k.label}
-              </button>
+              </Chip>
             ))}
           </div>
         )}
@@ -128,11 +108,9 @@ export function TradePanel({ network, base, oracle }: { network: NetworkConfig; 
       )}
 
       {kind !== 'market' && !blocker && (
-        <div className="mt-3">
-          <Notice>
-            Orders fill when a keeper submits them, even with your browser closed. {health.data?.keeper.running ? 'The built-in keeper is running.' : 'The built-in keeper is not running, so orders wait until a keeper runs.'}
-          </Notice>
-        </div>
+        <Notice>
+          Orders fill when a keeper submits them, even with your browser closed. {health.data?.keeper.running ? 'The built-in keeper is running.' : 'The built-in keeper is not running, so orders wait until a keeper runs.'}
+        </Notice>
       )}
     </Panel>
   )
