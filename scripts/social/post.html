@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Tactora post template</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 1600px; height: 900px; overflow: hidden; background: #dde2f6; font-family: 'DM Sans', sans-serif; color: #18171a; -webkit-font-smoothing: antialiased; }
+  #canvas { position: relative; width: 1600px; height: 900px; overflow: hidden;
+    background:
+      radial-gradient(52% 50% at 84% 10%, rgba(250, 226, 206, 0.95) 0%, transparent 64%),
+      radial-gradient(56% 58% at 8% 4%, rgba(205, 218, 255, 1) 0%, transparent 68%),
+      radial-gradient(40% 40% at 72% 100%, rgba(229, 197, 255, 0.55) 0%, transparent 70%),
+      linear-gradient(160deg, #e0e5f8 0%, #e9e4f1 48%, #dfe3f6 100%); }
+  .abs { position: absolute; }
+  .brand { left: 64px; top: 52px; display: flex; align-items: center; gap: 14px; }
+  .brand img { height: 40px; display: block; }
+  .brand span { font-size: 30px; font-weight: 600; letter-spacing: -0.03em; }
+  .tag { right: 64px; top: 52px; height: 46px; padding: 0 22px; display: flex; align-items: center; border-radius: 999px; background: #fff; font-size: 20px; font-weight: 500; box-shadow: 0 10px 26px -14px rgba(60, 40, 140, 0.5); }
+  .foot-l { left: 64px; bottom: 44px; font-size: 20px; color: #686876; }
+  .foot-r { right: 64px; bottom: 44px; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .h { margin: 0; font-size: 78px; line-height: 1.05; font-weight: 500; letter-spacing: -0.038em; }
+  .h.xl { font-size: 104px; }
+  .h.md { font-size: 64px; }
+  .h em { font-style: normal; color: #7138ff; }
+  .oval { position: relative; display: inline-block; padding: 0 16px; color: #7138ff; white-space: nowrap; }
+  .oval svg { position: absolute; left: -6px; top: -4px; width: calc(100% + 12px); height: calc(100% + 8px); }
+  .sub { margin: 26px 0 0; font-size: 31px; line-height: 1.38; color: #686876; letter-spacing: -0.01em; }
+  .sub.c { text-align: center; }
+  .card { border-radius: 28px; overflow: hidden; background: #fff; box-shadow: 0 50px 90px -44px rgba(60, 40, 140, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.9); }
+  .card img { display: block; width: 100%; height: auto; }
+  .pill { display: inline-flex; align-items: center; height: 50px; padding: 0 24px; border-radius: 999px; background: #fff; font-size: 23px; font-weight: 500; box-shadow: 0 10px 24px -14px rgba(60, 40, 140, 0.5); }
+  .pill.ink { background: #18171a; color: #fff; }
+  .pill.violet { background: #7138ff; color: #fff; }
+  .chips { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 34px; }
+  .phone { border-radius: 52px; padding: 10px; background: #fff; box-shadow: 0 50px 90px -44px rgba(60, 40, 140, 0.6), 0 0 0 1px rgba(24, 23, 26, 0.1); }
+  .phone img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; border-radius: 42px; }
+  .white { background: #fff; border-radius: 30px; box-shadow: 0 40px 80px -46px rgba(60, 40, 140, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.9); }
+  .num { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 999px; background: #7138ff; color: #fff; font-size: 26px; font-weight: 600; }
+  .li { display: flex; gap: 16px; align-items: flex-start; font-size: 30px; line-height: 1.3; margin: 0 0 18px; letter-spacing: -0.01em; }
+  .li i { flex: none; width: 34px; height: 34px; margin-top: 2px; border-radius: 999px; display: grid; place-items: center; font-style: normal; font-size: 20px; font-weight: 600; background: #7138ff; color: #fff; }
+  .li.no { color: #686876; }
+  .li.no i { background: #e8e8f0; color: #686876; }
+</style>
+</head>
+<body>
+<div id="canvas"></div>
+<script>
+const P = '#7138ff'
+const canvas = document.getElementById('canvas')
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+
+/** Text markup: "|" is a line break, *word* is purple, [[word]] is purple with an oval drawn round it. */
+function rich(t) {
+  return esc(t)
+    .replace(/\|/g, '<br>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    .replace(/\[\[([^\]]+)\]\]/g, '<span class="oval">$1<svg viewBox="0 0 300 100" preserveAspectRatio="none"><ellipse cx="150" cy="50" rx="146" ry="46" fill="none" stroke="#7138ff" stroke-width="3" vector-effect="non-scaling-stroke"/></svg></span>')
+}
+const shot = (n) => `/brand/social/shots/${n}.png`
+const el = (cls, style, html) => `<div class="abs ${cls || ''}" style="${style || ''}">${html || ''}</div>`
+const heading = (s, cls = '') => `<h2 class="h ${cls}">${rich(s.h)}</h2>${s.sub ? `<p class="sub ${cls === 'xl' ? 'c' : ''}">${rich(s.sub)}</p>` : ''}`
+const chips = (list, kind) => (list && list.length ? `<div class="chips">${list.map((c) => `<span class="pill ${kind || ''}">${esc(c)}</span>`).join('')}</div>` : '')
+const col = (x, w, html) => el('', `left:${x}px;top:0;height:900px;width:${w}px;display:flex;flex-direction:column;justify-content:center`, html)
+const imgCard = (name, style, extra = '') => el('card', style + extra, `<img src="${shot(name)}" alt="" />`)
+
+const L = {
+  // text on one side, a framed close-up of a screenshot on the other (focus picks which part of the screenshot shows)
+  split(s) {
+    const left = s.side === 'left'
+    const focus = s.focus || (/^d-(agent|orders|trades|positions|dash|cancel)|^d-trade-markets/.test(s.img) ? 'left' : 'right')
+    const x = s.x ?? (focus === 'left' && /^d-agent/.test(s.img) ? -170 : 0)
+    const pos = focus === 'right' ? 'right:0' : focus === 'center' ? 'left:-300px' : `left:${x}px`
+    const frame = el('card', `left:${left ? 64 : 636}px;top:150px;width:900px;height:600px`, `<img src="${shot(s.img)}" alt="" style="position:absolute;${pos};top:${s.y ?? (/^d-(orders|trades|positions|dash-)/.test(s.img) ? -280 : -70)}px;width:${s.w ?? 1500}px;height:auto;max-width:none" />`)
+    return col(left ? 1010 : 64, left ? 520 : 530, heading(s) + chips(s.chips, s.chipKind)) + frame
+  },
+  // text left, a cropped piece of the interface right
+  ui(s) {
+    return (
+      col(64, 540, heading(s) + chips(s.chips, s.chipKind)) +
+      `<div class="abs" style="left:680px;top:130px;width:856px;height:700px;display:flex;align-items:center;justify-content:center"><div class="card" style="max-width:100%;max-height:100%;display:flex"><img src="${shot(s.img)}" alt="" style="max-width:856px;max-height:700px;width:auto;height:auto;object-fit:contain" /></div></div>`
+    )
+  },
+  // centred headline, wide screenshot bleeding off the bottom
+  hero(s) {
+    return el('', 'left:0;top:120px;width:1600px;text-align:center;padding:0 140px', heading({ ...s, sub: '' }, 'md') + (s.sub ? `<p class="sub c" style="margin-top:18px">${rich(s.sub)}</p>` : '')) + imgCard(s.img, 'left:230px;top:400px;width:1140px;border-radius:28px 28px 0 0')
+  },
+  phones(s) {
+    const list = s.phones.slice(0, 3)
+    const w = 275,
+      h = 596
+    const xs = list.length === 3 ? [640, 950, 1260] : list.length === 2 ? [800, 1130] : [1000]
+    const ys = [190, 120, 190]
+    return (
+      col(64, 520, heading(s) + chips(s.chips, s.chipKind)) +
+      list.map((n, i) => el('phone', `left:${xs[i]}px;top:${ys[i]}px;width:${w}px;height:${h}px`, `<img src="${shot(n)}" alt="" />`)).join('')
+    )
+  },
+  phone(s) {
+    return (
+      col(64, 780, heading(s) + `<div style="margin-top:34px">${(s.items || []).map((t) => `<p class="li"><i>&#10003;</i><span>${rich(t)}</span></p>`).join('')}</div>`) +
+      el('phone', 'left:1000px;top:104px;width:372px;height:778px;border-radius:56px;padding:12px', `<img src="${shot(s.phones[0])}" alt="" style="border-radius:44px" />`)
+    )
+  },
+  steps(s) {
+    const n = s.steps.length
+    const w = n === 4 ? 330 : 440
+    const gap = n === 4 ? 24 : 36
+    return (
+      el('', 'left:64px;top:170px;width:1400px', heading({ ...s, sub: '' }, 'md') + (s.sub ? `<p class="sub">${rich(s.sub)}</p>` : '')) +
+      s.steps
+        .map((st, i) => el('white', `left:${64 + i * (w + gap)}px;top:430px;width:${w}px;height:340px;padding:34px`, `<div class="num">${i + 1}</div><h3 style="margin:26px 0 10px;font-size:36px;font-weight:600;letter-spacing:-0.025em">${rich(st[0])}</h3><p style="margin:0;font-size:25px;line-height:1.4;color:#686876">${rich(st[1])}</p>`))
+        .join('')
+    )
+  },
+  statement(s) {
+    return (
+      el('', 'left:0;top:250px;width:1600px;text-align:center;padding:0 120px', heading(s, 'xl') + chips(s.chips, s.chipKind).replace('class="chips"', 'class="chips" style="justify-content:center"'))
+    )
+  },
+  compare(s) {
+    const col = (c, good) =>
+      el('white', `left:${good ? 820 : 64}px;top:370px;width:716px;height:420px;padding:36px 40px;${good ? '' : 'background:rgba(255,255,255,0.62)'}`, `<h3 style="margin:0 0 24px;font-size:34px;font-weight:600;letter-spacing:-0.02em;${good ? 'color:#7138ff' : 'color:#686876'}">${rich(c.title)}</h3>${c.items.map((t) => `<p class="li ${good ? '' : 'no'}"><i>${good ? '&#10003;' : '&ndash;'}</i><span>${rich(t)}</span></p>`).join('')}`)
+    return el('', 'left:64px;top:160px;width:1400px', heading({ ...s, sub: '' }, 'md')) + col(s.left, false) + col(s.right, true)
+  },
+  faq(s) {
+    return (
+      el('', 'left:64px;top:230px;width:640px', `<span class="pill ink">Question</span><h2 class="h md" style="margin-top:26px">${rich(s.h)}</h2>`) +
+      el('white', 'left:760px;top:200px;width:776px;padding:52px', `<p style="margin:0;font-size:36px;line-height:1.42;letter-spacing:-0.015em">${rich(s.a)}</p>${s.note ? `<p style="margin:30px 0 0;font-size:23px;color:#686876">${rich(s.note)}</p>` : ''}`)
+    )
+  },
+  cards(s) {
+    const n = s.cards.length
+    const cols = n <= 4 ? 2 : n === 6 ? 3 : 4
+    const w = Math.floor((1472 - (cols - 1) * 24) / cols)
+    const rows = Math.ceil(n / cols)
+    const top = 330
+    const avail = 900 - top - 96
+    const ch = Math.min(280, Math.floor((avail - (rows - 1) * 24) / rows))
+    return (
+      el('', 'left:64px;top:150px;width:1400px', heading({ ...s, sub: '' }, 'md')) +
+      s.cards
+        .map((c, i) => el('white', `left:${64 + (i % cols) * (w + 24)}px;top:${top + Math.floor(i / cols) * (ch + 24)}px;width:${w}px;height:${ch}px;padding:30px`, `<h3 style="margin:0 0 10px;font-size:32px;font-weight:600;letter-spacing:-0.025em">${rich(c[0])}</h3><p style="margin:0;font-size:25px;line-height:1.4;color:#686876">${rich(c[1])}</p>`))
+        .join('')
+    )
+  },
+  // a command to paste, shown on a card so it never wraps awkwardly
+  command(s) {
+    return (
+      el('', 'left:0;top:190px;width:1600px;text-align:center;padding:0 100px', heading({ h: s.h, sub: '' }, 'md')) +
+      el('white', 'left:130px;top:370px;width:1340px;padding:58px 64px;text-align:center', `<div style="font-size:56px;font-weight:500;letter-spacing:-0.025em;color:#7138ff;line-height:1.25">${esc(s.cmd)}</div>`) +
+      el('', 'left:0;top:650px;width:1600px;text-align:center;padding:0 140px', `<p class="sub c" style="margin:0">${rich(s.sub || '')}</p>`)
+    )
+  },
+  cta(s) {
+    return (
+      el('', 'left:0;top:170px;width:1600px;text-align:center', `<img src="/public/tactora-mark-wide.png" style="height:120px;display:inline-block" />`) +
+      el('', 'left:0;top:340px;width:1600px;text-align:center;padding:0 100px', heading(s, 'xl')) +
+      el('', 'left:0;top:690px;width:1600px;display:flex;justify-content:center', `<span class="pill ink" style="height:72px;padding:0 44px;font-size:34px;font-weight:600">tactora.xyz</span>`)
+    )
+  },
+}
+
+window.draw = async (s) => {
+  const body = (L[s.layout] || L.statement)(s)
+  const brand = el('brand', '', `<img src="/public/tactora-mark-wide.png" alt="" /><span>Tactora</span>`)
+  const tag = s.tag ? el('tag', '', esc(s.tag)) : ''
+  const showTestnet = Boolean(s.img || s.phones)
+  const footL = showTestnet ? el('foot-l', '', 'Arc Testnet, test tokens') : ''
+  const footR = s.layout === 'cta' ? '' : el('foot-r', '', 'tactora.xyz')
+  canvas.innerHTML = brand + tag + body + footL + footR
+  await document.fonts.ready
+  await Promise.all([...document.images].map((i) => (i.complete ? i.decode().catch(() => {}) : new Promise((r) => { i.onload = i.onerror = r }).then(() => i.decode().catch(() => {})))))
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  return true
+}
+window.READY = true
+</script>
+</body>
+</html>

@@ -1,0 +1,50 @@
+name: Social posts
+
+# Publishes the posts in brand/social/schedule.json that are due, every 30 minutes.
+# Off by default: it does nothing until the repository variable SOCIAL_AUTOPOST is "true" AND the four X_* secrets exist.
+# Setup: docs/social-marketing.md. Run it once by hand (workflow_dispatch, dry run) before turning it on.
+
+on:
+  schedule:
+    - cron: "5,35 * * * *"
+  workflow_dispatch:
+    inputs:
+      live:
+        description: "Post for real (needs the X_* secrets). Leave off for a dry run."
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: social-post
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || vars.SOCIAL_AUTOPOST == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: Publish due posts
+        env:
+          X_API_KEY: ${{ secrets.X_API_KEY }}
+          X_API_SECRET: ${{ secrets.X_API_SECRET }}
+          X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
+          X_ACCESS_SECRET: ${{ secrets.X_ACCESS_SECRET }}
+          LIVE: ${{ github.event_name == 'schedule' || inputs.live }}
+        run: |
+          if [ "$LIVE" = "true" ]; then bun run scripts/social/publish.ts --live; else bun run scripts/social/publish.ts; fi
+      - name: Save what was posted
+        run: |
+          if [ -n "$(git status --porcelain brand/social/state)" ]; then
+            git config user.name "tactora-social-bot"
+            git config user.email "social-bot@users.noreply.github.com"
+            git add brand/social/state/posted.json
+            git commit -m "chore(social): record posted items"
+            git push
+          fi
