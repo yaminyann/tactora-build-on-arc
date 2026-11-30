@@ -83,15 +83,30 @@ export function viemReaders(client: PublicClient): { chain: ChainReader; tx: TxR
   }
 }
 
-export async function startIndexer(): Promise<void> {
+export interface IndexerHandle {
+  stop: () => void
+}
+
+interface Prepared {
+  cfg: { db: Db; reader: ChainReader; chainId: number; contract: Address; startBlock: bigint }
+  interval: number
+}
+
+/**
+ * Opens the database and works out where indexing starts. Used by the indexer worker and, read-only, by an API
+ * process that serves /history while a separate worker does the indexing. Returns null when the indexer is off or
+ * cannot be set up (the reason is in the status).
+ */
+async function prepare(): Promise<Prepared | null> {
   status.enabled = process.env.INDEXER_ENABLED === 'true'
-  if (!status.enabled) return
+  if (!status.enabled) return null
+  status.lastError = null
   const mainnet = process.env.INDEXER_NETWORK === 'arc'
   const chain = mainnet ? arc : arcTestnet
   const contract = (mainnet ? process.env.VITE_ORDERS_ADDRESS_ARC_MAINNET : process.env.VITE_ORDERS_ADDRESS_ARC_TESTNET) as Address | undefined
   if (!contract) {
-    status.lastError = 'Orders contract address is not configured for this network.'
-    return
+    status.lastError = `Orders contract address is not configured for ${mainnet ? 'Arc mainnet (VITE_ORDERS_ADDRESS_ARC_MAINNET)' : 'Arc Testnet (VITE_ORDERS_ADDRESS_ARC_TESTNET)'}.`
+    return null
   }
   try {
     const client = publicClientFor(chain.id)
@@ -110,29 +125,61 @@ export async function startIndexer(): Promise<void> {
     }
     // Without a deployment block, start from a bounded recent window rather than block 0.
     const startFrom = startBlock ?? (await client.getBlockNumber()) - 50_000n
-    const cfg = { db, reader: readers.chain, chainId: chain.id, contract, startBlock: startFrom < 0n ? 0n : startFrom }
-    const interval = Math.max(500, Number(process.env.INDEXER_INTERVAL_MS ?? 5000) || 5000)
-    status.running = true
-    const loop = async () => {
-      for (;;) {
-        try {
-          const r = await indexOnce(cfg)
-          status.indexedEvents += r.inserted
-          status.head = r.head.toString()
-          status.cursor = (await getCursor(cfg))?.toString() ?? null
-          status.lagBlocks = status.cursor === null ? null : Number(r.head - BigInt(status.cursor))
-          status.lastError = null
-          status.lastRunAt = Date.now()
-          void alerter.resolve('indexer')
-        } catch (e) {
-          status.lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'unknown error'
-          void alerter.raise('indexer', `indexer is failing: ${status.lastError}`)
-        }
-        await new Promise((res) => setTimeout(res, interval))
-      }
+    return {
+      cfg: { db, reader: readers.chain, chainId: chain.id, contract, startBlock: startFrom < 0n ? 0n : startFrom },
+      interval: Math.max(500, Number(process.env.INDEXER_INTERVAL_MS ?? 5000) || 5000),
     }
-    void loop()
   } catch (e) {
     status.lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'unknown error'
+    return null
+  }
+}
+
+/** For an API process that only reads: opens the database so /history and the statistics work. Does not index. */
+export async function initIndexerReadonly(): Promise<boolean> {
+  return (await prepare()) !== null
+}
+
+/** Starts the indexing loop. The returned handle stops it; start again for a restart. */
+export async function startIndexer(): Promise<IndexerHandle | null> {
+  const prepared = await prepare()
+  if (!prepared) return null
+  const { cfg, interval } = prepared
+  let stopped = false
+  let wake: (() => void) | null = null
+  status.running = true
+  const loop = async () => {
+    while (!stopped) {
+      try {
+        const r = await indexOnce(cfg)
+        status.indexedEvents += r.inserted
+        status.head = r.head.toString()
+        status.cursor = (await getCursor(cfg))?.toString() ?? null
+        status.lagBlocks = status.cursor === null ? null : Number(r.head - BigInt(status.cursor))
+        status.lastError = null
+        status.lastRunAt = Date.now()
+        void alerter.resolve('indexer')
+      } catch (e) {
+        status.lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'unknown error'
+        void alerter.raise('indexer', `indexer is failing: ${status.lastError}`)
+      }
+      if (stopped) break
+      await new Promise<void>((res) => {
+        const t = setTimeout(res, interval)
+        wake = () => {
+          clearTimeout(t)
+          res()
+        }
+      })
+    }
+    status.running = false
+  }
+  void loop()
+  return {
+    stop: () => {
+      stopped = true
+      status.running = false
+      wake?.()
+    },
   }
 }

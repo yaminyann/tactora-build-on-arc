@@ -41,6 +41,9 @@ if (existsSync(out) && !flag('--force')) {
 
 const adminToken = randomBytes(32).toString('hex')
 const secretsKey = randomBytes(32).toString('hex')
+// Hex only, so the value is safe inside the connection URLs compose builds.
+const pgPassword = randomBytes(24).toString('hex')
+const redisPassword = randomBytes(24).toString('hex')
 let keeperKey = ''
 let keeperAddress = ''
 if (flag('--new-keeper-key')) {
@@ -114,7 +117,23 @@ KEEPER_WS_URL=${carry('KEEPER_WS_URL', mainnet ? '' : 'wss://rpc.testnet.arc.io'
 # ---- Indexer ----------------------------------------------------------------------------------------------
 INDEXER_ENABLED=true
 INDEXER_INTERVAL_MS=5000
-DATABASE_URL=sqlite://./data/indexer.db
+
+# ---- Database and Redis (docker-compose builds DATABASE_URL and REDIS_URL from these) ------------------------
+POSTGRES_USER=tactora
+POSTGRES_PASSWORD=${pgPassword}
+POSTGRES_DB=tactora
+DATABASE_POOL_MAX=10
+REDIS_PASSWORD=${redisPassword}
+REDIS_PREFIX=tactora
+REDIS_MAXMEMORY=256mb
+
+# ---- Workers ---------------------------------------------------------------------------------------------------
+# 1 each is enough. Set KEEPER_REPLICAS=2 for a hot standby: only the Redis leader works, and a per-order claim stops double fills.
+KEEPER_REPLICAS=1
+INDEXER_REPLICAS=1
+KEEPER_MAX_ACTIONS_PER_TICK=25
+KEEPER_MIN_BALANCE_USDC=1
+AGENT_LLM_DAILY_CALLS=2000
 
 # ---- Edge ---------------------------------------------------------------------------------------------------
 # Hops between the internet and the api: Coolify proxy + nginx = 2 (add 1 behind Cloudflare).
@@ -129,6 +148,7 @@ writeFileSync(out, lines, { mode: 0o600 })
 console.log(`Wrote ${out}`)
 console.log(`  ADMIN_TOKEN        generated (${adminToken.length} chars)`)
 console.log(`  SECRETS_ENCRYPTION_KEY generated (${secretsKey.length} chars)`)
+console.log('  POSTGRES_PASSWORD, REDIS_PASSWORD generated')
 if (keeperAddress) console.log(`  KEEPER wallet      ${keeperAddress}  <- fund this address with USDC for gas`)
 else console.log('  KEEPER_PRIVATE_KEY empty: set it, or re-run with --new-keeper-key')
 console.log(`Next: bun run scripts/coolify/preflight.ts ${out}`)

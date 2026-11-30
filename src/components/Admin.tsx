@@ -1,40 +1,20 @@
-import { useState, type ReactNode } from 'react'
-import { useAccount, usePublicClient } from 'wagmi'
+import { useState } from 'react'
+import { useAccount } from 'wagmi'
 import { ExternalLink, ShieldAlert } from 'lucide-react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { erc20Abi, isAddress, parseUnits, type Address } from 'viem'
-import { buildAddressExplorerUrl, buildTxExplorerUrl } from '@/onchain-facts'
+import { useQueryClient } from '@tanstack/react-query'
+import { isAddress, parseUnits } from 'viem'
+import { buildTxExplorerUrl } from '@/onchain-facts'
 import type { NetworkConfig } from '@/trading/networks'
 import { ordersAbi } from '@/trading/ordersAbi'
 import { useTx } from '@/trading/tx'
 import { formatToken } from '@/trading/math'
 import { fmtDateTime, fmtDuration, shortAddr } from '@/trading/format'
-import { useAdminConfig, useContractState, useOperatorHealth, type ContractState } from '@/trading/admin'
+import { QUEUED_KIND_LABEL, useAdminConfig, useContractState, type ContractState } from '@/trading/admin'
+import { AddressLink, Section } from './AdminParts'
+import { ProtocolSection } from './AdminProtocol'
 import { useNowSeconds } from '@/trading/hooks'
 import { lookupToken } from './OrderTables'
 import { Badge, Button, Empty, Field, Notice, Panel, Row, Skeleton } from './ui'
-
-const TOKEN_KEY = 'arc-terminal-admin-token'
-
-function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
-  return (
-    <Panel className="p-4">
-      <h2 className="text-lg">{title}</h2>
-      {hint && <p className="mb-3 mt-0.5 text-xs text-mute">{hint}</p>}
-      {!hint && <div className="mb-3" />}
-      {children}
-    </Panel>
-  )
-}
-
-function AddressLink({ network, address, label }: { network: NetworkConfig; address: string; label?: string }) {
-  return (
-    <a href={buildAddressExplorerUrl(network.chainId, address)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2" title={address}>
-      {label ? `${label} ${shortAddr(address)}` : shortAddr(address)}
-      <ExternalLink className="h-3 w-3" />
-    </a>
-  )
-}
 
 /** Owner page: every control the contract gives the administrator, plus the money and health picture. */
 export function Admin({ network }: { network: NetworkConfig }) {
@@ -42,12 +22,6 @@ export function Admin({ network }: { network: NetworkConfig }) {
   const state = useContractState(network)
   const tx = useTx(network)
   const qc = useQueryClient()
-  // Kept for this tab only; sent to your own backend as a bearer token and nowhere else.
-  const [adminToken, setAdminTokenState] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? '')
-  const setAdminToken = (t: string) => {
-    sessionStorage.setItem(TOKEN_KEY, t)
-    setAdminTokenState(t)
-  }
 
   if (!network.ordersAddress) {
     return (
@@ -102,7 +76,7 @@ export function Admin({ network }: { network: NetworkConfig }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-3xl">Admin</h1>
+        <h2 className="text-xl font-semibold">Order contract</h2>
         <Badge tone={s.paused ? 'down' : 'up'}>{s.paused ? 'Paused' : 'Live'}</Badge>
         <span className="text-xs text-mute">
           Contract <AddressLink network={network} address={network.ordersAddress} /> · owner <AddressLink network={network} address={s.owner} />
@@ -111,10 +85,9 @@ export function Admin({ network }: { network: NetworkConfig }) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <StatusSection network={network} s={s} busy={tx.busy} run={run} />
-        <FeesSection network={network} s={s} busy={tx.busy} run={run} token={adminToken} />
+        <ProtocolSection network={network} s={s} busy={tx.busy} run={run} />
       </div>
       <ConfigSection network={network} s={s} busy={tx.busy} run={run} />
-      <BackendSection network={network} token={adminToken} setToken={setAdminToken} />
     </div>
   )
 }
@@ -168,49 +141,6 @@ function StatusSection({ network, s, busy, run }: SectionProps) {
   )
 }
 
-function FeesSection({ s, busy, run, token }: SectionProps & { token: string }) {
-  const [bps, setBps] = useState('')
-  const op = useOperatorHealth(token)
-  const next = Number(bps)
-  const bpsOk = bps !== '' && Number.isInteger(next) && next >= 0 && next <= s.keeperFeeBps
-  const fee = op.data?.platformFee
-  return (
-    <Section title="Fees" hint="Two separate fees. Neither one can be raised later without a new deployment (keeper fee) or a redeploy of the backend (swap fee).">
-      <div className="divide-y divide-line rounded-lg border border-line px-3">
-        <Row label="Keeper fee on orders and DCA" value={`${(s.keeperFeeBps / 100).toFixed(2)}% of output (cap 0.10%)`} />
-        <Row label="Platform fee on market swaps" value={fee ? `${(fee.bps / 100).toFixed(2)}% of the sell amount` : 'Off'} />
-        {fee?.recipient && <Row label="Swap fee recipient" value={shortAddr(fee.recipient)} />}
-      </div>
-      {op.data?.platformFeeProblem && (
-        <div className="mt-2">
-          <Notice tone="warn">{op.data.platformFeeProblem}</Notice>
-        </div>
-      )}
-      {op.isError && !fee && (
-        <div className="mt-2">
-          <Notice>Enter the admin token under Backend status to see the swap fee recipient.</Notice>
-        </div>
-      )}
-      <ul className="mt-3 space-y-1.5 text-[11px] text-mute">
-        <li>
-          <span className="text-ink">Keeper fee</span> is paid by the contract to whoever submits an execution. Run your own keeper and that wallet earns it. The owner can only lower it.
-        </li>
-        <li>
-          <span className="text-ink">Swap fee</span> is taken by the aggregator inside the swap transaction and sent to the recipient. Change it with PLATFORM_FEE_BPS and PLATFORM_FEE_RECIPIENT on the backend (max 1%). It does not apply to orders, or to testnet routers.
-        </li>
-      </ul>
-
-      <div className="mt-4">
-        <Field label={`Lower keeper fee (bps, 0 to ${s.keeperFeeBps})`} placeholder={String(s.keeperFeeBps)} value={bps} onChange={(e) => setBps(e.target.value)} right="bps" error={bps !== '' && !bpsOk ? `Whole number from 0 to ${s.keeperFeeBps}` : null} />
-        <Button variant="ghost" className="mt-2 w-full" disabled={busy || !bpsOk || next === s.keeperFeeBps} onClick={() => void run('Lower keeper fee', 'setKeeperFeeBps', [next])}>
-          Lower keeper fee
-        </Button>
-        <p className="mt-1 text-[11px] text-mute">Lowering is permanent: the contract rejects any increase.</p>
-      </div>
-    </Section>
-  )
-}
-
 function ConfigSection({ network, s, busy, run }: SectionProps) {
   const cfg = useAdminConfig(network)
   const now = useNowSeconds(5_000)
@@ -245,11 +175,19 @@ function ConfigSection({ network, s, busy, run }: SectionProps) {
                   {data.pending.map((p) => {
                     const ready = now >= p.eta
                     return (
-                      <li key={p.changeId} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2.5 text-xs">
-                        <Badge tone={p.isToken ? 'accent' : 'warn'}>{p.isToken ? 'Token feed' : 'Swap router'}</Badge>
+                      <li key={p.changeId} className="flex flex-wrap items-center gap-2 rounded-2xl bg-panel p-3 text-xs">
+                        <Badge tone={p.kind > 0 ? 'warn' : p.isToken ? 'accent' : 'warn'}>{p.kind > 0 ? QUEUED_KIND_LABEL[p.kind] : p.isToken ? 'Token feed' : 'Swap router'}</Badge>
                         <span className="num">
-                          <AddressLink network={network} address={p.subject} label={p.isToken ? lookupToken(network, p.subject)?.symbol : undefined} />
-                          {p.isToken ? ` feed ${p.feed === '0x0000000000000000000000000000000000000000' ? 'off' : shortAddr(p.feed)}` : p.allowed ? ' allow' : ' revoke'}
+                          {p.kind === 1 ? (
+                            `delay becomes ${fmtDuration(Number(p.value))}`
+                          ) : p.kind === 2 || p.kind === 3 ? (
+                            `becomes ${(Number(p.value) / 100).toFixed(2)}% of output`
+                          ) : (
+                            <>
+                              <AddressLink network={network} address={p.subject} label={p.isToken ? lookupToken(network, p.subject)?.symbol : undefined} />
+                              {p.isToken ? ` feed ${p.feed === '0x0000000000000000000000000000000000000000' ? 'off' : shortAddr(p.feed)}` : p.allowed ? ' allow' : ' revoke'}
+                            </>
+                          )}
                         </span>
                         <span className="ml-auto text-mute">{ready ? 'Ready to apply' : `Ready in ${fmtDuration(p.eta - now)}`}</span>
                         <Button variant="primary" className="min-h-[32px] px-3 text-xs" disabled={busy || !ready} onClick={() => void run('Apply change', 'applyConfig', [p.changeId])}>
@@ -358,96 +296,3 @@ function ConfigSection({ network, s, busy, run }: SectionProps) {
   )
 }
 
-function BackendSection({ network, token, setToken }: { network: NetworkConfig; token: string; setToken: (t: string) => void }) {
-  const [draft, setDraft] = useState(token)
-  const op = useOperatorHealth(token)
-  const h = op.data
-  const keeperAddr = h?.keeper?.keeperAddress ?? null
-  const now = useNowSeconds(5_000)
-
-  return (
-    <Section title="Backend status" hint="Keeper, quote providers and indexer. Detailed status needs the ADMIN_TOKEN; it is kept for this tab only and never leaves your browser except to your own backend.">
-      <form
-        className="mb-4 flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault()
-          setToken(draft.trim())
-        }}
-      >
-        <input
-          type="password"
-          autoComplete="off"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="Admin token"
-          aria-label="Admin token"
-          className="num min-h-[44px] min-w-0 flex-1 border border-line bg-panel px-3 text-sm placeholder:text-mute focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-        />
-        <Button variant="ghost" type="submit">
-          Load
-        </Button>
-      </form>
-
-      {op.isError ? (
-        <Notice tone="warn" title="Backend not reachable">Start the API (and set VITE proxy or the web service) and try again.</Notice>
-      ) : !h ? (
-        <Skeleton className="h-24" />
-      ) : (
-        <div className="grid gap-4 lg:grid-cols-3">
-          <div>
-            <h3 className="mb-1 text-xs font-medium text-mute">Keeper</h3>
-            <div className="divide-y divide-line rounded-lg border border-line px-3">
-              <Row label="State" value={<Badge tone={h.keeper?.running ? 'up' : 'down'}>{h.keeper?.running ? 'Running' : 'Stopped'}</Badge>} />
-              <Row label="Role" value={h.keeper?.role ?? '-'} />
-              <Row label="Wallet" value={keeperAddr ? <AddressLink network={network} address={keeperAddr} /> : 'Operator only'} />
-              <Row label="Executions" value={String(h.keeper?.executed ?? 0)} />
-              <Row label="Open orders / DCA" value={`${h.keeper?.openOrders ?? '-'} / ${h.keeper?.openDcas ?? '-'}`} />
-              <Row label="Last tick" value={h.keeper?.lastTick ? `${Math.max(0, now - Math.floor(h.keeper.lastTick / 1000))}s ago` : '-'} />
-            </div>
-            {h.keeper?.lastError && <p className="mt-1 text-[11px] text-warn">{h.keeper.lastError}</p>}
-            {keeperAddr && <KeeperBalance network={network} address={keeperAddr as Address} />}
-          </div>
-          <div>
-            <h3 className="mb-1 text-xs font-medium text-mute">Quote providers</h3>
-            <div className="divide-y divide-line rounded-lg border border-line px-3">
-              {(h.gateway?.providers ?? []).map((p) => (
-                <Row key={p.id} label={p.id} value={<Badge tone={!p.configured ? 'mute' : p.breaker === 'open' ? 'down' : 'up'}>{!p.configured ? 'No key' : p.breaker === 'open' ? 'Breaker open' : 'OK'}</Badge>} />
-              ))}
-            </div>
-          </div>
-          <div>
-            <h3 className="mb-1 text-xs font-medium text-mute">Indexer</h3>
-            <div className="divide-y divide-line rounded-lg border border-line px-3">
-              <Row label="State" value={<Badge tone={h.indexer?.running ? 'up' : 'mute'}>{h.indexer?.running ? 'Running' : 'Off'}</Badge>} />
-              <Row label="Lag (blocks)" value={h.indexer?.lagBlocks === null || h.indexer?.lagBlocks === undefined ? '-' : String(h.indexer.lagBlocks)} />
-            </div>
-            {h.indexer?.lastError && <p className="mt-1 text-[11px] text-warn">{h.indexer.lastError}</p>}
-          </div>
-        </div>
-      )}
-    </Section>
-  )
-}
-
-function KeeperBalance({ network, address }: { network: NetworkConfig; address: Address }) {
-  const bal = useKeeperBalance(network, address)
-  const low = bal !== null && bal < 1_000_000n
-  return (
-    <p className={`mt-1 text-[11px] ${low ? 'text-warn' : 'text-mute'}`}>
-      Gas balance {bal === null ? '-' : `${formatToken(bal, network.quote.decimals, 4)} ${network.quote.symbol}`}
-      {low ? ' - low, top it up so executions keep running' : ''}
-    </p>
-  )
-}
-
-
-function useKeeperBalance(network: NetworkConfig, address: Address): bigint | null {
-  const client = usePublicClient({ chainId: network.chainId })
-  const q = useQuery({
-    queryKey: ['keeper-balance', network.key, address],
-    enabled: Boolean(client),
-    refetchInterval: 20_000,
-    queryFn: () => client!.readContract({ address: network.quote.address, abi: erc20Abi, functionName: 'balanceOf', args: [address] }),
-  })
-  return q.data ?? null
-}

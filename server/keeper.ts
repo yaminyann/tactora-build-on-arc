@@ -71,8 +71,19 @@ const status: Status = {
   notes: [],
 }
 
-export function keeperStatus(): Status {
-  return { ...status, notes: [...status.notes] }
+export function keeperStatus(): Status & { balanceUsdc: number } {
+  return { ...status, notes: [...status.notes], balanceUsdc: metrics.keeper.balanceUsdc }
+}
+
+/** What a caller can do with a running keeper. */
+export interface KeeperHandle {
+  stop: () => void
+}
+
+export interface KeeperOptions {
+  /** Tries to claim an item (an order or plan id) for this keeper. False means another keeper holds it right now. */
+  lockItem?: (key: string) => Promise<boolean>
+  unlockItem?: (key: string) => Promise<void>
 }
 
 function envInt(name: string, fallback: number, min: number, max: number): number {
@@ -125,6 +136,8 @@ interface Ctx {
   retryOrders: Set<bigint>
   retryDcas: Set<bigint>
   backoff: Backoff
+  lockItem?: (key: string) => Promise<boolean>
+  unlockItem?: (key: string) => Promise<void>
   role: 'primary' | 'standby'
   standby: StandbyGate
   profit: ProfitPolicy
@@ -150,16 +163,18 @@ async function multi<T>(ctx: Ctx, calls: { functionName: string; args: readonly 
   return res.map((r) => (r.status === 'success' ? (r.result as T) : undefined))
 }
 
-export function startKeeper(): void {
+export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
   status.enabled = process.env.KEEPER_ENABLED === 'true'
+  status.notes = []
+  status.lastError = null
   if (!status.enabled) {
     status.notes.push('Keeper disabled (KEEPER_ENABLED is not "true").')
-    return
+    return null
   }
   const loaded = loadKeeperKey()
   if (!loaded.key) {
     status.lastError = loaded.error ?? 'Keeper private key is missing or malformed.'
-    return
+    return null
   }
   const pk = loaded.key
   const mainnet = process.env.KEEPER_NETWORK === 'arc'
@@ -168,8 +183,8 @@ export function startKeeper(): void {
   const ordersAddress = (mainnet ? process.env.VITE_ORDERS_ADDRESS_ARC_MAINNET : process.env.VITE_ORDERS_ADDRESS_ARC_TESTNET) as Address | undefined
   const facts = getChain(chain.id)
   if (!ordersAddress || !facts) {
-    status.lastError = 'Orders contract address is not configured for this network.'
-    return
+    status.lastError = `Orders contract address is not configured for ${mainnet ? 'Arc mainnet (VITE_ORDERS_ADDRESS_ARC_MAINNET)' : 'Arc Testnet (VITE_ORDERS_ADDRESS_ARC_TESTNET)'}.`
+    return null
   }
   const role = process.env.KEEPER_ROLE === 'standby' ? 'standby' : 'primary'
   // A standby watches every item; sharding only applies to primaries.
@@ -189,6 +204,8 @@ export function startKeeper(): void {
     dcaCursor: 1n,
     openOrders: new Set(),
     openDcas: new Set(),
+    lockItem: opts.lockItem,
+    unlockItem: opts.unlockItem,
     retryOrders: new Set(),
     retryDcas: new Set(),
     // Short, capped backoff: a stop-loss that could not fill a moment ago may be fillable seconds later,
@@ -236,10 +253,12 @@ export function startKeeper(): void {
       const timer = setTimeout(done, ms)
       wakeIdle = done
     })
+  let stopped = false
+  let unwatch: (() => void) | null = null
   const wsUrl = process.env.KEEPER_WS_URL
   if (wsUrl) {
     status.notes.push('Event wake enabled (WebSocket). Polling remains the fallback.')
-    startEventWake(ctx, chain, wsUrl, () => {
+    unwatch = startEventWake(ctx, chain, wsUrl, () => {
       metrics.keeper.wakeups += 1
       wakeIdle?.()
     })
@@ -249,7 +268,7 @@ export function startKeeper(): void {
   const keepFeedsFresh = !mainnet && process.env.KEEPER_REFRESH_TEST_FEEDS !== 'false'
   let lastFeedCheck = 0
   const loop = async () => {
-    for (;;) {
+    while (!stopped) {
       const started = Date.now()
       try {
         await tick(ctx)
@@ -281,10 +300,23 @@ export function startKeeper(): void {
       // Sleep the remainder so a slow tick never stacks on the next one.
       const elapsed = Date.now() - started
       if (elapsed < minTickGap) await sleep(minTickGap - elapsed)
+      if (stopped) break
       await idle(Math.max(0, interval - (Date.now() - started)))
     }
   }
   void loop()
+  return {
+    stop: () => {
+      stopped = true
+      status.running = false
+      try {
+        unwatch?.()
+      } catch {
+        /* the socket is already gone */
+      }
+      wakeIdle?.()
+    },
+  }
 }
 
 const feedAbi = [
@@ -430,6 +462,25 @@ async function tick(ctx: Ctx) {
     })
   }
 
+  // With the contract's keeper allowlist on, a wallet that is not on it would only burn gas on reverted calls.
+  // Maintenance (expire, activate, trail) stays open to everyone, so only fills are held back.
+  const gate = await publicClient
+    .multicall({
+      allowFailure: true,
+      contracts: [
+        { address, abi: ordersAbi, functionName: 'keeperAllowlistEnabled' },
+        { address, abi: ordersAbi, functionName: 'authorizedKeepers', args: [ctx.wallet.account!.address] },
+      ],
+    })
+    .catch(() => null)
+  const blocked = gate !== null && gate[0].status === 'success' && gate[0].result === true && !(gate[1].status === 'success' && gate[1].result === true)
+  const blockedNote = 'The contract keeper allowlist is on and this wallet is not authorized: fills are paused until the owner authorizes it.'
+  status.notes = status.notes.filter((n) => n !== blockedNote)
+  if (blocked) {
+    status.notes.push(blockedNote)
+    candidates.length = 0
+  }
+
   // 4. Act, bounded per tick. Maintenance is cheap and unblocks orders, so it goes first.
   // A standby keeper only acts on items that stayed actionable past its grace period.
   const keyOf = (c: Candidate) => `${c.fn === 'execute' ? 'o' : 'd'}${c.id}`
@@ -543,6 +594,34 @@ async function tick(ctx: Ctx) {
     }
   }
 
+  // Claim every order or plan this transaction touches, so a second keeper (a standby that took over, or another
+  // instance) never sends the same fill. A claim that cannot be had means someone else is on it: skip, do not penalize.
+  const claimed: string[] = []
+  if (ctx.lockItem) {
+    const kept: Prepared[] = []
+    for (const p of prepared) {
+      if (p.job.maintenance) {
+        kept.push(p)
+        continue
+      }
+      const keys = p.job.members ? p.job.members.map((m) => m.key) : [p.job.key]
+      const got: string[] = []
+      for (const k of keys) {
+        if (await ctx.lockItem(k)) got.push(k)
+        else break
+      }
+      if (got.length === keys.length) {
+        claimed.push(...got)
+        kept.push(p)
+      } else {
+        for (const k of got) await ctx.unlockItem?.(k)
+      }
+    }
+    prepared.length = 0
+    prepared.push(...kept)
+    if (prepared.length === 0) return
+  }
+
   // Broadcast back to back with explicit nonces (no waiting between sends), then confirm in parallel.
   const fees = applyGasFloor(await publicClient.estimateFeesPerGas().catch(() => undefined), ctx.gasFloorWei)
   const nonce = new NonceTracker(await publicClient.getTransactionCount({ address: ctx.wallet.account!.address, blockTag: 'pending' }))
@@ -617,6 +696,7 @@ async function tick(ctx: Ctx) {
       }
     }),
   )
+  for (const k of claimed) await ctx.unlockItem?.(k)
 }
 
 type JobFn = 'execute' | 'executeMany' | 'executeDca' | 'expireOrder' | 'activateStop' | 'pokeTrailing'
@@ -649,11 +729,11 @@ interface Prepared {
  * Subscribes to order and DCA lifecycle events over WebSocket and calls `onEvent` for each batch.
  * viem reconnects the socket by itself; errors are logged and never stop the polling loop.
  */
-function startEventWake(ctx: Ctx, chain: typeof arc | typeof arcTestnet, wsUrl: string, onEvent: () => void): void {
+function startEventWake(ctx: Ctx, chain: typeof arc | typeof arcTestnet, wsUrl: string, onEvent: () => void): (() => void) | null {
   try {
     const client = createPublicClient({ chain, transport: webSocket(wsUrl, { reconnect: true, retryCount: 5 }) })
     const events = ordersAbi.filter((x) => x.type === 'event' && ['OrderCreated', 'DcaCreated', 'DcaResumed'].includes(x.name))
-    client.watchEvent({
+    return client.watchEvent({
       address: ctx.address,
       events: events as never,
       onLogs: () => onEvent(),
@@ -664,5 +744,6 @@ function startEventWake(ctx: Ctx, chain: typeof arc | typeof arcTestnet, wsUrl: 
     })
   } catch (e) {
     status.notes.push(`Event wake could not start (polling continues): ${e instanceof Error ? redactSecrets(e.message).slice(0, 120) : 'unknown error'}`)
+    return null
   }
 }

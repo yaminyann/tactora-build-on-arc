@@ -11,6 +11,12 @@
  *  - /admin/auth/*   wallet sign-in for platform admins (PLATFORM_ADMIN_ADDRESSES); /admin/session, /admin/platform/stats, /admin/secrets  platform dashboard (admin only)
  * Run with `bun run server`. The Vite dev server proxies /api to this process.
  *
+ * Roles (ROLE, default all):
+ *   all   this process serves the API and also runs the keeper and the indexer (development, a single small server)
+ *   api   only the API. The keeper and the indexer run as their own containers (server/worker.ts) and report here
+ *         through Redis; the database (DATABASE_URL, use Postgres) and REDIS_URL are shared by all of them.
+ * REDIS_URL turns on shared rate limits, shared admin sessions and a shared response cache.
+ *
  * Trust and abuse controls (env, all optional):
  *   TRUSTED_PROXY_HOPS  number of reverse proxies in front of this process. 0 (default) ignores
  *                       x-forwarded-for entirely, so clients cannot choose their own rate-limit bucket
@@ -27,7 +33,7 @@ import { gateway, readAllowance } from './gateway/instance'
 import { NEUTRAL_TAKER, withTakerAllowance } from './gateway/gateway'
 import { renderPrometheus } from './prometheus'
 import { alerter } from './alerts'
-import { keeperStatus, startKeeper } from './keeper'
+import { keeperStatus, startKeeper, type KeeperHandle } from './keeper'
 import { listProviders } from './automation/providers'
 import { metrics, RateLimiter, TtlCache } from './scale'
 import { isOperator, originAllowed, parseList, resolveClientIp } from './security'
@@ -37,7 +43,9 @@ import { computePlatformStats } from './platform-stats'
 import { erc20Abi, type Address } from 'viem'
 import { getUsdc } from '../src/onchain-facts'
 import { publicClientFor } from './rpc'
-import { indexerDb, indexerStatus, startIndexer } from './indexer/runtime'
+import { indexerDb, indexerStatus, initIndexerReadonly, startIndexer, type IndexerHandle } from './indexer/runtime'
+import { isPaused, pushCommand, readHeartbeat, redisConfigured, redisHealthy, redisLastError, releaseLock, setPaused, sharedAllow, tryLock, type Component } from './redis'
+import { redisSessionStore } from './session-store'
 import { adminEventsFor, clampLimit, eventCounts, historyFor, platformRows, swapCount, swapsFor, validOwner } from './indexer/queries'
 import { recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
@@ -47,6 +55,12 @@ import { parsePlatformFee } from './gateway/fee'
 import { DailyBudget, parseAgentChatInput } from './agent-chat'
 import { LlmConfigStore, PROVIDERS, UsageTracker, pickCheapModels, providerOverview, runChain, sanitizeLlmConfig, type ProviderId } from './agent-llm'
 
+const role = process.env.ROLE ?? 'all'
+if (role !== 'all' && role !== 'api') {
+  console.error(`[api] ROLE=${role} is not an API role. Use ROLE=all or ROLE=api here; keeper and indexer workers start with server/worker.ts.`)
+  process.exit(1)
+}
+const monolith = role === 'all'
 const port = Number(process.env.API_PORT ?? 3001)
 const PRICE_TTL_MS = Number(process.env.PRICE_CACHE_TTL_MS ?? 4000)
 const trustedHops = Math.max(0, Math.floor(Number(process.env.TRUSTED_PROXY_HOPS ?? 0)) || 0)
@@ -55,13 +69,24 @@ const adminToken = process.env.ADMIN_TOKEN || undefined
 
 // Per-client limits per minute. Tune with RATE_LIMIT_SCALE (e.g. 2 doubles every limit).
 const scale = Math.max(0.1, Number(process.env.RATE_LIMIT_SCALE ?? 1))
-const limits = {
-  price: new RateLimiter(Math.round(90 * scale), 60_000),
-  quote: new RateLimiter(Math.round(20 * scale), 60_000),
-  other: new RateLimiter(Math.round(240 * scale), 60_000),
-  swaps: new RateLimiter(Math.round(30 * scale), 60_000),
-  chat: new RateLimiter(Math.round(12 * scale), 60_000),
-  login: new RateLimiter(Math.max(5, Math.round(15 * scale)), 60_000),
+const limitSpec = {
+  price: Math.round(90 * scale),
+  quote: Math.round(20 * scale),
+  other: Math.round(240 * scale),
+  swaps: Math.round(30 * scale),
+  chat: Math.round(12 * scale),
+  login: Math.max(5, Math.round(15 * scale)),
+}
+const limits = Object.fromEntries(Object.entries(limitSpec).map(([k, n]) => [k, new RateLimiter(n, 60_000)])) as Record<keyof typeof limitSpec, RateLimiter>
+
+/** One shared counter per client when Redis is on (so replicas agree), this process's own counter otherwise. */
+async function allowRequest(bucket: keyof typeof limitSpec, key: string): Promise<{ allowed: boolean; retryAfter: number }> {
+  if (redisConfigured()) {
+    const shared = await sharedAllow(bucket, key, limitSpec[bucket], 60_000)
+    if (shared) return shared
+  }
+  const ok = limits[bucket].allow(key)
+  return { allowed: ok, retryAfter: ok ? 0 : limits[bucket].retryAfter(key) }
 }
 
 // Which chat model is used is the admin's choice, kept in the data directory. Keys come from the environment.
@@ -73,7 +98,7 @@ let openRouterModels: { at: number; models: ReturnType<typeof pickCheapModels> }
 // Platform admins sign in with their wallet. ADMIN_TOKEN stays as the break-glass key.
 const adminList = parseAdminAddresses(process.env.PLATFORM_ADMIN_ADDRESSES)
 for (const p of adminList.problems) console.warn(`[api] ${p}`)
-const sessions = new AdminSessions(adminList.addresses)
+const sessions = new AdminSessions(adminList.addresses, { store: redisConfigured() ? redisSessionStore : undefined })
 console.log(`[api] platform admins: ${adminList.addresses.length}`)
 // Keys saved from the dashboard (encrypted). A saved key is copied into process.env, so existing code picks it up.
 const secretStore = new SecretStore(`${process.env.DATA_DIR ?? './data'}/secrets.json`, process.env.SECRETS_ENCRYPTION_KEY || undefined)
@@ -88,7 +113,7 @@ if (platform.fee) console.log(`[api] platform fee ${platform.fee.bps} bps to ${p
 /** Adds the platform fee to a browser swap request. Keepers call the gateway directly and never get it. */
 const withFee = <T extends object>(req: T) => (platform.fee ? { ...req, fee: platform.fee } : req)
 
-const priceCache = new TtlCache<{ status: number; body: unknown }>(PRICE_TTL_MS, 1000)
+const priceCache = new TtlCache<{ status: number; body: unknown }>(PRICE_TTL_MS, 1000, 'price')
 // Per-wallet allowance view of a shared price, cached just as briefly.
 const allowanceCache = new TtlCache<{ status: number; body: unknown }>(PRICE_TTL_MS, 5000)
 
@@ -97,6 +122,89 @@ function json(body: unknown, status = 200, extra: Record<string, string> = {}): 
     status,
     headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...extra },
   })
+}
+
+// ---------- keeper and indexer: in this process (ROLE=all) or in their own containers (ROLE=api) ----------
+
+let keeperHandle: KeeperHandle | null = null
+let indexerHandle: IndexerHandle | null = null
+const localPaused: Record<Component, boolean> = { keeper: false, indexer: false }
+const lockOwner = `${process.env.HOSTNAME ?? 'local'}:${process.pid}`
+
+function startLocalKeeper() {
+  keeperHandle = startKeeper(redisConfigured() ? { lockItem: (k) => tryLock(`item:${k}`, lockOwner, 90_000), unlockItem: (k) => releaseLock(`item:${k}`, lockOwner) } : {})
+}
+async function startLocalIndexer() {
+  indexerHandle = await startIndexer()
+}
+
+const NO_WORKER = 'No worker is reporting. Check that its container is running and that REDIS_URL, DATABASE_URL and the contract address are set.'
+
+async function keeperView() {
+  if (monolith) return { ...keeperStatus(), leader: true, paused: localPaused.keeper, worker: false, heartbeatAgeSec: 0 }
+  const hb = await readHeartbeat('keeper')
+  const base = { ...keeperStatus(), running: false, enabled: false, keeperAddress: null as string | null, lastTick: null as number | null, executed: 0, openOrders: 0, openDcas: 0, backedOff: 0, notes: [] as string[] }
+  if (!hb) return { ...base, lastError: NO_WORKER, leader: false, paused: await isPaused('keeper'), worker: false, heartbeatAgeSec: null as number | null }
+  return { ...base, ...(hb.status as Partial<typeof base>), leader: hb.leader, paused: hb.paused, worker: true, heartbeatAgeSec: hb.ageSec as number | null, instance: hb.instance }
+}
+
+async function indexerView() {
+  if (monolith) return { ...indexerStatus(), leader: true, paused: localPaused.indexer, worker: false, heartbeatAgeSec: 0 }
+  const hb = await readHeartbeat('indexer')
+  const base = indexerStatus()
+  if (!hb) return { ...base, running: false, lastError: NO_WORKER, leader: false, paused: await isPaused('indexer'), worker: false, heartbeatAgeSec: null as number | null }
+  return { ...base, ...(hb.status as Partial<typeof base>), leader: hb.leader, paused: hb.paused, worker: true, heartbeatAgeSec: hb.ageSec as number | null, instance: hb.instance }
+}
+
+async function databaseView() {
+  const idx = indexerDb()
+  const url = process.env.DATABASE_URL ?? 'sqlite://./data/indexer.db'
+  const kind = url.startsWith('postgres') ? 'postgres' : 'sqlite'
+  if (!idx) return { kind, ok: false, error: 'The database is not open in this process (the indexer is off or could not start).' }
+  try {
+    await idx.db`select 1`
+    return { kind, ok: true, error: null as string | null }
+  } catch (e) {
+    return { kind, ok: false, error: e instanceof Error ? e.message.slice(0, 160) : 'query failed' }
+  }
+}
+
+/** Everything the admin page's system tab shows. Operator only. */
+async function systemView() {
+  const [keeper, indexer, database, redisOk] = await Promise.all([keeperView(), indexerView(), databaseView(), redisHealthy()])
+  return {
+    role,
+    distributed: !monolith,
+    redis: { configured: redisConfigured(), ok: redisOk, error: redisConfigured() && !redisOk ? redisLastError() : null },
+    database,
+    keeper,
+    indexer,
+    gateway: gateway.status(),
+    uptimeSeconds: Math.floor((Date.now() - metrics.startedAt) / 1000),
+    now: Date.now(),
+  }
+}
+
+/** Restart, pause or resume the keeper or the indexer, whichever process runs it. */
+async function controlComponent(component: Component, action: 'restart' | 'pause' | 'resume'): Promise<{ ok: boolean; message: string }> {
+  if (!monolith) {
+    if (!redisConfigured() || !(await redisHealthy())) return { ok: false, message: 'Controlling a separate worker needs Redis, and Redis is not answering.' }
+    if (action === 'restart') return (await pushCommand(component, 'restart')) ? { ok: true, message: `Restart sent to the ${component} worker. It restarts within a few seconds.` } : { ok: false, message: 'Could not send the command.' }
+    await setPaused(component, action === 'pause')
+    return { ok: true, message: `${component} ${action === 'pause' ? 'paused' : 'resumed'}. Workers see it within a few seconds.` }
+  }
+  const stop = () => (component === 'keeper' ? keeperHandle?.stop() : indexerHandle?.stop())
+  const start = async () => (component === 'keeper' ? startLocalKeeper() : startLocalIndexer())
+  if (action === 'pause') {
+    localPaused[component] = true
+    stop()
+    return { ok: true, message: `${component} paused.` }
+  }
+  if (action === 'resume') localPaused[component] = false
+  if (localPaused[component]) return { ok: false, message: `${component} is paused. Resume it first.` }
+  stop()
+  await start()
+  return { ok: true, message: `${component} ${action === 'resume' ? 'resumed' : 'restarted'}.` }
 }
 
 const server = Bun.serve({
@@ -115,30 +223,32 @@ const server = Bun.serve({
     const socketIp = srv.requestIP(req)?.address
     const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
     const key = resolveClientIp(req.headers.get('x-forwarded-for'), socketIp, trustedHops)
-    if (!limits[bucket].allow(key)) {
+    const verdict = await allowRequest(bucket, key)
+    if (!verdict.allowed) {
       metrics.http.rateLimited += 1
       return json({ error: { code: 'RATE_LIMITED', message: 'Too many requests. Slow down and retry.' } }, 429, {
-        'retry-after': String(limits[bucket].retryAfter(key)),
+        'retry-after': String(verdict.retryAfter),
       })
     }
 
     // Operator = the ADMIN_TOKEN bearer, or a platform admin's wallet session. Both see detailed status and use admin routes.
-    const session = sessions.verify(bearerToken(req.headers.get('authorization')))
+    const session = await sessions.verifyAsync(bearerToken(req.headers.get('authorization')))
     const operator = isOperator(req.headers, socketIp, adminToken) || session !== null
 
     if (url.pathname === '/health') {
-      const keeper = keeperStatus()
+      const keeper = await keeperView()
+      const indexerNow = await indexerView()
       // The public view hides the keeper address and raw errors (an error string can embed an RPC URL).
       const view = operator
         ? keeper
-        : { ...keeper, keeperAddress: null, lastError: keeper.lastError ? 'Keeper reported an error. Details are restricted to operators.' : null }
+        : { ...keeper, keeperAddress: null, balanceUsdc: undefined, lastError: keeper.lastError ? 'Keeper reported an error. Details are restricted to operators.' : null }
       return json({
         ok: true,
         zeroEx: { configured: gateway.status().some((p) => p.id === '0x' && p.configured), chains: [...ZEROEX_SUPPORTED_CHAINS] },
         gateway: { configured: gateway.configured, providers: gateway.status() },
         keeper: view,
-        indexer: operator ? indexerStatus() : { ...indexerStatus(), lastError: indexerStatus().lastError ? 'Indexer reported an error. Details are restricted to operators.' : null },
-        automationProviders: listProviders(),
+        indexer: operator ? indexerNow : { ...indexerNow, lastError: indexerNow.lastError ? 'Indexer reported an error. Details are restricted to operators.' : null },
+        automationProviders: listProviders(keeper.running),
         agentChat: { enabled: llmStore.get().enabled, mode: llmStore.get().fallback ? 'fallback' : 'single' },
         platformFee: platform.fee ? { bps: platform.fee.bps, ...(operator ? { recipient: platform.fee.recipient } : {}) } : null,
         ...(operator && platform.problem ? { platformFeeProblem: platform.problem } : {}),
@@ -192,7 +302,7 @@ const server = Bun.serve({
     if (url.pathname === '/admin/auth/challenge') {
       const a = url.searchParams.get('address')
       if (!validOwner(a)) return json({ error: { code: 'INPUT_INVALID', message: 'A wallet address is required.' } }, 400)
-      const c = sessions.challenge(a)
+      const c = await sessions.challengeAsync(a)
       if (!c.ok) return json({ error: { code: c.code, message: c.message } }, 403)
       return json({ message: c.message, nonce: c.nonce })
     }
@@ -209,12 +319,20 @@ const server = Bun.serve({
       return json({ token: r.token, address: r.address, expiresAt: r.expiresAt })
     }
     if (url.pathname === '/admin/auth/logout' && req.method === 'POST') {
-      sessions.logout(bearerToken(req.headers.get('authorization')))
+      await sessions.logoutAsync(bearerToken(req.headers.get('authorization')))
       return json({ ok: true })
     }
     if (isAdminPath && !isLlmAdmin) {
       if (!operator) return json({ error: { code: 'FORBIDDEN', message: 'Admin access required.' } }, 403)
       if (url.pathname === '/admin/session') return json({ kind: session ? 'wallet' : 'token', address: session?.address ?? null, expiresAt: session?.expiresAt ?? null })
+
+      if (url.pathname === '/admin/system' && req.method === 'GET') return json(await systemView())
+      const control = /^\/admin\/system\/(keeper|indexer)\/(restart|pause|resume)$/.exec(url.pathname)
+      if (control && req.method === 'POST') {
+        const outcome = await controlComponent(control[1] as Component, control[2] as 'restart' | 'pause' | 'resume')
+        if (!outcome.ok) return json({ error: { code: 'CONTROL_UNAVAILABLE', message: outcome.message } }, 409)
+        return json({ ok: true, message: outcome.message })
+      }
 
       if (url.pathname === '/admin/platform/stats') {
         const idx = indexerDb()
@@ -242,7 +360,7 @@ const server = Bun.serve({
           generatedAt: nowSec,
           stats,
           fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits },
-          indexer: indexerStatus(),
+          indexer: await indexerView(),
         }
         statsCache = { key: cacheKey, at: Date.now(), body }
         return json(body)
@@ -378,7 +496,8 @@ const server = Bun.serve({
         return json({ events: await adminEventsFor(idx.db, { chainId: idx.chainId, limit: clampLimit(url.searchParams.get('limit'), 200, 500) }) })
       }
       if (url.pathname === '/stats') {
-        return json({ chainId: idx.chainId, indexer: { cursor: indexerStatus().cursor, head: indexerStatus().head, lagBlocks: indexerStatus().lagBlocks }, events: await eventCounts(idx.db, idx.chainId), swaps: await swapCount(idx.db, idx.chainId) })
+        const ix = await indexerView()
+        return json({ chainId: idx.chainId, indexer: { cursor: ix.cursor, head: ix.head, lagBlocks: ix.lagBlocks }, events: await eventCounts(idx.db, idx.chainId), swaps: await swapCount(idx.db, idx.chainId) })
       }
       const owner = url.searchParams.get('owner')
       if (!validOwner(owner)) return json({ error: { code: 'INPUT_INVALID', message: 'owner must be an address' } }, 400)
@@ -436,5 +555,10 @@ setInterval(() => {
     if (p.configured) void alerter.set(`gateway:${p.id}`, p.breaker === 'open', `quote provider ${p.id} is failing and has been taken out of rotation`)
   }
 }, 15_000).unref()
-void startIndexer()
-startKeeper()
+if (monolith) {
+  void startLocalIndexer()
+  startLocalKeeper()
+} else {
+  // Workers do the indexing; this process only reads the database for /history and the statistics.
+  void initIndexerReadonly()
+}

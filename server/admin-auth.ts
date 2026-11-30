@@ -9,7 +9,9 @@
  * passkey wallet, does not produce a signature that can be checked without an onchain call, so it is not accepted
  * here. That is deliberate: admin access should sit on a key you control and can store offline.
  *
- * Sessions live in memory: a restart signs everyone out, which is the safe direction.
+ * Sessions live in memory: a restart signs everyone out, which is the safe direction. With a `store` (Redis) they
+ * also live there, so several API replicas share them and a restart does not sign admins out. Tokens are stored
+ * hashed, never in the clear.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { isAddress, recoverMessageAddress, type Hex } from 'viem'
@@ -51,7 +53,17 @@ export type LoginResult =
 
 export type ChallengeResult = { ok: true; message: string; nonce: string } | { ok: false; code: 'NOT_ADMIN'; message: string }
 
+/** Where sessions and sign-in challenges are kept when more than one process must agree. */
+export interface SessionStore {
+  putChallenge(nonce: string, value: { address: string; message: string; expires: number }, ttlMs: number): Promise<void>
+  takeChallenge(nonce: string): Promise<{ address: string; message: string; expires: number } | null>
+  putSession(hash: string, value: { address: string; expires: number }, ttlMs: number): Promise<void>
+  getSession(hash: string): Promise<{ address: string; expires: number } | null>
+  delSession(hash: string): Promise<void>
+}
+
 interface Options {
+  store?: SessionStore
   challengeTtlMs?: number
   sessionTtlMs?: number
   now?: () => number
@@ -72,8 +84,10 @@ export class AdminSessions {
   private readonly sessionTtl: number
   private readonly now: () => number
   private readonly recover: (message: string, signature: Hex) => Promise<string>
+  private readonly store?: SessionStore
 
   constructor(admins: readonly string[], opts: Options = {}) {
+    this.store = opts.store
     this.admins = new Set(admins.map((a) => a.toLowerCase()))
     this.challengeTtl = opts.challengeTtlMs ?? 5 * 60_000
     this.sessionTtl = opts.sessionTtlMs ?? 8 * 3_600_000
@@ -107,10 +121,23 @@ export class AdminSessions {
     return { ok: true, message, nonce }
   }
 
+  /** Like challenge(), and also records it in the shared store so another replica can finish the sign-in. */
+  async challengeAsync(address: string): Promise<ChallengeResult> {
+    const c = this.challenge(address)
+    if (c.ok && this.store) {
+      const pending = this.challenges.get(c.nonce)
+      if (pending) await this.store.putChallenge(c.nonce, pending, this.challengeTtl)
+    }
+    return c
+  }
+
   /** A challenge works once: it is removed before the signature is checked, so a wrong guess burns it. */
   async login(address: string, nonce: string, signature: string): Promise<LoginResult> {
-    const pending = this.challenges.get(nonce)
+    let pending = this.challenges.get(nonce)
     this.challenges.delete(nonce)
+    // With a shared store the store alone decides: GETDEL is atomic, so a challenge works once across every replica
+    // (a local copy of one that another replica already used must not count).
+    if (this.store) pending = (await this.store.takeChallenge(nonce)) ?? undefined
     if (!pending || pending.expires <= this.now() || pending.address !== address.toLowerCase()) {
       return { ok: false, code: 'CHALLENGE_INVALID', message: 'The sign-in request expired. Start again.' }
     }
@@ -126,7 +153,29 @@ export class AdminSessions {
     const token = randomBytes(32).toString('hex')
     const expiresAt = this.now() + this.sessionTtl
     this.sessions.set(hashToken(token), { address: signer, expires: expiresAt })
+    if (this.store) await this.store.putSession(hashToken(token), { address: signer, expires: expiresAt }, this.sessionTtl)
     return { ok: true, token, address: signer, expiresAt }
+  }
+
+  /**
+   * Without a store this is verify(). With one, the store alone decides (one cheap GET), so a logout on any replica
+   * takes effect on all of them at once and a session made elsewhere is accepted here.
+   */
+  async verifyAsync(token: string | null | undefined): Promise<{ address: string; expiresAt: number } | null> {
+    if (!this.store) return this.verify(token)
+    if (!token) return null
+    const rec = await this.store.getSession(hashToken(token))
+    if (!rec || rec.expires <= this.now() || !this.isAdmin(rec.address)) {
+      this.sessions.delete(hashToken(token))
+      return null
+    }
+    this.sessions.set(hashToken(token), rec)
+    return { address: rec.address, expiresAt: rec.expires }
+  }
+
+  async logoutAsync(token: string | null | undefined): Promise<void> {
+    this.logout(token)
+    if (token && this.store) await this.store.delSession(hashToken(token))
   }
 
   verify(token: string | null | undefined): { address: string; expiresAt: number } | null {

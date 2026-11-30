@@ -26,8 +26,9 @@ export interface AutomationProvider {
   start(): void
 }
 
-export function listProviders(): ProviderInfo[] {
-  const keeper = keeperStatus()
+/** `keeperRunning` lets the API report a keeper that runs in its own container; without it this process is asked. */
+export function listProviders(keeperRunning?: boolean): ProviderInfo[] {
+  const keeper = { running: keeperRunning ?? keeperStatus().running }
   return [
     {
       id: 'local-keeper',

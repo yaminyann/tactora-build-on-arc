@@ -7,7 +7,6 @@ import { ConnectWalletButton } from '@/wallet/ConnectDialog'
 import { NETWORK_LIST, type NetworkConfig } from '@/trading/networks'
 import { useSettings, type Page } from '@/trading/settings'
 import { useBalances } from '@/trading/hooks'
-import { useContractState } from '@/trading/admin'
 import { usePlatformAdmin } from '@/trading/platform'
 import { formatToken } from '@/trading/math'
 import { Logo } from './Logo'
@@ -34,13 +33,10 @@ export function Header({ network }: { network: NetworkConfig }) {
   const balances = useBalances(network, address)
   const usdc = balances.data?.[network.quote.address.toLowerCase()]
   const wrongChain = isConnected && chainId !== network.chainId
-  // Offered only to the contract owner (or the wallet it offered ownership to). The contract enforces access either way.
-  const contract = useContractState(network).data
-  const me = address?.toLowerCase()
-  const isAdmin = Boolean(me && contract && (me === contract.owner.toLowerCase() || me === contract.pendingOwner?.toLowerCase()))
-  // The server decides who is a platform admin; the link is only a convenience for that wallet.
+  // The server decides who is a platform admin; the link is only a convenience for that wallet. The admin page itself
+  // checks again and sends anyone else to the home page.
   const isPlatformAdmin = Boolean(usePlatformAdmin(address).data?.admin)
-  const nav = [...usePageLinks().filter((l) => l.id !== 'home'), ...(isAdmin ? [{ id: 'admin' as Page, label: 'Admin' }] : []), ...(isPlatformAdmin ? [{ id: 'platform' as Page, label: 'Platform' }] : [])]
+  const nav = [...usePageLinks().filter((l) => l.id !== 'home'), ...(isPlatformAdmin ? [{ id: 'admin' as Page, label: 'Admin' }] : [])]
 
   const [menu, setMenu] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -144,7 +140,7 @@ export function Header({ network }: { network: NetworkConfig }) {
                   <span className="num sensitive font-semibold">{balanceText ?? '...'}</span>
                 </div>
               )}
-              {nav.filter((l) => l.id === 'admin' || l.id === 'platform').map((p) => (
+              {nav.filter((l) => l.id === 'admin').map((p) => (
                 <button key={p.id} onClick={() => go(p.id)} className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl px-4 text-left text-sm font-semibold hover:bg-raised">
                   <ShieldCheck className="h-4 w-4 text-brand" /> {p.label}
                 </button>

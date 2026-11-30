@@ -16,3 +16,4 @@ data/
 # Coolify env files (contain secrets)
 deploy/coolify/*.env
 powershell.cmd
+.scratch

@@ -32,7 +32,12 @@ interface IArcTradeErrors {
 ///      Production deployments should use a configuration delay of 48 hours or more.
 ///      v2 additions (unaudited): owner-set minimum order size, queued configuration that expires, rich
 ///      ConfigQueued events, oracle round completeness check, paged views, batch order execution, no renounce.
-///      Contract size is close to the 24,576-byte limit: check `forge build --sizes` before adding code.
+///      v3 additions (unaudited): every operating parameter is state the owner can change without a redeploy,
+///      within hard ceilings and without ever touching escrow: configuration delay (raise now, lower through the
+///      queue), protocol fee and treasury, keeper fee (lower now, raise through the queue), slippage ceiling and
+///      DCA limits, an optional keeper allowlist, and the swap-target allowlist (add through the queue, remove now).
+///      Fees apply to the output of an execution; raising any fee waits out the configuration delay so users can
+///      cancel first. Built with via-IR: check `forge build --sizes` before adding code.
 contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -41,6 +46,10 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     uint256 private constant MAX_USER_PRICE = type(uint128).max;
     /// @dev A queued configuration change can only be applied inside [eta, eta + CONFIG_GRACE].
     uint256 private constant CONFIG_GRACE = 14 days;
+    /// @notice Hard ceilings that no owner action can exceed.
+    uint16 public constant MAX_PLATFORM_FEE_BPS = 300;
+    uint16 public constant MAX_KEEPER_FEE_BPS = 100;
+    uint16 public constant MAX_SLIPPAGE_CEILING_BPS = 5000;
 
     enum Side { BUY, SELL }
     enum OrderType { LIMIT, STOP_LOSS, TAKE_PROFIT, STOP_LIMIT, TRAILING_STOP, OCO }
@@ -61,6 +70,27 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         bool isToken;
         bool allowed;
         uint256 eta;
+        uint8 kind;
+        uint256 value;
+    }
+
+    /// @dev Kinds of queued parameter change (kind 0 is a token or swap-target change).
+    uint8 public constant KIND_DELAY = 1;
+    uint8 public constant KIND_PLATFORM_FEE = 2;
+    uint8 public constant KIND_KEEPER_FEE = 3;
+
+    /// @notice Every operating parameter in one read, for admin screens and keepers.
+    struct ProtocolConfig {
+        uint32 configDelay;
+        uint16 keeperFeeBps;
+        uint16 platformFeeBps;
+        address treasury;
+        uint256 minOrderQuote;
+        uint16 maxSlippageBps;
+        uint32 minDcaInterval;
+        uint16 maxDcaBuys;
+        bool keeperAllowlistEnabled;
+        bool paused;
     }
 
     struct CreateParams {
@@ -112,11 +142,25 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     }
 
     address public immutable quote;
-    uint32 public immutable configDelay;
+    /// @notice Delay before a queued change can be applied. Raised at once, lowered only through the queue.
+    uint32 public configDelay;
     uint256 private _configNonce;
     mapping(bytes32 => PendingConfig) private _pendingConfigs;
     /// @notice Keeper fee on swap output in basis points. Starts at 0.10% and can only ever be lowered.
     uint16 public keeperFeeBps = 10;
+    /// @notice Protocol fee on swap output in basis points, paid to the treasury. Zero until the owner raises it (queued).
+    uint16 public platformFeeBps;
+    /// @notice Receives the protocol fee. Starts as the owner.
+    address public treasury;
+    /// @notice Largest slippage a user may set on an order or plan.
+    uint16 public maxSlippageBps = 1000;
+    /// @notice Shortest allowed gap between DCA buys, in seconds.
+    uint32 public minDcaInterval = 3600;
+    /// @notice Most buys one DCA plan may hold.
+    uint16 public maxDcaBuys = 520;
+    /// @notice When true only authorizedKeepers may call the execute functions. Refunds and cancels never depend on it.
+    bool public keeperAllowlistEnabled;
+    mapping(address => bool) public authorizedKeepers;
     /// @notice Minimum order size in quote-token smallest units (0 disables). Keeps dust orders out so keepers are paid for their gas.
     uint256 public minOrderQuote;
     uint256 public nextOrderId = 1;
@@ -161,6 +205,9 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     error RenounceDisabled();
     error NotSelf();
     error BatchLengthMismatch();
+    error KeeperNotAuthorized();
+    error FeeTooHigh();
+    error TreasuryNotSet();
 
     event TokenConfigured(address indexed token, address indexed feed, uint8 feedDecimals, uint8 tokenDecimals, uint32 maxStaleness);
     event SwapTargetSet(address indexed target, bool allowed);
@@ -170,6 +217,14 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     event ConfigCancelled(bytes32 indexed changeId);
     event StopActivated(uint256 indexed id, uint256 price);
     event KeeperFeeSet(uint16 feeBps);
+    event ParamQueued(bytes32 indexed changeId, uint256 eta, uint8 kind, uint256 value);
+    event ConfigDelaySet(uint32 delay);
+    event PlatformFeeSet(uint16 feeBps);
+    event TreasurySet(address indexed treasury);
+    event LimitsSet(uint16 maxSlippageBps, uint32 minDcaInterval, uint16 maxDcaBuys);
+    event KeeperSet(address indexed keeper, bool authorized);
+    event KeeperAllowlistSet(bool enabled);
+    event PlatformFeePaid(address indexed token, address indexed treasury, uint256 amount);
     event OrderCreated(uint256 indexed id, address indexed owner, address indexed base, CreateParams params, uint256 peakPrice, uint40 createdAt);
     event OrderExecuted(uint256 indexed id, address indexed owner, address indexed keeper, uint256 amountIn, uint256 net, uint256 keeperFee, uint256 executionPrice);
     event OrderCancelled(uint256 indexed id, address indexed owner, uint256 refund);
@@ -188,20 +243,21 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         if (configDelay_ < 1 hours || configDelay_ > 14 days) revert InvalidDelay();
         quote = quote_;
         configDelay = configDelay_;
+        treasury = owner_;
     }
 
     /// @notice Queues a token feed change; decimal metadata is read only when applied.
     function queueTokenConfig(address token, address feed, uint32 maxStaleness) external onlyOwner nonReentrant returns (bytes32 changeId) {
         if (token == address(0)) revert ZeroAddress();
         if (maxStaleness < 60 || maxStaleness > 172800) revert InvalidParameters();
-        changeId = _queueConfig(PendingConfig(token, feed, maxStaleness, true, false, block.timestamp + configDelay));
+        changeId = _queueConfig(PendingConfig(token, feed, maxStaleness, true, false, block.timestamp + configDelay, 0, 0));
     }
 
     /// @notice Queues a swap target change; target validity is checked again when applied.
     function queueSwapTarget(address target, bool allowed) external onlyOwner nonReentrant returns (bytes32 changeId) {
         if (target == address(0)) revert ZeroAddress();
         if (allowed && (target == address(this) || target.code.length == 0)) revert InvalidParameters();
-        changeId = _queueConfig(PendingConfig(target, address(0), 0, false, allowed, block.timestamp + configDelay));
+        changeId = _queueConfig(PendingConfig(target, address(0), 0, false, allowed, block.timestamp + configDelay, 0, 0));
     }
 
     /// @notice Applies a queued change only after its full configuration delay.
@@ -211,8 +267,99 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         if (block.timestamp < pending.eta) revert ConfigNotReady();
         if (block.timestamp > pending.eta + CONFIG_GRACE) revert ConfigExpired();
         delete _pendingConfigs[changeId];
-        if (pending.isToken) _setToken(pending.subject, pending.feed, pending.maxStaleness);
+        if (pending.kind == KIND_DELAY) _setDelay(uint32(pending.value));
+        else if (pending.kind == KIND_PLATFORM_FEE) _setPlatformFee(uint16(pending.value));
+        else if (pending.kind == KIND_KEEPER_FEE) _setKeeperFee(uint16(pending.value));
+        else if (pending.isToken) _setToken(pending.subject, pending.feed, pending.maxStaleness);
         else _setSwapTarget(pending.subject, pending.allowed);
+    }
+
+    /// @notice Queues a parameter change that needs the delay: lowering the delay, raising the protocol fee,
+    ///         or raising the keeper fee. Lowering a fee or raising the delay needs no queue (see the setters).
+    function queueParam(uint8 kind, uint256 value) external onlyOwner nonReentrant returns (bytes32 changeId) {
+        if (kind == KIND_DELAY) {
+            if (value < 1 hours || value >= configDelay) revert InvalidDelay();
+        } else if (kind == KIND_PLATFORM_FEE) {
+            if (value > MAX_PLATFORM_FEE_BPS) revert FeeTooHigh();
+            if (value <= platformFeeBps) revert InvalidParameters();
+            if (treasury == address(0)) revert TreasuryNotSet();
+        } else if (kind == KIND_KEEPER_FEE) {
+            if (value > MAX_KEEPER_FEE_BPS) revert FeeTooHigh();
+            if (value <= keeperFeeBps) revert InvalidParameters();
+        } else {
+            revert InvalidParameters();
+        }
+        uint256 eta = block.timestamp + configDelay;
+        changeId = keccak256(abi.encode(address(this), ++_configNonce, kind, value));
+        _pendingConfigs[changeId] = PendingConfig(address(0), address(0), 0, false, false, eta, kind, value);
+        emit ParamQueued(changeId, eta, kind, value);
+    }
+
+    /// @notice Raises the configuration delay at once (a longer delay only protects users more). Lowering it
+    ///         goes through queueParam so a stolen key cannot shorten the window and then use it.
+    function setConfigDelay(uint32 newDelay) external onlyOwner nonReentrant {
+        if (newDelay < configDelay) revert InvalidDelay();
+        _setDelay(newDelay);
+    }
+
+    /// @notice Lowers (or keeps) the protocol fee at once. Raising it goes through queueParam.
+    function setPlatformFeeBps(uint16 feeBps) external onlyOwner nonReentrant {
+        if (feeBps > platformFeeBps) revert InvalidParameters();
+        _setPlatformFee(feeBps);
+    }
+
+    /// @notice Sets where the protocol fee goes. It never touches escrow, so it needs no delay.
+    function setTreasury(address newTreasury) external onlyOwner nonReentrant {
+        if (newTreasury == address(0)) revert ZeroAddress();
+        treasury = newTreasury;
+        emit TreasurySet(newTreasury);
+    }
+
+    /// @notice Sets the slippage ceiling and the DCA limits. They only shape orders and plans created afterwards.
+    function setLimits(uint16 maxSlippage, uint32 minInterval, uint16 maxBuys) external onlyOwner nonReentrant {
+        if (maxSlippage < 10 || maxSlippage > MAX_SLIPPAGE_CEILING_BPS) revert InvalidParameters();
+        if (minInterval < 300 || minInterval > 7 days || maxBuys == 0 || maxBuys > 1000) revert InvalidParameters();
+        maxSlippageBps = maxSlippage;
+        minDcaInterval = minInterval;
+        maxDcaBuys = maxBuys;
+        emit LimitsSet(maxSlippage, minInterval, maxBuys);
+    }
+
+    /// @notice Adds or removes a keeper from the allowlist. The list only matters while the allowlist is enabled.
+    function setKeeper(address keeper, bool authorized) external onlyOwner nonReentrant {
+        if (keeper == address(0)) revert ZeroAddress();
+        authorizedKeepers[keeper] = authorized;
+        emit KeeperSet(keeper, authorized);
+    }
+
+    /// @notice Restricts execution to the allowlist, or opens it to anyone again. Users can always cancel and refund.
+    function setKeeperAllowlistEnabled(bool enabled) external onlyOwner nonReentrant {
+        keeperAllowlistEnabled = enabled;
+        emit KeeperAllowlistSet(enabled);
+    }
+
+    /// @notice All operating parameters in one call.
+    function protocolConfig() external view returns (ProtocolConfig memory c) {
+        c = ProtocolConfig(configDelay, keeperFeeBps, platformFeeBps, treasury, minOrderQuote, maxSlippageBps, minDcaInterval, maxDcaBuys, keeperAllowlistEnabled, paused());
+    }
+
+    function _setDelay(uint32 newDelay) private {
+        if (newDelay < 1 hours || newDelay > 14 days) revert InvalidDelay();
+        configDelay = newDelay;
+        emit ConfigDelaySet(newDelay);
+    }
+
+    function _setPlatformFee(uint16 feeBps) private {
+        if (feeBps > MAX_PLATFORM_FEE_BPS) revert FeeTooHigh();
+        if (feeBps != 0 && treasury == address(0)) revert TreasuryNotSet();
+        platformFeeBps = feeBps;
+        emit PlatformFeeSet(feeBps);
+    }
+
+    function _setKeeperFee(uint16 feeBps) private {
+        if (feeBps > MAX_KEEPER_FEE_BPS) revert FeeTooHigh();
+        keeperFeeBps = feeBps;
+        emit KeeperFeeSet(feeBps);
     }
 
     /// @notice Cancels a pending configuration change without applying it.
@@ -273,11 +420,10 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         emit SwapTargetSet(target, allowed);
     }
 
-    /// @notice Lowers the output-denominated keeper fee. The fee can never be raised, so no timelock is needed.
+    /// @notice Lowers the output-denominated keeper fee at once. Raising it (up to MAX_KEEPER_FEE_BPS) goes through queueParam.
     function setKeeperFeeBps(uint16 feeBps) external onlyOwner nonReentrant {
         if (feeBps > keeperFeeBps) revert InvalidParameters();
-        keeperFeeBps = feeBps;
-        emit KeeperFeeSet(feeBps);
+        _setKeeperFee(feeBps);
     }
 
     /// @notice Sets the minimum order size in quote-token units. It only affects orders created afterwards,
@@ -364,6 +510,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
 
     /// @notice Executes an open triggered order using keeper-provided calldata and net output checks.
     function execute(uint256 id, address target, bytes calldata data) external nonReentrant whenNotPaused {
+        _checkKeeper();
         _execute(id, target, data, msg.sender);
     }
 
@@ -373,6 +520,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     function executeMany(uint256[] calldata ids, address[] calldata targets, bytes[] calldata datas)
         external nonReentrant whenNotPaused returns (uint256 executed)
     {
+        _checkKeeper();
         if (ids.length != targets.length || ids.length != datas.length) revert BatchLengthMismatch();
         for (uint256 i = 0; i < ids.length; ++i) {
             try this.executeFor(ids[i], targets[i], datas[i], msg.sender) {
@@ -499,15 +647,15 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         } catch { return (false, 4, 0, 0); }
     }
 
-    /// @notice Escrows up to 520 recurring quote-token buys; a zero first execution means now.
+    /// @notice Escrows up to maxDcaBuys recurring quote-token buys; a zero first execution means now.
     function createDca(
         address base, uint256 amountPerBuy, uint16 numBuys, uint32 interval,
-        uint40 firstExecution, uint16 maxSlippageBps, uint256 maxPrice
+        uint40 firstExecution, uint16 maxSlip, uint256 maxPrice
     ) external nonReentrant whenNotPaused returns (uint256 id) {
-        if (base == quote || amountPerBuy == 0 || numBuys == 0 || numBuys > 520 || interval < 3600 || maxPrice > MAX_USER_PRICE) {
+        if (base == quote || amountPerBuy == 0 || numBuys == 0 || numBuys > maxDcaBuys || interval < minDcaInterval || maxPrice > MAX_USER_PRICE) {
             revert InvalidParameters();
         }
-        _validateSlippage(maxSlippageBps);
+        _validateSlippage(maxSlip);
         currentPrice(base);
         _checkMinimum(amountPerBuy);
         uint256 budget = amountPerBuy * numBuys;
@@ -519,7 +667,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         d.budgetRemaining = budget;
         d.interval = interval;
         d.nextExecution = firstExecution == 0 ? _time(block.timestamp) : firstExecution;
-        d.maxSlippageBps = maxSlippageBps;
+        d.maxSlippageBps = maxSlip;
         d.maxPrice = maxPrice;
         d.status = DcaStatus.ACTIVE;
         d.createdAt = _time(block.timestamp);
@@ -530,6 +678,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
 
     /// @notice Executes one due purchase, paying the keeper in base tokens from the output.
     function executeDca(uint256 id, address target, bytes calldata data) external nonReentrant whenNotPaused {
+        _checkKeeper();
         _executeDca(id, target, data, msg.sender);
     }
 
@@ -717,10 +866,19 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         if (outputAfter < outputBefore) revert InvalidBalanceDelta();
         uint256 received = outputAfter - outputBefore;
         fee = Math.mulDiv(received, keeperFeeBps, BPS);
-        net = received - fee;
+        uint256 protocolFee = platformFeeBps == 0 ? 0 : Math.mulDiv(received, platformFeeBps, BPS);
+        net = received - fee - protocolFee;
         if (net < minOut) revert InsufficientOutput(net, minOut);
         // Prevent zero-sized realized-price denominators and dust executions paying nothing to users.
         if (net == 0) revert InsufficientOutput(0, Math.max(minOut, 1));
+        if (protocolFee != 0) {
+            IERC20(tokenOut).safeTransfer(treasury, protocolFee);
+            emit PlatformFeePaid(tokenOut, treasury, protocolFee);
+        }
+    }
+
+    function _checkKeeper() private view {
+        if (keeperAllowlistEnabled && !authorizedKeepers[msg.sender]) revert KeeperNotAuthorized();
     }
 
     function _pull(address token, uint256 amount) private {
@@ -757,8 +915,8 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         return Math.mulDiv(amount, BPS - slippage, BPS);
     }
 
-    function _validateSlippage(uint16 slippage) private pure {
-        if (slippage == 0 || slippage > 1000) revert InvalidParameters();
+    function _validateSlippage(uint16 slippage) private view {
+        if (slippage == 0 || slippage > maxSlippageBps) revert InvalidParameters();
     }
 
     function _pow10(uint8 exponent) private pure returns (uint256) { return 10 ** uint256(exponent); }

@@ -3,15 +3,21 @@
  * a TTL cache with request coalescing, a fixed-window rate limiter, keeper sharding,
  * per-item exponential backoff, and batching helpers.
  */
+import { getJson, redisConfigured, rkey, setJson } from './redis'
 
 /** Caches successful loads for `ttlMs` and shares one in-flight load between concurrent callers. */
 export class TtlCache<T> {
   private entries = new Map<string, { value: T; expires: number }>()
   private inflight = new Map<string, Promise<T>>()
 
+  /**
+   * `sharedName` adds a Redis tier (only when REDIS_URL is set): a value fetched by one API replica is reused by the
+   * others and survives a restart. The value must be JSON-serialisable. Without Redis it is plain in-memory caching.
+   */
   constructor(
     private ttlMs: number,
     private maxEntries = 500,
+    private sharedName?: string,
   ) {}
 
   async get(key: string, loader: () => Promise<T>, now = Date.now()): Promise<T> {
@@ -19,9 +25,17 @@ export class TtlCache<T> {
     if (hit && hit.expires > now) return hit.value
     const pending = this.inflight.get(key)
     if (pending) return pending
-    const p = loader()
-      .then((value) => {
+    const sharedKey = this.sharedName && redisConfigured() ? rkey('cache', this.sharedName, key) : null
+    const p = (async () => {
+      if (sharedKey) {
+        const shared = await getJson<T>(sharedKey)
+        if (shared !== null) return { value: shared, fromShared: true }
+      }
+      return { value: await loader(), fromShared: false }
+    })()
+      .then(({ value, fromShared }) => {
         this.entries.set(key, { value, expires: Date.now() + this.ttlMs })
+        if (sharedKey && !fromShared) void setJson(sharedKey, value, this.ttlMs)
         this.evict()
         return value
       })

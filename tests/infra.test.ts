@@ -1,0 +1,160 @@
+/**
+ * Redis and Postgres behaviour. These need real servers, so they run only when you point them at throwaway ones:
+ *   TEST_REDIS_URL=redis://127.0.0.1:6390 TEST_DATABASE_URL=postgres://postgres:devpass@127.0.0.1:5440/tactora bun test tests/infra.test.ts
+ * Without the variables every test here is skipped (CI without services still passes).
+ */
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { AdminSessions } from '../server/admin-auth'
+import { LeaderElection } from '../server/leader'
+import { COMMANDS, delKey, getJson, isPaused, lockHolder, popCommand, publishHeartbeat, pushCommand, readHeartbeat, redisHealthy, releaseLock, renewLock, rkey, setJson, setPaused, sharedAllow, takeJson, tryLock } from '../server/redis'
+import { redisSessionStore } from '../server/session-store'
+import { TtlCache } from '../server/scale'
+import { migrate, openDb, SCHEMA_VERSION } from '../server/indexer/db'
+
+const REDIS = process.env.TEST_REDIS_URL
+const PG = process.env.TEST_DATABASE_URL
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const uniq = () => Math.random().toString(36).slice(2, 10)
+
+describe.skipIf(!REDIS)('redis', () => {
+  beforeAll(() => {
+    process.env.REDIS_URL = REDIS
+    process.env.REDIS_PREFIX = `test-${uniq()}`
+  })
+  afterAll(() => {
+    delete process.env.REDIS_URL
+  })
+
+  test('answers a ping', async () => {
+    expect(await redisHealthy()).toBe(true)
+  })
+
+  test('a lock is held by one owner, renewed by it, and freed on release', async () => {
+    const name = `l-${uniq()}`
+    expect(await tryLock(name, 'a', 5000)).toBe(true)
+    expect(await tryLock(name, 'b', 5000)).toBe(false)
+    expect(await lockHolder(name)).toBe('a')
+    expect(await renewLock(name, 'b', 5000)).toBe(false)
+    expect(await renewLock(name, 'a', 5000)).toBe(true)
+    await releaseLock(name, 'b') // not the owner: no effect
+    expect(await lockHolder(name)).toBe('a')
+    await releaseLock(name, 'a')
+    expect(await tryLock(name, 'b', 5000)).toBe(true)
+    await releaseLock(name, 'b')
+  })
+
+  test('a lock expires, so a crashed holder cannot block forever', async () => {
+    const name = `x-${uniq()}`
+    expect(await tryLock(name, 'a', 300)).toBe(true)
+    await wait(450)
+    expect(await tryLock(name, 'b', 300)).toBe(true)
+    await releaseLock(name, 'b')
+  })
+
+  test('only one of two elections leads, and the other takes over when it stops', async () => {
+    const name = `lead-${uniq()}`
+    const log: string[] = []
+    const a = new LeaderElection(name, (l) => log.push(`a:${l}`), 900)
+    const b = new LeaderElection(name, (l) => log.push(`b:${l}`), 900)
+    a.start()
+    await wait(150)
+    b.start()
+    await wait(400)
+    expect([a.isLeader, b.isLeader]).toEqual([true, false])
+    await a.stop()
+    await wait(1500)
+    expect(b.isLeader).toBe(true)
+    await b.stop()
+    expect(log[0]).toBe('a:true')
+    expect(log).toContain('b:true')
+  })
+
+  test('the rate limit counts across callers and reports a retry time', async () => {
+    const who = uniq()
+    const results = []
+    for (let i = 0; i < 4; i++) results.push(await sharedAllow('t', who, 3, 5000))
+    expect(results.map((r) => r?.allowed)).toEqual([true, true, true, false])
+    expect(results[3]?.retryAfter).toBeGreaterThan(0)
+  })
+
+  test('JSON values expire, and takeJson reads once', async () => {
+    const k = rkey('t', uniq())
+    await setJson(k, { a: 1 }, 5000)
+    expect(await getJson(k)).toEqual({ a: 1 })
+    expect(await takeJson(k)).toEqual({ a: 1 })
+    expect(await takeJson(k)).toBeNull()
+    await setJson(k, { b: 2 }, 200)
+    await wait(350)
+    expect(await getJson(k)).toBeNull()
+    await delKey(k)
+  })
+
+  test('heartbeats are read back with their age, and commands and pause flags work', async () => {
+    await publishHeartbeat('keeper', { leader: true, paused: false, status: { running: true, executed: 3 } })
+    const hb = await readHeartbeat('keeper')
+    expect(hb?.leader).toBe(true)
+    expect((hb?.status as { executed: number }).executed).toBe(3)
+    expect(hb?.ageSec).toBeLessThan(3)
+    expect(await popCommand('indexer')).toBeNull()
+    expect(await pushCommand('indexer', 'restart')).toBe(true)
+    expect(await popCommand('indexer')).toBe('restart')
+    expect(COMMANDS).toContain('pause')
+    expect(await isPaused('indexer')).toBe(false)
+    await setPaused('indexer', true)
+    expect(await isPaused('indexer')).toBe(true)
+    await setPaused('indexer', false)
+    expect(await isPaused('indexer')).toBe(false)
+  })
+
+  test('a shared cache serves the second replica from Redis', async () => {
+    const name = `c-${uniq()}`
+    let loads = 0
+    const one = new TtlCache<{ n: number }>(5000, 10, name)
+    const two = new TtlCache<{ n: number }>(5000, 10, name)
+    const loader = async () => ({ n: ++loads })
+    expect(await one.get('k', loader)).toEqual({ n: 1 })
+    expect(await two.get('k', loader)).toEqual({ n: 1 })
+    expect(loads).toBe(1)
+  })
+
+  test('an admin session made on one replica is accepted by another, and logout reaches both', async () => {
+    const admin = '0x00000000000000000000000000000000000000aa'
+    const recover = async () => admin
+    const a = new AdminSessions([admin], { store: redisSessionStore, recover })
+    const b = new AdminSessions([admin], { store: redisSessionStore, recover })
+    const c = await a.challengeAsync(admin)
+    if (!c.ok) throw new Error('challenge refused')
+    const login = await b.login(admin, c.nonce, '0x' + '11'.repeat(65)) // another replica finishes the sign-in
+    if (!login.ok) throw new Error(login.message)
+    expect((await a.verifyAsync(login.token))?.address).toBe(admin)
+    // The challenge works once.
+    expect((await a.login(admin, c.nonce, '0x' + '11'.repeat(65))).ok).toBe(false)
+    await a.logoutAsync(login.token)
+    expect(await b.verifyAsync(login.token)).toBeNull()
+  })
+})
+
+describe.skipIf(!PG)('postgres', () => {
+  test('migrations run once and record the version, even when several processes start together', async () => {
+    const url = PG as string
+    const dbs = await Promise.all([openDb(url), openDb(url), openDb(url)])
+    const rows = (await dbs[0]`select value from meta where key = 'schema_version'`) as { value: string }[]
+    expect(rows[0]?.value).toBe(String(SCHEMA_VERSION))
+    await migrate(dbs[1], true) // running again changes nothing
+    const idx = (await dbs[0]`select indexname from pg_indexes where tablename = 'events'`) as { indexname: string }[]
+    const names = idx.map((r) => r.indexname)
+    expect(names).toContain('events_owner')
+    expect(names).toContain('events_name_block')
+    for (const d of dbs) await d.close()
+  })
+
+  test('events round-trip with large amounts as text', async () => {
+    const db = await openDb(PG as string)
+    const id = `t-${uniq()}`
+    await db`insert into events (id, chain_id, contract, block_number, block_time, tx_hash, log_index, name, owner, item_id, args) values (${id}, 1, '0xc', 10, 20, '0xh', 0, 'Test', '0xo', '1', ${JSON.stringify({ big: '340282366920938463463374607431768211455' })})`
+    const rows = (await db`select args from events where id = ${id}`) as { args: string }[]
+    expect(JSON.parse(rows[0].args).big).toBe('340282366920938463463374607431768211455')
+    await db`delete from events where id = ${id}`
+    await db.close()
+  })
+})

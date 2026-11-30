@@ -3,6 +3,11 @@
  * for development and single-node deployments) and Postgres (set DATABASE_URL=postgres://...).
  * Amounts are stored as decimal strings so values above 2^63 survive both engines.
  * On a container or VM, put the SQLite file (or the Postgres data) on a durable volume.
+ *
+ * Postgres is what to run in production and the only choice when the API, the indexer and the keeper are separate
+ * containers (SQLite is one local file). Settings: DATABASE_POOL_MAX (default 10 connections per process),
+ * DATABASE_IDLE_TIMEOUT_S (30), DATABASE_CONNECT_TIMEOUT_S (10). Migrations run at start, take an advisory lock so
+ * several processes starting together cannot collide, and record the schema version in `meta`.
  */
 import { SQL } from 'bun'
 import fs from 'node:fs'
@@ -14,17 +19,42 @@ export function defaultDatabaseUrl(): string {
   return process.env.DATABASE_URL ?? 'sqlite://./data/indexer.db'
 }
 
+export const isPostgresUrl = (url: string) => /^postgres(ql)?:\/\//.test(url)
+
 export async function openDb(url: string = defaultDatabaseUrl()): Promise<Db> {
   if (url.startsWith('sqlite://') && !url.includes(':memory:')) {
     const file = url.slice('sqlite://'.length)
     fs.mkdirSync(path.dirname(file), { recursive: true })
   }
-  const db = new SQL(url)
-  await migrate(db)
+  const postgres = isPostgresUrl(url)
+  const db = postgres
+    ? new SQL({
+        url,
+        max: Math.max(1, Number(process.env.DATABASE_POOL_MAX ?? 10) || 10),
+        idleTimeout: Math.max(1, Number(process.env.DATABASE_IDLE_TIMEOUT_S ?? 30) || 30),
+        connectionTimeout: Math.max(1, Number(process.env.DATABASE_CONNECT_TIMEOUT_S ?? 10) || 10),
+      })
+    : new SQL(url)
+  await migrate(db, postgres)
   return db
 }
 
-export async function migrate(db: Db): Promise<void> {
+/** Bump when a migration step is added below. */
+export const SCHEMA_VERSION = 2
+
+export async function migrate(db: Db, postgres = false): Promise<void> {
+  if (postgres) {
+    // One process at a time: a transaction-scoped advisory lock is released when the transaction ends.
+    await db.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(727001)`
+      await applyMigrations(tx as unknown as Db)
+    })
+    return
+  }
+  await applyMigrations(db)
+}
+
+async function applyMigrations(db: Db): Promise<void> {
   await db`create table if not exists meta (key text primary key, value text not null)`
   await db`create table if not exists events (
     id text primary key,
@@ -55,6 +85,10 @@ export async function migrate(db: Db): Promise<void> {
     primary key (chain_id, tx_hash)
   )`
   await db`create index if not exists swaps_owner on swaps (chain_id, owner, block_number)`
+  // v2: the admin and platform queries filter by event name and time.
+  await db`create index if not exists events_name_block on events (chain_id, name, block_number)`
+  await db`create index if not exists events_time on events (chain_id, block_time)`
+  await db`insert into meta (key, value) values ('schema_version', ${String(SCHEMA_VERSION)}) on conflict (key) do update set value = excluded.value`
 }
 
 export async function getMeta(db: Db, key: string): Promise<string | null> {

@@ -367,7 +367,7 @@ function Trust() {
           ))}
         </div>
         <p className="mt-4 px-2 text-sm text-mute">
-          Free to use. {health.isLoading ? 'Market swaps may carry a small operator fee' : fee ? `Market swaps carry a ${(fee.bps / 100).toFixed(2)}% operator fee` : 'Market swaps carry no operator fee right now'}, and orders pay a keeper fee of up to 0.10% of the output. Gas is paid in USDC.
+          Free to use. {health.isLoading ? 'Market swaps may carry a small operator fee' : fee ? `Market swaps carry a ${(fee.bps / 100).toFixed(2)}% operator fee` : 'Market swaps carry no operator fee right now'}, and orders pay a keeper fee that the order form shows before you confirm. Gas is paid in USDC.
         </p>
       </Reveal>
     </section>
