@@ -28,6 +28,13 @@ export interface Entry {
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
+/** Length as X counts it: every link counts as 23 characters, so "tactora.xyz" costs 23, not 11. */
+export function xLength(text: string): number {
+  const links = (text.match(/\b[a-z0-9-]+\.(?:xyz|com|org|io)\b/gi) ?? []).length
+  const plain = text.replace(/\b[a-z0-9-]+\.(?:xyz|com|org|io)\b/gi, '')
+  return [...plain].length + links * 23
+}
+
 export function buildSchedule(posts: Post[] = POSTS, start = START_DATE): Entry[] {
   return [...posts]
     .sort((a, b) => a.day - b.day || a.slot.localeCompare(b.slot))
@@ -50,7 +57,7 @@ export function buildSchedule(posts: Post[] = POSTS, start = START_DATE): Entry[
         text: p.caption,
         image: `posts/${id}.png`,
         alt_text: p.alt,
-        chars: [...p.caption].length,
+        chars: xLength(p.caption),
       }
     })
 }

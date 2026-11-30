@@ -17,7 +17,9 @@ describe('60-day plan', () => {
   })
   test('every caption fits in a post and every image has alt text', () => {
     for (const e of entries) {
+      // chars is the length as X counts it (a link costs 23), and long captions are the point: at least 200
       expect(e.chars, e.id).toBeLessThanOrEqual(280)
+      expect(e.chars, e.id).toBeGreaterThanOrEqual(200)
       expect(e.alt_text.length, e.id).toBeGreaterThan(10)
     }
   })
