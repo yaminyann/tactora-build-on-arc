@@ -77,6 +77,56 @@ export interface PendingChange {
   maxStaleness: number
   isToken: boolean
   allowed: boolean
+  /** 0 for a token or router change; 1 delay, 2 protocol fee, 3 keeper fee for a queued parameter. */
+  kind: number
+  value: bigint
+}
+
+/** Every operating parameter of a v3 contract. `null` from the hook means the deployed contract is older. */
+export interface ProtocolConfig {
+  configDelay: number
+  keeperFeeBps: number
+  platformFeeBps: number
+  treasury: Address
+  minOrderQuote: bigint
+  maxSlippageBps: number
+  minDcaInterval: number
+  maxDcaBuys: number
+  keeperAllowlistEnabled: boolean
+  paused: boolean
+}
+
+export const QUEUED_KIND_LABEL: Record<number, string> = { 0: 'Change', 1: 'Config delay', 2: 'Protocol fee', 3: 'Keeper fee' }
+
+/** The v3 parameters in one read. A contract without protocolConfig() (v2) gives null so the page can say so. */
+export function useProtocolConfig(network: NetworkConfig) {
+  const client = usePublicClient({ chainId: network.chainId })
+  const orders = network.ordersAddress
+  return useQuery({
+    queryKey: ['admin-protocol', network.key, orders],
+    enabled: Boolean(client && orders),
+    refetchInterval: 10_000,
+    retry: false,
+    queryFn: async (): Promise<ProtocolConfig | null> => {
+      try {
+        const c = await client!.readContract({ address: orders!, abi: ordersAbi, functionName: 'protocolConfig' })
+        return {
+          configDelay: Number(c.configDelay),
+          keeperFeeBps: Number(c.keeperFeeBps),
+          platformFeeBps: Number(c.platformFeeBps),
+          treasury: c.treasury,
+          minOrderQuote: c.minOrderQuote,
+          maxSlippageBps: Number(c.maxSlippageBps),
+          minDcaInterval: Number(c.minDcaInterval),
+          maxDcaBuys: Number(c.maxDcaBuys),
+          keeperAllowlistEnabled: c.keeperAllowlistEnabled,
+          paused: c.paused,
+        }
+      } catch {
+        return null
+      }
+    },
+  })
 }
 
 export interface TokenRow {
@@ -91,9 +141,12 @@ export interface AdminConfig {
   pending: PendingChange[]
   tokens: TokenRow[]
   targets: { target: Address; allowed: boolean }[]
+  /** Keepers the owner ever listed, with their current state on chain (v3 only). */
+  keepers: { keeper: Address; authorized: boolean }[]
 }
 
 const ZERO = /^0x0{40}$/
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000' as Address
 
 /**
  * Tokens, routers and queued changes, rebuilt from the indexer's record of owner actions and then
@@ -119,6 +172,7 @@ export function useAdminConfig(network: NetworkConfig) {
       const tokenAddrs = new Set<string>()
       const targetAddrs = new Set<string>()
       const queued = new Map<string, PendingChange>()
+      const keeperAddrs = new Set<string>()
       for (const e of oldestFirst) {
         const a = e.args
         if (e.name === 'TokenConfigured') tokenAddrs.add(String(a.token))
@@ -132,18 +186,34 @@ export function useAdminConfig(network: NetworkConfig) {
             maxStaleness: Number(a.maxStaleness),
             isToken: Boolean(a.isToken),
             allowed: Boolean(a.allowed),
+            kind: 0,
+            value: 0n,
           })
-        }
+        } else if (e.name === 'ParamQueued') {
+          queued.set(String(a.changeId), {
+            changeId: a.changeId as `0x${string}`,
+            eta: Number(a.eta),
+            subject: ZERO_ADDRESS,
+            feed: ZERO_ADDRESS,
+            maxStaleness: 0,
+            isToken: false,
+            allowed: false,
+            kind: Number(a.kind),
+            value: BigInt(String(a.value)),
+          })
+        } else if (e.name === 'KeeperSet') keeperAddrs.add(String(a.keeper))
       }
 
       const base = { address: orders!, abi: ordersAbi } as const
       const tokenList = [...tokenAddrs] as Address[]
       const targetList = [...targetAddrs] as Address[]
       const queuedList = [...queued.values()]
-      const [tokenRes, targetRes, etaRes] = await Promise.all([
+      const keeperList = [...keeperAddrs] as Address[]
+      const [tokenRes, targetRes, etaRes, keeperRes] = await Promise.all([
         client!.multicall({ allowFailure: false, contracts: tokenList.map((t) => ({ ...base, functionName: 'tokenConfigs' as const, args: [t] as const })) }),
         client!.multicall({ allowFailure: false, contracts: targetList.map((t) => ({ ...base, functionName: 'swapTargets' as const, args: [t] as const })) }),
         client!.multicall({ allowFailure: false, contracts: queuedList.map((q) => ({ ...base, functionName: 'pendingConfigEta' as const, args: [q.changeId] as const })) }),
+        client!.multicall({ allowFailure: false, contracts: keeperList.map((k) => ({ ...base, functionName: 'authorizedKeepers' as const, args: [k] as const })) }),
       ])
 
       const tokens = tokenList.map((token, i) => {
@@ -152,7 +222,8 @@ export function useAdminConfig(network: NetworkConfig) {
       })
       const targets = targetList.map((target, i) => ({ target, allowed: targetRes[i] }))
       const pending = queuedList.filter((_, i) => etaRes[i] > 0n).sort((a, b) => a.eta - b.eta)
-      return { events, pending, tokens, targets }
+      const keepers = keeperList.map((keeper, i) => ({ keeper, authorized: keeperRes[i] }))
+      return { events, pending, tokens, targets, keepers }
     },
   })
 }

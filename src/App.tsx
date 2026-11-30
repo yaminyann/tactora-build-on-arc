@@ -8,8 +8,7 @@ import { BottomNav } from '@/components/BottomNav'
 import { Footer } from '@/components/Footer'
 import { Terminal } from '@/components/Terminal'
 import { Dashboard } from '@/components/Dashboard'
-import { Admin } from '@/components/Admin'
-import { Platform } from '@/components/Platform'
+import { AdminGate } from '@/components/AdminGate'
 import { AgentStation } from '@/components/AgentStation'
 import { SettingsPage } from '@/components/SettingsPage'
 import { Landing } from '@/components/Landing'
@@ -31,6 +30,11 @@ function Shell() {
     if (page === 'home' && isConnected) setPage('trade', { replace: true })
   }, [page, isConnected, setPage])
 
+  // The old platform page is part of the admin now.
+  useEffect(() => {
+    if (page === 'platform') setPage('admin', { replace: true })
+  }, [page, setPage])
+
   const showLanding = page === 'home' && !isConnected
 
   return (
@@ -47,8 +51,7 @@ function Shell() {
               {page === 'dashboard' && <Dashboard network={network} />}
               {page === 'agent' && <AgentStation network={network} />}
               {page === 'settings' && <SettingsPage network={network} />}
-              {page === 'admin' && <Admin network={network} />}
-              {page === 'platform' && <Platform />}
+              {page === 'admin' && <AdminGate network={network} />}
             </ErrorBoundary>
         </PageFade>
       </main>

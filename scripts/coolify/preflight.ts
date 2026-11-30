@@ -44,6 +44,14 @@ else bad('ADMIN_TOKEN must be at least 24 characters')
 
 if ((env.SECRETS_ENCRYPTION_KEY ?? '').length >= 16) ok('SECRETS_ENCRYPTION_KEY is set (API keys can be saved from the Platform dashboard)')
 else warn('SECRETS_ENCRYPTION_KEY is not set: API keys cannot be saved from the dashboard and must go in the environment')
+if ((env.POSTGRES_PASSWORD ?? '').length >= 16) ok('POSTGRES_PASSWORD is set')
+else bad('POSTGRES_PASSWORD must be at least 16 characters (compose refuses to start without it)')
+if ((env.REDIS_PASSWORD ?? '').length >= 16) ok('REDIS_PASSWORD is set')
+else bad('REDIS_PASSWORD must be at least 16 characters (compose refuses to start without it)')
+if (!/^[A-Za-z0-9._~-]*$/.test(env.POSTGRES_PASSWORD ?? '') || !/^[A-Za-z0-9._~-]*$/.test(env.REDIS_PASSWORD ?? '')) {
+  bad('POSTGRES_PASSWORD and REDIS_PASSWORD go into connection URLs: use only letters, digits and . _ ~ -')
+}
+if (Number(env.KEEPER_REPLICAS ?? 1) > 1) ok(`${env.KEEPER_REPLICAS} keeper replicas: one leads, the rest are hot standbys`)
 const admins = (env.PLATFORM_ADMIN_ADDRESSES ?? '').split(',').map((s) => s.trim()).filter(Boolean)
 if (admins.length === 0) warn('PLATFORM_ADMIN_ADDRESSES is empty: nobody can sign in to the Platform dashboard with a wallet (only the ADMIN_TOKEN works)')
 else if (admins.some((a) => !isAddress(a))) bad('PLATFORM_ADMIN_ADDRESSES contains an address that is not valid')
@@ -86,6 +94,22 @@ try {
       if (!env.VITE_ORDERS_DEPLOY_TX_ARC_TESTNET && !isMain) warn('deploy tx not set: the indexer will start from the last 50,000 blocks only')
       if (env.KEEPER_PRIVATE_KEY && privateKeyToAddress(env.KEEPER_PRIVATE_KEY as Hex).toLowerCase() === owner.toLowerCase()) {
         bad('the keeper key is the contract owner key. Use a separate low-balance wallet')
+      }
+      if (admins.length > 0 && !admins.some((a) => a.toLowerCase() === owner.toLowerCase())) {
+        warn('the contract owner is not in PLATFORM_ADMIN_ADDRESSES: add it so the owner can open /admin (contract changes are signed by the owner wallet)')
+      }
+      // v3 reads. A contract deployed before v3 does not have them, so a revert only means "older contract".
+      try {
+        const cfg = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'protocolConfig' })
+        ok(`v3 contract: protocol fee ${cfg.platformFeeBps / 100}%, keeper fee ${cfg.keeperFeeBps / 100}%, treasury ${cfg.treasury}`)
+        if (cfg.platformFeeBps > 0 && /^0x0{40}$/.test(cfg.treasury)) bad('the protocol fee is on but the treasury is not set')
+        if (cfg.keeperAllowlistEnabled && env.KEEPER_PRIVATE_KEY && /^0x[0-9a-fA-F]{64}$/.test(env.KEEPER_PRIVATE_KEY)) {
+          const k = privateKeyToAddress(env.KEEPER_PRIVATE_KEY as Hex)
+          const allowed = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'authorizedKeepers', args: [k] })
+          if (!allowed) bad(`the contract only lets allowlisted keepers execute and ${k} is not on the list (admin > Contract > Keepers)`)
+        }
+      } catch {
+        warn('this order contract predates v3 (no protocolConfig): the new admin controls will show as unavailable')
       }
     }
   }

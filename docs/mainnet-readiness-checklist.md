@@ -51,7 +51,7 @@ Legend: **Done** = verified by an automated or live test (evidence given). **Par
 | 3.5 | Keeper retry backoff short enough for stop-losses | Done | Found by the live run: a 10-minute backoff delayed a stop-limit. Default now 5 s base, 60 s cap |
 | 3.6 | Keeper key in a KMS or HSM | **Open** | File-mounted secret only |
 | 3.7 | Monitoring and paging | Partial | Prometheus and webhook alerts exist; no dashboards, no on-call |
-| 3.8 | Indexer on durable storage | Partial | SQLite works; Postgres untested |
+| 3.8 | Indexer on durable storage | Done (testnet) | Postgres with pooling and a versioned migration; verified in the Docker stack with zero lag and by `tests/infra.test.ts`. See [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md) |
 | 3.9 | Multiple RPC providers with failover | Partial | Supported by configuration; not load tested |
 
 ## 3b. Platform, admin and deployment

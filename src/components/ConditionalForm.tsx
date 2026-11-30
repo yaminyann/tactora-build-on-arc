@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useContractState, useProtocolConfig } from '@/trading/admin'
 import { useBalances } from '@/trading/hooks'
 import { ordersAbi } from '@/trading/ordersAbi'
 import { OrderType, ORDER_TYPE_LABEL, Side } from '@/trading/types'
@@ -31,6 +32,16 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
   const buy = side === Side.BUY
   const escrowToken = buy ? network.quote : base
   const balances = useBalances(network, address)
+  // Fees come from the contract, so the line below stays true if the owner changes them.
+  const protocol = useProtocolConfig(network)
+  const contractState = useContractState(network)
+  const keeperBps = protocol.data?.keeperFeeBps ?? contractState.data?.keeperFeeBps
+  const platformBps = protocol.data?.platformFeeBps ?? 0
+  const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`
+  const feeText =
+    keeperBps === undefined
+      ? 'Keeper pays gas and takes a fee from the output'
+      : `Keeper pays gas, takes ${pct(keeperBps)} of output${platformBps > 0 ? `; protocol fee ${pct(platformBps)}` : ''}`
   const balance = balances.data?.[escrowToken.address.toLowerCase()]
 
   const [amount, setAmount] = useState('')
@@ -205,7 +216,7 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
         <Row label="Estimated receive" value={estimate !== null ? `${formatToken(estimate, outToken.decimals, 6)} ${outToken.symbol}` : '-'} />
         <Row label="Contract minimum" value={floor !== null ? `${formatToken(floor, outToken.decimals, 6)} ${outToken.symbol}` : '-'} />
         <Row label="Slippage" value={`${(slippageBps / 100).toFixed(2)}%`} />
-        <Row label="Execution" value="Keeper pays gas, takes up to 0.10% of output" tone="mute" />
+        <Row label="Execution" value={feeText} tone="mute" />
       </div>
 
       {kind === 'oco' && <Notice>One escrow, two exits: whichever price is hit first executes, and the other can never run.</Notice>}

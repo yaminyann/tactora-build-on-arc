@@ -1,0 +1,118 @@
+# Mainnet runbook
+
+Order of work from "contract is audited" to "live on Arc Mainnet". You run every mainnet step from your own wallets. Nothing in this repository deploys to mainnet or moves funds for you.
+
+Read first: [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md) (what is and is not proven), [deployment.md](deployment.md) (Foundry details), [deployment-coolify.md](deployment-coolify.md) (the stack).
+
+## 0. Wallets, and who may do what
+
+| Wallet | Used for | Where the key lives |
+| --- | --- | --- |
+| Contract owner | Owner functions on the order contract (timelocked config, pause, fees, keeper list) | Multisig, or a hardware wallet. Never on the server |
+| Platform admin(s) | Sign in to `/admin` (monitoring, restart or pause the workers, API keys, chat model) | Hardware or personal wallet. Listed in `PLATFORM_ADMIN_ADDRESSES`. Put the owner here too |
+| Keeper | Pays gas and earns the keeper fee | A hot key in the `keeper-worker` container only. A few USDC. Never the owner key |
+| Treasury | Receives the protocol fee from the contract | Any address you control. Defaults to the owner at deploy |
+| Fee recipient | Receives the aggregator swap fee | Set in `PLATFORM_FEE_RECIPIENT` |
+
+A platform admin can restart and pause the off-chain workers. A platform admin **cannot** change the contract: every contract change is a transaction signed by the owner wallet. That split is on purpose.
+
+## 1. Before the deploy
+
+1. External audit of `contracts/ArcTradeOrders.sol` at the exact commit and compiler settings (`foundry.toml`, `via_ir = true`, optimizer runs as set there). Fix, re-run `forge test`, re-audit changes.
+2. `forge build --sizes` shows the runtime size under 24,576 bytes (23,007 at the time of writing).
+3. Decide: owner (multisig), `configDelay` (use 172,800 s or more), the first set of feeds and tokens (verify each Chainlink feed address and its `decimals()` against Chainlink's directory), the routers to allowlist.
+4. Rehearse every step below on Arc Testnet with your own owner. The current testnet contract is v2: deploy v3 to testnet first, and run the admin tab against it.
+
+## 2. Deploy the contract
+
+```bash
+export ARC_RPC_URL=https://rpc.mainnet.arc.io
+cast wallet import deployer --interactive
+forge create contracts/ArcTradeOrders.sol:ArcTradeOrders \
+  --rpc-url "$ARC_RPC_URL" --account deployer --broadcast \
+  --constructor-args <OWNER> 0x3600000000000000000000000000000000000000 172800
+```
+
+Constructor: owner, quote token (USDC at its fixed Arc address), `configDelay` in seconds. The treasury starts as the owner. Arc has a 20 gwei base fee floor; a transaction priced below it is dropped silently.
+
+Record the address and the deployment transaction hash. Verify the source on the explorer.
+
+## 3. Configure the contract (owner wallet, `/admin` > Contract)
+
+Connect the **owner** wallet and use the Contract tab. Each queued change shows a countdown; you apply it after `configDelay`.
+
+1. Treasury: `setTreasury` (instant).
+2. Protocol fee: start at 0. Raising it is queued behind the timelock (ceiling 3%). Lowering is instant.
+3. Keeper fee (ceiling 1%): lowering is instant, raising is queued behind the timelock, like the protocol fee. Raising the delay is instant; lowering it is queued.
+4. Feeds for each supported token (queued, then applied).
+5. Swap routers (queued, then applied). Allow only reviewed routers: KyberSwap `0x6131B5fae19EA4f9D964eAc0408E4408b66337b5`, and 0x AllowanceHolder from 0x's own documentation. Never allowlist a token contract or anything that holds privileges over the orders contract.
+6. Limits (`setLimits`): max slippage, minimum DCA interval, max DCA buys. Minimum order size (`setMinOrderQuote`).
+7. Keeper allowlist: leave it off at first (anyone may execute and earn the fee). Turn it on only if you want your keeper to be the only executor; then add the keeper address first.
+
+Anything the brief calls "dynamic" is a setter with a ceiling. The ceilings (3% protocol fee, 1% keeper fee, 50% slippage cap, 14 day delay cap) are compiled in. Raising one needs a new contract.
+
+## 4. Environment
+
+```bash
+bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key --out deploy/coolify/production.env
+```
+
+This writes secrets (admin token, encryption key, database and Redis passwords, keeper key) into a git-ignored file. Open it yourself, never paste it into a chat or a ticket.
+
+Fill in by hand:
+
+- `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET`
+- `PLATFORM_ADMIN_ADDRESSES` (admins plus the owner)
+- `ALLOWED_ORIGINS` (your public URL)
+- `RPC_URL_Arc`, `VITE_RPC_URL_ARC` (your own provider, with a second URL after a comma for failover)
+- `KEEPER_WS_URL` (WebSocket RPC) if your provider offers one
+- `PLATFORM_FEE_BPS` and `PLATFORM_FEE_RECIPIENT` if you want a swap fee (together; max 100)
+- `ZEROEX_API_KEY` if you want 0x as a second quote source
+- `VITE_CIRCLE_CLIENT_KEY` only after setting the Passkey Domain in the Circle Console (and a Gas Station policy for sponsored mainnet gas)
+
+Fund the keeper wallet with a few USDC. Then:
+
+```bash
+bun run scripts/coolify/preflight.ts deploy/coolify/production.env
+```
+
+Preflight reads the chain: the RPC is the right network, the contract exists, who owns it, whether the keeper has gas and is not the owner key, whether the keeper is allowed to execute, whether the protocol fee has a treasury.
+
+## 5. Deploy the stack
+
+Coolify: new Docker Compose resource from the repository, compose file `/docker-compose.yml`, paste the environment file, mark `VITE_*` as build variables and the secrets as runtime only, give the `web` service your domain on port 80. Details in [deployment-coolify.md](deployment-coolify.md).
+
+Services: `web`, `api`, `keeper-worker`, `indexer-worker`, `postgres`, `redis`. Each has a health check and `restart: unless-stopped`.
+
+## 6. Verify (all of these)
+
+1. `https://<domain>/api/health`: `"ok": true`; keeper `running: true, leader: true, worker: true`; indexer `lagBlocks` near 0, `chainId` 5042, `contract` your address.
+2. Visit `https://<domain>/#/admin` with no wallet: you land on the home page. With a wallet that is not an admin: you land on Trade. Neither sees an admin screen.
+3. Connect an admin wallet, open Admin, sign once. System tab: Redis Connected, Database postgres, keeper Running, indexer Running, keeper gas balance above the warning line.
+4. Restart the keeper from the System tab. It returns to Running within a few seconds.
+5. Place a tiny order with a real small amount, wait for the keeper to fill it, check the explorer, check History. Cancel another to confirm the refund path.
+
+## 7. Day-two operations
+
+| Task | How |
+| --- | --- |
+| Top up keeper gas | Send USDC to the keeper address shown in System. The page warns under 1 USDC; `ALERT_WEBHOOK_URL` also alerts |
+| Hot standby keeper | `KEEPER_REPLICAS=2`. One leads through a Redis lock, the other takes over when the lock expires (within 30 s). A per-order claim prevents both sending the same fill |
+| Stop all execution quickly | System tab > Keeper > Pause (workers stop within a few seconds). This does not stop third-party keepers |
+| Stop everything on-chain | Owner wallet: Contract tab > Pause. New orders and executions stop; cancel, refund and withdraw keep working |
+| Rotate the keeper key | Fund the new wallet, change `KEEPER_PRIVATE_KEY`, redeploy `keeper-worker`. If the allowlist is on, add the new address first |
+| Rotate the admin token | Change `ADMIN_TOKEN`, redeploy `api` |
+| Add an admin | Add the address to `PLATFORM_ADMIN_ADDRESSES`, restart `api` |
+| Replace the contract | There is no upgrade path. Pause the old one, announce, let users cancel, deploy the new one, repeat steps 2 to 6 |
+| Backups | `pg-data` (history is rebuildable from the chain), `api-data` (`secrets.json`, `agent-llm.json`; keep a copy of `SECRETS_ENCRYPTION_KEY`) |
+
+## 8. If something looks wrong
+
+| Symptom | Check |
+| --- | --- |
+| System tab says "No worker reporting" | Is the container running? Are `REDIS_URL` and `DATABASE_URL` (built from the passwords) valid? Look at the worker's logs |
+| Keeper shows Standby on every replica | Redis lock held by a dead process: it expires on its own. If Redis restarted without persistence, it clears |
+| Orders do not fill | Keeper gas, the profit gate, missing feed for the token, allowlist on and keeper not listed, or the aggregator has no route |
+| Indexer lag grows | RPC rate limit (add a second RPC URL), or a worker restart loop (logs) |
+| 429 for everyone | `TRUSTED_PROXY_HOPS` too low behind the proxy |
+| Admin sign-in fails | The wallet is not in `PLATFORM_ADMIN_ADDRESSES` (restart `api` after changing it), or Redis is configured but down |

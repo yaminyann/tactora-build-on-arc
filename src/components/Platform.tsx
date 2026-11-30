@@ -1,12 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAccount, useSignMessage } from 'wagmi'
 import { clsx } from 'clsx'
 import { ExternalLink, LogOut } from 'lucide-react'
 import { buildAddressExplorerUrl, buildTxExplorerUrl } from '@/onchain-facts'
 import { fmtDateTime, fmtNum, fmtUsd, shortAddr } from '@/trading/format'
-import { adminCall, unitsToNumber, useAdminCredential, usePlatformAdmin, type PlatformResponse, type SecretsResponse, type UserStat } from '@/trading/platform'
-import { ConnectWalletButton } from '@/wallet/ConnectDialog'
+import { adminCall, unitsToNumber, type PlatformResponse, type SecretsResponse, type UserStat } from '@/trading/platform'
 import { AdminLlmSection } from './AdminLlm'
 import { Badge, Button, Empty, Notice, Panel, Segmented, Skeleton } from './ui'
 
@@ -29,93 +27,6 @@ function AddressLink({ chainId, address, full }: { chainId: number; address: str
       {full ? address : shortAddr(address)}
       <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
     </a>
-  )
-}
-
-// ---------- Sign in ----------
-
-function SignIn({ expired }: { expired: boolean }) {
-  const { address, isConnected } = useAccount()
-  const status = usePlatformAdmin(address)
-  const { signMessageAsync } = useSignMessage()
-  const [, setCredential] = useAdminCredential()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [tokenOpen, setTokenOpen] = useState(false)
-  const [tokenText, setTokenText] = useState('')
-
-  const walletSignIn = async () => {
-    if (!address) return
-    setBusy(true)
-    setError(null)
-    try {
-      const c = await adminCall<{ message: string; nonce: string }>('', `/admin/auth/challenge?address=${address}`)
-      const signature = await signMessageAsync({ message: c.message })
-      const r = await adminCall<{ token: string }>('', '/admin/auth/login', { method: 'POST', body: JSON.stringify({ address, nonce: c.nonce, signature }) })
-      setCredential(r.token)
-    } catch (e) {
-      const m = errText(e)
-      setError(/reject|denied|cancel/i.test(m) ? 'You cancelled the signature request.' : m)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="mx-auto max-w-xl space-y-4 py-6">
-      <div>
-        <h1 className="text-3xl">Platform</h1>
-        <p className="mt-1 text-sm text-mute">Volume, users, fees and API keys for the whole platform. Only a platform admin wallet can open it.</p>
-      </div>
-      <Panel raised className="space-y-3 p-4">
-        {expired && <Notice tone="warn" title="Your admin session ended">Sign in again to continue.</Notice>}
-        {!isConnected ? (
-          <>
-            <p className="text-sm">Connect the admin wallet, then sign one message. The message is not a transaction and costs nothing.</p>
-            <ConnectWalletButton className="min-h-[44px] px-4 text-sm" label="Connect admin wallet" />
-          </>
-        ) : status.isLoading ? (
-          <Skeleton className="h-11" />
-        ) : status.data && !status.data.configured ? (
-          <Notice tone="warn" title="No platform admin is set up">Set PLATFORM_ADMIN_ADDRESSES on the server, or sign in with the ADMIN_TOKEN below.</Notice>
-        ) : status.data?.admin ? (
-          <>
-            <p className="text-sm">
-              Connected as <span className="num font-semibold">{shortAddr(address ?? '')}</span>. Sign the one-time message to open the dashboard. It works for 8 hours.
-            </p>
-            <Button variant="primary" onClick={() => void walletSignIn()} loading={busy}>
-              Sign in with wallet
-            </Button>
-          </>
-        ) : (
-          <Notice tone="warn" title="This wallet is not a platform admin">
-            Connected as {shortAddr(address ?? '')}. Switch to the admin wallet, or sign in with the ADMIN_TOKEN below. The passkey wallet cannot sign in here: use a normal wallet.
-          </Notice>
-        )}
-        {error && <p className="text-xs font-semibold text-down" role="alert">{error}</p>}
-
-        <div className="border-t border-line pt-3">
-          <button className="min-h-[44px] text-xs font-semibold underline underline-offset-4" onClick={() => setTokenOpen((v) => !v)} aria-expanded={tokenOpen}>
-            Use the ADMIN_TOKEN instead
-          </button>
-          {tokenOpen && (
-            <form
-              className="mt-2 flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (tokenText.trim()) setCredential(tokenText.trim())
-              }}
-            >
-              <label className="min-w-0 flex-1">
-                <span className="sr-only">Admin token</span>
-                <input type="password" value={tokenText} onChange={(e) => setTokenText(e.target.value)} autoComplete="off" placeholder="ADMIN_TOKEN" className="num min-h-[44px] w-full border border-line bg-panel px-3 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink" />
-              </label>
-              <Button type="submit">Open</Button>
-            </form>
-          )}
-        </div>
-      </Panel>
-    </div>
   )
 }
 
@@ -441,7 +352,7 @@ function Keys({ token }: { token: string }) {
   )
 }
 
-function Dashboard({ token, onSignOut }: { token: string; onSignOut: () => void }) {
+export function PlatformDashboard({ token, onSignOut }: { token: string; onSignOut: () => void }) {
   const [days, setDays] = useState<7 | 30 | 90>(30)
   const q = useQuery({
     queryKey: ['platform-stats', token, days],
@@ -532,35 +443,5 @@ function Dashboard({ token, onSignOut }: { token: string; onSignOut: () => void 
       <Keys token={token} />
       <AdminLlmSection token={token} />
     </div>
-  )
-}
-
-/** The platform admin's page: statistics, revenue, users and API keys. The server checks every request. */
-export function Platform() {
-  const [token, setCredential] = useAdminCredential()
-  const session = useQuery({
-    queryKey: ['admin-session', token],
-    queryFn: () => adminCall<{ kind: 'wallet' | 'token'; address: string | null }>(token, '/admin/session'),
-    retry: false,
-    staleTime: 60_000,
-  })
-  const rejected = session.isError
-  const hadCredential = Boolean(token)
-
-  // A credential the server no longer accepts (expired session, wrong token) is dropped so the sign-in card shows.
-  useEffect(() => {
-    if (rejected && hadCredential) setCredential('')
-  }, [rejected, hadCredential, setCredential])
-
-  if (session.isLoading) return <Skeleton className="h-72" />
-  if (!session.data) return <SignIn expired={rejected && hadCredential} />
-  return (
-    <Dashboard
-      token={token}
-      onSignOut={() => {
-        if (token) void adminCall(token, '/admin/auth/logout', { method: 'POST' }).catch(() => undefined)
-        setCredential('')
-      }}
-    />
   )
 }

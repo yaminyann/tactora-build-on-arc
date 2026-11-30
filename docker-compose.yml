@@ -1,36 +1,98 @@
-# Arc Terminal for Coolify (also works with plain `docker compose up -d --build`).
+# Tactora for Coolify (also works with plain `docker compose up -d --build`).
 #
 # Services
-#   web  nginx: the app on port 80 and /api -> api. Give THIS service your domain in Coolify (port 80).
-#   api  Bun: quote gateway, keeper (executes orders), indexer, admin status. Run ONE copy only.
+#   web             nginx: the app on port 80 and /api -> api. Give THIS service your domain in Coolify (port 80).
+#   api             Bun API only (ROLE=api): quote gateway, admin API, history. Safe to scale: sessions, rate limits
+#                   and the response cache live in Redis.
+#   keeper-worker   Bun worker (ROLE=keeper): sends the order and DCA executions. Run 1, or 2 for a hot standby;
+#                   only the leader (a Redis lock) works and a claim per order stops double fills.
+#   indexer-worker  Bun worker (ROLE=indexer): writes contract events to Postgres. Same leader rule.
+#   postgres        the shared database (history, statistics, admin events)
+#   redis           leader locks, heartbeats, admin commands, sessions, rate limits, cache
 #
-# Every ${VARIABLE} below is set in Coolify's Environment Variables tab (or in an .env file next to this
-# file for plain docker compose). Secrets (ADMIN_TOKEN, KEEPER_PRIVATE_KEY, API keys) are used by api only.
-# Full guide: docs/deployment-coolify.md
+# Every ${VARIABLE} below is set in Coolify's Environment Variables tab (or in an .env file next to this file for
+# plain docker compose). Secrets (ADMIN_TOKEN, KEEPER_PRIVATE_KEY, database and Redis passwords, API keys) only reach the
+# containers that need them. Full guide: docs/deployment-coolify.md and docs/mainnet-runbook.md
+
+x-restart: &restart
+  restart: unless-stopped
+
+# What the three Bun services share. KEEPER_PRIVATE_KEY is NOT here: only keeper-worker gets it.
+x-backend-env: &backend-env
+  DATABASE_URL: postgres://${POSTGRES_USER:-tactora}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-tactora}
+  DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
+  REDIS_PREFIX: ${REDIS_PREFIX:-tactora}
+  # RPC (comma-separated list = failover in order). Empty uses the public RPC.
+  RPC_URL_Arc: ${RPC_URL_Arc:-}
+  RPC_URL_Arc_Testnet: ${RPC_URL_Arc_Testnet:-}
+  # Which chain the indexer and the keeper watch, and the contract they watch. Set the mainnet pair after deploying.
+  INDEXER_ENABLED: ${INDEXER_ENABLED:-true}
+  INDEXER_NETWORK: ${INDEXER_NETWORK:-arc-testnet}
+  INDEXER_INTERVAL_MS: ${INDEXER_INTERVAL_MS:-5000}
+  VITE_ORDERS_ADDRESS_ARC_TESTNET: ${VITE_ORDERS_ADDRESS_ARC_TESTNET:-}
+  VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
+  VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}
+  VITE_ORDERS_DEPLOY_TX_ARC_MAINNET: ${VITE_ORDERS_DEPLOY_TX_ARC_MAINNET:-}
+  ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+  # Quote providers (the keeper uses them too)
+  GATEWAY_PROVIDERS: ${GATEWAY_PROVIDERS:-0x,kyber,test-router,test-router-b}
+  ZEROEX_API_KEY: ${ZEROEX_API_KEY:-}
 
 services:
+  postgres:
+    <<: *restart
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tactora}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-tactora}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    <<: *restart
+    image: redis:7-alpine
+    # noeviction: locks, sessions and heartbeats must never be dropped to make room. Every key has a TTL.
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}", "--maxmemory", "${REDIS_MAXMEMORY:-256mb}", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+
   api:
+    <<: *restart
     build:
       context: .
       target: api
-    restart: unless-stopped
     expose:
       - "3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
+      <<: *backend-env
+      ROLE: api
       API_PORT: "3001"
-      # Operator access to /metrics and detailed /health. Required: the admin page uses it.
+      # Operator break-glass key for /metrics and detailed /health. Required.
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN (long random string)}
       # nginx + Coolify's proxy sit in front: 2 hops. Add 1 if you also use Cloudflare.
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-2}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
-      # RPC (comma-separated list = failover in order). Empty uses the public RPC.
-      RPC_URL_Arc: ${RPC_URL_Arc:-}
-      RPC_URL_Arc_Testnet: ${RPC_URL_Arc_Testnet:-}
-      KEEPER_WS_URL: ${KEEPER_WS_URL:-}
-      # Quote providers
-      GATEWAY_PROVIDERS: ${GATEWAY_PROVIDERS:-0x,kyber,test-router,test-router-b}
-      ZEROEX_API_KEY: ${ZEROEX_API_KEY:-}
-      # Platform dashboard: wallets allowed to sign in (comma-separated), and the key that encrypts API keys saved there.
+      # Wallets allowed into /admin (signature sign-in). Put the contract owner here too.
       PLATFORM_ADMIN_ADDRESSES: ${PLATFORM_ADMIN_ADDRESSES:-}
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
       # Agent chat model. The admin picks provider and model in the app; these only supply the keys.
@@ -46,23 +108,8 @@ services:
       # Platform fee on browser market swaps (0 = off, max 100 = 1%). Needs a recipient address when > 0.
       PLATFORM_FEE_BPS: ${PLATFORM_FEE_BPS:-0}
       PLATFORM_FEE_RECIPIENT: ${PLATFORM_FEE_RECIPIENT:-}
-      # Keeper: the wallet that submits order executions and earns the keeper fee.
-      KEEPER_ENABLED: ${KEEPER_ENABLED:-true}
-      KEEPER_NETWORK: ${KEEPER_NETWORK:-arc-testnet}
-      KEEPER_PRIVATE_KEY: ${KEEPER_PRIVATE_KEY:-}
-      KEEPER_INTERVAL_MS: ${KEEPER_INTERVAL_MS:-5000}
-      # Indexer: history, swaps and the admin page's owner log.
-      INDEXER_ENABLED: ${INDEXER_ENABLED:-true}
-      INDEXER_NETWORK: ${INDEXER_NETWORK:-arc-testnet}
-      INDEXER_INTERVAL_MS: ${INDEXER_INTERVAL_MS:-5000}
-      DATABASE_URL: ${DATABASE_URL:-sqlite://./data/indexer.db}
-      # The indexer starts at the contract's deployment block (from the VITE_ORDERS_DEPLOY_TX values below).
-      VITE_ORDERS_ADDRESS_ARC_TESTNET: ${VITE_ORDERS_ADDRESS_ARC_TESTNET:-}
-      VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
-      VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}
-      VITE_ORDERS_DEPLOY_TX_ARC_MAINNET: ${VITE_ORDERS_DEPLOY_TX_ARC_MAINNET:-}
-      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
     volumes:
+      # agent-llm.json and secrets.json (saved from the admin page) live here.
       - api-data:/app/data
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -71,7 +118,64 @@ services:
       retries: 5
       start_period: 20s
 
+  keeper-worker:
+    <<: *restart
+    build:
+      context: .
+      target: api
+    command: ["bun", "server/worker.ts"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: ${KEEPER_REPLICAS:-1}
+    environment:
+      <<: *backend-env
+      ROLE: keeper
+      WORKER_HEALTH_PORT: "3002"
+      KEEPER_ENABLED: ${KEEPER_ENABLED:-true}
+      KEEPER_NETWORK: ${KEEPER_NETWORK:-arc-testnet}
+      # The wallet that pays gas and earns the keeper fee. Its own key, never shared with the deployer or the owner.
+      KEEPER_PRIVATE_KEY: ${KEEPER_PRIVATE_KEY:-}
+      KEEPER_INTERVAL_MS: ${KEEPER_INTERVAL_MS:-5000}
+      KEEPER_WS_URL: ${KEEPER_WS_URL:-}
+      KEEPER_MAX_ACTIONS_PER_TICK: ${KEEPER_MAX_ACTIONS_PER_TICK:-25}
+      KEEPER_MIN_BALANCE_USDC: ${KEEPER_MIN_BALANCE_USDC:-1}
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3002/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  indexer-worker:
+    <<: *restart
+    build:
+      context: .
+      target: api
+    command: ["bun", "server/worker.ts"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: ${INDEXER_REPLICAS:-1}
+    environment:
+      <<: *backend-env
+      ROLE: indexer
+      WORKER_HEALTH_PORT: "3002"
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3002/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
   web:
+    <<: *restart
     build:
       context: .
       target: web
@@ -95,7 +199,6 @@ services:
         VITE_SUPPORT_URL: ${VITE_SUPPORT_URL:-}
         VITE_TERMS_URL: ${VITE_TERMS_URL:-}
         VITE_PRIVACY_URL: ${VITE_PRIVACY_URL:-}
-    restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
@@ -112,3 +215,5 @@ services:
 
 volumes:
   api-data:
+  pg-data:
+  redis-data:
