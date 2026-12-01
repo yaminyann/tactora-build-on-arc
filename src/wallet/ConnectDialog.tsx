@@ -1,3 +1,4 @@
+import { passkeyErrorMessage } from './passkeyErrors'
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import { ConnectKitButton, useModal } from 'connectkit'
 import { useAccount, useConnect } from 'wagmi'
@@ -18,18 +19,6 @@ const Ctx = createContext<Dialog>({ open: () => undefined })
 /** Opens the "Connect a wallet" dialog from anywhere. */
 export function useConnectDialog(): Dialog {
   return useContext(Ctx)
-}
-
-/** Plain-words messages for the ways a passkey prompt can fail. */
-export function passkeyErrorMessage(e: unknown): string {
-  const name = e instanceof Error ? e.name : ''
-  const msg = e instanceof Error ? e.message : ''
-  if (name === 'NotAllowedError') return 'The fingerprint prompt was cancelled or timed out. Try again.'
-  if (name === 'InvalidStateError') return 'A passkey for this name already exists on this device. Choose "Sign in" instead.'
-  if (name === 'SecurityError') return 'This passkey belongs to a different website address. The operator must add this address as the passkey domain in the Circle Console.'
-  if (name === 'NotSupportedError') return 'This browser or device does not support passkeys.'
-  if (/401|403|unauthor|client key|invalid credentials/i.test(msg)) return 'Circle rejected the Client Key. The operator must check VITE_CIRCLE_CLIENT_KEY and the allowed domain in the Circle Console.'
-  return (msg.split('Details:')[0].trim() || 'Could not use the passkey. Try again.').slice(0, 200)
 }
 
 function Choice({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
@@ -70,6 +59,8 @@ function ConnectDialog({ open, onClose }: { open: boolean; onClose: () => void }
       onClose()
     } catch (e) {
       setSessionCredential(null)
+      // The full error (with Circle's code and reason) is in the console for the operator.
+      console.error('[passkey wallet]', e)
       setError(passkeyErrorMessage(e))
     } finally {
       setBusy(null)

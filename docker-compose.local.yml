@@ -1,6 +1,25 @@
-# Local run of the full stack: docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+# Local run of the full stack, building the images here instead of pulling them:
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 # Publishes the web container on http://localhost:8080 (the base file only exposes it to a proxy such as Coolify).
+# The first build needs about 3 GB of free memory for the Vite step.
 services:
+  api:
+    build:
+      context: .
+      target: api
+    pull_policy: build
+  keeper-testnet:
+    pull_policy: never
+  keeper-mainnet:
+    pull_policy: never
+  indexer-testnet:
+    pull_policy: never
+  indexer-mainnet:
+    pull_policy: never
   web:
+    build:
+      context: .
+      target: web
+    pull_policy: build
     ports:
       - "8080:80"

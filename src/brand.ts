@@ -5,7 +5,7 @@
  * Social links are never invented: a link shows only when its variable is set. GitHub defaults to this
  * repository.
  */
-const env = import.meta.env
+import { env } from './runtimeEnv'
 
 const clean = (v: unknown): string | undefined => {
   if (typeof v !== 'string') return undefined

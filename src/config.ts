@@ -9,6 +9,7 @@ import { injected } from 'wagmi/connectors'
 import { getChain } from './onchain-facts'
 import { circleEnabled } from './wallet/circle'
 import { circlePasskey } from './wallet/circleConnector'
+import { env } from './runtimeEnv'
 
 /**
  * RPC URLs for a chain: VITE_RPC_URL_ARC_TESTNET / VITE_RPC_URL_ARC (comma-separated, tried in order) win over
@@ -25,7 +26,6 @@ function transportFor(urls: string[]) {
   return urls.length > 1 ? fallback(urls.map(one), { rank: false }) : one(urls[0])
 }
 
-const env = import.meta.env
 const testnetUrls = rpcUrls(env.VITE_RPC_URL_ARC_TESTNET, getChain(arcTestnet.id)?.rpcUrls[0], arcTestnet.rpcUrls.default.http[0])
 const mainnetUrls = rpcUrls(env.VITE_RPC_URL_ARC, getChain(arc.id)?.rpcUrls[0], arc.rpcUrls.default.http[0])
 
