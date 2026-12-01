@@ -8,12 +8,14 @@ This is the production-style way to run Tactora: six containers from one reposit
 | --- | --- | --- | --- |
 | `web` | nginx + the built frontend | Serves the app, forwards `/api/*` to `api` | Yes, port 80 behind Coolify's proxy |
 | `api` | Bun (`ROLE=api`) | Quote gateway, admin API, history, token list. No keeper, no indexer | No, internal only |
-| `keeper-worker` | Bun (`ROLE=keeper`) | Executes orders and DCA. Holds `KEEPER_PRIVATE_KEY` (no other service gets it) | No |
-| `indexer-worker` | Bun (`ROLE=indexer`) | Writes contract events to Postgres | No |
+| `keeper-testnet`, `keeper-mainnet` | Bun (`ROLE=keeper`) | One keeper per network. Executes orders and DCA. Each holds only its own network's wallet key (`KEEPER_PRIVATE_KEY_ARC_TESTNET`, `KEEPER_PRIVATE_KEY_ARC`) | No |
+| `indexer-testnet`, `indexer-mainnet` | Bun (`ROLE=indexer`) | One indexer per network. Writes contract events to Postgres (rows carry the chain id, so one database serves both) | No |
 | `postgres` | postgres:16 | History, statistics, admin events | No |
 | `redis` | redis:7 | Leader locks, order claims, heartbeats, admin commands, sessions, rate limits, response cache | No |
 
 Files: [`Dockerfile`](../Dockerfile) (targets `web` and `api`), [`docker-compose.yml`](../docker-compose.yml), [`deploy/nginx.conf`](../deploy/nginx.conf), [`scripts/coolify/gen-env.ts`](../scripts/coolify/gen-env.ts), [`scripts/coolify/preflight.ts`](../scripts/coolify/preflight.ts).
+
+**Testnet and mainnet side by side.** Both networks run in the same stack at the same time, so you can keep testing on Arc Testnet while mainnet is live. Each has its own contract address, keeper wallet, keeper, indexer, Redis lock, heartbeat, pause flag and per-order claims. Visitors switch in the app header; the admin System tab has a Testnet/Mainnet switch. A network whose contract address is empty stays idle and says so. Updating mainnet (a new contract address, a new keeper key, restarting or pausing its workers) only touches the mainnet services and values: the testnet ones keep running with the same values. `VITE_*` values are baked into `web`, so a change there rebuilds `web` for both networks, but the testnet values in it are unchanged.
 
 Scaling: `api` is stateless (sessions, rate limits and cache are in Redis), so it can run several replicas. The keeper and the indexer can run 2 replicas each as hot standbys (`KEEPER_REPLICAS`, `INDEXER_REPLICAS`): a Redis lock picks one leader, and a per-order claim stops two keepers filling the same order. Without `REDIS_URL` (plain `bun run server`) everything runs in one process as before. See [scaling.md](scaling.md) for keeper sharding.
 
@@ -29,7 +31,7 @@ bun run scripts/coolify/gen-env.ts --new-keeper-key
 This writes `deploy/coolify/production.env` (git-ignored, file mode 600) containing:
 
 - a random 64-character `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `POSTGRES_PASSWORD` and `REDIS_PASSWORD` (hex, safe inside the connection URLs compose builds);
-- a brand-new keeper wallet (`KEEPER_PRIVATE_KEY`) and prints its address;
+- two brand-new keeper wallets, one per network (`KEEPER_PRIVATE_KEY_ARC_TESTNET`, `KEEPER_PRIVATE_KEY_ARC`), and prints their addresses (testnet: fund from the faucet; mainnet: a few USDC);
 - the public testnet values copied from your local `.env`;
 - every other setting with a safe default and a comment.
 
@@ -56,7 +58,7 @@ Preflight reads the same variables the compose file uses and asks the chain: RPC
 5. Persistent storage: the compose file declares `pg-data` (Postgres), `redis-data` (Redis append-only file) and `api-data` (saved API keys and the chat model choice). Keep all three. Without `pg-data` the indexer re-reads history from the chain on every deploy.
 6. **Deploy.**
 
-Compose healthchecks decide readiness: `postgres` and `redis` first, then `api`, `keeper-worker` and `indexer-worker`, then `web`.
+Compose healthchecks decide readiness: `postgres` and `redis` first, then `api` and the four workers, then `web`.
 
 ## 3. Verify
 
@@ -71,7 +73,7 @@ Compose healthchecks decide readiness: `postgres` and `redis` first, then `api`,
 | --- | --- | --- |
 | `ADMIN_TOKEN` | **Yes** | Bearer token for operator endpoints. Min 24 characters |
 | `VITE_DEFAULT_NETWORK` | No (`arc-testnet`) | `arc` or `arc-testnet`. Which network a new visitor sees |
-| `KEEPER_NETWORK`, `INDEXER_NETWORK` | No (`arc-testnet`) | Network the keeper and indexer watch. Keep equal to the default network |
+| `API_NETWORKS` | No (`arc-testnet,arc`) | Networks the API answers for. The workers always run per network; a network with no contract address idles |
 | `VITE_ORDERS_ADDRESS_ARC_TESTNET`, `VITE_ORDERS_DEPLOY_TX_ARC_TESTNET` | For testnet orders | Contract and deployment transaction |
 | `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET` | For mainnet orders | Set after you deploy on mainnet |
 | `VITE_SWAP_TARGETS_ARC` | No | Extra reviewed routers the browser may swap through on mainnet |
@@ -79,14 +81,14 @@ Compose healthchecks decide readiness: `postgres` and `redis` first, then `api`,
 | `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | **Yes** | 16+ characters from `A-Za-z0-9._~-` (they sit inside connection URLs). `POSTGRES_USER`, `POSTGRES_DB`, `REDIS_PREFIX`, `REDIS_MAXMEMORY`, `DATABASE_POOL_MAX` are optional |
 | `KEEPER_REPLICAS`, `INDEXER_REPLICAS` | No (`1`) | 2 gives a hot standby. One leads (Redis lock), the other waits |
 | `KEEPER_ENABLED` | No (`true`) | Turns the keeper worker on |
-| `KEEPER_PRIVATE_KEY` | If keeper enabled | Dedicated low-balance wallet. Never the owner key. Only `keeper-worker` receives it |
+| `KEEPER_PRIVATE_KEY_ARC_TESTNET`, `KEEPER_PRIVATE_KEY_ARC` | Per network you run | One dedicated low-balance wallet per network. Never the owner key, never the same key on both. `KEEPER_PRIVATE_KEY` is only a fallback for testnet, never used on mainnet. Each keeper service receives only its own key |
 | `KEEPER_MAX_ACTIONS_PER_TICK`, `KEEPER_MIN_BALANCE_USDC` | No (`25`, `1`) | Cap on transactions per tick; gas balance below which the keeper warns |
 | `AGENT_LLM_DAILY_CALLS` | No (`2000`) | Daily cap on calls to the chat model, counted per `api` process (with N replicas the total can reach N times this). The per-client chat rate limit is shared through Redis |
 | `PLATFORM_FEE_BPS`, `PLATFORM_FEE_RECIPIENT` | No (`0`) | Swap fee (max 100 = 1%) and where it is paid |
 | `GATEWAY_PROVIDERS` | No | Quote providers. Default includes both testnet routers; they never answer on mainnet |
 | `ZEROEX_API_KEY` | No | Adds 0x as a provider on mainnet. KyberSwap needs no key |
 | `RPC_URL_Arc`, `RPC_URL_Arc_Testnet` | No | Comma-separated RPC list with failover. Empty uses the public RPC |
-| `KEEPER_WS_URL` | No | WebSocket RPC so new orders wake the keeper immediately |
+| `KEEPER_WS_URL_ARC_TESTNET`, `KEEPER_WS_URL_ARC` | No | WebSocket RPC per network so new orders wake that network's keeper immediately |
 | `INDEXER_ENABLED`, `INDEXER_INTERVAL_MS` | No | Indexer worker on by default. Compose builds `DATABASE_URL` for the bundled Postgres. For an external database set `DATABASE_URL` in the compose file yourself; a plain `bun run server` still defaults to SQLite |
 | `TRUSTED_PROXY_HOPS` | No (`2`) | Proxies between the internet and `api`. Coolify's proxy + nginx = 2; add 1 behind Cloudflare |
 | `ALLOWED_ORIGINS` | Recommended | Your public origin. Stops other sites using your quote service |
@@ -101,7 +103,7 @@ Never put a secret in a `VITE_*` variable: those are public and end up in the Ja
 
 - **Update**: push to the branch; Coolify rebuilds. Env changes to `VITE_*` need a rebuild of `web`; everything else only restarts `api`.
 - **Rotate the admin token**: change `ADMIN_TOKEN`, redeploy `api`.
-- **Rotate the keeper key**: fund the new wallet first, change `KEEPER_PRIVATE_KEY`, redeploy. Orders are unaffected: any wallet may execute them.
+- **Rotate a keeper key**: fund the new wallet first, change that network's `KEEPER_PRIVATE_KEY_ARC` or `_ARC_TESTNET`, redeploy that keeper service only. Orders are unaffected: any wallet may execute them.
 - **Low keeper gas**: the Admin System tab shows the balance and warns under 1 USDC; `ALERT_WEBHOOK_URL` also alerts.
 - **Restart or pause a worker**: Admin > System > Restart or Pause. It goes through Redis; the worker acts within a few seconds.
 - **Logs**: Coolify -> the service -> Logs. Secrets are redacted from log lines and alerts.
@@ -117,7 +119,7 @@ Never put a secret in a `VITE_*` variable: those are public and end up in the Ja
 | Everyone gets 429 | `TRUSTED_PROXY_HOPS=0` behind the proxy, so all users share one address | Set it to `2` |
 | Orders never fill | Keeper off, no gas, or unprofitable | Admin > System; fund the keeper wallet |
 | Admin link missing | Connected wallet is not in `PLATFORM_ADMIN_ADDRESSES` | Add it and restart `api` |
-| System shows "No worker reporting" | Worker container down, or it cannot reach Redis or Postgres | `docker compose logs keeper-worker` (or `indexer-worker`) |
+| System shows "No worker reporting" | Worker container down, or it cannot reach Redis or Postgres | `docker compose logs keeper-mainnet` (or `keeper-testnet`, `indexer-mainnet`, `indexer-testnet`) (or `indexer-worker`) |
 | Deploy stops at "set POSTGRES_PASSWORD" or "set REDIS_PASSWORD" | Required variable missing | Add it in the environment tab |
 | "Owner history needs the indexer" | `INDEXER_ENABLED` is not `true` or still syncing | Enable it; check indexer lag |
 | Token list empty on mainnet | KyberSwap registry unreachable from the server | Check outbound HTTPS from the container |

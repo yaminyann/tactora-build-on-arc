@@ -4,6 +4,7 @@ import { clsx } from 'clsx'
 import { ExternalLink, LogOut } from 'lucide-react'
 import { buildAddressExplorerUrl, buildTxExplorerUrl } from '@/onchain-facts'
 import { fmtDateTime, fmtNum, fmtUsd, shortAddr } from '@/trading/format'
+import type { NetworkKey } from '@/trading/networks'
 import { adminCall, unitsToNumber, type PlatformResponse, type SecretsResponse, type UserStat } from '@/trading/platform'
 import { AdminLlmSection } from './AdminLlm'
 import { Badge, Button, Empty, Notice, Panel, Segmented, Skeleton } from './ui'
@@ -352,11 +353,11 @@ function Keys({ token }: { token: string }) {
   )
 }
 
-export function PlatformDashboard({ token, onSignOut }: { token: string; onSignOut: () => void }) {
+export function PlatformDashboard({ token, onSignOut, network }: { token: string; onSignOut: () => void; network: NetworkKey }) {
   const [days, setDays] = useState<7 | 30 | 90>(30)
   const q = useQuery({
-    queryKey: ['platform-stats', token, days],
-    queryFn: () => adminCall<PlatformResponse>(token, `/admin/platform/stats?days=${days}&users=200`),
+    queryKey: ['platform-stats', token, days, network],
+    queryFn: () => adminCall<PlatformResponse>(token, `/admin/platform/stats?days=${days}&users=200&network=${network}`),
     refetchInterval: 30_000,
     retry: false,
   })

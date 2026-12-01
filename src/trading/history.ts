@@ -35,7 +35,7 @@ export function useServerSwaps(chainId: number, owner: Address | undefined) {
     retry: false,
     refetchInterval: 30_000,
     queryFn: async (): Promise<ServerSwap[]> => {
-      const res = await fetch(`/api/swaps?owner=${owner}&limit=50`)
+      const res = await fetch(`/api/swaps?owner=${owner}&limit=50&chainId=${chainId}`)
       if (!res.ok) return []
       const body = (await res.json()) as { swaps?: ServerSwap[] }
       return (body.swaps ?? []).filter((s) => s.chainId === chainId)

@@ -162,7 +162,7 @@ export function useAdminConfig(network: NetworkConfig) {
     refetchInterval: 15_000,
     retry: false,
     queryFn: async (): Promise<AdminConfig | null> => {
-      const res = await fetch('/api/admin-events?limit=500')
+      const res = await fetch(`/api/admin-events?limit=500&chainId=${network.chainId}`)
       if (res.status === 503) return null
       if (!res.ok) throw new Error('Could not load owner history')
       const json = (await res.json()) as { events: { name: string; blockTime: number; txHash: string; args: Record<string, unknown> }[] }

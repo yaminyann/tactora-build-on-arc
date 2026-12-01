@@ -1,8 +1,11 @@
 /**
  * Background worker: runs the keeper or the indexer as its own process, apart from the API.
  *
- *   ROLE=keeper   bun run server/worker.ts     sends the order executions
- *   ROLE=indexer  bun run server/worker.ts     writes chain events to the database
+ *   ROLE=keeper   KEEPER_NETWORK=arc|arc-testnet    bun run server/worker.ts     sends the order executions
+ *   ROLE=indexer  INDEXER_NETWORK=arc|arc-testnet   bun run server/worker.ts     writes chain events to the database
+ *
+ * One worker serves one network. Run one keeper and one indexer per network: their locks, heartbeats, commands and
+ * claims are named after the network, so testnet and mainnet cannot affect each other.
  *
  * Run as many copies as you like. With REDIS_URL set, the copies elect a leader: only the holder of the lock works,
  * the others wait and take over within the lock TTL if it stops (a crash, a lost network, a restart). A keeper also
@@ -15,14 +18,15 @@
 import { keeperStatus, startKeeper } from './keeper'
 import { indexerStatus, startIndexer } from './indexer/runtime'
 import { LeaderElection } from './leader'
-import { isPaused, popCommand, publishHeartbeat, redisConfigured, redisHealthy, releaseLock, tryLock, type Component } from './redis'
+import { isPaused, popCommand, publishHeartbeat, redisConfigured, redisHealthy, releaseLock, tryLock } from './redis'
+import { parseNetKey, scoped } from './networks'
 
 interface Runnable {
   stop: () => void
 }
 
 interface Spec {
-  name: Component
+  name: string
   start: () => Promise<Runnable | null> | Runnable | null
   status: () => Record<string, unknown>
 }
@@ -100,22 +104,24 @@ if (role !== 'keeper' && role !== 'indexer') {
   process.exit(1)
 }
 
+const net = parseNetKey(role === 'keeper' ? process.env.KEEPER_NETWORK : process.env.INDEXER_NETWORK)
+
 const spec: Spec =
   role === 'keeper'
     ? {
-        name: 'keeper',
+        name: scoped('keeper', net),
         start: () =>
           startKeeper(
             redisConfigured()
               ? {
-                  lockItem: (key) => tryLock(`item:${key}`, lockOwner, 90_000),
-                  unlockItem: (key) => releaseLock(`item:${key}`, lockOwner),
+                  lockItem: (key) => tryLock(`item:${net}:${key}`, lockOwner, 90_000),
+                  unlockItem: (key) => releaseLock(`item:${net}:${key}`, lockOwner),
                 }
               : {},
           ),
-        status: () => ({ ...keeperStatus() }),
+        status: () => ({ ...keeperStatus(), network: net }),
       }
-    : { name: 'indexer', start: () => startIndexer(), status: () => ({ ...indexerStatus() }) }
+    : { name: scoped('indexer', net), start: () => startIndexer(), status: () => ({ ...indexerStatus(), network: net }) }
 
 if (!redisConfigured()) console.warn(`[worker:${role}] REDIS_URL is not set: this worker runs alone, with no leader election and no admin heartbeat.`)
 const worker = await run(spec)
@@ -133,4 +139,4 @@ Bun.serve({
       : new Response(JSON.stringify({ ok: true, ...worker.health() }), { headers: { 'content-type': 'application/json' } })
   },
 })
-console.log(`[worker:${role}] started (health on :${port}, redis ${redisConfigured() ? 'on' : 'off'}, heartbeat age ${Math.round((Date.now() - lastHeartbeatOk) / 1000)}s)`)
+console.log(`[worker:${role}@${net}] started (health on :${port}, redis ${redisConfigured() ? 'on' : 'off'}, heartbeat age ${Math.round((Date.now() - lastHeartbeatOk) / 1000)}s)`)

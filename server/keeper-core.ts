@@ -3,6 +3,7 @@
  * nonce allocation, profitability, gas-price floor, standby gating and key loading.
  */
 import fs from 'node:fs'
+import { keeperKeyEnvFor, NETS, type NetKey } from './networks'
 
 /** Hands out consecutive nonces within one tick, re-synced from the chain's pending count each tick. */
 export class NonceTracker {
@@ -94,15 +95,19 @@ export class StandbyGate {
 /**
  * Loads the keeper key. KEEPER_PRIVATE_KEY_FILE (for example a Docker or Kubernetes secret mount)
  * wins over KEEPER_PRIVATE_KEY so the key never has to sit in the process environment.
+ * With `net`, that network's own variables (KEEPER_PRIVATE_KEY_FILE_ARC, KEEPER_PRIVATE_KEY_ARC_TESTNET, ...) come first
+ * and the shared ones are only a fallback, so a testnet key is never used on mainnet by accident of naming.
  */
-export function loadKeeperKey(env: Record<string, string | undefined> = process.env, read: (p: string) => string = (p) => fs.readFileSync(p, 'utf8')): { key?: `0x${string}`; error?: string } {
-  let raw = env.KEEPER_PRIVATE_KEY
-  const file = env.KEEPER_PRIVATE_KEY_FILE
+export function loadKeeperKey(env: Record<string, string | undefined> = process.env, read: (p: string) => string = (p) => fs.readFileSync(p, 'utf8'), net?: NetKey): { key?: `0x${string}`; error?: string } {
+  const suffix = net ? NETS[net].suffix : null
+  const fileVar = (suffix && env[`KEEPER_PRIVATE_KEY_FILE_${suffix}`] ? `KEEPER_PRIVATE_KEY_FILE_${suffix}` : 'KEEPER_PRIVATE_KEY_FILE') as string
+  let raw = net ? keeperKeyEnvFor(net, env).value : env.KEEPER_PRIVATE_KEY
+  const file = env[fileVar]
   if (file) {
     try {
       raw = read(file)
     } catch {
-      return { error: 'KEEPER_PRIVATE_KEY_FILE could not be read.' }
+      return { error: `${fileVar} could not be read.` }
     }
   }
   const key = raw?.trim()

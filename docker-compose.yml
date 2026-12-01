@@ -4,9 +4,9 @@
 #   web             nginx: the app on port 80 and /api -> api. Give THIS service your domain in Coolify (port 80).
 #   api             Bun API only (ROLE=api): quote gateway, admin API, history. Safe to scale: sessions, rate limits
 #                   and the response cache live in Redis.
-#   keeper-worker   Bun worker (ROLE=keeper): sends the order and DCA executions. Run 1, or 2 for a hot standby;
-#                   only the leader (a Redis lock) works and a claim per order stops double fills.
-#   indexer-worker  Bun worker (ROLE=indexer): writes contract events to Postgres. Same leader rule.
+#   keeper-testnet / keeper-mainnet     Bun workers (ROLE=keeper), one per network: send the order and DCA executions. Run 1
+#                   each, or 2 for a hot standby; only the leader (a Redis lock) works and a claim per order stops double fills.
+#   indexer-testnet / indexer-mainnet   Bun workers (ROLE=indexer), one per network: write contract events to Postgres.
 #   postgres        the shared database (history, statistics, admin events)
 #   redis           leader locks, heartbeats, admin commands, sessions, rate limits, cache
 #
@@ -26,9 +26,8 @@ x-backend-env: &backend-env
   # RPC (comma-separated list = failover in order). Empty uses the public RPC.
   RPC_URL_Arc: ${RPC_URL_Arc:-}
   RPC_URL_Arc_Testnet: ${RPC_URL_Arc_Testnet:-}
-  # Which chain the indexer and the keeper watch, and the contract they watch. Set the mainnet pair after deploying.
+  # Both networks run side by side. Set a network's contract pair after you deploy there; until then its workers idle.
   INDEXER_ENABLED: ${INDEXER_ENABLED:-true}
-  INDEXER_NETWORK: ${INDEXER_NETWORK:-arc-testnet}
   INDEXER_INTERVAL_MS: ${INDEXER_INTERVAL_MS:-5000}
   VITE_ORDERS_ADDRESS_ARC_TESTNET: ${VITE_ORDERS_ADDRESS_ARC_TESTNET:-}
   VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
@@ -38,6 +37,59 @@ x-backend-env: &backend-env
   # Quote providers (the keeper uses them too)
   GATEWAY_PROVIDERS: ${GATEWAY_PROVIDERS:-0x,kyber,test-router,test-router-b}
   ZEROEX_API_KEY: ${ZEROEX_API_KEY:-}
+
+# Shared by the four workers. KEEPER_PRIVATE_KEY_* are set per service below: each keeper gets only its own network's key.
+x-keeper-env: &keeper-env
+  <<: *backend-env
+  ROLE: keeper
+  WORKER_HEALTH_PORT: "3002"
+  KEEPER_ENABLED: ${KEEPER_ENABLED:-true}
+  KEEPER_INTERVAL_MS: ${KEEPER_INTERVAL_MS:-5000}
+  KEEPER_MAX_ACTIONS_PER_TICK: ${KEEPER_MAX_ACTIONS_PER_TICK:-25}
+  KEEPER_MIN_BALANCE_USDC: ${KEEPER_MIN_BALANCE_USDC:-1}
+
+x-indexer-env: &indexer-env
+  <<: *backend-env
+  ROLE: indexer
+  WORKER_HEALTH_PORT: "3002"
+
+x-keeper: &keeper
+  build:
+    context: .
+    target: api
+  command: ["bun", "server/worker.ts"]
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  deploy:
+    replicas: ${KEEPER_REPLICAS:-1}
+  healthcheck:
+    test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3002/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 15s
+    timeout: 5s
+    retries: 5
+    start_period: 20s
+
+x-indexer: &indexer
+  build:
+    context: .
+    target: api
+  command: ["bun", "server/worker.ts"]
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  deploy:
+    replicas: ${INDEXER_REPLICAS:-1}
+  healthcheck:
+    test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3002/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 15s
+    timeout: 5s
+    retries: 5
+    start_period: 20s
 
 services:
   postgres:
@@ -87,6 +139,9 @@ services:
       <<: *backend-env
       ROLE: api
       API_PORT: "3001"
+      # Networks the API answers for (comma list) and the one used when a request names none.
+      API_NETWORKS: ${API_NETWORKS:-arc-testnet,arc}
+      VITE_DEFAULT_NETWORK: ${VITE_DEFAULT_NETWORK:-arc-testnet}
       # Operator break-glass key for /metrics and detailed /health. Required.
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN (long random string)}
       # nginx + Coolify's proxy sit in front: 2 hops. Add 1 if you also use Cloudflare.
@@ -118,61 +173,37 @@ services:
       retries: 5
       start_period: 20s
 
-  keeper-worker:
-    <<: *restart
-    build:
-      context: .
-      target: api
-    command: ["bun", "server/worker.ts"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    deploy:
-      replicas: ${KEEPER_REPLICAS:-1}
+  # One keeper and one indexer PER NETWORK. Each has its own wallet, lock, heartbeat and claims, so testnet and mainnet
+  # cannot affect each other: change, break or redeploy one without touching the other. A network whose contract address
+  # is not set yet stays idle and says so on the admin System tab.
+  keeper-testnet:
+    <<: [*restart, *keeper]
     environment:
-      <<: *backend-env
-      ROLE: keeper
-      WORKER_HEALTH_PORT: "3002"
-      KEEPER_ENABLED: ${KEEPER_ENABLED:-true}
-      KEEPER_NETWORK: ${KEEPER_NETWORK:-arc-testnet}
-      # The wallet that pays gas and earns the keeper fee. Its own key, never shared with the deployer or the owner.
-      KEEPER_PRIVATE_KEY: ${KEEPER_PRIVATE_KEY:-}
-      KEEPER_INTERVAL_MS: ${KEEPER_INTERVAL_MS:-5000}
-      KEEPER_WS_URL: ${KEEPER_WS_URL:-}
-      KEEPER_MAX_ACTIONS_PER_TICK: ${KEEPER_MAX_ACTIONS_PER_TICK:-25}
-      KEEPER_MIN_BALANCE_USDC: ${KEEPER_MIN_BALANCE_USDC:-1}
-    healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3002/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
+      <<: *keeper-env
+      KEEPER_NETWORK: arc-testnet
+      # KEEPER_PRIVATE_KEY is only a fallback for the testnet wallet, never for mainnet.
+      KEEPER_PRIVATE_KEY_ARC_TESTNET: ${KEEPER_PRIVATE_KEY_ARC_TESTNET:-${KEEPER_PRIVATE_KEY:-}}
+      KEEPER_WS_URL_ARC_TESTNET: ${KEEPER_WS_URL_ARC_TESTNET:-${KEEPER_WS_URL:-}}
 
-  indexer-worker:
-    <<: *restart
-    build:
-      context: .
-      target: api
-    command: ["bun", "server/worker.ts"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    deploy:
-      replicas: ${INDEXER_REPLICAS:-1}
+  keeper-mainnet:
+    <<: [*restart, *keeper]
     environment:
-      <<: *backend-env
-      ROLE: indexer
-      WORKER_HEALTH_PORT: "3002"
-    healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3002/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
+      <<: *keeper-env
+      KEEPER_NETWORK: arc
+      KEEPER_PRIVATE_KEY_ARC: ${KEEPER_PRIVATE_KEY_ARC:-}
+      KEEPER_WS_URL_ARC: ${KEEPER_WS_URL_ARC:-}
+
+  indexer-testnet:
+    <<: [*restart, *indexer]
+    environment:
+      <<: *indexer-env
+      INDEXER_NETWORK: arc-testnet
+
+  indexer-mainnet:
+    <<: [*restart, *indexer]
+    environment:
+      <<: *indexer-env
+      INDEXER_NETWORK: arc
 
   web:
     <<: *restart

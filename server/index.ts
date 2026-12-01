@@ -43,7 +43,8 @@ import { computePlatformStats } from './platform-stats'
 import { erc20Abi, type Address } from 'viem'
 import { getUsdc } from '../src/onchain-facts'
 import { publicClientFor } from './rpc'
-import { indexerDb, indexerStatus, initIndexerReadonly, startIndexer, type IndexerHandle } from './indexer/runtime'
+import { indexedChainIds, indexerDb, indexerProblem, indexerStatus, initIndexerReadonly, startIndexer, type IndexerHandle } from './indexer/runtime'
+import { NET_KEYS, NETS, netByChainId, ordersAddressFor, parseNetKey, scoped, type NetKey } from './networks'
 import { isPaused, pushCommand, readHeartbeat, redisConfigured, redisHealthy, redisLastError, releaseLock, setPaused, sharedAllow, tryLock, type Component } from './redis'
 import { redisSessionStore } from './session-store'
 import { adminEventsFor, clampLimit, eventCounts, historyFor, platformRows, swapCount, swapsFor, validOwner } from './indexer/queries'
@@ -131,28 +132,58 @@ let indexerHandle: IndexerHandle | null = null
 const localPaused: Record<Component, boolean> = { keeper: false, indexer: false }
 const lockOwner = `${process.env.HOSTNAME ?? 'local'}:${process.pid}`
 
+// Networks. A single process (ROLE=all) runs the keeper and the indexer for the one network in KEEPER_NETWORK and
+// INDEXER_NETWORK. With separate workers the API serves every network listed in API_NETWORKS (default: both) and reads
+// each one's worker through Redis, so testnet and mainnet are independent.
+const localNet = parseNetKey(process.env.INDEXER_NETWORK)
+const apiNets: NetKey[] = monolith
+  ? [localNet]
+  : NET_KEYS.filter((n) => parseList(process.env.API_NETWORKS ?? NET_KEYS.join(',')).includes(n))
+const defaultNet: NetKey = monolith ? localNet : apiNets.includes(parseNetKey(process.env.VITE_DEFAULT_NETWORK)) ? parseNetKey(process.env.VITE_DEFAULT_NETWORK) : (apiNets[0] ?? 'arc-testnet')
+
+/** The network a request is about: ?network=arc|arc-testnet or ?chainId=<id>; the default network when neither is given. */
+function netOf(url: URL, bodyChainId?: unknown): NetKey | null {
+  const byName = url.searchParams.get('network')
+  const raw = bodyChainId ?? url.searchParams.get('chainId')
+  const chain = raw === null || raw === undefined || raw === '' ? null : Number(raw)
+  const net = byName ? (NET_KEYS.includes(byName as NetKey) ? (byName as NetKey) : null) : chain !== null ? (netByChainId(chain)?.key ?? null) : defaultNet
+  return net && apiNets.includes(net) ? net : null
+}
+const badNetwork = () => json({ error: { code: 'NETWORK_NOT_SERVED', message: `This backend serves: ${apiNets.map((n) => NETS[n].label).join(', ')}.` } }, 400)
+
 function startLocalKeeper() {
-  keeperHandle = startKeeper(redisConfigured() ? { lockItem: (k) => tryLock(`item:${k}`, lockOwner, 90_000), unlockItem: (k) => releaseLock(`item:${k}`, lockOwner) } : {})
+  keeperHandle = startKeeper(redisConfigured() ? { lockItem: (k) => tryLock(`item:${localNet}:${k}`, lockOwner, 90_000), unlockItem: (k) => releaseLock(`item:${localNet}:${k}`, lockOwner) } : {})
 }
 async function startLocalIndexer() {
   indexerHandle = await startIndexer()
 }
 
 const NO_WORKER = 'No worker is reporting. Check that its container is running and that REDIS_URL, DATABASE_URL and the contract address are set.'
+const NOT_HERE = 'This single process runs only one network. Use separate workers (ROLE=api plus keeper and indexer workers) to run both.'
 
-async function keeperView() {
-  if (monolith) return { ...keeperStatus(), leader: true, paused: localPaused.keeper, worker: false, heartbeatAgeSec: 0 }
-  const hb = await readHeartbeat('keeper')
-  const base = { ...keeperStatus(), running: false, enabled: false, keeperAddress: null as string | null, lastTick: null as number | null, executed: 0, openOrders: 0, openDcas: 0, backedOff: 0, notes: [] as string[] }
-  if (!hb) return { ...base, lastError: NO_WORKER, leader: false, paused: await isPaused('keeper'), worker: false, heartbeatAgeSec: null as number | null }
+async function keeperView(net: NetKey = defaultNet) {
+  if (monolith) {
+    if (net !== localNet) return { ...keeperStatus(), running: false, enabled: false, lastError: NOT_HERE, leader: false, paused: false, worker: false, heartbeatAgeSec: null as number | null }
+    return { ...keeperStatus(), leader: true, paused: localPaused.keeper, worker: false, heartbeatAgeSec: 0 }
+  }
+  const id = scoped('keeper', net)
+  const hb = await readHeartbeat(id)
+  const base = { ...keeperStatus(), network: net, running: false, enabled: false, keeperAddress: null as string | null, lastTick: null as number | null, executed: 0, openOrders: 0, openDcas: 0, backedOff: 0, notes: [] as string[] }
+  if (!hb) return { ...base, lastError: NO_WORKER, leader: false, paused: await isPaused(id), worker: false, heartbeatAgeSec: null as number | null }
   return { ...base, ...(hb.status as Partial<typeof base>), leader: hb.leader, paused: hb.paused, worker: true, heartbeatAgeSec: hb.ageSec as number | null, instance: hb.instance }
 }
 
-async function indexerView() {
-  if (monolith) return { ...indexerStatus(), leader: true, paused: localPaused.indexer, worker: false, heartbeatAgeSec: 0 }
-  const hb = await readHeartbeat('indexer')
-  const base = indexerStatus()
-  if (!hb) return { ...base, running: false, lastError: NO_WORKER, leader: false, paused: await isPaused('indexer'), worker: false, heartbeatAgeSec: null as number | null }
+async function indexerView(net: NetKey = defaultNet) {
+  const chainId = NETS[net].chainId
+  const contract = ordersAddressFor(net) ?? null
+  if (monolith) {
+    if (net !== localNet) return { ...indexerStatus(), running: false, chainId, contract, lastError: NOT_HERE, leader: false, paused: false, worker: false, heartbeatAgeSec: null as number | null }
+    return { ...indexerStatus(), leader: true, paused: localPaused.indexer, worker: false, heartbeatAgeSec: 0 }
+  }
+  const id = scoped('indexer', net)
+  const hb = await readHeartbeat(id)
+  const base = { ...indexerStatus(), chainId, contract }
+  if (!hb) return { ...base, running: false, lastError: indexerProblem(net) ?? NO_WORKER, leader: false, paused: await isPaused(id), worker: false, heartbeatAgeSec: null as number | null }
   return { ...base, ...(hb.status as Partial<typeof base>), leader: hb.leader, paused: hb.paused, worker: true, heartbeatAgeSec: hb.ageSec as number | null, instance: hb.instance }
 }
 
@@ -160,7 +191,7 @@ async function databaseView() {
   const idx = indexerDb()
   const url = process.env.DATABASE_URL ?? 'sqlite://./data/indexer.db'
   const kind = url.startsWith('postgres') ? 'postgres' : 'sqlite'
-  if (!idx) return { kind, ok: false, error: 'The database is not open in this process (the indexer is off or could not start).' }
+  if (!idx) return { kind, ok: false, error: 'The database is not open in this process (the indexer is off, or no network has a contract address yet).' }
   try {
     await idx.db`select 1`
     return { kind, ok: true, error: null as string | null }
@@ -171,28 +202,36 @@ async function databaseView() {
 
 /** Everything the admin page's system tab shows. Operator only. */
 async function systemView() {
-  const [keeper, indexer, database, redisOk] = await Promise.all([keeperView(), indexerView(), databaseView(), redisHealthy()])
+  const [database, redisOk, perNet] = await Promise.all([
+    databaseView(),
+    redisHealthy(),
+    Promise.all(apiNets.map(async (n) => [n, { label: NETS[n].label, chainId: NETS[n].chainId, contract: ordersAddressFor(n) ?? null, keeper: await keeperView(n), indexer: await indexerView(n) }] as const)),
+  ])
+  const networks = Object.fromEntries(perNet)
   return {
     role,
     distributed: !monolith,
     redis: { configured: redisConfigured(), ok: redisOk, error: redisConfigured() && !redisOk ? redisLastError() : null },
     database,
-    keeper,
-    indexer,
+    defaultNetwork: defaultNet,
+    networks,
     gateway: gateway.status(),
     uptimeSeconds: Math.floor((Date.now() - metrics.startedAt) / 1000),
     now: Date.now(),
   }
 }
 
-/** Restart, pause or resume the keeper or the indexer, whichever process runs it. */
-async function controlComponent(component: Component, action: 'restart' | 'pause' | 'resume'): Promise<{ ok: boolean; message: string }> {
+/** Restart, pause or resume the keeper or the indexer of one network, whichever process runs it. */
+async function controlComponent(net: NetKey, component: Component, action: 'restart' | 'pause' | 'resume'): Promise<{ ok: boolean; message: string }> {
+  const label = `${NETS[net].label} ${component}`
   if (!monolith) {
+    const id = scoped(component, net)
     if (!redisConfigured() || !(await redisHealthy())) return { ok: false, message: 'Controlling a separate worker needs Redis, and Redis is not answering.' }
-    if (action === 'restart') return (await pushCommand(component, 'restart')) ? { ok: true, message: `Restart sent to the ${component} worker. It restarts within a few seconds.` } : { ok: false, message: 'Could not send the command.' }
-    await setPaused(component, action === 'pause')
-    return { ok: true, message: `${component} ${action === 'pause' ? 'paused' : 'resumed'}. Workers see it within a few seconds.` }
+    if (action === 'restart') return (await pushCommand(id, 'restart')) ? { ok: true, message: `Restart sent to the ${label} worker. It restarts within a few seconds.` } : { ok: false, message: 'Could not send the command.' }
+    await setPaused(id, action === 'pause')
+    return { ok: true, message: `${label} ${action === 'pause' ? 'paused' : 'resumed'}. Workers see it within a few seconds.` }
   }
+  if (net !== localNet) return { ok: false, message: NOT_HERE }
   const stop = () => (component === 'keeper' ? keeperHandle?.stop() : indexerHandle?.stop())
   const start = async () => (component === 'keeper' ? startLocalKeeper() : startLocalIndexer())
   if (action === 'pause') {
@@ -238,6 +277,15 @@ const server = Bun.serve({
     if (url.pathname === '/health') {
       const keeper = await keeperView()
       const indexerNow = await indexerView()
+      // Both networks at a glance (public: contract addresses are public, errors stay with the operators).
+      const networks = Object.fromEntries(
+        await Promise.all(
+          apiNets.map(async (n) => {
+            const [k, i] = await Promise.all([keeperView(n), indexerView(n)])
+            return [n, { label: NETS[n].label, chainId: NETS[n].chainId, contract: ordersAddressFor(n) ?? null, keeper: { running: k.running, leader: k.leader, paused: k.paused }, indexer: { running: i.running, lagBlocks: i.lagBlocks, paused: i.paused } }] as const
+          }),
+        ),
+      )
       // The public view hides the keeper address and raw errors (an error string can embed an RPC URL).
       const view = operator
         ? keeper
@@ -249,6 +297,8 @@ const server = Bun.serve({
         keeper: view,
         indexer: operator ? indexerNow : { ...indexerNow, lastError: indexerNow.lastError ? 'Indexer reported an error. Details are restricted to operators.' : null },
         automationProviders: listProviders(keeper.running),
+        defaultNetwork: defaultNet,
+        networks,
         agentChat: { enabled: llmStore.get().enabled, mode: llmStore.get().fallback ? 'fallback' : 'single' },
         platformFee: platform.fee ? { bps: platform.fee.bps, ...(operator ? { recipient: platform.fee.recipient } : {}) } : null,
         ...(operator && platform.problem ? { platformFeeProblem: platform.problem } : {}),
@@ -327,19 +377,22 @@ const server = Bun.serve({
       if (url.pathname === '/admin/session') return json({ kind: session ? 'wallet' : 'token', address: session?.address ?? null, expiresAt: session?.expiresAt ?? null })
 
       if (url.pathname === '/admin/system' && req.method === 'GET') return json(await systemView())
-      const control = /^\/admin\/system\/(keeper|indexer)\/(restart|pause|resume)$/.exec(url.pathname)
+      const control = /^\/admin\/system\/(arc|arc-testnet)\/(keeper|indexer)\/(restart|pause|resume)$/.exec(url.pathname)
       if (control && req.method === 'POST') {
-        const outcome = await controlComponent(control[1] as Component, control[2] as 'restart' | 'pause' | 'resume')
+        if (!apiNets.includes(control[1] as NetKey)) return badNetwork()
+        const outcome = await controlComponent(control[1] as NetKey, control[2] as Component, control[3] as 'restart' | 'pause' | 'resume')
         if (!outcome.ok) return json({ error: { code: 'CONTROL_UNAVAILABLE', message: outcome.message } }, 409)
         return json({ ok: true, message: outcome.message })
       }
 
       if (url.pathname === '/admin/platform/stats') {
-        const idx = indexerDb()
-        if (!idx) return json({ error: { code: 'INDEXER_DISABLED', message: 'Statistics come from the indexer. Set INDEXER_ENABLED=true and point INDEXER_NETWORK at the chain to measure.' } }, 503)
+        const net = netOf(url)
+        if (!net) return badNetwork()
+        const idx = indexerDb(NETS[net].chainId)
+        if (!idx) return json({ error: { code: 'INDEXER_DISABLED', message: `No history for ${NETS[net].label} yet. Set INDEXER_ENABLED=true and the order contract address for that network.` } }, 503)
         const days = Math.min(90, Math.max(7, Math.floor(Number(url.searchParams.get('days'))) || 30))
         const topUsers = Math.min(1000, Math.max(10, Math.floor(Number(url.searchParams.get('users'))) || 100))
-        const cacheKey = `${days}:${topUsers}`
+        const cacheKey = `${net}:${days}:${topUsers}`
         if (statsCache && statsCache.key === cacheKey && Date.now() - statsCache.at < 20_000) return json(statsCache.body)
         const usdc = getUsdc(idx.chainId)?.address
         if (!usdc) return json({ error: { code: 'NO_USDC', message: 'No USDC is known for the indexed chain.' } }, 500)
@@ -360,7 +413,7 @@ const server = Bun.serve({
           generatedAt: nowSec,
           stats,
           fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits },
-          indexer: await indexerView(),
+          indexer: await indexerView(net),
         }
         statsCache = { key: cacheKey, at: Date.now(), body }
         return json(body)
@@ -473,10 +526,13 @@ const server = Bun.serve({
       if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
         return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the history service.' } }, 403)
       }
-      const idx = indexerDb()
-      if (!idx) return json({ error: { code: 'INDEXER_DISABLED', message: 'The indexer is not running on this backend.' } }, 503)
+      // A swap report names its chain in the body; every other request names it in the query (default network if absent).
+      const reqNet = isSwapReport ? null : netOf(url)
+      if (!isSwapReport && !reqNet) return badNetwork()
+      const idx = reqNet ? indexerDb(NETS[reqNet].chainId) : null
 
       if (isSwapReport) {
+        if (indexedChainIds().length === 0) return json({ error: { code: 'INDEXER_DISABLED', message: 'The indexer is not running on this backend.' } }, 503)
         // Body is only a transaction hash; everything stored is re-derived from the chain.
         let body: { chainId?: unknown; hash?: unknown }
         try {
@@ -484,19 +540,21 @@ const server = Bun.serve({
         } catch {
           return json({ error: { code: 'INPUT_INVALID', message: 'Body must be JSON: { "chainId": number, "hash": "0x..." }' } }, 400)
         }
-        if (body.chainId !== idx.chainId) return json({ error: { code: 'CHAIN_NOT_INDEXED', message: `This backend indexes chain ${idx.chainId}.` } }, 400)
+        const sidx = typeof body.chainId === 'number' ? indexerDb(body.chainId) : null
+        if (!sidx) return json({ error: { code: 'CHAIN_NOT_INDEXED', message: `This backend indexes: ${indexedChainIds().join(', ') || 'no chain yet'}.` } }, 400)
         if (typeof body.hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(body.hash)) return json({ error: { code: 'INPUT_INVALID', message: 'hash must be a 32-byte hex string' } }, 400)
-        const verdict = await recordSwap(idx.db, idx.reader, { chainId: idx.chainId, hash: body.hash as `0x${string}`, allowedTargets: swapTargetsFor(idx.chainId) })
+        const verdict = await recordSwap(sidx.db, sidx.reader, { chainId: sidx.chainId, hash: body.hash as `0x${string}`, allowedTargets: swapTargetsFor(sidx.chainId) })
         if (!verdict.ok) return json({ error: { code: verdict.code, message: verdict.message } }, verdict.code === 'NOT_FOUND' ? 404 : 422)
         return json({ recorded: true }, 201)
       }
+      if (!idx) return json({ error: { code: 'INDEXER_DISABLED', message: `No history is being indexed for ${NETS[reqNet ?? defaultNet].label} on this backend.` } }, 503)
 
       if (url.pathname === '/admin-events') {
         // Owner actions are public chain data; the admin page uses them to list tokens, routers and pending changes.
         return json({ events: await adminEventsFor(idx.db, { chainId: idx.chainId, limit: clampLimit(url.searchParams.get('limit'), 200, 500) }) })
       }
       if (url.pathname === '/stats') {
-        const ix = await indexerView()
+        const ix = await indexerView(reqNet ?? defaultNet)
         return json({ chainId: idx.chainId, indexer: { cursor: ix.cursor, head: ix.head, lagBlocks: ix.lagBlocks }, events: await eventCounts(idx.db, idx.chainId), swaps: await swapCount(idx.db, idx.chainId) })
       }
       const owner = url.searchParams.get('owner')
@@ -560,5 +618,5 @@ if (monolith) {
   startLocalKeeper()
 } else {
   // Workers do the indexing; this process only reads the database for /history and the statistics.
-  void initIndexerReadonly()
+  void initIndexerReadonly(apiNets)
 }

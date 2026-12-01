@@ -106,6 +106,28 @@ describe.skipIf(!REDIS)('redis', () => {
     expect(await isPaused('indexer')).toBe(false)
   })
 
+  test('testnet and mainnet workers do not see each other: heartbeats, pause flags, commands and leaders are separate', async () => {
+    await publishHeartbeat('keeper@arc-testnet', { leader: true, paused: false, status: { running: true, executed: 7 } })
+    expect(await readHeartbeat('keeper@arc')).toBeNull()
+    expect((await readHeartbeat('keeper@arc-testnet'))?.leader).toBe(true)
+    await setPaused('keeper@arc', true)
+    expect(await isPaused('keeper@arc')).toBe(true)
+    expect(await isPaused('keeper@arc-testnet')).toBe(false)
+    await setPaused('keeper@arc', false)
+    expect(await pushCommand('keeper@arc', 'restart')).toBe(true)
+    expect(await popCommand('keeper@arc-testnet')).toBeNull()
+    expect(await popCommand('keeper@arc')).toBe('restart')
+    // Both networks have a leader at the same time.
+    const t = new LeaderElection('keeper@arc-testnet', () => undefined, 900)
+    const m = new LeaderElection('keeper@arc', () => undefined, 900)
+    t.start()
+    m.start()
+    await wait(400)
+    expect([t.isLeader, m.isLeader]).toEqual([true, true])
+    await t.stop()
+    await m.stop()
+  })
+
   test('a shared cache serves the second replica from Redis', async () => {
     const name = `c-${uniq()}`
     let loads = 0
