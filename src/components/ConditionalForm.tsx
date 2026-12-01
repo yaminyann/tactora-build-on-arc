@@ -41,7 +41,7 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
   const feeText =
     keeperBps === undefined
       ? 'Keeper pays gas and takes a fee from the output'
-      : `Keeper pays gas, takes ${pct(keeperBps)} of output${platformBps > 0 ? `; protocol fee ${pct(platformBps)}` : ''}`
+      : `Keeper pays gas, takes ${pct(keeperBps)} of output${platformBps > 0 ? `; protocol fee ${pct(platformBps)} in USDC` : ''}`
   const balance = balances.data?.[escrowToken.address.toLowerCase()]
 
   const [amount, setAmount] = useState('')

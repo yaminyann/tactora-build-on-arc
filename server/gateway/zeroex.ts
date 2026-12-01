@@ -1,4 +1,4 @@
-import { feeAmount } from './fee'
+import { feeAmount, feeOnNetOutput, feeSide } from './fee'
 import { fetchZeroEx, zeroExConfigured, ZEROEX_SUPPORTED_CHAINS } from '../zerox'
 import type { GatewayQuote, GatewayRequest, ProviderResult, QuoteKind, QuoteProvider, RouteFill } from './types'
 
@@ -45,9 +45,11 @@ export const zeroExProvider: QuoteProvider = {
   configured: zeroExConfigured,
   supports: (chainId) => ZEROEX_SUPPORTED_CHAINS.has(chainId),
   async fetch(kind: QuoteKind, req: GatewayRequest, signal: AbortSignal): Promise<ProviderResult> {
-    const out = await fetchZeroEx(kind, { ...req, chainId: req.chainId }, signal)
+    // USDC side only: no fee is requested when neither token is USDC.
+    const side = req.fee ? feeSide(req.sellToken, req.buyToken) : null
+    const out = await fetchZeroEx(kind, { ...req, chainId: req.chainId, fee: side ? req.fee : undefined }, signal)
     const res = normalizeZeroEx(out.status, out.body)
-    if (res.kind === 'quote' && req.fee) res.quote.platformFee = { bps: req.fee.bps, recipient: req.fee.recipient, amount: feeAmount(res.quote.sellAmount, req.fee.bps) }
+    if (res.kind === 'quote' && req.fee && side) res.quote.platformFee = { bps: req.fee.bps, recipient: req.fee.recipient, amount: side === 'sell' ? feeAmount(res.quote.sellAmount, req.fee.bps) : feeOnNetOutput(res.quote.buyAmount, req.fee.bps) }
     return res
   },
 }

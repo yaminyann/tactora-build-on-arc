@@ -67,7 +67,7 @@ export function ProtocolSection({ network, s, busy, run }: { network: NetworkCon
     <Section title="Fees and parameters" hint={`Changes that only help users apply at once. A fee increase or a shorter delay is queued and applies after ${fmtDuration(c.configDelay)}, so users can cancel first.`}>
       <div className="divide-y divide-line/60 rounded-2xl bg-panel px-4">
         <Row label="Keeper fee (paid to whoever executes)" value={`${pct(c.keeperFeeBps)} of output, ceiling ${pct(MAX_KEEPER_FEE)}`} />
-        <Row label="Protocol fee (paid to the treasury)" value={`${pct(c.platformFeeBps)} of output, ceiling ${pct(MAX_PLATFORM_FEE)}`} />
+        <Row label="Protocol fee (paid to the treasury)" value={`${pct(c.platformFeeBps)} paid in USDC, ceiling ${pct(MAX_PLATFORM_FEE)}`} />
         <Row label="Treasury" value={<AddressLink network={network} address={c.treasury} />} />
         <Row label="Config change delay" value={fmtDuration(c.configDelay)} />
         <Row label="Slippage ceiling for users" value={pct(c.maxSlippageBps)} />

@@ -148,7 +148,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     mapping(bytes32 => PendingConfig) private _pendingConfigs;
     /// @notice Keeper fee on swap output in basis points. Starts at 0.10% and can only ever be lowered.
     uint16 public keeperFeeBps = 10;
-    /// @notice Protocol fee on swap output in basis points, paid to the treasury. Zero until the owner raises it (queued).
+    /// @notice Protocol fee in basis points, paid to the treasury always in the quote token (USDC): from the output of a sell, from the spend of a buy or DCA purchase. Zero until the owner raises it (queued).
     uint16 public platformFeeBps;
     /// @notice Receives the protocol fee. Starts as the owner.
     address public treasury;
@@ -849,9 +849,16 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         address tokenIn, address tokenOut, uint256 amountIn, uint256 minOut, address target, bytes calldata data
     ) private returns (uint256 net, uint256 fee) {
         if (!swapTargets[target]) revert SwapTargetNotAllowed(target);
+        // The protocol fee is always taken in the quote token (USDC), never in the traded coin. When the quote token is
+        // being spent (buys and DCA) it comes out of the spend before the swap: the router is paid amountIn minus the fee,
+        // and the user's minimum output is scaled to that smaller spend, so a limit price still means the price paid for
+        // the part that was swapped. When the quote token is being bought (sells) it comes out of the output below.
+        uint256 inputFee = tokenIn == quote && platformFeeBps != 0 ? Math.mulDiv(amountIn, platformFeeBps, BPS) : 0;
+        uint256 swapIn = amountIn - inputFee;
+        if (inputFee != 0) minOut = Math.mulDiv(minOut, swapIn, amountIn);
         uint256 inputBefore = IERC20(tokenIn).balanceOf(address(this));
         uint256 outputBefore = IERC20(tokenOut).balanceOf(address(this));
-        IERC20(tokenIn).forceApprove(target, amountIn);
+        IERC20(tokenIn).forceApprove(target, swapIn);
         (bool success, bytes memory result) = target.call(data);
         IERC20(tokenIn).forceApprove(target, 0);
         if (!success) {
@@ -859,18 +866,22 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
             assembly ("memory-safe") { revert(add(result, 32), mload(result)) }
         }
         uint256 inputAfter = IERC20(tokenIn).balanceOf(address(this));
-        if (inputAfter > inputBefore) revert PartialFill(0, amountIn);
+        if (inputAfter > inputBefore) revert PartialFill(0, swapIn);
         uint256 spent = inputBefore - inputAfter;
-        if (spent != amountIn) revert PartialFill(spent, amountIn);
+        if (spent != swapIn) revert PartialFill(spent, swapIn);
         uint256 outputAfter = IERC20(tokenOut).balanceOf(address(this));
         if (outputAfter < outputBefore) revert InvalidBalanceDelta();
         uint256 received = outputAfter - outputBefore;
         fee = Math.mulDiv(received, keeperFeeBps, BPS);
-        uint256 protocolFee = platformFeeBps == 0 ? 0 : Math.mulDiv(received, platformFeeBps, BPS);
+        uint256 protocolFee = tokenOut == quote && platformFeeBps != 0 ? Math.mulDiv(received, platformFeeBps, BPS) : 0;
         net = received - fee - protocolFee;
         if (net < minOut) revert InsufficientOutput(net, minOut);
         // Prevent zero-sized realized-price denominators and dust executions paying nothing to users.
         if (net == 0) revert InsufficientOutput(0, Math.max(minOut, 1));
+        if (inputFee != 0) {
+            IERC20(tokenIn).safeTransfer(treasury, inputFee);
+            emit PlatformFeePaid(tokenIn, treasury, inputFee);
+        }
         if (protocolFee != 0) {
             IERC20(tokenOut).safeTransfer(treasury, protocolFee);
             emit PlatformFeePaid(tokenOut, treasury, protocolFee);

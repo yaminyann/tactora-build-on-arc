@@ -5,7 +5,7 @@
  * Tokens are approved to the router (not to a separate allowance contract), and calldata is built for
  * `sender`/`recipient`, so keepers pass the orders contract as taker and the output lands in the contract.
  */
-import { feeAmount } from './fee'
+import { feeAmount, feeOnNetOutput, feeSide } from './fee'
 import type { GatewayQuote, GatewayRequest, ProviderResult, QuoteKind, QuoteProvider, RouteFill } from './types'
 
 const BASE = 'https://aggregator-api.kyberswap.com'
@@ -94,9 +94,11 @@ export function createKyberProvider(opts: KyberOptions = {}): QuoteProvider {
       if (!slug) return err(400, 'CHAIN_NOT_SUPPORTED', `KyberSwap does not support chain ${req.chainId}.`)
       const qs = new URLSearchParams({ tokenIn: req.sellToken, tokenOut: req.buyToken, amountIn: req.sellAmount, gasInclude: 'true' })
       // The fee is taken from the sell amount by the router and paid to the recipient in the same transaction.
-      if (req.fee) {
+      // The fee is only ever charged in USDC: on the sell side when USDC is sold, on the output when USDC is bought.
+      const side = req.fee ? feeSide(req.sellToken, req.buyToken) : null
+      if (req.fee && side) {
         qs.set('feeAmount', String(req.fee.bps))
-        qs.set('chargeFeeBy', 'currency_in')
+        qs.set('chargeFeeBy', side === 'sell' ? 'currency_in' : 'currency_out')
         qs.set('isInBps', 'true')
         qs.set('feeReceiver', req.fee.recipient)
       }
@@ -156,7 +158,7 @@ export function createKyberProvider(opts: KyberOptions = {}): QuoteProvider {
           networkFeeNative: gasUnits !== null && gasPrice !== null ? gasUnits * gasPrice : null,
           allowance,
           spender: routerAddress,
-          platformFee: req.fee ? { bps: req.fee.bps, recipient: req.fee.recipient, amount: feeAmount(BigInt(req.sellAmount), req.fee.bps) } : undefined,
+          platformFee: req.fee && side ? { bps: req.fee.bps, recipient: req.fee.recipient, amount: side === 'sell' ? feeAmount(BigInt(req.sellAmount), req.fee.bps) : feeOnNetOutput(amountOut, req.fee.bps) } : undefined,
           transaction,
         },
       }

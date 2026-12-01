@@ -39,6 +39,24 @@ export function parsePlatformFee(env: Record<string, string | undefined> = proce
   return { fee: { bps, recipient } }
 }
 
+/** USDC on every Arc network. The platform fee is only ever taken in it, never in the traded coin. */
+export const FEE_TOKEN = '0x3600000000000000000000000000000000000000'
+
+/**
+ * Which side of a swap carries the fee: 'sell' when USDC is sold, 'buy' when USDC is bought, null when neither side is
+ * USDC (then no fee is charged). So the fee wallet only ever receives USDC.
+ */
+export function feeSide(sellToken: string, buyToken: string): 'sell' | 'buy' | null {
+  if (sellToken.toLowerCase() === FEE_TOKEN) return 'sell'
+  if (buyToken.toLowerCase() === FEE_TOKEN) return 'buy'
+  return null
+}
+
+/** Fee in USDC units when it is taken from the output. The quoted output is already net of the fee, so the gross is net / (1 - bps). */
+export function feeOnNetOutput(netOutput: bigint, bps: number): bigint {
+  return (netOutput * BigInt(bps)) / BigInt(10_000 - bps)
+}
+
 /** Fee amount in sell-token base units, rounded down like the aggregator. */
 export function feeAmount(sellAmount: bigint, bps: number): bigint {
   return (sellAmount * BigInt(bps)) / 10_000n

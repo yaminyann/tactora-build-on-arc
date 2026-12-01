@@ -143,3 +143,39 @@ describe('token list', () => {
     await expect(list.get(5042)).rejects.toThrow()
   })
 })
+
+describe('the platform fee is only ever taken in USDC', () => {
+  const OTHER = '0x4e15db0f6872c3c54df4ebf87528b582746e020b'
+  const TAKER = '0x1111111111111111111111111111111111111111'
+  const ROUTE = { code: 0, data: { routerAddress: '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5', routeSummary: { amountIn: '1000000', amountOut: '999000', gas: '1', gasPrice: '1', route: [] } } }
+  const fetchRecorder = (urls: string[]) => async (input: string) => {
+    urls.push(input)
+    return new Response(JSON.stringify(ROUTE), { status: 200 })
+  }
+  const base = { chainId: 5042, sellAmount: '1000000', taker: TAKER, slippageBps: 50, fee: { bps: 10, recipient: RECIPIENT } }
+
+  test('selling USDC charges the fee on the sell side', async () => {
+    const urls: string[] = []
+    const res = await createKyberProvider({ fetchFn: fetchRecorder(urls) }).fetch('price', { ...base, sellToken: USDC, buyToken: OTHER }, new AbortController().signal)
+    if (res.kind !== 'quote') throw new Error('expected quote')
+    expect(new URL(urls[0]).searchParams.get('chargeFeeBy')).toBe('currency_in')
+    expect(res.quote.platformFee?.amount).toBe(1_000n)
+  })
+
+  test('buying USDC charges the fee on the output (USDC), not on the coin that was sold', async () => {
+    const urls: string[] = []
+    const res = await createKyberProvider({ fetchFn: fetchRecorder(urls) }).fetch('price', { ...base, sellToken: OTHER, buyToken: USDC }, new AbortController().signal)
+    if (res.kind !== 'quote') throw new Error('expected quote')
+    expect(new URL(urls[0]).searchParams.get('chargeFeeBy')).toBe('currency_out')
+    // The quoted output (999,000) is net; the gross is 1,000,000 and the fee in USDC is 1,000.
+    expect(res.quote.platformFee?.amount).toBe(1_000n)
+  })
+
+  test('a swap with no USDC side pays no platform fee at all', async () => {
+    const urls: string[] = []
+    const res = await createKyberProvider({ fetchFn: fetchRecorder(urls) }).fetch('price', { ...base, sellToken: OTHER, buyToken: EURC }, new AbortController().signal)
+    if (res.kind !== 'quote') throw new Error('expected quote')
+    expect(new URL(urls[0]).searchParams.has('feeAmount')).toBe(false)
+    expect(res.quote.platformFee).toBeUndefined()
+  })
+})

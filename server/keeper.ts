@@ -25,7 +25,7 @@ import { getChain } from '../src/onchain-facts'
 import { gateway } from './gateway/instance'
 import { resolveRpcUrls, transportFor } from './rpc'
 import { alerter } from './alerts'
-import { applyGasFloor, expectedFeeUsdc6, isProfitable, loadKeeperKey, NonceTracker, StandbyGate, type ProfitPolicy } from './keeper-core'
+import { applyGasFloor, expectedFeeUsdc6, isProfitable, loadKeeperKey, NonceTracker, StandbyGate, swapAmountAfterPlatformFee, type ProfitPolicy } from './keeper-core'
 import { Backoff, chunk, inShard, mapLimit, metrics } from './scale'
 import { redactSecrets } from './security'
 import harness from '../src/trading/testnet-harness.json'
@@ -145,6 +145,8 @@ interface Ctx {
   gasFloorWei: bigint
   usdc: Address
   feeBps: number
+  /** Protocol fee in bps (contract v3), taken in USDC from the spend of a buy or DCA purchase. 0 on older contracts. */
+  platformBps: number
   /** True when the contract has executeMany (v2) and batching is not disabled. Unknown until the first check. */
   batch: boolean | undefined
   batchMax: number
@@ -225,6 +227,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     gasFloorWei: BigInt(envInt('KEEPER_MIN_GAS_PRICE_GWEI', 20, 0, 10_000)) * 1_000_000_000n,
     usdc: (facts.usdc?.address ?? '0x3600000000000000000000000000000000000000') as Address,
     feeBps: 10,
+    platformBps: 0,
     batch: process.env.KEEPER_USE_BATCH === 'false' ? false : undefined,
     batchMax: envInt('KEEPER_BATCH_MAX', 10, 2, 50),
   }
@@ -367,6 +370,8 @@ async function tick(ctx: Ctx) {
   ctx.quoteToken ??= await publicClient.readContract({ address, abi: ordersAbi, functionName: 'quote' })
   const quoteToken = ctx.quoteToken
   ctx.feeBps = Number(await publicClient.readContract({ address, abi: ordersAbi, functionName: 'keeperFeeBps' }))
+  // v3 only: an older contract has no protocolConfig and charges no protocol fee.
+  ctx.platformBps = await publicClient.readContract({ address, abi: ordersAbi, functionName: 'protocolConfig' }).then((c) => Number(c.platformFeeBps), () => 0)
   const balance = await publicClient.readContract({ address: ctx.usdc, abi: erc20Abi, functionName: 'balanceOf', args: [ctx.wallet.account!.address] }).catch(() => null)
   if (balance !== null) metrics.keeper.balanceUsdc = Number(balance) / 1e6
   const now = BigInt(Math.floor(Date.now() / 1000))
@@ -508,7 +513,7 @@ async function tick(ctx: Ctx) {
     const built = await mapLimit(batch, ctx.quoteConcurrency, async (c): Promise<Job | null> => {
       const key = keyOf(c)
       try {
-        const { ranked } = await gateway.rank('quote', { chainId: ctx.chainId, sellToken: c.sellToken, buyToken: c.buyToken, sellAmount: c.sellAmount.toString(), taker: address, slippageBps: Math.min(c.slippageBps, 100) }, { simulate: false })
+        const { ranked } = await gateway.rank('quote', { chainId: ctx.chainId, sellToken: c.sellToken, buyToken: c.buyToken, sellAmount: swapAmountAfterPlatformFee(c.sellAmount, ctx.platformBps, c.sellToken.toLowerCase() === quoteToken.toLowerCase()).toString(), taker: address, slippageBps: Math.min(c.slippageBps, 100) }, { simulate: false })
         // Every quote whose target the contract owner has allowlisted, best first. The first that simulates
         // successfully is used, so a provider that is out of liquidity or failing does not block the order.
         const options: JobOption[] = []

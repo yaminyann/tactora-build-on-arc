@@ -130,7 +130,7 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
             {q.platformFee && (
               <Row
                 label={`Platform fee (${(q.platformFee.bps / 100).toFixed(2)}%)`}
-                value={`${formatToken(q.platformFee.amount, sellToken.decimals, 6)} ${sellToken.symbol}`}
+                value={`${formatToken(q.platformFee.amount, network.quote.decimals, 6)} ${network.quote.symbol}`}
               />
             )}
             <Row label="Network fee" value={fee === null ? '-' : fee === 0n ? '< 0.000001 USDC' : `${formatToken(fee, 6, 6)} USDC`} />

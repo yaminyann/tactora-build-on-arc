@@ -34,7 +34,7 @@ export interface GatewayQuote {
   spender?: string | null
   /** Present for firm quotes only. */
   transaction?: { to: string; data: string; value: bigint; gas: bigint | null }
-  /** Platform fee already deducted from this quote, in sell-token base units. */
+  /** Platform fee already deducted from this quote, in USDC base units (the fee is only ever taken in USDC). */
   platformFee?: { bps: number; recipient: string; amount: bigint }
   /** Result of an eth_call of the transaction from the taker. Demotes failing quotes in ranking. */
   simulation?: 'ok' | 'failed' | 'skipped'

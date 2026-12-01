@@ -135,8 +135,8 @@ function Revenue({ data }: { data: PlatformResponse }) {
       <ul className="list-disc space-y-1 pl-4 text-xs text-mute">
         <li>The swap fee is paid by the aggregator straight to the fee wallet, so its balance is the real number. The estimate counts swaps that sold USDC at today's rate.</li>
         {f.swapsFeeNotValued > 0 && <li>{fmtNum(f.swapsFeeNotValued, 0)} swaps sold another token, so their fee is in that token and is not counted in USD.</li>}
-        <li>The aggregator charges the swap fee in the token being sold, so the fee wallet can hold several tokens; the list above shows those that passed through Tactora trades.</li>
-        <li>Orders and DCA pay the protocol fee to the contract treasury, only on a v3 contract with the fee raised above zero. It is paid in the token the order bought.</li>
+        <li>The swap fee is taken in USDC only. The token list above shows anything else the fee wallet holds from earlier trades (before fees were limited to USDC) or from transfers.</li>
+        <li>Orders and DCA pay the protocol fee to the contract treasury, only on a v3 contract with the fee raised above zero. It is always paid in USDC.</li>
         <li>Keeper fees go to the wallet that runs the keeper, not the fee wallet. {f.keeperFeeOtherTokenCount > 0 ? `${fmtNum(f.keeperFeeOtherTokenCount, 0)} fills paid their fee in the bought token.` : ''}</li>
       </ul>
     </Panel>

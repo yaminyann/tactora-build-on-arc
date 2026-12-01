@@ -380,6 +380,114 @@ contract ArcTradeOrdersV3Test is ArcTradeOrdersTestBase {
         assertEq(wbtc.balanceOf(alice), before_ + BTC_AMT);
     }
 
+    // ------------------------------------------------------------ the protocol fee is always paid in USDC
+
+    /// @dev Points the treasury at a known wallet, then raises the protocol fee through the delay.
+    function _feeOn(uint256 bps) internal {
+        vm.prank(owner);
+        arc.setTreasury(treasuryWallet);
+        _raisePlatformFee(bps);
+    }
+
+    /// @dev Buy limit of `spend` USDC for BTC at a trigger above the current price, so it is executable.
+    function _limitBuyBtc(uint256 spend) internal returns (uint256) {
+        return _create(alice, _p(address(wbtc), S_BUY, T_LIMIT, spend, 70_000e18, 0, 0));
+    }
+
+    function test_PlatformFee_OnABuy_IsTakenInUsdcFromTheSpend_NeverInTheCoin() public {
+        _feeOn(50); // 0.50%
+        uint256 spend = 1_000e6;
+        uint256 id = _limitBuyBtc(spend);
+        uint256 usdcFee = Math.mulDiv(spend, 50, 10_000);
+        uint256 swapIn = spend - usdcFee;
+        (uint256 price,) = arc.currentPrice(address(wbtc));
+        uint256 gross = arc.baseForQuote(address(wbtc), swapIn, price);
+        uint256 keeperFee = Math.mulDiv(gross, 10, 10_000);
+        dex.setRate(gross, swapIn);
+        bytes memory data = _swapData(address(usdc), address(wbtc), swapIn);
+        uint256 aliceBtc = wbtc.balanceOf(alice);
+        vm.expectEmit(true, true, false, true, address(arc));
+        emit ArcTradeOrders.PlatformFeePaid(address(usdc), treasuryWallet, usdcFee);
+        vm.prank(keeper);
+        arc.execute(id, address(dex), data);
+        assertEq(usdc.balanceOf(treasuryWallet), usdcFee, "treasury is paid in USDC");
+        assertEq(wbtc.balanceOf(treasuryWallet), 0, "no coin goes to the treasury");
+        assertEq(wbtc.balanceOf(keeper), keeperFee, "keeper fee stays in the coin");
+        assertEq(wbtc.balanceOf(alice), aliceBtc + gross - keeperFee);
+        assertEq(usdc.balanceOf(address(arc)), 0);
+        assertEq(wbtc.balanceOf(address(arc)), 0);
+        assertEq(usdc.allowance(address(arc), address(dex)), 0);
+        assertEq(arc.getOrder(id).amountOut, gross - keeperFee);
+        assertEq(uint8(arc.getOrder(id).status), uint8(ArcTradeOrders.Status.EXECUTED));
+    }
+
+    function test_PlatformFee_OnABuy_KeepsTheLimitPrice_ForTheSwappedPart() public {
+        _feeOn(100); // 1%
+        uint256 spend = 1_000e6;
+        // Limit buy at 60,100 with the oracle at 60,000: the limit is the binding floor, applied to the part that is swapped.
+        uint256 id = _create(alice, _p(address(wbtc), S_BUY, T_LIMIT, spend, 60_100e18, 0, 0));
+        uint256 swapIn = spend - Math.mulDiv(spend, 100, 10_000);
+        uint256 atLimit = arc.baseForQuote(address(wbtc), swapIn, 60_100e18);
+        // A router that pays slightly less than the limit price on the swapped part is refused ...
+        dex.setRate(atLimit - 10, swapIn);
+        bytes memory data = _swapData(address(usdc), address(wbtc), swapIn);
+        vm.prank(keeper);
+        vm.expectRevert();
+        arc.execute(id, address(dex), data);
+        assertEq(uint8(arc.getOrder(id).status), uint8(ArcTradeOrders.Status.OPEN));
+        // ... and one that pays the limit price (plus the keeper fee it will lose) fills.
+        uint256 gross = Math.mulDiv(atLimit, 10_000, 10_000 - 10) + 2;
+        dex.setRate(gross, swapIn);
+        vm.prank(keeper);
+        arc.execute(id, address(dex), data);
+        assertEq(uint8(arc.getOrder(id).status), uint8(ArcTradeOrders.Status.EXECUTED));
+    }
+
+    function test_PlatformFee_OnADcaBuy_IsTakenInUsdc_AndTheWholeSpendIsCounted() public {
+        _feeOn(50);
+        uint256 perBuy = 100e6;
+        vm.prank(alice);
+        uint256 id = arc.createDca(address(wbtc), perBuy, 4, 1 days, 0, SLIP, 0);
+        uint256 usdcFee = Math.mulDiv(perBuy, 50, 10_000);
+        uint256 swapIn = perBuy - usdcFee;
+        (uint256 price,) = arc.currentPrice(address(wbtc));
+        uint256 gross = arc.baseForQuote(address(wbtc), swapIn, price);
+        dex.setRate(gross, swapIn);
+        bytes memory data = _swapData(address(usdc), address(wbtc), swapIn);
+        vm.prank(keeper);
+        arc.executeDca(id, address(dex), data);
+        assertEq(usdc.balanceOf(treasuryWallet), usdcFee);
+        assertEq(wbtc.balanceOf(treasuryWallet), 0);
+        ArcTradeOrders.Dca memory d = arc.getDca(id);
+        assertEq(d.totalSpent, perBuy, "the whole spend, fee included, leaves the budget");
+        assertEq(d.budgetRemaining, 3 * perBuy);
+        assertEq(usdc.balanceOf(address(arc)), 3 * perBuy);
+    }
+
+    function test_PlatformFee_OnASell_IsStillTakenFromTheUsdcOutput_AndNeverFromTheCoin() public {
+        _feeOn(50);
+        uint256 id = _limitSellBtc(65_000);
+        _setBtc(66_000);
+        uint256 gross = _marketOut(id);
+        bytes memory data = _prep(id, gross);
+        vm.prank(keeper);
+        arc.execute(id, address(dex), data);
+        assertEq(usdc.balanceOf(treasuryWallet), Math.mulDiv(gross, 50, 10_000));
+        assertEq(wbtc.balanceOf(treasuryWallet), 0);
+    }
+
+    function test_PlatformFee_Zero_BuyBehavesAsBefore() public {
+        uint256 id = _limitBuyBtc(1_000e6);
+        (uint256 price,) = arc.currentPrice(address(wbtc));
+        uint256 gross = arc.baseForQuote(address(wbtc), 1_000e6, price);
+        dex.setRate(gross, 1_000e6);
+        bytes memory data = _swapData(address(usdc), address(wbtc), 1_000e6);
+        vm.prank(keeper);
+        arc.execute(id, address(dex), data);
+        assertEq(usdc.balanceOf(treasuryWallet), 0);
+        assertEq(usdc.balanceOf(address(arc)), 0);
+    }
+
     // ------------------------------------------------------------ fuzz: fees can never exceed their ceilings
 
     function testFuzz_FeesNeverExceedCeilings(uint256 platformBps, uint256 keeperBps) public {

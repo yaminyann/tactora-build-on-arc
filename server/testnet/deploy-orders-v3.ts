@@ -34,8 +34,9 @@ const publicClient = createPublicClient({ chain: arcTestnet, transport: http(rpc
 const wallet = createWalletClient({ account, chain: arcTestnet, transport: http(rpc) })
 const h = harness as Record<string, unknown> & { orders: Address; ordersDeployTx: Hex; routerB?: Address; router: Address; usdcFeed: Address; assets: { symbol: string; address: Address; feed: Address }[] }
 
-if ((h as { ordersV2?: Address }).ordersV2) {
-  console.log('v3 already recorded in the harness file; nothing to do')
+// A second run would replace a live deployment, so it needs TESTNET_REDEPLOY=true. The one it replaces is kept as `ordersPrevious`.
+if ((h as { ordersV2?: Address }).ordersV2 && process.env.TESTNET_REDEPLOY !== 'true') {
+  console.log('v3 is already recorded in the harness file; set TESTNET_REDEPLOY=true to deploy a new one')
   process.exit(0)
 }
 
@@ -83,6 +84,14 @@ console.log(`keeper fee set to ${keeperFeeBps / 100}%`)
 await send('setMinOrderQuote', [parseUnits('0.1', 6)])
 console.log('minimum order size set to 0.1 USDC')
 
-const next = { ...h, ordersV2: h.orders, ordersV2DeployTx: h.ordersDeployTx, orders, ordersDeployTx: deployHash, treasury, queuedConfig: queued, deployedAt: new Date().toISOString() }
+const redeploy = Boolean((h as { ordersV2?: Address }).ordersV2)
+const next = {
+  ...h,
+  ...(redeploy ? { ordersPrevious: h.orders, ordersPreviousDeployTx: h.ordersDeployTx } : { ordersV2: h.orders, ordersV2DeployTx: h.ordersDeployTx }),
+  orders, ordersDeployTx: deployHash,
+  treasury,
+  queuedConfig: queued,
+  deployedAt: new Date().toISOString(),
+}
 await writeFile('src/trading/testnet-harness.json', JSON.stringify(next, null, 2) + '\n')
 console.log(`recorded. Apply the config after ${new Date(Math.max(...queued.map((q) => q.eta)) * 1000).toISOString()}: bun --env-file=.env.stack run server/testnet/apply-config.ts`)

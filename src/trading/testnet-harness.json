@@ -2,8 +2,8 @@
   "network": "arc-testnet",
   "chainId": 5042002,
   "deployer": "0x43aBbA38cCfbfa7D0044104681542347dfCB34F7",
-  "orders": "0x9776430d3f4bef8dfb2090bfec6f5879bb13f153",
-  "ordersDeployTx": "0x2ace947070bb6efd87659e8e5fdeebe70189fc59a96a01def217f7c40bc711bb",
+  "orders": "0xb7b2736a0a1720dff95fe0eaa35575955b71d084",
+  "ordersDeployTx": "0x90b8322198ef1020df22074a06a9ad0a076e125c0ec5c5eee254cb32eb1da305",
   "router": "0x6812943fc8cf6acf9a098cbabb2277112d77a93f",
   "usdcFeed": "0x956f192a631cb9033d50eb2e1ffc02a200eb0dad",
   "assets": [
@@ -41,41 +41,41 @@
   "queuedConfig": [
     {
       "label": "USDC feed",
-      "changeId": "0x5be0f6f712937cd6f31ece4be7d01558036ae778edda2adb061d0a3f2690fe6d",
-      "eta": 1796164481
+      "changeId": "0x07abd587fc0aad3576ff67412540b140091785be8b23d70bcf5f39530292728e",
+      "eta": 1796169926
     },
     {
       "label": "tBTC feed",
-      "changeId": "0xb60cac6fcda54d8fbb469909b0b8b7b81c37c843c43c141efdb0e27045308226",
-      "eta": 1796164482
+      "changeId": "0xe5d4ba6030f27075f2d437ce3ef33bb0299b480effb9aa899e932594f9dd1321",
+      "eta": 1796169932
     },
     {
       "label": "tETH feed",
-      "changeId": "0x9903be7b9ca7802e444983d4c662c6a3caebd4c02527fd53bdea35756a172751",
-      "eta": 1796164487
+      "changeId": "0x05438f128452e62e97a21bca13e7bcf103b382032626e4ae1e3de00a56536bf7",
+      "eta": 1796169934
     },
     {
       "label": "tSOL feed",
-      "changeId": "0x5eeefb0c37eec6ab4ae6532d42a167c9f7aefa540cfb44399ec20c9b213a487b",
-      "eta": 1796164489
+      "changeId": "0x657643144172d5a12ca8307789773a3a5f404f13be6b17b7d537fe3db5c5180f",
+      "eta": 1796169936
     },
     {
       "label": "swap router",
-      "changeId": "0x48ab3cb627dbdab46e0b8ef6e4c569ae3ac51130c87288b45202f8068ee83639",
-      "eta": 1796164490
+      "changeId": "0x84645c8bd9d7e952b19415b51dfd444bbcb4061cdc4b29830381e45e57dfb1de",
+      "eta": 1796169938
     },
     {
       "label": "swap router B",
-      "changeId": "0x3fa846b0991e9251163e602e57a96f8c53e41af10c671ebf456c52fd06e25623",
-      "eta": 1796164491
+      "changeId": "0xaff44f9a9215ed3031d4e443fa8b1d08d160c5e61e6fa1dcdb367dde712e36a9",
+      "eta": 1796169939
     },
     {
       "label": "protocol fee 0.1%",
-      "changeId": "0x706f4390e376a1f10a89e0b91b10f6307b5c3421acead2c57f9fbea302901555",
-      "eta": 1796164492
+      "changeId": "0x6d24d45d7df87407ec95b4d8f038ca405faa91557d2d2abfbae9c994143081b4",
+      "eta": 1796169942
     }
   ],
-  "deployedAt": "2026-12-01T21:34:56.438Z",
+  "deployedAt": "2026-12-01T23:05:46.220Z",
   "routerB": "0x5efcfe5aecbf618c149288496289d305edf107bd",
   "ordersV1": "0x259d5810aadfde23ac193dce84e6462025cea02c",
   "ordersV1DeployTx": "0xe4502544be333a434ce839a274e24df077c49259a9872da0de6d38c2bddb3750",
@@ -86,5 +86,7 @@
   },
   "ordersV2": "0xa83efe842010dbd470dfe7cc210d61c4edd908aa",
   "ordersV2DeployTx": "0x986e8257cf2e63f5f4edba97509bb97ea757bad63ba07605becb1a2ce0f36fa3",
-  "treasury": "0xcc3349382b621140dd05d47424a14ae0cdfb9e2f"
+  "treasury": "0xcc3349382b621140dd05d47424a14ae0cdfb9e2f",
+  "ordersPrevious": "0x9776430d3f4bef8dfb2090bfec6f5879bb13f153",
+  "ordersPreviousDeployTx": "0x2ace947070bb6efd87659e8e5fdeebe70189fc59a96a01def217f7c40bc711bb"
 }

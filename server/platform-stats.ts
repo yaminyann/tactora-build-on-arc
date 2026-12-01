@@ -254,9 +254,11 @@ export function computePlatformStats(
       if (opts.feeBps) feeEstimate += (leg * BigInt(opts.feeBps)) / 10_000n
     } else if (s.buyToken.toLowerCase() === usdc) {
       leg = big(s.buyAmount)
+      // Bought with the fee on the output: the stored amount is net, so the fee is net * bps / (1 - bps).
+      if (opts.feeBps) feeEstimate += (leg * BigInt(opts.feeBps)) / BigInt(10_000 - opts.feeBps)
     }
-    // The fee is taken from what was sold. When that was not USDC the fee is in another token and is not valued here.
-    if (opts.feeBps && s.sellToken.toLowerCase() !== usdc) feeNotValued += 1
+    // The fee is only taken in USDC. A swap with no USDC side pays no fee.
+    if (opts.feeBps && leg === null) feeNotValued += 1
     if (leg !== null) {
       swapsValued += 1
       swapVol += leg
