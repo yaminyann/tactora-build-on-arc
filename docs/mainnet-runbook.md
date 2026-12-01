@@ -10,7 +10,7 @@ Read first: [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness
 | --- | --- | --- |
 | Contract owner | Owner functions on the order contract (timelocked config, pause, fees, keeper list) | Multisig, or a hardware wallet. Never on the server |
 | Platform admin(s) | Sign in to `/admin` (monitoring, restart or pause the workers, API keys, chat model) | Hardware or personal wallet. Listed in `PLATFORM_ADMIN_ADDRESSES`. Put the owner here too |
-| Keeper | Pays gas and earns the keeper fee | A hot key in the `keeper-worker` container only. A few USDC. Never the owner key |
+| Keeper (one per network) | Pays gas and earns the keeper fee | A hot key in that network's keeper container only (`KEEPER_PRIVATE_KEY_ARC` for mainnet, `KEEPER_PRIVATE_KEY_ARC_TESTNET` for testnet). A few USDC. Never the owner key, never shared between networks |
 | Treasury | Receives the protocol fee from the contract | Any address you control. Defaults to the owner at deploy |
 | Fee recipient | Receives the aggregator swap fee | Set in `PLATFORM_FEE_RECIPIENT` |
 
@@ -65,7 +65,7 @@ Fill in by hand:
 - `PLATFORM_ADMIN_ADDRESSES` (admins plus the owner)
 - `ALLOWED_ORIGINS` (your public URL)
 - `RPC_URL_Arc`, `VITE_RPC_URL_ARC` (your own provider, with a second URL after a comma for failover)
-- `KEEPER_WS_URL` (WebSocket RPC) if your provider offers one
+- `KEEPER_WS_URL_ARC` (WebSocket RPC) if your provider offers one
 - `PLATFORM_FEE_BPS` and `PLATFORM_FEE_RECIPIENT` if you want a swap fee (together; max 100)
 - `ZEROEX_API_KEY` if you want 0x as a second quote source
 - `VITE_CIRCLE_CLIENT_KEY` only after setting the Passkey Domain in the Circle Console (and a Gas Station policy for sponsored mainnet gas)
@@ -82,7 +82,9 @@ Preflight reads the chain: the RPC is the right network, the contract exists, wh
 
 Coolify: new Docker Compose resource from the repository, compose file `/docker-compose.yml`, paste the environment file, mark `VITE_*` as build variables and the secrets as runtime only, give the `web` service your domain on port 80. Details in [deployment-coolify.md](deployment-coolify.md).
 
-Services: `web`, `api`, `keeper-worker`, `indexer-worker`, `postgres`, `redis`. Each has a health check and `restart: unless-stopped`.
+Services: `web`, `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `indexer-mainnet`, `postgres`, `redis`. Each has a health check and `restart: unless-stopped`.
+
+**Testnet stays up.** The testnet services keep running with their own contract, wallet and workers while mainnet goes live, so you can keep testing. Until you set `VITE_ORDERS_ADDRESS_ARC_MAINNET` the mainnet keeper and indexer idle (the System tab says "contract address is not configured"). Setting or changing mainnet values touches mainnet only. A new mainnet contract: set the new address and deploy tx, restart `keeper-mainnet` and `indexer-mainnet` (and rebuild `web`). The indexer's cursor is kept per chain and contract, so the new contract is indexed from its own deploy block.
 
 ## 6. Verify (all of these)
 
@@ -100,7 +102,7 @@ Services: `web`, `api`, `keeper-worker`, `indexer-worker`, `postgres`, `redis`. 
 | Hot standby keeper | `KEEPER_REPLICAS=2`. One leads through a Redis lock, the other takes over when the lock expires (within 30 s). A per-order claim prevents both sending the same fill |
 | Stop all execution quickly | System tab > Keeper > Pause (workers stop within a few seconds). This does not stop third-party keepers |
 | Stop everything on-chain | Owner wallet: Contract tab > Pause. New orders and executions stop; cancel, refund and withdraw keep working |
-| Rotate the keeper key | Fund the new wallet, change `KEEPER_PRIVATE_KEY`, redeploy `keeper-worker`. If the allowlist is on, add the new address first |
+| Rotate the mainnet keeper key | Fund the new wallet, change `KEEPER_PRIVATE_KEY_ARC`, redeploy `keeper-mainnet` only (testnet is unaffected). If the allowlist is on, add the new address first |
 | Rotate the admin token | Change `ADMIN_TOKEN`, redeploy `api` |
 | Add an admin | Add the address to `PLATFORM_ADMIN_ADDRESSES`, restart `api` |
 | Replace the contract | There is no upgrade path. Pause the old one, announce, let users cancel, deploy the new one, repeat steps 2 to 6 |

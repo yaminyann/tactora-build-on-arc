@@ -2,13 +2,15 @@
  * Starts the indexer from environment and exposes its status. Off unless INDEXER_ENABLED=true.
  *
  *   INDEXER_ENABLED=true
- *   INDEXER_NETWORK=arc-testnet|arc     which chain to index (default arc-testnet)
+ *   INDEXER_NETWORK=arc-testnet|arc     which chain this process indexes (default arc-testnet). One worker per chain; the
+ *                                       API process reads every configured chain from the same database.
  *   INDEXER_INTERVAL_MS=5000            poll interval
  *   INDEXER_START_BLOCK=<n>             first block when there is no cursor (default: the deployment block)
  *   DATABASE_URL=sqlite://./data/indexer.db | postgres://...
  */
 import { parseEventLogs, type Address, type Hex, type PublicClient } from 'viem'
 import { arc, arcTestnet } from 'viem/chains'
+import { deployTxFor, NETS, ordersAddressFor, parseNetKey, type NetKey } from '../networks'
 import { publicClientFor } from '../rpc'
 import { redactSecrets } from '../security'
 import { alerter } from '../alerts'
@@ -36,12 +38,30 @@ export function indexerStatus(): IndexerStatus {
   return { ...status }
 }
 
-let dbRef: Db | null = null
-let chainRef: number | null = null
-let txReader: TxReader | null = null
+interface Open {
+  db: Db
+  chainId: number
+  reader: TxReader
+}
+/** Every chain this process can read history for, keyed by chain id. */
+const opened = new Map<number, Open>()
+let defaultChainId: number | null = null
+let sharedDb: Db | null = null
+/** Why a network could not be opened, for the admin page. */
+const problems = new Map<NetKey, string>()
 
-export function indexerDb(): { db: Db; chainId: number; reader: TxReader } | null {
-  return dbRef && chainRef !== null && txReader ? { db: dbRef, chainId: chainRef, reader: txReader } : null
+/** The history database for one chain (the first one opened when no chain is given). */
+export function indexerDb(chainId?: number): Open | null {
+  if (chainId !== undefined) return opened.get(chainId) ?? null
+  return (defaultChainId !== null ? opened.get(defaultChainId) : null) ?? opened.values().next().value ?? null
+}
+
+export function indexedChainIds(): number[] {
+  return [...opened.keys()]
+}
+
+export function indexerProblem(net: NetKey): string | null {
+  return problems.get(net) ?? null
 }
 
 export function viemReaders(client: PublicClient): { chain: ChainReader; tx: TxReader } {
@@ -97,30 +117,41 @@ interface Prepared {
  * process that serves /history while a separate worker does the indexing. Returns null when the indexer is off or
  * cannot be set up (the reason is in the status).
  */
-async function prepare(): Promise<Prepared | null> {
-  status.enabled = process.env.INDEXER_ENABLED === 'true'
-  if (!status.enabled) return null
-  status.lastError = null
-  const mainnet = process.env.INDEXER_NETWORK === 'arc'
+async function prepare(net: NetKey, own = true): Promise<Prepared | null> {
+  const enabled = process.env.INDEXER_ENABLED === 'true'
+  if (own) {
+    status.enabled = enabled
+    status.lastError = null
+  }
+  if (!enabled) return null
+  const mainnet = net === 'arc'
   const chain = mainnet ? arc : arcTestnet
-  const contract = (mainnet ? process.env.VITE_ORDERS_ADDRESS_ARC_MAINNET : process.env.VITE_ORDERS_ADDRESS_ARC_TESTNET) as Address | undefined
-  if (!contract) {
-    status.lastError = `Orders contract address is not configured for ${mainnet ? 'Arc mainnet (VITE_ORDERS_ADDRESS_ARC_MAINNET)' : 'Arc Testnet (VITE_ORDERS_ADDRESS_ARC_TESTNET)'}.`
+  const contract = ordersAddressFor(net)
+  const fail = (message: string) => {
+    problems.set(net, message)
+    if (own) status.lastError = message
     return null
+  }
+  if (!contract) {
+    return fail(`Orders contract address is not configured for ${NETS[net].label} (VITE_ORDERS_ADDRESS_${NETS[net].suffix}).`)
   }
   try {
     const client = publicClientFor(chain.id)
     const readers = viemReaders(client)
-    const db = await openDb()
-    dbRef = db
-    chainRef = chain.id
-    txReader = readers.tx
-    status.chainId = chain.id
-    status.contract = contract
+    // One database connection serves every network: rows carry their chain id.
+    const db = sharedDb ?? (await openDb())
+    sharedDb = db
+    opened.set(chain.id, { db, chainId: chain.id, reader: readers.tx })
+    defaultChainId ??= chain.id
+    problems.delete(net)
+    if (own) {
+      status.chainId = chain.id
+      status.contract = contract
+    }
 
     let startBlock = process.env.INDEXER_START_BLOCK ? BigInt(process.env.INDEXER_START_BLOCK) : null
     if (startBlock === null) {
-      const deployTx = (mainnet ? process.env.VITE_ORDERS_DEPLOY_TX_ARC_MAINNET : process.env.VITE_ORDERS_DEPLOY_TX_ARC_TESTNET) as Hex | undefined
+      const deployTx = deployTxFor(net)
       if (deployTx) startBlock = (await client.getTransactionReceipt({ hash: deployTx }).catch(() => null))?.blockNumber ?? null
     }
     // Without a deployment block, start from a bounded recent window rather than block 0.
@@ -130,19 +161,24 @@ async function prepare(): Promise<Prepared | null> {
       interval: Math.max(500, Number(process.env.INDEXER_INTERVAL_MS ?? 5000) || 5000),
     }
   } catch (e) {
-    status.lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'unknown error'
-    return null
+    return fail(e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'unknown error')
   }
 }
 
-/** For an API process that only reads: opens the database so /history and the statistics work. Does not index. */
-export async function initIndexerReadonly(): Promise<boolean> {
-  return (await prepare()) !== null
+/**
+ * For an API process that only reads: opens the database so /history and the statistics work for every network that has
+ * a contract configured. Does not index. Returns the networks that opened.
+ */
+export async function initIndexerReadonly(nets: readonly NetKey[]): Promise<NetKey[]> {
+  const ok: NetKey[] = []
+  for (const n of nets) if ((await prepare(n, false)) !== null) ok.push(n)
+  return ok
 }
 
 /** Starts the indexing loop. The returned handle stops it; start again for a restart. */
 export async function startIndexer(): Promise<IndexerHandle | null> {
-  const prepared = await prepare()
+  const net = parseNetKey(process.env.INDEXER_NETWORK)
+  const prepared = await prepare(net)
   if (!prepared) return null
   const { cfg, interval } = prepared
   let stopped = false
@@ -158,10 +194,10 @@ export async function startIndexer(): Promise<IndexerHandle | null> {
         status.lagBlocks = status.cursor === null ? null : Number(r.head - BigInt(status.cursor))
         status.lastError = null
         status.lastRunAt = Date.now()
-        void alerter.resolve('indexer')
+        void alerter.resolve(`indexer:${net}`)
       } catch (e) {
         status.lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'unknown error'
-        void alerter.raise('indexer', `indexer is failing: ${status.lastError}`)
+        void alerter.raise(`indexer:${net}`, `${NETS[net].label} indexer is failing: ${status.lastError}`)
       }
       if (stopped) break
       await new Promise<void>((res) => {

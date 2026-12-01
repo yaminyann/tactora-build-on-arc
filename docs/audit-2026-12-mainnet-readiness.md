@@ -28,6 +28,7 @@ Two causes, both fixed.
 | 11 | Backend | `/health` showed the keeper wallet balance to anyone | Low | Fixed: operators only |
 | 12 | Frontend | `/admin` rendered before the wallet check | High | Fixed: `AdminGate` redirects before drawing anything. The server, not the browser, decides who is an admin |
 | 13 | Ops | One container, no Redis, no database service, no worker health checks | High | Fixed: six services with health checks, `restart: unless-stopped` |
+| 15 | Ops | Backend assumed one network (`KEEPER_NETWORK`, `INDEXER_NETWORK`): running testnet and mainnet together meant two stacks, and a mainnet change could disturb testnet | Medium | Fixed: per-network keeper, indexer, wallet, locks, heartbeats and claims in one stack; the API and admin serve both (`server/networks.ts`) |
 | 14 | Ops | `KEEPER_REQUIRE_PROFIT=` empty in compose would switch profit gating on | Low | Fixed: the line was removed |
 
 ## 3. Security review notes

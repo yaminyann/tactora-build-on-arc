@@ -29,6 +29,7 @@ import { applyGasFloor, expectedFeeUsdc6, isProfitable, loadKeeperKey, NonceTrac
 import { Backoff, chunk, inShard, mapLimit, metrics } from './scale'
 import { redactSecrets } from './security'
 import harness from '../src/trading/testnet-harness.json'
+import { NETS, ordersAddressFor, parseNetKey, wsUrlFor } from './networks'
 
 const OPEN = 0
 const ACTIVE_DCA = 0
@@ -171,16 +172,17 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     status.notes.push('Keeper disabled (KEEPER_ENABLED is not "true").')
     return null
   }
-  const loaded = loadKeeperKey()
+  const net = parseNetKey(process.env.KEEPER_NETWORK)
+  const loaded = loadKeeperKey(process.env, undefined, net)
   if (!loaded.key) {
     status.lastError = loaded.error ?? 'Keeper private key is missing or malformed.'
     return null
   }
   const pk = loaded.key
-  const mainnet = process.env.KEEPER_NETWORK === 'arc'
+  const mainnet = net === 'arc'
   const chain = mainnet ? arc : arcTestnet
   const compassChain = mainnet ? 'Arc' : 'Arc_Testnet'
-  const ordersAddress = (mainnet ? process.env.VITE_ORDERS_ADDRESS_ARC_MAINNET : process.env.VITE_ORDERS_ADDRESS_ARC_TESTNET) as Address | undefined
+  const ordersAddress = ordersAddressFor(net)
   const facts = getChain(chain.id)
   if (!ordersAddress || !facts) {
     status.lastError = `Orders contract address is not configured for ${mainnet ? 'Arc mainnet (VITE_ORDERS_ADDRESS_ARC_MAINNET)' : 'Arc Testnet (VITE_ORDERS_ADDRESS_ARC_TESTNET)'}.`
@@ -255,7 +257,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     })
   let stopped = false
   let unwatch: (() => void) | null = null
-  const wsUrl = process.env.KEEPER_WS_URL
+  const wsUrl = wsUrlFor(net)
   if (wsUrl) {
     status.notes.push('Event wake enabled (WebSocket). Polling remains the fallback.')
     unwatch = startEventWake(ctx, chain, wsUrl, () => {
@@ -286,9 +288,9 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
         status.lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'unknown error'
         metrics.keeper.consecutiveTickErrors += 1
       }
-      void alerter.set('keeper:ticks', metrics.keeper.consecutiveTickErrors >= 3, `keeper ticks are failing (${metrics.keeper.consecutiveTickErrors} in a row): ${status.lastError ?? ''}`)
+      void alerter.set('keeper:ticks', metrics.keeper.consecutiveTickErrors >= 3, `${NETS[net].label} keeper ticks are failing (${metrics.keeper.consecutiveTickErrors} in a row): ${status.lastError ?? ''}`)
       const minBalance = Number(process.env.KEEPER_MIN_BALANCE_USDC ?? 1)
-      void alerter.set('keeper:balance', metrics.keeper.balanceUsdc >= 0 && metrics.keeper.balanceUsdc < minBalance, `keeper wallet is low: ${metrics.keeper.balanceUsdc} USDC (minimum ${minBalance}). Fund ${account.address}.`)
+      void alerter.set('keeper:balance', metrics.keeper.balanceUsdc >= 0 && metrics.keeper.balanceUsdc < minBalance, `${NETS[net].label} keeper wallet is low: ${metrics.keeper.balanceUsdc} USDC (minimum ${minBalance}). Fund ${account.address}.`)
       metrics.keeper.ticks += 1
       metrics.keeper.lastTickMs = Date.now() - started
       status.lastTick = Date.now()

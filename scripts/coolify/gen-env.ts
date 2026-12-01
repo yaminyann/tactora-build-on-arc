@@ -44,17 +44,16 @@ const secretsKey = randomBytes(32).toString('hex')
 // Hex only, so the value is safe inside the connection URLs compose builds.
 const pgPassword = randomBytes(24).toString('hex')
 const redisPassword = randomBytes(24).toString('hex')
-let keeperKey = ''
-let keeperAddress = ''
+// One keeper wallet per network, never shared: a leaked or drained testnet key cannot touch mainnet.
+const keepers = { testnet: { key: carry('KEEPER_PRIVATE_KEY_ARC_TESTNET'), address: '' }, mainnet: { key: carry('KEEPER_PRIVATE_KEY_ARC'), address: '' } }
 if (flag('--new-keeper-key')) {
-  const key = generatePrivateKey()
-  keeperKey = key
-  keeperAddress = privateKeyToAddress(key)
+  keepers.testnet.key = generatePrivateKey()
+  keepers.mainnet.key = generatePrivateKey()
 }
+for (const k of [keepers.testnet, keepers.mainnet]) if (k.key) k.address = privateKeyToAddress(k.key as `0x${string}`)
+// The network the app opens on. Both networks always run; this only picks which one a new visitor sees.
 const net = mainnet ? 'arc' : 'arc-testnet'
-const keeperNote = keeperKey
-  ? `# Keeper wallet address (fund it with a little USDC for gas): ${keeperAddress}\n`
-  : '# Use a DEDICATED low-balance wallet. Never reuse the contract owner key.\n'
+const keeperNote = (k: { address: string }, usdc: string) => (k.address ? `# Keeper wallet address (${usdc}): ${k.address}\n` : '# Use a DEDICATED low-balance wallet. Never reuse the contract owner key.\n')
 
 const lines = `# Tactora - Coolify environment (${mainnet ? 'MAINNET' : 'TESTNET'}). Generated ${new Date().toISOString()}.
 # Contains secrets. Paste into Coolify -> Environment Variables -> Developer view. Never commit or share it.
@@ -69,11 +68,11 @@ PLATFORM_ADMIN_ADDRESSES=${carry('PLATFORM_ADMIN_ADDRESSES')}
 # Encrypts API keys saved from the Platform dashboard. Keep a copy: if it is lost, saved keys must be entered again.
 SECRETS_ENCRYPTION_KEY=${secretsKey}
 
-# ---- Network -----------------------------------------------------------------------------------
-# Which network the app opens on, and which one the keeper and indexer watch.
+# ---- Networks ------------------------------------------------------------------------------------
+# Testnet and mainnet run side by side: each has its own keeper, indexer and wallet. A network whose contract address is
+# empty stays idle. VITE_DEFAULT_NETWORK only picks which one a new visitor sees; visitors switch in the app header.
 VITE_DEFAULT_NETWORK=${net}
-KEEPER_NETWORK=${net}
-INDEXER_NETWORK=${net}
+API_NETWORKS=arc-testnet,arc
 
 # ---- Order contract (public values, baked into the web build) ------------------------------------
 VITE_ORDERS_ADDRESS_ARC_TESTNET=${carry('VITE_ORDERS_ADDRESS_ARC_TESTNET')}
@@ -83,6 +82,13 @@ VITE_ORDERS_ADDRESS_ARC_MAINNET=
 VITE_ORDERS_DEPLOY_TX_ARC_MAINNET=
 # Extra reviewed swap routers the browser may use on mainnet (comma-separated). Usually empty.
 VITE_SWAP_TARGETS_ARC=
+
+# ---- Circle passkey wallet (public, baked into the web build). Off while the key is empty. -------------------------
+# Console > Keys > Client Keys. Testnet keys start with TEST_API_KEY:, mainnet keys with LIVE_API_KEY:. In the Circle Console set the
+# Passkey Domain to your site's host first. The URL is fixed. Mainnet sponsored gas needs a Gas Station policy in the Console.
+VITE_CIRCLE_CLIENT_KEY=
+VITE_CIRCLE_CLIENT_URL=https://modular-sdk.circle.com/v1/rpc/w3s/buidl
+VITE_CIRCLE_SPONSOR_GAS=${mainnet ? 'true' : ''}
 
 # ---- Brand links (public, baked into the web build). A social link shows only when set (https only). ----
 VITE_SOCIAL_X=
@@ -94,9 +100,10 @@ VITE_SUPPORT_URL=
 VITE_TERMS_URL=
 VITE_PRIVACY_URL=
 
-# ---- Keeper: the wallet that executes orders and earns the keeper fee ----------------------------
+# ---- Keepers: the wallets that execute orders and earn the keeper fee (one per network) ------------
 KEEPER_ENABLED=true
-${keeperNote}KEEPER_PRIVATE_KEY=${keeperKey}
+${keeperNote(keepers.testnet, 'testnet: fund it from the faucet')}KEEPER_PRIVATE_KEY_ARC_TESTNET=${keepers.testnet.key}
+${keeperNote(keepers.mainnet, 'mainnet: fund it with a few USDC for gas')}KEEPER_PRIVATE_KEY_ARC=${keepers.mainnet.key}
 KEEPER_INTERVAL_MS=5000
 
 # ---- Platform fee on market swaps -----------------------------------------------------------------
@@ -112,7 +119,8 @@ ZEROEX_API_KEY=
 # ---- RPC (comma-separated = failover in order; empty = public RPC) --------------------------------------
 RPC_URL_Arc_Testnet=${carry('RPC_URL_Arc_Testnet', 'https://rpc.testnet.arc.io')}
 RPC_URL_Arc=
-KEEPER_WS_URL=${carry('KEEPER_WS_URL', mainnet ? '' : 'wss://rpc.testnet.arc.io')}
+KEEPER_WS_URL_ARC_TESTNET=${carry('KEEPER_WS_URL_ARC_TESTNET', 'wss://rpc.testnet.arc.io')}
+KEEPER_WS_URL_ARC=${carry('KEEPER_WS_URL_ARC', 'wss://rpc.mainnet.arc.io')}
 
 # ---- Indexer ----------------------------------------------------------------------------------------------
 INDEXER_ENABLED=true
@@ -149,6 +157,7 @@ console.log(`Wrote ${out}`)
 console.log(`  ADMIN_TOKEN        generated (${adminToken.length} chars)`)
 console.log(`  SECRETS_ENCRYPTION_KEY generated (${secretsKey.length} chars)`)
 console.log('  POSTGRES_PASSWORD, REDIS_PASSWORD generated')
-if (keeperAddress) console.log(`  KEEPER wallet      ${keeperAddress}  <- fund this address with USDC for gas`)
-else console.log('  KEEPER_PRIVATE_KEY empty: set it, or re-run with --new-keeper-key')
+if (keepers.testnet.address) console.log(`  testnet keeper     ${keepers.testnet.address}  <- fund from the faucet`)
+if (keepers.mainnet.address) console.log(`  mainnet keeper     ${keepers.mainnet.address}  <- fund with a few USDC for gas`)
+if (!keepers.testnet.key || !keepers.mainnet.key) console.log('  a KEEPER_PRIVATE_KEY_* is empty: set it, or re-run with --new-keeper-key')
 console.log(`Next: bun run scripts/coolify/preflight.ts ${out}`)

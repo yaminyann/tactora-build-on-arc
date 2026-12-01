@@ -153,6 +153,8 @@ export async function sharedAllow(bucket: string, who: string, limit: number, wi
 // ---------- heartbeats and commands ----------
 
 export type Component = 'keeper' | 'indexer'
+/** A worker is named by kind and network (for example keeper@arc), so testnet and mainnet never share a lock, a heartbeat or a command. */
+export type WorkerId = string
 export const WORKER_INSTANCE = `${process.env.HOSTNAME ?? 'local'}:${process.pid}`
 
 export interface Heartbeat<T = Record<string, unknown>> {
@@ -164,11 +166,11 @@ export interface Heartbeat<T = Record<string, unknown>> {
 }
 
 /** A worker publishes its status; it expires after 30 seconds, so a dead worker shows as missing, never as healthy. */
-export async function publishHeartbeat(component: Component, hb: Omit<Heartbeat, 'at' | 'instance'>): Promise<void> {
+export async function publishHeartbeat(component: WorkerId, hb: Omit<Heartbeat, 'at' | 'instance'>): Promise<void> {
   await setJson(rkey('hb', component), { ...hb, at: Date.now(), instance: WORKER_INSTANCE }, 30_000)
 }
 
-export async function readHeartbeat(component: Component): Promise<(Heartbeat & { ageSec: number }) | null> {
+export async function readHeartbeat(component: WorkerId): Promise<(Heartbeat & { ageSec: number }) | null> {
   const hb = await getJson<Heartbeat>(rkey('hb', component))
   return hb ? { ...hb, ageSec: Math.max(0, Math.round((Date.now() - hb.at) / 1000)) } : null
 }
@@ -176,14 +178,14 @@ export async function readHeartbeat(component: Component): Promise<(Heartbeat & 
 export type WorkerCommand = 'restart' | 'pause' | 'resume'
 export const COMMANDS: readonly WorkerCommand[] = ['restart', 'pause', 'resume']
 
-export async function pushCommand(component: Component, command: WorkerCommand): Promise<boolean> {
+export async function pushCommand(component: WorkerId, command: WorkerCommand): Promise<boolean> {
   const res = await cmd('LPUSH', [rkey('cmd', component), command])
   await cmd('EXPIRE', [rkey('cmd', component), 300])
   return typeof res === 'number'
 }
 
 /** The next command for this component, or null. Only the leader should call it. */
-export async function popCommand(component: Component): Promise<WorkerCommand | null> {
+export async function popCommand(component: WorkerId): Promise<WorkerCommand | null> {
   const raw = await cmd('RPOP', [rkey('cmd', component)])
   return typeof raw === 'string' && (COMMANDS as readonly string[]).includes(raw) ? (raw as WorkerCommand) : null
 }
@@ -191,12 +193,12 @@ export async function popCommand(component: Component): Promise<WorkerCommand | 
 // ---------- operator flags ----------
 
 /** A component an operator paused from the admin page. Every worker of that kind reads it, so a pause holds across restarts. */
-export async function setPaused(component: Component, paused: boolean): Promise<void> {
+export async function setPaused(component: WorkerId, paused: boolean): Promise<void> {
   if (paused) await cmd('SET', [rkey('flag', 'paused', component), '1'])
   else await cmd('DEL', [rkey('flag', 'paused', component)])
 }
 
-export async function isPaused(component: Component): Promise<boolean> {
+export async function isPaused(component: WorkerId): Promise<boolean> {
   const raw = await cmd('GET', [rkey('flag', 'paused', component)])
   return raw === '1'
 }

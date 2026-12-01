@@ -90,7 +90,7 @@ function Shell({ network, token, address, onSignOut }: { network: NetworkConfig;
       />
       {tab === 'system' && <SystemSection network={network} token={token} />}
       {tab === 'contract' && <Admin network={network} />}
-      {tab === 'platform' && <PlatformDashboard token={token} onSignOut={onSignOut} />}
+      {tab === 'platform' && <PlatformDashboard token={token} onSignOut={onSignOut} network={network.key} />}
     </div>
   )
 }

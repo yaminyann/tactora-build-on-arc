@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { usePublicClient } from 'wagmi'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { erc20Abi, type Address } from 'viem'
-import type { NetworkConfig } from '@/trading/networks'
+import { NETWORKS, type NetworkConfig, type NetworkKey } from '@/trading/networks'
 import { adminCall } from '@/trading/platform'
 import { formatToken } from '@/trading/math'
 import { fmtDateTime } from '@/trading/format'
-import { Badge, Button, Notice, Row, Skeleton } from './ui'
+import { Badge, Button, Notice, Row, Segmented, Skeleton } from './ui'
 import { AddressLink, Section } from './AdminParts'
 
 interface Worker {
@@ -46,8 +46,8 @@ interface SystemResponse {
   distributed: boolean
   redis: { configured: boolean; ok: boolean; error: string | null }
   database: { kind: string; ok: boolean; error: string | null }
-  keeper: KeeperInfo
-  indexer: IndexerInfo
+  defaultNetwork: NetworkKey
+  networks: Partial<Record<NetworkKey, { label: string; chainId: number; contract: string | null; keeper: KeeperInfo; indexer: IndexerInfo }>>
   gateway: { id: string; configured: boolean; breaker: string; consecutiveFailures: number }[]
   uptimeSeconds: number
   now: number
@@ -75,11 +75,11 @@ function useUsdcBalance(network: NetworkConfig, address: Address | null) {
   })
 }
 
-function Controls({ component, token, w }: { component: Component; token: string; w: Worker }) {
+function Controls({ net, component, token, w }: { net: NetworkKey; component: Component; token: string; w: Worker }) {
   const qc = useQueryClient()
   const [message, setMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null)
   const act = useMutation({
-    mutationFn: (action: 'restart' | 'pause' | 'resume') => adminCall<{ message: string }>(token, `/admin/system/${component}/${action}`, { method: 'POST' }),
+    mutationFn: (action: 'restart' | 'pause' | 'resume') => adminCall<{ message: string }>(token, `/admin/system/${net}/${component}/${action}`, { method: 'POST' }),
     onSuccess: (r) => {
       setMessage({ tone: 'info', text: r.message })
       void qc.invalidateQueries({ queryKey: ['admin-system'] })
@@ -109,8 +109,13 @@ function Controls({ component, token, w }: { component: Component; token: string
 
 const ago = (ms: number | null, now: number) => (ms ? `${Math.max(0, Math.round((now - ms) / 1000))}s ago` : '-')
 
-/** Live status of the keeper, the indexer and what they run on, with restart, pause and resume. */
-export function SystemSection({ network, token }: { network: NetworkConfig; token: string }) {
+/**
+ * Live status of the keeper, the indexer and what they run on, with restart, pause and resume. Testnet and mainnet each
+ * have their own keeper wallet, keeper and indexer; the switch picks which pair is shown. Nothing done to one touches the other.
+ */
+export function SystemSection({ network: current, token }: { network: NetworkConfig; token: string }) {
+  const [sel, setSel] = useState<NetworkKey>(current.key)
+  const network = NETWORKS[sel]
   const sys = useQuery({
     queryKey: ['admin-system', token],
     refetchInterval: 5_000,
@@ -118,14 +123,24 @@ export function SystemSection({ network, token }: { network: NetworkConfig; toke
     queryFn: () => adminCall<SystemResponse>(token, '/admin/system'),
   })
   const s = sys.data
-  const balance = useUsdcBalance(network, (s?.keeper.keeperAddress ?? null) as Address | null)
+  const view = s?.networks[sel]
+  const balance = useUsdcBalance(network, (view?.keeper.keeperAddress ?? null) as Address | null)
   const low = balance.data !== undefined && balance.data < 1_000_000n
 
   if (sys.isError) return <Notice tone="error" title="Could not load the system status">The API did not answer. Check that it is running and that your admin session is still valid.</Notice>
   if (!s) return <Skeleton className="h-64" />
-
-  const k = state(s.keeper, s.distributed)
-  const ix = state(s.indexer, s.distributed)
+  const keys = Object.keys(s.networks) as NetworkKey[]
+  if (!view) {
+    return (
+      <Notice tone="info" title={`${network.label} is not served by this backend`}>
+        The API lists these networks: {keys.map((n) => NETWORKS[n].label).join(', ') || 'none'}. Set API_NETWORKS to include it.
+      </Notice>
+    )
+  }
+  const k = state(view.keeper, s.distributed)
+  const ix = state(view.indexer, s.distributed)
+  const sk = view.keeper
+  const si = view.indexer
   return (
     <div className="space-y-4">
       <Section title="Infrastructure" hint={s.distributed ? 'The API, the keeper and the indexer run as separate containers and report here through Redis.' : 'This process serves the API and also runs the keeper and the indexer.'}>
@@ -148,38 +163,43 @@ export function SystemSection({ network, token }: { network: NetworkConfig; toke
         {s.database.error && <p className="mt-2 text-[11px] text-warn">{s.database.error}</p>}
       </Section>
 
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Segmented value={sel} onChange={setSel} options={keys.map((n) => ({ id: n, label: n === 'arc' ? 'Mainnet workers' : 'Testnet workers' }))} />
+        <p className="text-xs text-mute">{view.contract ? <>Order contract <AddressLink network={network} address={view.contract} /></> : 'No order contract is set for this network yet.'}</p>
+      </div>
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title="Keeper" hint="Sends the executions for orders and DCA plans and earns the keeper fee. Only the leader works; a standby takes over if it stops.">
           <div className="divide-y divide-line/60 rounded-2xl bg-panel px-4">
             <Row label="State" value={<Badge tone={k.tone}>{k.label}</Badge>} />
-            <Row label="Network" value={s.keeper.network} />
-            <Row label="Wallet" value={s.keeper.keeperAddress ? <AddressLink network={network} address={s.keeper.keeperAddress} /> : '-'} />
+            <Row label="Network" value={sk.network} />
+            <Row label="Wallet" value={sk.keeperAddress ? <AddressLink network={network} address={sk.keeperAddress} /> : '-'} />
             <Row label="Gas balance" value={balance.data === undefined ? '-' : <span className={low ? 'text-warn' : ''}>{`${formatToken(balance.data, network.quote.decimals, 4)} ${network.quote.symbol}`}</span>} />
-            <Row label="Executions" value={String(s.keeper.executed)} />
-            <Row label="Queue: open orders / DCA / backed off" value={`${s.keeper.openOrders} / ${s.keeper.openDcas} / ${s.keeper.backedOff}`} />
-            <Row label="Last tick" value={ago(s.keeper.lastTick, s.now)} />
-            {s.distributed && <Row label="Worker heartbeat" value={s.keeper.heartbeatAgeSec === null ? 'None' : `${s.keeper.heartbeatAgeSec}s ago`} />}
+            <Row label="Executions" value={String(sk.executed)} />
+            <Row label="Queue: open orders / DCA / backed off" value={`${sk.openOrders} / ${sk.openDcas} / ${sk.backedOff}`} />
+            <Row label="Last tick" value={ago(sk.lastTick, s.now)} />
+            {s.distributed && <Row label="Worker heartbeat" value={sk.heartbeatAgeSec === null ? 'None' : `${sk.heartbeatAgeSec}s ago`} />}
           </div>
           {low && <p className="mt-2 text-[11px] text-warn">The keeper wallet is low on {network.quote.symbol}. Top it up so executions keep running.</p>}
-          {s.keeper.lastError && <p className="mt-2 text-[11px] text-warn">{s.keeper.lastError}</p>}
-          {(s.keeper.notes ?? []).map((n) => (
+          {sk.lastError && <p className="mt-2 text-[11px] text-warn">{sk.lastError}</p>}
+          {(sk.notes ?? []).map((n) => (
             <p key={n} className="mt-1 text-[11px] text-mute">{n}</p>
           ))}
-          <Controls component="keeper" token={token} w={s.keeper} />
+          <Controls net={sel} component="keeper" token={token} w={sk} />
         </Section>
 
         <Section title="Indexer" hint="Writes the contract's events to the database. History, statistics and this admin page read from it.">
           <div className="divide-y divide-line/60 rounded-2xl bg-panel px-4">
             <Row label="State" value={<Badge tone={ix.tone}>{ix.label}</Badge>} />
-            <Row label="Contract" value={s.indexer.contract ? <AddressLink network={network} address={s.indexer.contract} /> : '-'} />
-            <Row label="Synced block / chain head" value={`${s.indexer.cursor ?? '-'} / ${s.indexer.head ?? '-'}`} />
-            <Row label="Lag (blocks)" value={s.indexer.lagBlocks === null ? '-' : String(s.indexer.lagBlocks)} />
-            <Row label="Events stored this run" value={String(s.indexer.indexedEvents)} />
-            <Row label="Last run" value={s.indexer.lastRunAt ? fmtDateTime(Math.floor(s.indexer.lastRunAt / 1000)) : '-'} />
-            {s.distributed && <Row label="Worker heartbeat" value={s.indexer.heartbeatAgeSec === null ? 'None' : `${s.indexer.heartbeatAgeSec}s ago`} />}
+            <Row label="Contract" value={si.contract ? <AddressLink network={network} address={si.contract} /> : '-'} />
+            <Row label="Synced block / chain head" value={`${si.cursor ?? '-'} / ${si.head ?? '-'}`} />
+            <Row label="Lag (blocks)" value={si.lagBlocks === null ? '-' : String(si.lagBlocks)} />
+            <Row label="Events stored this run" value={String(si.indexedEvents)} />
+            <Row label="Last run" value={si.lastRunAt ? fmtDateTime(Math.floor(si.lastRunAt / 1000)) : '-'} />
+            {s.distributed && <Row label="Worker heartbeat" value={si.heartbeatAgeSec === null ? 'None' : `${si.heartbeatAgeSec}s ago`} />}
           </div>
-          {s.indexer.lastError && <p className="mt-2 text-[11px] text-warn">{s.indexer.lastError}</p>}
-          <Controls component="indexer" token={token} w={s.indexer} />
+          {si.lastError && <p className="mt-2 text-[11px] text-warn">{si.lastError}</p>}
+          <Controls net={sel} component="indexer" token={token} w={si} />
         </Section>
       </div>
     </div>
