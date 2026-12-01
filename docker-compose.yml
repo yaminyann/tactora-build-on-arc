@@ -1,7 +1,9 @@
-# Tactora for Coolify (also works with plain `docker compose up -d --build`).
+# Tactora for Coolify. It pulls two prebuilt images (ghcr.io/yaminyann/tactora-api and tactora-web, built by GitHub Actions in
+# .github/workflows/images.yml), so the deploy server never compiles anything. To build on your own machine instead, add the local file:
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 #
 # Services
-# Two images are built (api and web). The four workers run the api image, so a deploy builds twice, not six times.
+# Two images (api and web). The four workers run the api image.
 #   web             nginx: the app on port 80 and /api -> api. Give THIS service your domain in Coolify (port 80).
 #   api             Bun API only (ROLE=api): quote gateway, admin API, history. Safe to scale: sessions, rate limits
 #                   and the response cache live in Redis.
@@ -55,8 +57,7 @@ x-indexer-env: &indexer-env
   WORKER_HEALTH_PORT: "3002"
 
 x-keeper: &keeper
-  image: tactora-api
-  pull_policy: never
+  image: ghcr.io/yaminyann/tactora-api:${TACTORA_TAG:-latest}
   command: ["bun", "server/worker.ts"]
   depends_on:
     postgres:
@@ -73,8 +74,7 @@ x-keeper: &keeper
     start_period: 20s
 
 x-indexer: &indexer
-  image: tactora-api
-  pull_policy: never
+  image: ghcr.io/yaminyann/tactora-api:${TACTORA_TAG:-latest}
   command: ["bun", "server/worker.ts"]
   depends_on:
     postgres:
@@ -124,11 +124,8 @@ services:
 
   api:
     <<: *restart
-    # The one build of the Bun image. keeper-*/indexer-* use it by name (image: tactora-api, never pulled).
-    image: tactora-api
-    build:
-      context: .
-      target: api
+    # Prebuilt by GitHub Actions (.github/workflows/images.yml). keeper-* and indexer-* use the same image.
+    image: ghcr.io/yaminyann/tactora-api:${TACTORA_TAG:-latest}
     expose:
       - "3001"
     depends_on:
@@ -208,29 +205,8 @@ services:
 
   web:
     <<: *restart
-    build:
-      context: .
-      target: web
-      args:
-        VITE_DEFAULT_NETWORK: ${VITE_DEFAULT_NETWORK:-arc-testnet}
-        VITE_RPC_URL_ARC_TESTNET: ${VITE_RPC_URL_ARC_TESTNET:-}
-        VITE_RPC_URL_ARC: ${VITE_RPC_URL_ARC:-}
-        VITE_ORDERS_ADDRESS_ARC_TESTNET: ${VITE_ORDERS_ADDRESS_ARC_TESTNET:-}
-        VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
-        VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}
-        VITE_ORDERS_DEPLOY_TX_ARC_MAINNET: ${VITE_ORDERS_DEPLOY_TX_ARC_MAINNET:-}
-        VITE_SWAP_TARGETS_ARC: ${VITE_SWAP_TARGETS_ARC:-}
-        VITE_CIRCLE_CLIENT_KEY: ${VITE_CIRCLE_CLIENT_KEY:-}
-        VITE_CIRCLE_CLIENT_URL: ${VITE_CIRCLE_CLIENT_URL:-}
-        VITE_CIRCLE_SPONSOR_GAS: ${VITE_CIRCLE_SPONSOR_GAS:-}
-        VITE_SOCIAL_X: ${VITE_SOCIAL_X:-}
-        VITE_SOCIAL_DISCORD: ${VITE_SOCIAL_DISCORD:-}
-        VITE_SOCIAL_TELEGRAM: ${VITE_SOCIAL_TELEGRAM:-}
-        VITE_SOCIAL_GITHUB: ${VITE_SOCIAL_GITHUB:-}
-        VITE_DOCS_URL: ${VITE_DOCS_URL:-}
-        VITE_SUPPORT_URL: ${VITE_SUPPORT_URL:-}
-        VITE_TERMS_URL: ${VITE_TERMS_URL:-}
-        VITE_PRIVACY_URL: ${VITE_PRIVACY_URL:-}
+    # Prebuilt by GitHub Actions. The public VITE_* values below are written into /env.js when the container starts.
+    image: ghcr.io/yaminyann/tactora-web:${TACTORA_TAG:-latest}
     depends_on:
       api:
         condition: service_healthy
@@ -239,6 +215,25 @@ services:
     environment:
       # Coolify magic variable: gives this service a generated domain (edit it in the UI to use your own).
       SERVICE_FQDN_WEB_80: ""
+      VITE_DEFAULT_NETWORK: ${VITE_DEFAULT_NETWORK:-arc-testnet}
+      VITE_RPC_URL_ARC_TESTNET: ${VITE_RPC_URL_ARC_TESTNET:-}
+      VITE_RPC_URL_ARC: ${VITE_RPC_URL_ARC:-}
+      VITE_ORDERS_ADDRESS_ARC_TESTNET: ${VITE_ORDERS_ADDRESS_ARC_TESTNET:-}
+      VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
+      VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}
+      VITE_ORDERS_DEPLOY_TX_ARC_MAINNET: ${VITE_ORDERS_DEPLOY_TX_ARC_MAINNET:-}
+      VITE_SWAP_TARGETS_ARC: ${VITE_SWAP_TARGETS_ARC:-}
+      VITE_CIRCLE_CLIENT_KEY: ${VITE_CIRCLE_CLIENT_KEY:-}
+      VITE_CIRCLE_CLIENT_URL: ${VITE_CIRCLE_CLIENT_URL:-}
+      VITE_CIRCLE_SPONSOR_GAS: ${VITE_CIRCLE_SPONSOR_GAS:-}
+      VITE_SOCIAL_X: ${VITE_SOCIAL_X:-}
+      VITE_SOCIAL_DISCORD: ${VITE_SOCIAL_DISCORD:-}
+      VITE_SOCIAL_TELEGRAM: ${VITE_SOCIAL_TELEGRAM:-}
+      VITE_SOCIAL_GITHUB: ${VITE_SOCIAL_GITHUB:-}
+      VITE_DOCS_URL: ${VITE_DOCS_URL:-}
+      VITE_SUPPORT_URL: ${VITE_SUPPORT_URL:-}
+      VITE_TERMS_URL: ${VITE_TERMS_URL:-}
+      VITE_PRIVACY_URL: ${VITE_PRIVACY_URL:-}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
       interval: 15s

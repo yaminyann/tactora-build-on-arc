@@ -2,6 +2,7 @@ import type { Address, Hex } from 'viem'
 import { arc, arcTestnet } from 'viem/chains'
 import { getChain, getUsdc } from '@/onchain-facts'
 import harness from './testnet-harness.json'
+import { env } from '@/runtimeEnv'
 
 export type NetworkKey = 'arc-testnet' | 'arc'
 
@@ -52,7 +53,6 @@ export interface NetworkConfig {
   swapTargets: Address[]
 }
 
-const env = import.meta.env
 
 /**
  * 0x AllowanceHolder. Deterministic address for Cancun chains; code is present at this address on

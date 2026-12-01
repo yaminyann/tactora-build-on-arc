@@ -3,6 +3,7 @@ import type { NetworkKey } from './networks'
 import type { Timeframe } from './market'
 import { DEFAULT_AGENT, sanitizePermission, type AgentPermission } from './agent-permission'
 import { timePrefs } from './format'
+import { env } from '../runtimeEnv'
 
 export type ThemePref = 'dark' | 'light' | 'system'
 export type Theme = 'dark' | 'light'
@@ -94,7 +95,7 @@ interface Ctx extends Settings {
 const KEY = 'lumarc-settings-v2'
 /** Earlier builds stored settings under these keys; they are read once, never written. */
 const OLD_KEYS = ['lumarc-settings-v1', 'arc-terminal-settings-v1']
-const DEFAULT_NETWORK: NetworkKey = import.meta.env.VITE_DEFAULT_NETWORK === 'arc' ? 'arc' : 'arc-testnet'
+const DEFAULT_NETWORK: NetworkKey = env.VITE_DEFAULT_NETWORK === 'arc' ? 'arc' : 'arc-testnet'
 
 export const DEFAULTS: Settings = {
   themePref: 'light',

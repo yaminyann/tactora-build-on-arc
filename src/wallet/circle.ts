@@ -10,6 +10,7 @@
  *  - Every transaction still needs the fingerprint: the account cannot sign anything without a prompt on the device.
  */
 import { createPublicClient } from 'viem'
+import { env as runtimeEnv } from '../runtimeEnv'
 import { arc, arcTestnet } from 'viem/chains'
 import type { P256Credential } from 'viem/account-abstraction'
 import { CirclePasskeyProvider, type CircleAccountHandle, type CircleProviderDeps } from './circleProvider'
@@ -30,7 +31,7 @@ export interface CircleConfig {
 }
 
 /** The Client Key from the environment, or null when the passkey wallet is not set up. */
-export function circleConfig(env: Record<string, string | undefined> = import.meta.env): CircleConfig | null {
+export function circleConfig(env: Record<string, string | undefined> = runtimeEnv): CircleConfig | null {
   const clientKey = env.VITE_CIRCLE_CLIENT_KEY?.trim()
   if (!clientKey) return null
   const url = env.VITE_CIRCLE_CLIENT_URL?.trim().replace(/\/+$/, '') || DEFAULT_CLIENT_URL
@@ -45,7 +46,7 @@ export const circleEnabled = circleConfig() !== null
  * paymaster policy must exist in the Circle Console first (error 155509 otherwise). Set VITE_CIRCLE_SPONSOR_GAS to
  * true or false to override. Without sponsoring, the smart account pays gas in its own USDC balance.
  */
-export function sponsorGas(chainId: number, env: Record<string, string | undefined> = import.meta.env): boolean {
+export function sponsorGas(chainId: number, env: Record<string, string | undefined> = runtimeEnv): boolean {
   const v = env.VITE_CIRCLE_SPONSOR_GAS?.trim().toLowerCase()
   if (v === 'true') return true
   if (v === 'false') return false

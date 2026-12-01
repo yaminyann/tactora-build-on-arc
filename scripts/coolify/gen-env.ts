@@ -74,7 +74,7 @@ SECRETS_ENCRYPTION_KEY=${secretsKey}
 VITE_DEFAULT_NETWORK=${net}
 API_NETWORKS=arc-testnet,arc
 
-# ---- Order contract (public values, baked into the web build) ------------------------------------
+# ---- Order contract (public values, read by the web container at start) ------------------------------------
 VITE_ORDERS_ADDRESS_ARC_TESTNET=${carry('VITE_ORDERS_ADDRESS_ARC_TESTNET')}
 VITE_ORDERS_DEPLOY_TX_ARC_TESTNET=${carry('VITE_ORDERS_DEPLOY_TX_ARC_TESTNET')}
 # Fill these after YOU deploy ArcTradeOrders on mainnet (see docs/mainnet-readiness-checklist.md).
@@ -83,14 +83,14 @@ VITE_ORDERS_DEPLOY_TX_ARC_MAINNET=
 # Extra reviewed swap routers the browser may use on mainnet (comma-separated). Usually empty.
 VITE_SWAP_TARGETS_ARC=
 
-# ---- Circle passkey wallet (public, baked into the web build). Off while the key is empty. -------------------------
+# ---- Circle passkey wallet (public, read by the web container at start). Off while the key is empty. -------------------------
 # Console > Keys > Client Keys. Testnet keys start with TEST_API_KEY:, mainnet keys with LIVE_API_KEY:. In the Circle Console set the
 # Passkey Domain to your site's host first. The URL is fixed. Mainnet sponsored gas needs a Gas Station policy in the Console.
 VITE_CIRCLE_CLIENT_KEY=
 VITE_CIRCLE_CLIENT_URL=https://modular-sdk.circle.com/v1/rpc/w3s/buidl
 VITE_CIRCLE_SPONSOR_GAS=${mainnet ? 'true' : ''}
 
-# ---- Brand links (public, baked into the web build). A social link shows only when set (https only). ----
+# ---- Brand links (public, read by the web container at start). A social link shows only when set (https only). ----
 VITE_SOCIAL_X=
 VITE_SOCIAL_DISCORD=
 VITE_SOCIAL_TELEGRAM=
