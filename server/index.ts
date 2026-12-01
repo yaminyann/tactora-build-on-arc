@@ -398,7 +398,10 @@ const server = Bun.serve({
         if (!usdc) return json({ error: { code: 'NO_USDC', message: 'No USDC is known for the indexed chain.' } }, 500)
         const rows = await platformRows(idx.db, idx.chainId)
         const nowSec = Math.floor(Date.now() / 1000)
-        const stats = computePlatformStats(rows.events, rows.swaps, { usdc, feeBps: platform.fee?.bps ?? null, nowSec, days, topUsers })
+        // The platform fee is taken by the real aggregators, which exist on mainnet only. The test routers on testnet charge nothing,
+        // so an estimate there would show earnings that never reach the fee wallet.
+        const feeApplies = idx.chainId === NETS.arc.chainId
+        const stats = computePlatformStats(rows.events, rows.swaps, { usdc, feeBps: feeApplies ? (platform.fee?.bps ?? null) : null, nowSec, days, topUsers })
         const recipient = platform.fee?.recipient ?? null
         let balanceUnits: string | null = null
         if (recipient) {
@@ -412,7 +415,7 @@ const server = Bun.serve({
           chainId: idx.chainId,
           generatedAt: nowSec,
           stats,
-          fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits },
+          fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits, appliesOnThisChain: feeApplies },
           indexer: await indexerView(net),
         }
         statsCache = { key: cacheKey, at: Date.now(), body }

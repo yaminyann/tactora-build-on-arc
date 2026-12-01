@@ -180,6 +180,36 @@ interface Topic {
 
 const TOPICS: Topic[] = [
   {
+    match: /(not|never|didnt|doesnt|isnt|wont)\s+(\w+\s+)?(execut|fill|trigger|run)|\b(stuck|pending)\b|ready to execute|waiting for trigger|(execute|fill|trigger)\w*\s+(hoy|hocche|hoyni|hoinai|hobe)|hoy\s*nai|hoyni|hocche na|hoche na|\bkeno\b.*\b(order|execute|fill)/,
+    title: 'Why an order is waiting',
+    text: 'Waiting for trigger means the oracle price has not reached your level. Ready to execute means it has, and a keeper has not filled it yet, or the market is worse than your limit or minimum output. The trigger uses the contract oracle, not the chart, so the two can differ (on testnet the oracle is a test price you can move in Testnet tools). You can cancel any open order and get the escrow back.',
+    example: 'orders',
+  },
+  {
+    match: /oracle|chart price|reference price|price (is )?(different|mismatch|not same)|dam (alada|mile)/,
+    title: 'Oracle price',
+    text: 'The oracle is the on-chain price feed the order contract reads to decide when an order triggers (Chainlink on mainnet, a test feed on testnet). The chart is a reference price from Coinbase or a DEX pool, so it can differ from the oracle. An order always follows the oracle.',
+    example: 'price tBTC',
+  },
+  {
+    match: /what is tactora|about tactora|tactora (ki|kya)|what does tactora/,
+    title: 'Tactora',
+    text: 'Tactora is a non-custodial trading terminal on Arc. You swap at market, set limit, stop-loss, take-profit, trailing and OCO orders, run DCA, and watch your portfolio. Your wallet signs everything and orders are escrowed in a contract only you can cancel. The Agent page lets you type these in plain words.',
+    example: 'help',
+  },
+  {
+    match: /leverage|margin|futures|perp|bridge|bridging|lend|borrow|loan|fiat|credit card|bank transfer|buy with card/,
+    title: 'Not offered',
+    text: 'Tactora does not offer lending, bridging, leverage, futures or buying with a card. It is a swap and order terminal: market swaps, limit, stop-loss, take-profit, trailing, OCO and DCA.',
+    example: 'help',
+  },
+  {
+    match: /predict|prediction|will .*(go up|pump|moon|dump|crash)|best coin|which coin (to|should)|should i (buy|sell|invest)|financial advice/,
+    title: 'Advice',
+    text: 'I cannot predict prices or tell you what to buy or sell, and I am not a financial adviser. I can set up the order you decide on, such as a stop-loss or a DCA, or suggest risk rules from what you hold.',
+    example: 'what should i do',
+  },
+  {
     match: /stoploss|stop loss/,
     title: 'Stop-loss',
     text: 'A stop-loss sells your token when the price falls to a level you choose, to limit a loss. Here it is an escrowed order: the tokens sit in the contract until a keeper fills it. It follows the contract oracle, which can lag the market, and a triggered order is not guaranteed to fill.',
@@ -226,6 +256,54 @@ const TOPICS: Topic[] = [
     title: 'Keepers',
     text: 'A keeper is any wallet that calls execute on an order whose condition is met. It earns a small fee taken from the output (the current rate is shown in the order form, and the contract caps it). Orders do not run if no keeper is running.',
     example: 'orders',
+  },
+  {
+    match: /testnet|test token|test usdc|faucet|fake money|demo|practice/,
+    title: 'Testnet',
+    text: 'Arc Testnet uses test tokens (tBTC, tETH, tSOL) and test USDC with no value. Get test USDC with the Get test USDC button (faucet.circle.com) and use Testnet tools on the Trade page to move the test price and trigger orders. Switch networks in the header; mainnet uses real funds.',
+    example: 'balance',
+  },
+  {
+    match: /mainnet|real money|real funds|live trading/,
+    title: 'Mainnet',
+    text: 'Arc Mainnet uses real funds. Market swaps route through KyberSwap or 0x and need nothing else. Orders and DCA need the order contract to be deployed on that network, which is unaudited, so start small. Use the header switch to move between Testnet and Mainnet.',
+    example: 'price tBTC',
+  },
+  {
+    match: /connect|metamask|passkey|fingerprint|face id|login|log in|sign in|sign up|create (a )?wallet/,
+    title: 'Wallet',
+    text: 'Press Connect in the header. Use a browser wallet such as MetaMask, or a passkey wallet (fingerprint or Face ID) if it is offered. Tactora never sees a key and your wallet approves every transaction. Gas is paid in USDC.',
+    example: 'balance',
+  },
+  {
+    match: /refund|expire|expiry|escrow|cancel(l)?ing|how (do i|to|can i) cancel|get my (money|funds|tokens|usdc) back/,
+    title: 'Cancel and refund',
+    text: 'Only you can cancel an open order or DCA. Cancelling returns the escrow in full; an expired order can be refunded the same way. Use the Cancel button in the orders table, or type cancel order and its number.',
+    example: 'orders',
+  },
+  {
+    match: /minimum|min order|too small|smallest|dust/,
+    title: 'Minimum order size',
+    text: 'The contract owner sets a minimum order size, and an order below it is refused with a clear message in the form. Market swaps are not limited by it.',
+    example: 'limit buy tBTC 5 USDC at 70000',
+  },
+  {
+    match: /\bgas\b|network fee|transaction fee/,
+    title: 'Gas',
+    text: 'On Arc, gas is paid in USDC, so there is no other token to hold. One USDC balance covers trades and fees. On testnet gas can be sponsored for passkey wallets.',
+    example: 'balance',
+  },
+  {
+    match: /which (tokens|coins)|what (tokens|coins)|supported (tokens|coins)|token list|coin list/,
+    title: 'Tokens',
+    text: 'The token picker on Trade lists what you can trade on the selected network. On mainnet market swaps work for any token the aggregator can route; orders need a price feed on the contract for that token. On testnet the tokens are tBTC, tETH and tSOL.',
+    example: 'price tBTC',
+  },
+  {
+    match: /dashboard|admin|shortcut|where (is|do i find|can i find)/,
+    title: 'Where things are',
+    text: 'Trade has the swap and order forms, chart and orders table. Dashboard shows your portfolio and positions. Agent is this chat. Settings has theme, slippage, expiry and a privacy mode that blurs balances. Admin is for the operator. Press g then t, d, a or s to jump between pages.',
+    example: 'help',
   },
   {
     match: /\bfees?\b|cost|charge/,
@@ -470,7 +548,9 @@ function composeAction(s: Slots, ctx: ChatContext, price: (sym: string) => numbe
 }
 
 const QUESTION_START = /^(what|how|why|when|which|who|explain|tell me|define|difference|is |are |does |do |can i|should i|meaning)/
-const SUGGEST = /\b(suggest|suggestion|suggestions|idea|ideas|recommend|recommendation|advice|advise|what should i|what can i do|what to do|help me trade|any trade|good trade|opportunit)/
+/** Bangla written in Latin letters: "keno execute hocche na", "kivabe cancel korbo", "fee koto". */
+const BANGLISH_QUESTION = /\b(keno|kenno|kivabe|kibhabe|kemne|kemon kore|koto|kothay|kon ta|ki kore|ki hoy|kokhon|kno)\b/
+const SUGGEST =/\b(suggest|suggestion|suggestions|idea|ideas|recommend|recommendation|advice|advise|what should i|what can i do|what to do|help me trade|any trade|good trade|opportunit)/
 const GREETING = /^(hi|hello|hey|hola|yo|salam|assalamu alaikum|assalamualaikum|good (morning|evening|afternoon)|namaste|kemon acho|ki khobor)\b/
 const THANKS = /^(thanks|thank you|thx|ty|dhonnobad|shukriya)\b/
 
@@ -495,7 +575,7 @@ export function interpretChat(text: string, ctx: ChatContext): ChatResult {
   }
 
   const prepped = prep(raw)
-  if (QUESTION_START.test(lower) || lower.endsWith('?')) {
+  if (QUESTION_START.test(lower) || BANGLISH_QUESTION.test(lower) || lower.endsWith('?')) {
     const topic = TOPICS.find((t) => t.match.test(prepped) || t.match.test(lower))
     // "can you buy 10 usdc of btc" is a request, not a question about buying.
     const slots = readSlots(raw, ctx.tokens)

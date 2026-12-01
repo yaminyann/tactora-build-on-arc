@@ -92,3 +92,33 @@ describe('chat rules added for the Agent examples', () => {
     expect(command('sell all ETH if it falls to 2700 or rises to 3300')).toBe('oco all ETH sl 2700 tp 3300')
   })
 })
+
+describe('Tactora questions are answered by the built-in rules', () => {
+  const topic = (t: string) => {
+    const r = interpretChat(t, ctx)
+    return r.kind === 'reply' ? r.text : r.kind
+  }
+
+  test('why an order is not filled, in English and in Bangla written in Latin letters', () => {
+    expect(topic('why is my order not executing?')).toContain('Why an order is waiting')
+    expect(topic('amar order keno execute hocche na')).toContain('Why an order is waiting')
+    expect(topic('order fill hoy nai')).toContain('Why an order is waiting')
+  })
+
+  test('questions about the oracle, the networks and the wallet get their own answers', () => {
+    expect(topic('what is the oracle price?')).toContain('Oracle price')
+    expect(topic('what is testnet?')).toContain('Testnet')
+    expect(topic('how do I connect my wallet?')).toContain('Wallet')
+    expect(topic('how do I cancel an order?')).toContain('Cancel and refund')
+  })
+
+  test('things Tactora does not do, and advice it will not give, are said plainly', () => {
+    expect(topic('can I use leverage?')).toContain('does not offer')
+    expect(topic('will btc go up?')).toContain('cannot predict')
+  })
+
+  test('an order type question still wins over a network word, and a balance question is not a wallet question', () => {
+    expect(topic('how does a limit order work on testnet?')).toContain('Limit order')
+    expect(interpretChat('what is my wallet balance?', ctx).kind).toBe('command')
+  })
+})

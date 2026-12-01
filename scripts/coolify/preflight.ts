@@ -67,6 +67,12 @@ if (fee.problem) bad(fee.problem)
 else if (fee.fee) ok(`platform fee ${fee.fee.bps / 100}% to ${fee.fee.recipient}`)
 else ok('platform fee is off')
 
+// --- quote providers. Testnet has no real aggregator: its keeper can only swap through the test routers.
+const providers = (env.GATEWAY_PROVIDERS ?? "0x,kyber,test-router,test-router-b").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
+if (ordersAddressFor("arc-testnet", env) && !providers.some((p) => p.startsWith("test-router"))) {
+  bad("GATEWAY_PROVIDERS has no test-router: the testnet keeper could not execute any swap (orders stay at Ready to execute). Use 0x,kyber,test-router,test-router-b; the test routers never answer on mainnet")
+} else ok(`quote providers: ${providers.join(", ")}`)
+
 // --- the two keeper wallets must differ, or one network's key is also the other's
 const keyOf = (n: NetKey) => keeperKeyEnvFor(n, env).value ?? ''
 if (keyOf('arc') && keyOf('arc') === keyOf('arc-testnet')) bad('the testnet and mainnet keepers use the same key. Use a separate wallet per network')

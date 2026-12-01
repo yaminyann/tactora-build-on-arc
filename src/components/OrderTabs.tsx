@@ -69,6 +69,13 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
         const stuck = all.filter((o) => o.status === Status.OPEN && now < o.expiry && o.reasonCode === 0)
         body = (
           <>
+            {network.testHarness && all.some((o) => o.status === Status.OPEN) && (
+              <div className="px-3 pt-3">
+                <Notice tone="info" title="Testnet orders trigger on the test price, not the chart">
+                  The chart shows the Coinbase reference price. Here an order compares with the test price feed shown in Testnet tools (open it, then set a price to trigger an order).
+                </Notice>
+              </div>
+            )}
             {stuck.length > 0 && (
               <div className="px-3 pt-3">
                 <Notice tone="warn" title={`${stuck.length} order(s) ready but not filled yet`}>
