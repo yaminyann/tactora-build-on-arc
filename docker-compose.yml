@@ -1,6 +1,7 @@
 # Tactora for Coolify (also works with plain `docker compose up -d --build`).
 #
 # Services
+# Two images are built (api and web). The four workers run the api image, so a deploy builds twice, not six times.
 #   web             nginx: the app on port 80 and /api -> api. Give THIS service your domain in Coolify (port 80).
 #   api             Bun API only (ROLE=api): quote gateway, admin API, history. Safe to scale: sessions, rate limits
 #                   and the response cache live in Redis.
@@ -54,9 +55,8 @@ x-indexer-env: &indexer-env
   WORKER_HEALTH_PORT: "3002"
 
 x-keeper: &keeper
-  build:
-    context: .
-    target: api
+  image: tactora-api
+  pull_policy: never
   command: ["bun", "server/worker.ts"]
   depends_on:
     postgres:
@@ -73,9 +73,8 @@ x-keeper: &keeper
     start_period: 20s
 
 x-indexer: &indexer
-  build:
-    context: .
-    target: api
+  image: tactora-api
+  pull_policy: never
   command: ["bun", "server/worker.ts"]
   depends_on:
     postgres:
@@ -125,6 +124,8 @@ services:
 
   api:
     <<: *restart
+    # The one build of the Bun image. keeper-*/indexer-* use it by name (image: tactora-api, never pulled).
+    image: tactora-api
     build:
       context: .
       target: api
