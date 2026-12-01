@@ -217,7 +217,8 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     standby: new StandbyGate(envInt('KEEPER_STANDBY_GRACE_MS', 90_000, 1000, 3_600_000)),
     // Testnet fees are worth nothing, so profitability only gates mainnet unless set explicitly.
     profit: {
-      require: (process.env.KEEPER_REQUIRE_PROFIT ?? (mainnet ? 'true' : 'false')) !== 'false',
+      // An empty value (a compose variable with no default) counts as not set.
+      require: (process.env.KEEPER_REQUIRE_PROFIT?.trim() || (mainnet ? 'true' : 'false')) !== 'false',
       marginBps: envInt('KEEPER_PROFIT_MARGIN_BPS', 0, 0, 100_000),
       minFeeUsdc6: BigInt(envInt('KEEPER_MIN_FEE_USDC_MICRO', 0, 0, 1_000_000_000)),
     },

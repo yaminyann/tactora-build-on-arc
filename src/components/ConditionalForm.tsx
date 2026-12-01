@@ -219,6 +219,11 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
         <Row label="Execution" value={feeText} tone="mute" />
       </div>
 
+      {keeperBps !== undefined && slippageBps < keeperBps + platformBps + 5 && (
+        <Notice tone="warn" title="Slippage is lower than the fees">
+          The fees ({pct(keeperBps + platformBps)}) come out of the output, so with a slippage limit of {pct(slippageBps)} this order may never fill. Raise the slippage in Settings, Trading.
+        </Notice>
+      )}
       {kind === 'oco' && <Notice>One escrow, two exits: whichever price is hit first executes, and the other can never run.</Notice>}
 
       <Button variant={buy ? 'buy' : 'sell'} className="w-full" disabled={!ready || !address} onClick={() => setConfirm(true)}>

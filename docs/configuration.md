@@ -83,7 +83,7 @@ Changing a `VITE_` variable needs a dev-server restart.
 | `KEEPER_QUOTE_CONCURRENCY` | `4` | Parallel quote requests |
 | `KEEPER_PRIVATE_KEY_FILE` | none | Path to a file holding the key (Docker or Kubernetes secret). Wins over `KEEPER_PRIVATE_KEY` |
 | `KEEPER_ROLE` | `primary` | `standby` watches everything and acts only on items that stayed actionable for `KEEPER_STANDBY_GRACE_MS` (default `90000`). Run one alongside primaries for failover |
-| `KEEPER_REQUIRE_PROFIT` | `true` | Skip executions whose expected keeper fee does not cover gas. Always off with the testnet test router |
+| `KEEPER_REQUIRE_PROFIT` | `true` on mainnet, `false` on testnet | Skip executions whose expected keeper fee does not cover gas. Set `false` when the keeper fee is very low (for example 0.01%) so orders still execute and you pay the gas yourself. Empty means the default |
 | `KEEPER_PROFIT_MARGIN_BPS` | `0` | Extra margin over break-even, in bps of gas cost |
 | `KEEPER_MIN_FEE_USDC_MICRO` | `0` | Absolute minimum expected fee, in millionths of a USDC |
 | `KEEPER_MIN_GAS_PRICE_GWEI` | `20` | Fee floor. Arc drops transactions priced below its base-fee floor without an error |

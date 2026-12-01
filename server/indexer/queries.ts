@@ -51,11 +51,16 @@ type EventRow = {
 }
 
 /** Newest first. `before` is an exclusive block number for paging. */
-export async function historyFor(db: Db, q: { chainId: number; owner: string; limit: number; before?: number }): Promise<HistoryRow[]> {
+/**
+ * `contract` limits events to one order contract. Item ids (order #3) repeat across contracts, so a chain that moved to a
+ * new contract must not mix its old and new events. Empty means no filter (tests, tools).
+ */
+export async function historyFor(db: Db, q: { chainId: number; owner: string; limit: number; before?: number; contract?: string }): Promise<HistoryRow[]> {
+  const c = (q.contract ?? '').toLowerCase()
   const owner = q.owner.toLowerCase()
   const rows = (q.before
-    ? await db`select * from events where chain_id = ${q.chainId} and owner = ${owner} and block_number < ${q.before} order by block_number desc, log_index desc limit ${q.limit}`
-    : await db`select * from events where chain_id = ${q.chainId} and owner = ${owner} order by block_number desc, log_index desc limit ${q.limit}`) as EventRow[]
+    ? await db`select * from events where chain_id = ${q.chainId} and (${c} = '' or contract = ${c}) and owner = ${owner} and block_number < ${q.before} order by block_number desc, log_index desc limit ${q.limit}`
+    : await db`select * from events where chain_id = ${q.chainId} and (${c} = '' or contract = ${c}) and owner = ${owner} order by block_number desc, log_index desc limit ${q.limit}`) as EventRow[]
   return rows.map((r) => ({
     id: r.id,
     chainId: r.chain_id,
@@ -99,8 +104,9 @@ export async function swapsFor(db: Db, q: { chainId: number; owner: string; limi
   }))
 }
 
-export async function eventCounts(db: Db, chainId: number): Promise<Record<string, number>> {
-  const rows = (await db`select name, count(*) as n from events where chain_id = ${chainId} group by name`) as { name: string; n: number | string }[]
+export async function eventCounts(db: Db, chainId: number, contract = ''): Promise<Record<string, number>> {
+  const c = contract.toLowerCase()
+  const rows = (await db`select name, count(*) as n from events where chain_id = ${chainId} and (${c} = '' or contract = ${c}) group by name`) as { name: string; n: number | string }[]
   return Object.fromEntries(rows.map((r) => [r.name, Number(r.n)]))
 }
 
@@ -112,8 +118,9 @@ export async function swapCount(db: Db, chainId: number): Promise<number> {
 /** Owner actions that change how the contract behaves. Public chain data, newest first. */
 const ADMIN_EVENT_NAMES = ['ConfigQueued', 'ConfigCancelled', 'TokenConfigured', 'SwapTargetSet', 'KeeperFeeSet', 'MinOrderQuoteSet', 'Paused', 'Unpaused', 'OwnershipTransferStarted', 'OwnershipTransferred', 'ParamQueued', 'ConfigDelaySet', 'PlatformFeeSet', 'TreasurySet', 'LimitsSet', 'KeeperSet', 'KeeperAllowlistSet'] as const
 
-export async function adminEventsFor(db: Db, q: { chainId: number; limit: number }): Promise<HistoryRow[]> {
-  const rows = (await db`select * from events where chain_id = ${q.chainId} and (name = 'ConfigQueued' or name = 'ConfigCancelled' or name = 'TokenConfigured' or name = 'SwapTargetSet' or name = 'KeeperFeeSet' or name = 'MinOrderQuoteSet' or name = 'Paused' or name = 'Unpaused' or name = 'OwnershipTransferStarted' or name = 'OwnershipTransferred' or name = 'ParamQueued' or name = 'ConfigDelaySet' or name = 'PlatformFeeSet' or name = 'TreasurySet' or name = 'LimitsSet' or name = 'KeeperSet' or name = 'KeeperAllowlistSet') order by block_number desc, log_index desc limit ${q.limit}`) as EventRow[]
+export async function adminEventsFor(db: Db, q: { chainId: number; limit: number; contract?: string }): Promise<HistoryRow[]> {
+  const c = (q.contract ?? '').toLowerCase()
+  const rows = (await db`select * from events where chain_id = ${q.chainId} and (${c} = '' or contract = ${c}) and (name = 'ConfigQueued' or name = 'ConfigCancelled' or name = 'TokenConfigured' or name = 'SwapTargetSet' or name = 'KeeperFeeSet' or name = 'MinOrderQuoteSet' or name = 'Paused' or name = 'Unpaused' or name = 'OwnershipTransferStarted' or name = 'OwnershipTransferred' or name = 'ParamQueued' or name = 'ConfigDelaySet' or name = 'PlatformFeeSet' or name = 'TreasurySet' or name = 'LimitsSet' or name = 'KeeperSet' or name = 'KeeperAllowlistSet') order by block_number desc, log_index desc limit ${q.limit}`) as EventRow[]
   return rows.map((r) => ({
     id: r.id,
     chainId: r.chain_id,
@@ -131,8 +138,9 @@ export async function adminEventsFor(db: Db, q: { chainId: number; limit: number
 export { ADMIN_EVENT_NAMES }
 
 /** Everything the platform dashboard counts, oldest first. Bounded so a huge history cannot exhaust memory. */
-export async function platformRows(db: Db, chainId: number, limit = 200_000) {
-  const ev = (await db`select name, owner, item_id, block_time, tx_hash, args from events where chain_id = ${chainId} and (name = 'OrderCreated' or name = 'OrderExecuted' or name = 'OrderCancelled' or name = 'OrderExpired' or name = 'DcaCreated' or name = 'DcaExecuted' or name = 'DcaCancelled' or name = 'DcaCompleted' or name = 'PlatformFeePaid') order by block_number asc, log_index asc limit ${limit}`) as { name: string; owner: string | null; item_id: string | null; block_time: number; tx_hash: string; args: string }[]
+export async function platformRows(db: Db, chainId: number, limit = 200_000, contract = '') {
+  const c = contract.toLowerCase()
+  const ev = (await db`select name, owner, item_id, block_time, tx_hash, args from events where chain_id = ${chainId} and (${c} = '' or contract = ${c}) and (name = 'OrderCreated' or name = 'OrderExecuted' or name = 'OrderCancelled' or name = 'OrderExpired' or name = 'DcaCreated' or name = 'DcaExecuted' or name = 'DcaCancelled' or name = 'DcaCompleted' or name = 'PlatformFeePaid') order by block_number asc, log_index asc limit ${limit}`) as { name: string; owner: string | null; item_id: string | null; block_time: number; tx_hash: string; args: string }[]
   const sw = (await db`select owner, tx_hash, sell_token, sell_amount, buy_token, buy_amount, block_time from swaps where chain_id = ${chainId} order by block_number asc limit ${limit}`) as { owner: string; tx_hash: string; sell_token: string; sell_amount: string; buy_token: string; buy_amount: string; block_time: number }[]
   return {
     events: ev.map((r) => ({ name: r.name, owner: r.owner, itemId: r.item_id, blockTime: r.block_time, txHash: r.tx_hash, args: JSON.parse(r.args) as Record<string, unknown> })),

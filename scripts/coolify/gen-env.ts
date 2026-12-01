@@ -141,6 +141,9 @@ KEEPER_REPLICAS=1
 INDEXER_REPLICAS=1
 KEEPER_MAX_ACTIONS_PER_TICK=25
 KEEPER_MIN_BALANCE_USDC=1
+# With a very low keeper fee the fee no longer covers gas. false = the keeper still executes (you pay the gas, a fraction of a cent on Arc,
+# and earn the protocol fee instead). true = it skips orders whose fee is below the gas cost, so they would wait.
+KEEPER_REQUIRE_PROFIT=false
 AGENT_LLM_DAILY_CALLS=2000
 
 # ---- Edge ---------------------------------------------------------------------------------------------------

@@ -261,3 +261,12 @@ Transactions per scenario:
 - **router disable is instant and owner-only, and the keeper fails over to the other allowlisted router** (FAIL)
   - sent: disableSwapTarget [`0x024c2318…dad6`](https://explorer.testnet.arc.io/tx/0x024c2318d04007943af565004468b66f93fc04f7e150ce7fac0551dbbbe3dad6), set [`0x2842bddc…e24a`](https://explorer.testnet.arc.io/tx/0x2842bddc4cdb8993a5bb96bbad236535c34456b1872c975183e417fd95f2e24a), createOrder [`0x1841dd6e…f3a2`](https://explorer.testnet.arc.io/tx/0x1841dd6ef7c181d5f27687bf591029f0d96971991e89f5346bca9b6b35b2f3a2), cancelOrder [`0x264c4fa7…0c1c`](https://explorer.testnet.arc.io/tx/0x264c4fa7957791a464761c72402c0d9ed0d1ec4b57b748f166815acda5dc0c1c), faucet [`0xbc2514f0…b629`](https://explorer.testnet.arc.io/tx/0xbc2514f057e992e8800bced956341cd919acf8afa690cb44b88adb6aa842b629), approve [`0x53b9f6f5…dbf4`](https://explorer.testnet.arc.io/tx/0x53b9f6f5b53164a3bfedbe6c410e4d5d863d9df6ee3c0324fdf86f144c9edbf4), createOrder [`0x4f669958…103e`](https://explorer.testnet.arc.io/tx/0x4f6699587186681d141b9575ee627f615fab34a9c096303fa3c7125cdfe7103e), setPrice [`0x05ce1334…0617`](https://explorer.testnet.arc.io/tx/0x05ce1334872cff2ebc42c434737f7138ac4e78fd5e510cd0b05bb3e1a6750617)
 
+
+## v3 on Arc Testnet (2026-12-01)
+
+Order contract v3 `0x9776430d3f4bef8dfb2090bfec6f5879bb13f153` (protocol fee 0.10% to the fee wallet, keeper fee 0.01%), run against the local Docker stack.
+
+- `server/testnet/e2e.ts`: 13 of 14 scenarios passed (`e2e-v3-2026-12-01.json`). The one failure, "cancel refunds the escrow", was the public RPC answering "Request exceeds defined limit"; it is not a contract result. The same action was then checked through the UI.
+- `scripts/verify-v3.ts` (headless Chrome with the test wallet): 21 of 21 checks passed. Market swap, limit order with the fee text (0.01% keeper, 0.10% protocol), cancel with refund shown in history, DCA, seven Agent questions, Dashboard, Platform revenue panel.
+- Fees on chain: the fee wallet received the protocol fee in USDC on sells (4,449 units against 440 units of keeper fee, a 10 to 1 ratio) and in tETH on a 3 USDC buy order. The keeper log showed no reverts, and no execution was sent that would fail.
+- Tiny orders round the fee down to zero (0.4 USDC of tBTC at 8 decimals), which is harmless: no revert, no fee.
