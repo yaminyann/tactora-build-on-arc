@@ -102,7 +102,7 @@ export interface PlatformResponse {
     topUsers: UserStat[]
     recent: ActivityItem[]
   }
-  fee: { bps: number | null; recipient: string | null; problem: string | null; balanceUnits: string | null }
+  fee: { bps: number | null; recipient: string | null; problem: string | null; balanceUnits: string | null; appliesOnThisChain: boolean }
   indexer: { running: boolean; lagBlocks: number | null; lastError: string | null; indexedEvents: number }
 }
 

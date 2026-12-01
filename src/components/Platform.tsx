@@ -92,6 +92,7 @@ function Revenue({ data }: { data: PlatformResponse }) {
     <Panel className="space-y-3 p-4">
       <h2 className="text-lg">Revenue</h2>
       {fee.problem && <Notice tone="error" title="Swap fee is off">{fee.problem}</Notice>}
+      {!fee.appliesOnThisChain && <Notice tone="info" title="No swap fee on testnet">The test routers do not charge a fee, so nothing reaches the fee wallet here and no earnings are counted. The fee is collected on Arc mainnet swaps only (switch to Mainnet workers to see it).</Notice>}
       {!fee.recipient && !fee.problem && <Notice tone="warn" title="No swap fee is being collected">Set PLATFORM_FEE_BPS and PLATFORM_FEE_RECIPIENT on the server.</Notice>}
       <dl className="space-y-2 text-sm">
         <div className="flex flex-wrap justify-between gap-2">
@@ -104,7 +105,7 @@ function Revenue({ data }: { data: PlatformResponse }) {
         </div>
         <div className="flex flex-wrap justify-between gap-2">
           <dt className="text-mute">Swap fee rate</dt>
-          <dd className="num">{fee.bps ? `${(fee.bps / 100).toFixed(2)}%` : 'Off'}</dd>
+          <dd className="num">{!fee.appliesOnThisChain ? 'Not charged on testnet' : fee.bps ? `${(fee.bps / 100).toFixed(2)}%` : 'Off'}</dd>
         </div>
         <div className="flex flex-wrap justify-between gap-2">
           <dt className="text-mute">Swap fees earned (estimate)</dt>
@@ -396,7 +397,7 @@ export function PlatformDashboard({ token, onSignOut, network }: { token: string
           {d.indexer.lastError && <Notice tone="warn" title="The indexer reported an error">Numbers may be behind. {d.indexer.lastError}</Notice>}
           <div className="grid grid-cols-2 gap-px border border-line bg-line lg:grid-cols-4">
             <Tile label="Total volume" value={usd(s.volumeUnits.total)} sub="USDC leg of every trade" />
-            <Tile label="Swap fees earned" value={usd(s.fees.swapFeeEstimateUnits)} sub={s.fees.swapFeeBps ? `Estimate at ${(s.fees.swapFeeBps / 100).toFixed(2)}%` : 'Fee is off'} tone="up" />
+            <Tile label="Swap fees earned" value={usd(s.fees.swapFeeEstimateUnits)} sub={!d.fee.appliesOnThisChain ? 'Not charged on testnet' : s.fees.swapFeeBps ? `Estimate at ${(s.fees.swapFeeBps / 100).toFixed(2)}%` : 'Fee is off'} tone="up" />
             <Tile label="Fee wallet balance" value={d.fee.balanceUnits === null ? 'n/a' : usd(d.fee.balanceUnits)} sub="USDC, live" />
             <Tile label="Users" value={fmtNum(s.users.total, 0)} sub={`${s.users.active7d} active, ${s.users.new7d} new in 7 days`} />
             <Tile label="Orders filled" value={fmtNum(s.orders.filled, 0)} sub={`${s.orders.open} open, ${s.orders.created} placed`} />

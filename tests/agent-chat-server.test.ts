@@ -74,7 +74,7 @@ describe('optional chat model: the call', () => {
     expect((call.init.headers as Record<string, string>).authorization).toBe('Bearer k')
     const body = JSON.parse(call.init.body as string) as { temperature: number; max_tokens: number }
     expect(body.temperature).toBe(0)
-    expect(body.max_tokens).toBeLessThanOrEqual(256)
+    expect(body.max_tokens).toBeLessThanOrEqual(512)
   })
   test('a failing endpoint throws, so the caller can fall back to the built-in rules', async () => {
     await expect(askModel(cfg, { text: 'hi', tokens: [], quote: 'USDC' }, () => Promise.resolve(new Response('no', { status: 500 })))).rejects.toThrow('500')

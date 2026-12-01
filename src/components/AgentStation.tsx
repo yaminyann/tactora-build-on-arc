@@ -405,7 +405,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         if (!intent && modelOn) {
           setThinking(true)
           try {
-            const out = await askAgentModel(text, chatCtx.tokens.map((t) => t.symbol), chatCtx.quote)
+            const out = await askAgentModel(text, chatCtx.tokens.map((t) => t.symbol), chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc')
             const p = out.command ? parseCommand(out.command) : null
             if (p?.ok && out.command) {
               intent = p.intent
