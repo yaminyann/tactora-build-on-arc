@@ -37,6 +37,17 @@ Constructor: owner, quote token (USDC at its fixed Arc address), `configDelay` i
 
 Record the address and the deployment transaction hash. Verify the source on the explorer.
 
+## Charging 0.10% on every trade
+
+Platform income has two separate paths, and both need to be set:
+
+| Trade | Who takes the fee | Setting |
+|---|---|---|
+| Market swap (browser) | KyberSwap or 0x, inside the swap, paid to the fee wallet | `PLATFORM_FEE_BPS=10` and `PLATFORM_FEE_RECIPIENT` on the api |
+| Limit, stop, take-profit, trailing, OCO, DCA | The order contract (v3), when the order fills, paid to the `treasury` | Admin, Contract: treasury = your fee wallet, protocol fee = 10 |
+
+The contract's protocol fee starts at 0. Raising it is queued behind the config delay, so queue it right after deploying and apply it when the countdown ends. It is taken from what the order bought, so it is paid in that token. The keeper fee (a separate 0.10% for whoever runs the keeper) is on top: a filled order costs the trader protocol fee plus keeper fee. Lower the keeper fee if you want the total to be 0.10%. Testnet runs contract v2, which has no protocol fee.
+
 ## 3. Configure the contract (owner wallet, `/admin` > Contract)
 
 Connect the **owner** wallet and use the Contract tab. Each queued change shows a countdown; you apply it after `configDelay`.

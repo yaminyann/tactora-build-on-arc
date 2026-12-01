@@ -97,12 +97,12 @@ export interface PlatformResponse {
     dca: { plans: number; runs: number; active: number }
     swaps: { count: number; valued: number }
     volumeUnits: { total: string; orders: string; dca: string; swaps: string }
-    fees: { swapFeeBps: number | null; swapFeeEstimateUnits: string; swapsFeeNotValued: number; keeperFeeUsdcUnits: string; keeperFeeOtherTokenCount: number }
+    fees: { swapFeeBps: number | null; swapFeeEstimateUnits: string; swapsFeeNotValued: number; keeperFeeUsdcUnits: string; keeperFeeOtherTokenCount: number; protocolFeeUsdcUnits: string; protocolFeeOtherTokenCount: number }
     days: DayPoint[]
     topUsers: UserStat[]
     recent: ActivityItem[]
   }
-  fee: { bps: number | null; recipient: string | null; problem: string | null; balanceUnits: string | null; appliesOnThisChain: boolean }
+  fee: { bps: number | null; recipient: string | null; problem: string | null; balanceUnits: string | null; tokens: { address: string; symbol: string; decimals: number; balanceUnits: string }[]; appliesOnThisChain: boolean }
   indexer: { running: boolean; lagBlocks: number | null; lastError: string | null; indexedEvents: number }
 }
 

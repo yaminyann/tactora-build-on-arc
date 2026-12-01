@@ -54,6 +54,7 @@ import { createTokenList } from './gateway/tokens'
 import { DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
 import { parsePlatformFee } from './gateway/fee'
 import { DailyBudget, parseAgentChatInput } from './agent-chat'
+import { candidateTokens, feeWalletTokens, type FeeToken } from './fee-wallet'
 import { LlmConfigStore, PROVIDERS, UsageTracker, pickCheapModels, providerOverview, runChain, sanitizeLlmConfig, type ProviderId } from './agent-llm'
 
 const role = process.env.ROLE ?? 'all'
@@ -411,11 +412,25 @@ const server = Bun.serve({
             balanceUnits = null
           }
         }
+        let tokens: FeeToken[] = []
+        if (recipient) {
+          try {
+            const client = publicClientFor(idx.chainId)
+            const cands = candidateTokens(
+              rows.swaps.map((s) => s.sellToken),
+              rows.events.filter((e) => e.name === 'PlatformFeePaid').map((e) => String(e.args.token ?? '')),
+              usdc,
+            )
+            tokens = await feeWalletTokens((a) => client.multicall(a as never) as never, recipient as Address, cands)
+          } catch {
+            tokens = []
+          }
+        }
         const body = {
           chainId: idx.chainId,
           generatedAt: nowSec,
           stats,
-          fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits, appliesOnThisChain: feeApplies },
+          fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits, tokens, appliesOnThisChain: feeApplies },
           indexer: await indexerView(net),
         }
         statsCache = { key: cacheKey, at: Date.now(), body }

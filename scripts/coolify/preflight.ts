@@ -117,6 +117,9 @@ async function checkNet(net: NetKey) {
           const cfg = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'protocolConfig' })
           ok(`${label}: v3 contract: protocol fee ${cfg.platformFeeBps / 100}%, keeper fee ${cfg.keeperFeeBps / 100}%, treasury ${cfg.treasury}`)
           if (cfg.platformFeeBps > 0 && /^0x0{40}$/.test(cfg.treasury)) bad(`${label}: the protocol fee is on but the treasury is not set`)
+          // The swap fee (PLATFORM_FEE_BPS) is taken by the aggregator. Orders and DCA pay the contract's protocol fee instead.
+          if (fee.fee && cfg.platformFeeBps === 0) warn(`${label}: market swaps pay ${fee.fee.bps / 100}% but orders and DCA pay no platform fee: the contract protocol fee is 0. Raise it in Admin, Contract (it waits out the config delay)`)
+          if (fee.fee && cfg.platformFeeBps > 0 && cfg.treasury.toLowerCase() !== fee.fee.recipient.toLowerCase()) warn(`${label}: the contract treasury ${cfg.treasury} is not the swap fee wallet ${fee.fee.recipient}; platform income is split across two wallets`)
           if (cfg.keeperAllowlistEnabled && /^0x[0-9a-fA-F]{64}$/.test(keyValue)) {
             const k = privateKeyToAddress(keyValue as Hex)
             const allowed = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'authorizedKeepers', args: [k] })

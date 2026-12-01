@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { clsx } from 'clsx'
+import { formatUnits } from 'viem'
 import { ExternalLink, LogOut } from 'lucide-react'
 import { buildAddressExplorerUrl, buildTxExplorerUrl } from '@/onchain-facts'
 import { fmtDateTime, fmtNum, fmtUsd, shortAddr } from '@/trading/format'
@@ -112,6 +113,21 @@ function Revenue({ data }: { data: PlatformResponse }) {
           <dd className="num font-semibold text-up">{usd(f.swapFeeEstimateUnits)}</dd>
         </div>
         <div className="flex flex-wrap justify-between gap-2">
+          <dt className="text-mute">Protocol fee paid by the contract (USDC)</dt>
+          <dd className="num font-semibold text-up">{usd(f.protocolFeeUsdcUnits)}</dd>
+        </div>
+        {fee.tokens.length > 0 && (
+          <div className="space-y-1">
+            <dt className="text-mute">Other tokens in the fee wallet</dt>
+            {fee.tokens.map((t) => (
+              <dd key={t.address} className="num flex justify-between gap-2 text-sm">
+                <span>{t.symbol}</span>
+                <span className="font-semibold">{fmtNum(Number(formatUnits(BigInt(t.balanceUnits), t.decimals)), 6)}</span>
+              </dd>
+            ))}
+          </div>
+        )}
+        <div className="flex flex-wrap justify-between gap-2">
           <dt className="text-mute">Keeper fees on sell orders</dt>
           <dd className="num">{usd(f.keeperFeeUsdcUnits)}</dd>
         </div>
@@ -119,6 +135,8 @@ function Revenue({ data }: { data: PlatformResponse }) {
       <ul className="list-disc space-y-1 pl-4 text-xs text-mute">
         <li>The swap fee is paid by the aggregator straight to the fee wallet, so its balance is the real number. The estimate counts swaps that sold USDC at today's rate.</li>
         {f.swapsFeeNotValued > 0 && <li>{fmtNum(f.swapsFeeNotValued, 0)} swaps sold another token, so their fee is in that token and is not counted in USD.</li>}
+        <li>The aggregator charges the swap fee in the token being sold, so the fee wallet can hold several tokens; the list above shows those that passed through Tactora trades.</li>
+        <li>Orders and DCA pay the protocol fee to the contract treasury, only on a v3 contract with the fee raised above zero. It is paid in the token the order bought.</li>
         <li>Keeper fees go to the wallet that runs the keeper, not the fee wallet. {f.keeperFeeOtherTokenCount > 0 ? `${fmtNum(f.keeperFeeOtherTokenCount, 0)} fills paid their fee in the bought token.` : ''}</li>
       </ul>
     </Panel>
