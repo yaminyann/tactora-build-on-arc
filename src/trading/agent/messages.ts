@@ -51,7 +51,7 @@ export interface ConfirmResult {
 }
 
 export type Msg =
-  | { id: string; role: 'user'; text: string }
+  | { id: string; role: 'user'; text: string; /** Spoken into the microphone, then transcribed. Saved as text like any message. */ voice?: true }
   | {
       id: string
       role: 'agent'
@@ -111,7 +111,7 @@ const chips = (v: unknown): Chip[] => (Array.isArray(v) ? v.filter((c): c is Chi
 
 /** The row to save for a message, or null for messages that are only for this visit (the permission form). */
 export function toStored(m: Msg): { id: string; role: 'user' | 'agent'; content: string; metadata: Record<string, unknown> } | null {
-  if (m.role === 'user') return { id: m.id, role: 'user', content: m.text, metadata: {} }
+  if (m.role === 'user') return { id: m.id, role: 'user', content: m.text, metadata: m.voice ? { voice: true } : {} }
   if (m.kind === 'grant') return null
   if (m.kind === 'text') {
     const metadata: Record<string, unknown> = { kind: 'text' }
@@ -139,8 +139,8 @@ function textOf(s: StoredMessage): Msg {
 
 /** One stored row back into a message. */
 export function fromStored(s: StoredMessage): Msg {
-  if (s.role === 'user') return { id: s.id, role: 'user', text: s.content }
   const md = isObj(s.metadata) ? s.metadata : {}
+  if (s.role === 'user') return md.voice === true ? { id: s.id, role: 'user', text: s.content, voice: true } : { id: s.id, role: 'user', text: s.content }
   if (md.kind === 'text') {
     const t = md.table
     const table: TableData | undefined =

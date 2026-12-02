@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ArrowUp, ExternalLink, Loader2, Pencil, RotateCcw, ShieldCheck, SlidersHorizontal, TerminalSquare } from 'lucide-react'
+import { ArrowUp, ExternalLink, Loader2, Mic, Pencil, RotateCcw, ShieldCheck, SlidersHorizontal, Square, TerminalSquare, Volume2, VolumeX, X } from 'lucide-react'
 import { formatUnits } from 'viem'
 import { clsx } from 'clsx'
 import { buildTxExplorerUrl } from '@/onchain-facts'
@@ -21,6 +21,7 @@ import { chipsAfter, type After } from '@/trading/agent/chips'
 import { pct } from '@/trading/agent/fees'
 import type { Chip, Msg, TableData } from '@/trading/agent/messages'
 import { useChat } from '@/trading/agent/chatStore'
+import { clock, speak, speechSupported, transcribeClip, useRecorder, useVoiceMute, type RecorderError } from '@/trading/agent/voice'
 import {
   addSpent,
   DEFAULT_AGENT,
@@ -173,6 +174,12 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   const [spent, setSpent] = useState(() => loadSpentToday())
   const [panel, setPanel] = useState<null | 'permission' | 'commands'>(null)
   const [lastLang, setLastLang] = useState<Lang>('en')
+  const [muted, setMuted] = useVoiceMute()
+  const mutedRef = useRef(muted)
+  const langRef = useRef<Lang>('en')
+  useEffect(() => {
+    mutedRef.current = muted
+  }, [muted])
   const plans = useRef(new Map<string, Plan>())
   const scroller = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -183,8 +190,6 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   const sample = tokens[0]?.symbol ?? 'tBTC'
   // The prompt examples talk about ETH when the list has it, and about the first listed token otherwise.
   const example = tokens.find((t) => /^[wt]?eth$/i.test(t.symbol))?.symbol ?? sample
-  const nowMs = useNowSeconds(10_000) * 1000
-  const active = isGrantActive(s.agent, nowMs)
 
   // Opening the Agent loads this wallet's conversation (and asks for the sign-in once if there is none yet).
   const { open } = chat
@@ -237,7 +242,13 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
 
   const push = chat.push
   const say = useCallback(
-    (text: string, extra: { lines?: [string, string][]; linesTitle?: string; tone?: 'error'; suggestions?: Suggestion[]; table?: TableData; note?: string; chips?: Chip[] } = {}) => push({ role: 'agent', kind: 'text', text, ...extra }),
+    (text: string, extra: { lines?: [string, string][]; linesTitle?: string; tone?: 'error'; suggestions?: Suggestion[]; table?: TableData; note?: string; chips?: Chip[]; spoken?: string } = {}) => {
+      const { spoken, ...rest } = extra
+      const id = push({ role: 'agent', kind: 'text', text, ...rest })
+      // Unmuted, the agent reads its reply aloud; a table is summed up in one sentence (`spoken`), never read row by row.
+      if (!mutedRef.current) speak(spoken ?? text, langRef.current)
+      return id
+    },
     [push],
   )
 
@@ -285,6 +296,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     (intent: Intent, command: string, plan: Plan, auto: boolean, lang: Lang, note?: string) => {
       const id = push({ role: 'agent', kind: 'confirm', intent, command, plan, state: 'waiting', auto, lang, note })
       plans.current.set(id, plan)
+      if (!mutedRef.current) speak(plan.fees ? tr(lang, 'spokenProposal', { title: plan.title, fees: plan.fees.total }) : tr(lang, 'spokenProposalNoFees', { title: plan.title }), lang)
       return id
     },
     [push],
@@ -396,7 +408,8 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         const after: After = intent.kind === 'help' ? 'help' : intent.kind === 'history' ? 'history' : intent.kind === 'fees' ? 'fees' : intent.kind === 'balance' ? 'balance' : intent.kind === 'orders' ? 'orders' : intent.kind === 'price' ? 'price' : 'idle'
         const table = a.table ? { head: a.table.head, rows: a.table.rows, page: a.table.page, pages: a.table.pages, total: a.table.total, kind: a.table.kind } : undefined
         const chips = chipsAfter(after, lang, { symbol: 'token' in intent ? intent.token : undefined, page: table?.page, pages: table?.pages })
-        say([lead, a.text].filter(Boolean).join('\n'), { lines: a.lines.length ? a.lines : undefined, table, note: a.note, chips })
+        const spoken = table ? tr(lang, 'spokenTable', { count: table.rows.length, total: table.total, page: table.page, pages: table.pages }) : a.lines.length ? [a.text, ...a.lines.slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('. ') : undefined
+        say([lead, a.text].filter(Boolean).join('\n'), { lines: a.lines.length ? a.lines : undefined, table, note: a.note, chips, spoken })
       } finally {
         setThinking(false)
       }
@@ -405,7 +418,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   )
 
   const submit = useCallback(
-    async (raw: string, opts: { display?: string } = {}) => {
+    async (raw: string, opts: { display?: string; voice?: boolean } = {}) => {
       const text = raw.trim()
       if (!text || thinking) return
       setInput('')
@@ -413,8 +426,10 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       const shown = (opts.display ?? text).trim()
       const lang = detectLanguage(shown)
       setLastLang(lang)
-      push({ role: 'user', text: shown })
-      if (YES.test(text)) return void (await confirmLatest(lang))
+      langRef.current = lang
+      push(opts.voice ? { role: 'user', text: shown, voice: true } : { role: 'user', text: shown })
+      // Only the button signs. A "yes" that came from the microphone is explained, not obeyed.
+      if (YES.test(text)) return void (opts.voice ? say(tr(lang, 'voiceConfirm')) : await confirmLatest(lang))
       if (NO.test(text)) return cancelLatest(lang)
 
       // 1. The strict grammar. 2. A look-up in any supported language. 3. Plain wording, read by fixed rules (free).
@@ -485,6 +500,26 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, modelOn, network.isTestnet, answerReadOnly, startAction],
   )
 
+  // The microphone. The clip becomes text, and the text goes through submit() exactly like typing: same parser, same card, same buttons.
+  const voiceFail = (e: RecorderError) => say(tr(langRef.current, e === 'denied' ? 'voiceDenied' : e === 'unsupported' ? 'voiceUnsupported' : 'voiceFailed'), { tone: 'error' })
+  const recorder = useRecorder({
+    maxSeconds: health.data?.agentVoice?.maxSeconds || 60,
+    onError: voiceFail,
+    onClip: async (clip) => {
+      let heard = ''
+      try {
+        heard = (await transcribeClip(clip, symbols)).text.trim()
+      } catch (e) {
+        say(`${tr(langRef.current, 'voiceFailed')}${e instanceof Error && e.message ? ` (${e.message})` : ''}`, { tone: 'error' })
+        return
+      }
+      if (!heard) return void say(tr(langRef.current, 'voiceEmpty'), { tone: 'error' })
+      // Busy with another answer: keep what was heard in the box instead of dropping it.
+      if (thinking) return setInput(heard)
+      await submit(heard, { voice: true })
+    },
+  })
+
   // After a grant, `s.agent` has not re-rendered yet; run the first command with the fresh permission.
   const startActionWith = async (p: AgentPermission, intent: Intent, command: string) => {
     if (!engine.connected) return say('Connect your wallet first, then send the command again.', { tone: 'error' })
@@ -546,50 +581,73 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
 
   const statusBadge = thinking ? <Badge tone="warn">Working</Badge> : <Badge tone="up">Ready</Badge>
   const emptyThread = messages.length === 0 && chat.mode !== 'loading'
+  const voiceOn = health.data?.agentVoice?.enabled === true
+  const canSpeak = speechSupported()
+
+  const iconBtn = 'press grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/70 bg-panel/80 hover:bg-panel dark:border-white/10'
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-11.5rem)] min-h-[420px] w-full max-w-[920px] flex-col overflow-hidden rounded-[24px] border border-line bg-panel/70 shadow-card backdrop-blur-xl md:h-[calc(100dvh-7.25rem)]">
-      {/* Top bar: who and what state. No delete, no session list: the conversation is one thread per wallet. */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <h1 className="text-lg font-semibold sm:text-xl">Agent</h1>
-          {statusBadge}
-          {!active && <Badge tone="warn">No permission yet</Badge>}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span className="num hidden rounded-full border border-line bg-raised px-2.5 py-1 text-[11px] text-mute sm:inline" title={chat.address ?? undefined}>
-            {chat.address ? short(chat.address) : 'No wallet'}
-          </span>
-          <button onClick={() => setPanel('permission')} aria-label="Permission and limits" title="Permission and limits" className="press grid h-9 w-9 place-items-center rounded-full border border-line bg-raised hover:bg-panel">
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <button onClick={() => setPanel('commands')} aria-label="Commands" title="Commands" className="press grid h-9 w-9 place-items-center rounded-full border border-line bg-raised hover:bg-panel">
-            <TerminalSquare className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      {(chat.mode === 'local' || chat.mode === 'needs-sign-in') && chat.address && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-raised px-3 py-1.5 text-xs text-mute sm:px-4" role="status">
-          <span>
-            {chat.reason === 'no-storage'
-              ? 'This backend keeps no chat history, so the conversation stays on this page.'
-              : chat.reason === 'offline'
-                ? 'The history service is not reachable. Messages stay here and are saved when it is back.'
-                : 'This conversation is not being saved yet.'}
-          </span>
-          {chat.reason !== 'no-storage' && (
-            <button onClick={() => void chat.signIn()} className="min-h-[32px] font-semibold text-ink underline underline-offset-2">
-              Sign in with your wallet to save it
+    <div className="grid h-[calc(100dvh-11.5rem)] min-h-[480px] w-full gap-3 md:h-[calc(100dvh-7.25rem)] lg:grid-cols-[minmax(0,1fr)_372px]">
+      <section className="glass flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[28px]" aria-label="Agent chat">
+        {/* Top bar: who and what state. No delete, no session list: the conversation is one thread per wallet. */}
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/50 px-4 py-3 dark:border-white/10 sm:px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-panel shadow-card">
+              <img src="/tactora-mark.png" alt="" aria-hidden="true" className="h-6 w-auto" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-semibold leading-tight sm:text-2xl">Agent</h1>
+                {statusBadge}
+              </div>
+              <p className="truncate text-xs text-mute">Describe a trade. Review it. Approve it in your wallet.</p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="num hidden rounded-full border border-white/70 bg-panel/80 px-3 py-1.5 text-[11px] text-mute dark:border-white/10 md:inline" title={chat.address ?? undefined}>
+              {chat.address ? short(chat.address) : 'No wallet'}
+            </span>
+            <button
+              onClick={() => setMuted(!muted)}
+              disabled={!canSpeak}
+              aria-pressed={!muted}
+              aria-label={muted ? 'Unmute: let the agent speak its replies' : 'Mute the agent voice'}
+              title={!canSpeak ? 'This browser has no speech output' : muted ? 'Unmute: let the agent speak its replies' : 'Mute the agent voice'}
+              className={clsx('press inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold disabled:opacity-40', muted ? 'border-white/70 bg-panel/80 text-mute hover:bg-panel dark:border-white/10' : 'border-transparent bg-accent text-accent-ink')}
+            >
+              {muted ? <VolumeX className="h-4 w-4" aria-hidden="true" /> : <Volume2 className="h-4 w-4" aria-hidden="true" />}
+              <span className="hidden sm:inline">{muted ? 'Muted' : 'Voice on'}</span>
             </button>
-          )}
-        </div>
-      )}
-      {!chat.address && (
-        <div className="shrink-0 border-b border-line bg-raised px-3 py-1.5 text-xs text-mute sm:px-4" role="status">
-          Connect a wallet to turn a request into a plan and to keep this conversation.
-        </div>
-      )}
+            <button onClick={() => setPanel('permission')} aria-label="Permission and limits" title="Permission and limits" className={clsx(iconBtn, 'lg:hidden')}>
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button onClick={() => setPanel('commands')} aria-label="Commands" title="Commands" className={clsx(iconBtn, 'lg:hidden')}>
+              <TerminalSquare className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        {(chat.mode === 'local' || chat.mode === 'needs-sign-in') && chat.address && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/50 bg-panel/50 px-4 py-1.5 text-xs text-mute dark:border-white/10 sm:px-5" role="status">
+            <span>
+              {chat.reason === 'no-storage'
+                ? 'This backend keeps no chat history, so the conversation stays on this page.'
+                : chat.reason === 'offline'
+                  ? 'The history service is not reachable. Messages stay here and are saved when it is back.'
+                  : 'This conversation is not being saved yet.'}
+            </span>
+            {chat.reason !== 'no-storage' && (
+              <button onClick={() => void chat.signIn()} className="min-h-[32px] font-semibold text-ink underline underline-offset-2">
+                Sign in with your wallet to save it
+              </button>
+            )}
+          </div>
+        )}
+        {!chat.address && (
+          <div className="shrink-0 border-b border-white/50 bg-panel/50 px-4 py-1.5 text-xs text-mute dark:border-white/10 sm:px-5" role="status">
+            Connect a wallet to turn a request into a plan and to keep this conversation.
+          </div>
+        )}
 
       <div ref={scroller} className="thin-scroll min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:px-5" role="log" aria-live="polite" aria-label="Agent conversation">
         {chat.mode === 'loading' && messages.length === 0 && (
@@ -709,48 +767,106 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         )}
       </div>
 
-      <div className="shrink-0 border-t border-line px-3 pb-3 pt-2 sm:px-4">
-        {chips.length > 0 && (
-          <div className="thin-scroll -mx-1 mb-2 flex gap-1.5 overflow-x-auto px-1 pb-0.5" aria-label="Suggestions">
-            {chips.map((c) => (
-              <button key={c.label + c.command} onClick={() => void submit(c.command, { display: c.label })} disabled={thinking} className="press min-h-[36px] shrink-0 whitespace-nowrap rounded-full border border-control bg-raised px-3.5 text-xs font-semibold hover:bg-panel disabled:opacity-50">
-                {c.label}
-              </button>
-            ))}
+        <div className="shrink-0 border-t border-white/50 px-3 pb-3 pt-2 dark:border-white/10 sm:px-4">
+          {chips.length > 0 && recorder.state === 'idle' && (
+            <div className="-mx-1 mb-2 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggestions">
+              {chips.map((c) => (
+                <button key={c.label + c.command} onClick={() => void submit(c.command, { display: c.label })} disabled={thinking} className="press min-h-[36px] shrink-0 whitespace-nowrap rounded-full border border-white/70 bg-panel/90 px-3.5 text-xs font-semibold shadow-card hover:bg-panel disabled:opacity-50 dark:border-white/10">
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void submit(input)
+            }}
+          >
+            <label className="sr-only" htmlFor="agent-command">
+              Describe a strategy or type a command
+            </label>
+            <div className="flex items-end gap-1.5 rounded-2xl border border-white/80 bg-panel p-1.5 shadow-card focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[rgb(var(--ring))] dark:border-white/10">
+              {recorder.state === 'recording' ? (
+                <div className="flex min-h-[40px] min-w-0 flex-1 items-center gap-3 px-2.5 text-sm" role="status">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-down" aria-hidden="true" />
+                  <span className="num font-semibold">Listening {clock(recorder.seconds)}</span>
+                  <span className="hidden truncate text-mute sm:inline">Tap the square to send, or X to discard</span>
+                </div>
+              ) : recorder.state === 'sending' ? (
+                <div className="flex min-h-[40px] min-w-0 flex-1 items-center gap-2 px-2.5 text-sm text-mute" role="status">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Turning your voice into text...
+                </div>
+              ) : (
+                <textarea
+                  id="agent-command"
+                  ref={inputRef}
+                  rows={1}
+                  value={input}
+                  onChange={(e) => {
+                    setInput(e.target.value)
+                    e.currentTarget.style.height = 'auto'
+                    e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 128)}px`
+                  }}
+                  onKeyDown={onKey}
+                  placeholder="Ask or describe a trade"
+                  autoComplete="off"
+                  className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-ink outline-none placeholder:text-mute"
+                />
+              )}
+              {recorder.state === 'recording' ? (
+                <>
+                  <button type="button" onClick={recorder.cancel} aria-label="Discard the recording" className="press grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-raised hover:bg-raised/70">
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button type="button" onClick={recorder.stop} aria-label="Stop and send" className="press grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent text-accent-ink hover:brightness-110">
+                    <Square className="h-4 w-4 fill-current" aria-hidden="true" />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void recorder.start()}
+                    disabled={!voiceOn || thinking || recorder.state === 'sending'}
+                    aria-label="Speak your request"
+                    title={voiceOn ? 'Speak your request' : 'Voice input is not set up on this backend'}
+                    className="press grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-raised hover:bg-raised/70 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Mic className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button type="submit" disabled={!input.trim() || thinking || recorder.state === 'sending'} aria-label="Send" className="press grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent text-accent-ink hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">
+                    {thinking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-5 w-5" aria-hidden="true" />}
+                  </button>
+                </>
+              )}
+            </div>
+            <p className="mt-1.5 hidden text-[11px] text-mute sm:block">Enter sends, Shift and Enter adds a line. A spoken request becomes text and is reviewed like a typed one.</p>
+          </form>
+        </div>
+      </section>
+
+      {/* Right column: permission, voice and commands, filling the height of the chat. */}
+      <aside className="hidden min-h-0 flex-col gap-3 lg:flex">
+        <PermissionSummary spent={spent} onEdit={() => setPanel('permission')} onReset={() => setSpent(0)} />
+        <section className="shrink-0 rounded-[22px] bg-panel p-4 shadow-card">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">Voice</h2>
+            <Badge tone={voiceOn ? 'up' : 'mute'}>{voiceOn ? 'Microphone on' : 'Microphone off'}</Badge>
           </div>
-        )}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            void submit(input)
-          }}
-        >
-          <label className="sr-only" htmlFor="agent-command">
-            Describe a strategy or type a command
-          </label>
-          <div className="flex items-end gap-2 rounded-2xl border border-control bg-raised p-1.5 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[rgb(var(--ring))]">
-            <textarea
-              id="agent-command"
-              ref={inputRef}
-              rows={1}
-              value={input}
-              onChange={(e) => {
-                setInput(e.target.value)
-                e.currentTarget.style.height = 'auto'
-                e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 128)}px`
-              }}
-              onKeyDown={onKey}
-              placeholder="Ask or describe a trade"
-              autoComplete="off"
-              className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-ink outline-none placeholder:text-mute"
-            />
-            <button type="submit" disabled={!input.trim() || thinking} aria-label="Send" className="press grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent text-accent-ink hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">
-              {thinking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-5 w-5" aria-hidden="true" />}
-            </button>
+          <div className="mt-1">
+            <Switch checked={!muted} onChange={(v) => setMuted(!v)} label="Speak the agent's replies" hint={canSpeak ? 'Tables are summed up in one sentence.' : 'This browser has no speech output.'} />
           </div>
-          <p className="mt-1.5 hidden text-[11px] text-mute sm:block">Enter sends, Shift and Enter adds a line.</p>
-        </form>
-      </div>
+          <p className="mt-1 text-xs text-mute">{voiceOn ? 'Press the microphone beside the box and say it in English, Bangla, Banglish or Hindi. ' : 'Add a Groq key on the backend to turn the microphone on. '}Speech only becomes text: a trade still needs the card and your tap, and a spoken yes never signs.</p>
+        </section>
+        <section className="flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-[22px] bg-panel p-4 shadow-card">
+          <h2 className="text-base font-semibold">Commands</h2>
+          <p className="mb-2 mt-0.5 text-xs text-mute">Tap one to put it in the box, change the numbers, then send.</p>
+          <div className="thin-scroll -mr-1 min-h-0 flex-1 overflow-y-auto pr-1">
+            <CommandList groups={COMMANDS} onPick={insert} />
+          </div>
+        </section>
+      </aside>
 
       <Modal open={panel === 'permission'} onClose={() => setPanel(null)} title="Permission and limits">
         <PermissionPanel spent={spent} onReset={() => setSpent(0)} />
@@ -763,27 +879,96 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       </Modal>
       <Modal open={panel === 'commands'} onClose={() => setPanel(null)} title="Commands">
         <p className="mb-3 text-xs text-mute">Tap one to put it in the box. Change the numbers, then send.</p>
-        <div className="divide-y divide-line overflow-hidden rounded-lg border border-line">
-          {COMMANDS.map((g, i) => (
-            <details key={g.group} open={i === 0} className="group">
-              <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between px-3 text-sm font-semibold hover:bg-raised">
-                {g.group}
-                <span className="num text-xs font-normal text-mute group-open:hidden">{g.items.length}</span>
-              </summary>
-              <ul className="space-y-1.5 px-2 pb-2">
-                {g.items.map((c) => (
-                  <li key={c}>
-                    <button onClick={() => insert(c)} className="num min-h-[40px] w-full rounded-md border border-line bg-raised px-2.5 text-left text-xs hover:border-control">
-                      {c}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ))}
-        </div>
+        <CommandList groups={COMMANDS} onPick={insert} />
       </Modal>
     </div>
+  )
+}
+
+/** The grouped command examples. Used in the side column and in the phone's Commands sheet. */
+function CommandList({ groups, onPick }: { groups: { group: string; items: string[] }[]; onPick: (command: string) => void }) {
+  return (
+    <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+      {groups.map((g, i) => (
+        <details key={g.group} open={i === 0} className="group">
+          <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between px-3 text-sm font-semibold hover:bg-raised">
+            {g.group}
+            <span className="num text-xs font-normal text-mute group-open:hidden">{g.items.length}</span>
+          </summary>
+          <ul className="space-y-1.5 px-2 pb-2">
+            {g.items.map((c) => (
+              <li key={c}>
+                <button onClick={() => onPick(c)} className="num min-h-[40px] w-full rounded-lg border border-line bg-raised px-2.5 text-left text-xs hover:border-control">
+                  {c}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
+    </div>
+  )
+}
+
+/** The side column's permission card: the grant at a glance, with Change (edit) and Revoke. The full form opens in a sheet. */
+function PermissionSummary({ spent, onEdit, onReset }: { spent: number; onEdit: () => void; onReset: () => void }) {
+  const s = useSettings()
+  const p = s.agent
+  const active = isGrantActive(p, useNowSeconds(10_000) * 1000)
+  const row = (k: string, v: string) => (
+    <div className="flex items-center justify-between gap-3 border-b border-line py-1.5 text-xs last:border-b-0">
+      <span className="text-mute">{k}</span>
+      <span className="num text-right font-semibold">{v}</span>
+    </div>
+  )
+  const used = p.dailyLimit > 0 ? Math.min(100, (spent / p.dailyLimit) * 100) : 0
+  return (
+    <section className="shrink-0 rounded-[22px] bg-panel p-4 shadow-card">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-base font-semibold">
+          <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Permission
+        </h2>
+        <Badge tone={active ? 'up' : p.granted ? 'down' : 'mute'}>{active ? 'Granted' : p.granted ? 'Expired' : 'Not granted'}</Badge>
+      </div>
+      {active ? (
+        <>
+          <div className="mt-2 rounded-xl border border-line px-3">
+            {row('Until', p.expiresAt ? new Date(p.expiresAt).toLocaleString() : 'You revoke it')}
+            {row('Before running', p.mode === 'auto' ? 'Run inside limits' : 'Ask "is this exact?"')}
+            {row('Largest command', `${p.maxPerCommand} USDC`)}
+            {row('Largest per day', `${p.dailyLimit} USDC`)}
+            {row('Used today', `${spent.toLocaleString(undefined, { maximumFractionDigits: 2 })} USDC`)}
+          </div>
+          <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-raised" role="img" aria-label={`${Math.round(used)} percent of today's limit used`}>
+            <div className="h-full rounded-full bg-accent" style={{ width: `${used}%` }} />
+          </div>
+          <div className="mt-3 flex gap-2">
+            <Button className="min-h-[40px] flex-1 text-xs" onClick={onEdit}>
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
+            </Button>
+            <Button variant="danger" className="min-h-[40px] flex-1 text-xs" onClick={() => s.setAgent({ ...p, granted: false })}>
+              Revoke
+            </Button>
+          </div>
+          <button
+            className="mt-1.5 min-h-[28px] text-xs font-semibold underline underline-offset-2"
+            onClick={() => {
+              localStorage.removeItem('lumarc-agent-usage-v1')
+              onReset()
+            }}
+          >
+            Reset today's usage
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="mt-2 text-xs text-mute">Grant it once with limits you choose. Until then the agent can explain, look things up and prepare proposals, but it cannot act.</p>
+          <Button variant="primary" className="mt-3 min-h-[44px] w-full" onClick={onEdit}>
+            Set up permission
+          </Button>
+        </>
+      )}
+    </section>
   )
 }
 

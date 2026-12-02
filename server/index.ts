@@ -63,6 +63,7 @@ import { createTokenList } from './gateway/tokens'
 import { DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
 import { parsePlatformFee } from './gateway/fee'
 import { cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
+import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './agent-voice'
 import { candidateTokens, feeWalletTokens, type FeeToken } from './fee-wallet'
 import { LlmConfigStore, PROVIDERS, UsageTracker, pickCheapModels, providerOverview, runChain, sanitizeLlmConfig, type ProviderId } from './agent-llm'
 
@@ -86,6 +87,8 @@ const limitSpec = {
   other: Math.round(240 * scale),
   swaps: Math.round(30 * scale),
   chat: Math.round(12 * scale),
+  // Microphone clips sent for transcription: a few a minute is a conversation, more is a script.
+  voice: Math.max(4, Math.round(10 * scale)),
   // The browser's reads go through POST /rpc/<network>: batches of a few calls every few seconds per open tab.
   rpc: Math.round(900 * scale),
   // Reading and saving the agent conversation: a few calls per message sent.
@@ -136,6 +139,7 @@ function rpcProxyFor(net: NetKey): RpcProxy {
 // Which chat model is used is the admin's choice, kept in the data directory. Keys come from the environment.
 const llmStore = new LlmConfigStore(`${process.env.DATA_DIR ?? './data'}/agent-llm.json`)
 const llmUsage = new UsageTracker()
+const voiceBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_STT_DAILY_CALLS ?? 500)) || 500))
 const chatBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_LLM_DAILY_CALLS ?? 2000)) || 2000))
 let openRouterModels: { at: number; models: ReturnType<typeof pickCheapModels> } | null = null
 
@@ -320,18 +324,19 @@ const server = Bun.serve({
     const url = new URL(req.url)
     const isSwapReport = req.method === 'POST' && url.pathname === '/swaps'
     const isChat = req.method === 'POST' && url.pathname === '/agent-chat'
+    const isTranscribe = req.method === 'POST' && url.pathname === '/agent/transcribe'
     const rpcMatch = req.method === 'POST' ? RPC_PATH.exec(url.pathname) : null
     const isRpc = rpcMatch !== null
     const isUserAuth = req.method === 'POST' && url.pathname.startsWith('/auth/user/')
     const isChatStore = url.pathname === '/chat'
     const isLlmAdmin = url.pathname.startsWith('/admin/agent-llm')
     const isAdminPath = url.pathname.startsWith('/admin/')
-    if (req.method !== 'GET' && !isSwapReport && !isChat && !isRpc && !isUserAuth && !isChatStore && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
+    if (req.method !== 'GET' && !isSwapReport && !isChat && !isTranscribe && !isRpc && !isUserAuth && !isChatStore && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
       return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'GET only (POST /swaps reports a confirmed swap, POST /agent-chat asks the optional chat model)' } }, 405)
     }
 
     const socketIp = srv.requestIP(req)?.address
-    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isRpc ? 'rpc' : isUserAuth ? 'login' : isChatStore ? 'userChat' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
+    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isTranscribe ? 'voice' : isRpc ? 'rpc' : isUserAuth ? 'login' : isChatStore ? 'userChat' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
     const key = resolveClientIp(req.headers.get('x-forwarded-for'), socketIp, trustedHops)
     const verdict = await allowRequest(bucket, key)
     if (!verdict.allowed) {
@@ -371,6 +376,7 @@ const server = Bun.serve({
         defaultNetwork: defaultNet,
         networks,
         agentChat: { enabled: llmStore.get().enabled, mode: llmStore.get().fallback ? 'fallback' : 'single' },
+        agentVoice: { enabled: loadVoiceConfig() !== null, maxSeconds: loadVoiceConfig()?.maxSeconds ?? 0 },
         platformFee: platform.fee ? { bps: platform.fee.bps, ...(operator ? { recipient: platform.fee.recipient } : {}) } : null,
         ...(operator && platform.problem ? { platformFeeProblem: platform.problem } : {}),
       })
@@ -391,6 +397,30 @@ const server = Bun.serve({
         // Per endpoint: requests sent and times it refused (rate limit, 5xx, timeout). A rising number means add endpoints.
         rpc: rpcPoolStats(),
       })
+    }
+
+    if (isTranscribe) {
+      if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
+        return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the voice service.' } }, 403)
+      }
+      const voice = loadVoiceConfig()
+      if (!voice) return json({ error: { code: 'AGENT_VOICE_DISABLED', message: 'Voice input is not switched on for this backend.' } }, 503)
+      if (Number(req.headers.get('content-length') ?? 0) > voice.maxBytes) return json({ error: { code: 'AUDIO_TOO_LARGE', message: `Keep it under ${voice.maxSeconds} seconds.` } }, 413)
+      const type = req.headers.get('content-type')
+      if (!audioExtension(type)) return json({ error: { code: 'AUDIO_TYPE', message: 'Send the clip as webm, ogg, mp4, mp3 or wav audio.' } }, 415)
+      // The clip lives in this request's memory only: it is forwarded for transcription and never stored.
+      const audio = new Uint8Array(await req.arrayBuffer())
+      if (audio.byteLength < 1_000) return json({ text: '', language: null })
+      if (audio.byteLength > voice.maxBytes) return json({ error: { code: 'AUDIO_TOO_LARGE', message: `Keep it under ${voice.maxSeconds} seconds.` } }, 413)
+      if (!voiceBudget.take()) return json({ error: { code: 'AGENT_VOICE_BUDGET', message: 'Voice input has reached its daily limit. Typing still works.' } }, 429)
+      const symbols = (url.searchParams.get('symbols') ?? '').split(',').slice(0, 20)
+      try {
+        const out = await transcribe(voice, audio, type as string, { symbols, language: cleanLanguage(url.searchParams.get('language')) })
+        return json({ text: out.text, language: out.language }, 200, { 'cache-control': 'no-store' })
+      } catch {
+        metrics.http.upstreamErrors += 1
+        return json({ error: { code: 'AGENT_VOICE_UNAVAILABLE', message: 'The speech service did not answer. Typing still works.' } }, 502)
+      }
     }
 
     if (isChat) {

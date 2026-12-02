@@ -8,6 +8,7 @@ Everything below is free or optional. Nothing here is required to run the termin
 | OpenRouter key | Agent chat model, many low-cost and free models | Free models exist; paid optional | `OPENROUTER_API_KEY` (secret) |
 | Google AI Studio key | Agent chat model, free daily quota | Free tier | `GEMINI_API_KEY` (secret) |
 | OpenAI key | Agent chat model | Paid per use, no free tier | `OPENAI_API_KEY` (secret) |
+| Groq key | Voice input (speech to text for the Agent microphone) | Free tier | `GROQ_API_KEY` (secret) |
 | 0x API key | Extra swap quotes on Arc mainnet | Free plan | `ZEROEX_API_KEY` (secret) |
 | Arc RPC URL | Faster, less rate-limited chain reads | Free tiers exist | `VITE_RPC_URL_ARC*`, `RPC_URL_Arc*` |
 | DexScreener, GeckoTerminal, KyberSwap, Coinbase | Prices, charts, token list, quotes | Free, **no key** | Nothing to set |

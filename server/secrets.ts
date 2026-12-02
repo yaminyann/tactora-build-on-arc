@@ -14,7 +14,7 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:
 import fs from 'node:fs'
 import path from 'node:path'
 
-export const SECRET_NAMES = ['OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'AGENT_LLM_API_KEY', 'ZEROEX_API_KEY'] as const
+export const SECRET_NAMES = ['OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'AGENT_LLM_API_KEY', 'ZEROEX_API_KEY', 'GROQ_API_KEY'] as const
 export type SecretName = (typeof SECRET_NAMES)[number]
 
 export const SECRET_INFO: Record<SecretName, { label: string; use: string; where: string }> = {
@@ -22,6 +22,7 @@ export const SECRET_INFO: Record<SecretName, { label: string; use: string; where
   GEMINI_API_KEY: { label: 'Google Gemini', use: 'Agent chat model (free tier)', where: 'https://aistudio.google.com/apikey' },
   OPENAI_API_KEY: { label: 'OpenAI', use: 'Agent chat model (paid)', where: 'https://platform.openai.com/api-keys' },
   AGENT_LLM_API_KEY: { label: 'Custom model key', use: 'Key for the custom OpenAI-compatible endpoint', where: 'Your own provider' },
+  GROQ_API_KEY: { label: 'Groq', use: 'Voice input: speech to text for the Agent microphone (free tier)', where: 'https://console.groq.com/keys' },
   ZEROEX_API_KEY: { label: '0x Swap API', use: 'Extra swap quotes on Arc mainnet', where: 'https://dashboard.0x.org' },
 }
 

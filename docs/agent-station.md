@@ -45,6 +45,14 @@ The agent reads and answers in **English, Bangla, Banglish** (Bangla in Latin le
 
 The agent never states a figure from memory. Balance, orders, prices, trade history and fees are answered by the app from live data (wallet reads, the oracle, the indexer) and shown as tables. If the history service is down, it says so instead of guessing.
 
+## Voice
+
+Off until the backend has a speech key. **Input:** the microphone beside the box records up to 60 seconds in the browser, sends the clip to `POST /api/agent/transcribe` and gets text back (Groq `whisper-large-v3-turbo` when `GROQ_API_KEY` is set; OpenAI `whisper-1` only when `AGENT_STT_PROVIDER=openai`; `AGENT_STT_URL` points either at another Whisper-compatible server). English, Bangla, Banglish and Hindi are understood, and the token symbols are passed as a spelling hint. The audio is held in memory for that one request and never written anywhere; only the text, once sent, is saved as a normal chat message (with a `voice` flag). Limits: a per-client rate limit, `AGENT_STT_DAILY_CALLS` (500), a size cap by length and an audio type allowlist. A clip with no speech in it is dropped by its own no-speech scores.
+
+**Output:** the **Mute / Voice on** switch in the header (default muted, remembered on the device). Unmuted, the agent reads its replies aloud with the browser's own speech synthesis (no key, no cost). A table is summed up in one sentence ("5 of your 41 entries, page 1 of 9"), a proposal as its title and total fees.
+
+**Safety:** speech only becomes text and goes through the same parser and readback as typing. A trade ends in the confirmation card and waits for **Confirm and sign**. A spoken "yes" never confirms: the agent explains that only the button signs. A spoken "no" does cancel.
+
 ## Trade history and fees in chat
 
 `history`, `history page 2` and `fees` (also in plain words, in any supported language) read the backend's paged trade log (`GET /api/activity`, see [indexer.md](indexer.md)). The table has the date, order type (Market, Limit, Stop-loss, Take-profit, Stop-limit, Trailing stop, OCO, DCA), pair, amount, received amount, price and fees. The fee table splits the protocol fee, the flat keeper fee and the gas of the filling transaction. A figure the chain logs cannot give is a dash: a transaction that filled several orders at once cannot be split between them ("batched"), and a market swap's platform fee is inside its price ("in price"). Gas is the keeper's (the flat fee covers it) and is not added to the total.
@@ -142,6 +150,7 @@ After that, commands inside the permission do not ask for permission again. The 
 | `src/trading/agent/engine.ts` | Intent to plan (validation, quotes, oracle) and plan to transactions |
 | `src/trading/agent-permission.ts` | Grant, limits, scopes, daily usage, the gate. Pure, tested |
 | `src/components/AgentStation.tsx` | Chat, confirmation cards, permission panel |
+| `src/trading/agent/voice.ts`, `server/agent-voice.ts` | Microphone recorder, spoken replies, and the transcription endpoint |
 | `src/trading/agent/lang.ts` | Language detection, other-language look-ups, reply templates (en, bn, banglish, hi, hinglish) |
 | `src/trading/agent/fees.ts` | Fee breakdown and the small-order test for the confirmation card |
 | `src/trading/agent/chips.ts` | The follow-up buttons above the input |
