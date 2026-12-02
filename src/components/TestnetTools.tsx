@@ -35,7 +35,7 @@ export function TestnetTools({ network, base }: { network: NetworkConfig; base: 
     queryFn: async () => {
       const [, answer, , updatedAt] = await client!.readContract({ address: feed!, abi: feedAbi, functionName: 'latestRoundData' })
       const routerUsdc = network.testHarness
-        ? await client!.readContract({ address: network.quote.address, abi: erc20Abi, functionName: 'balanceOf', args: [network.testHarness.router] })
+        ? await client!.readContract({ address: network.quote.address, abi: erc20Abi, functionName: 'balanceOf', args: [network.testHarness.marketRouter ?? network.testHarness.router] })
         : 0n
       // Every price is quote-per-base, so the USDC feed must be fresh too or every order is refused as stale.
       const usdc = network.testHarness ? await client!.readContract({ address: network.testHarness.usdcFeed, abi: feedAbi, functionName: 'latestRoundData' }) : null
@@ -141,7 +141,7 @@ export function TestnetTools({ network, base }: { network: NetworkConfig; base: 
           <span className="num">{state.data ? formatToken(state.data.routerUsdc, network.quote.decimals, 2) : '-'} USDC</span>
         </div>
         {state.data && state.data.routerUsdc < 5_000_000n && (
-          <Notice tone="warn">The test router is low on USDC, so large sells may fail. Send test USDC to {network.testHarness.router.slice(0, 6)}...{network.testHarness.router.slice(-4)} to refill it.</Notice>
+          <Notice tone="warn">The test router is low on USDC, so large sells may fail. Send test USDC to {(network.testHarness.marketRouter ?? network.testHarness.router).slice(0, 6)}...{(network.testHarness.marketRouter ?? network.testHarness.router).slice(-4)} to refill it.</Notice>
         )}
       </div>
       )}

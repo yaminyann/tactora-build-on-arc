@@ -14,8 +14,8 @@ export function swapTargetsFor(chainId: number, env: Record<string, string | und
     return [ZEROEX_ALLOWANCE_HOLDER, ...kyber]
   }
   if (chainId === 5042002) {
-    const h = harness as { router?: string; routerB?: string }
-    return [h.router, h.routerB].filter((a): a is string => Boolean(a))
+    const h = harness as { router?: string; routerB?: string; marketRouter?: string }
+    return [h.router, h.routerB, h.marketRouter].filter((a): a is string => Boolean(a))
   }
   return []
 }

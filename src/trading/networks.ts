@@ -27,6 +27,8 @@ export interface TokenInfo {
 export interface TestHarness {
   router: Address
   usdcFeed: Address
+  /** The testnet stand-in for the aggregator used by browser market swaps; it pays the platform fee in USDC like the real one. */
+  marketRouter?: Address
 }
 
 export interface NetworkConfig {
@@ -101,7 +103,7 @@ export const NETWORKS: Record<NetworkKey, NetworkConfig> = {
     ordersAddress: addr(env.VITE_ORDERS_ADDRESS_ARC_TESTNET),
     deployTxHash: env.VITE_ORDERS_DEPLOY_TX_ARC_TESTNET as Hex | undefined,
     quote: usdcFor(TESTNET_ID),
-    testHarness: { router: harness.router as Address, usdcFeed: harness.usdcFeed as Address },
+    testHarness: { router: harness.router as Address, usdcFeed: harness.usdcFeed as Address, marketRouter: (harness as { marketRouter?: string }).marketRouter as Address | undefined },
     bases: [
       ...testAssets,
       {
@@ -128,7 +130,7 @@ export const NETWORKS: Record<NetworkKey, NetworkConfig> = {
     ],
     zeroEx: { supported: false, reason: '0x does not support Arc Testnet. Testnet swaps use the test router instead.' },
     oracle: { supported: false, reason: 'Chainlink Data Feeds are not deployed on Arc Testnet. Only the test assets have (public, settable) test feeds.' },
-    swapTargets: [harness.router as Address],
+    swapTargets: [harness.router as Address, ...(((harness as { marketRouter?: string }).marketRouter ? [(harness as { marketRouter?: string }).marketRouter] : []) as Address[])],
   },
   arc: {
     key: 'arc',

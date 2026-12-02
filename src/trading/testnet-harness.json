@@ -93,5 +93,8 @@
   "ordersV2DeployTx": "0x986e8257cf2e63f5f4edba97509bb97ea757bad63ba07605becb1a2ce0f36fa3",
   "treasury": "0xcc3349382b621140dd05d47424a14ae0cdfb9e2f",
   "ordersPrevious": "0x15564c7638ec9af9d3bc9006564008e1acb667f9",
-  "ordersPreviousDeployTx": "0x2ee3d29daa73e810d2150182b2e5f3e0ae69e45274aa3d8d0c79f80ee22c459a"
+  "ordersPreviousDeployTx": "0x2ee3d29daa73e810d2150182b2e5f3e0ae69e45274aa3d8d0c79f80ee22c459a",
+  "marketRouter": "0xa3e40b357e2e87245178f93a9190ade13586c116",
+  "marketRouterDeployTx": "0xc2de143438b5ffcf9191a732462cdb4f9e680181e70da83e79c0d79642be11dd",
+  "marketFeeReceiver": "0xcc3349382b621140dd05d47424a14ae0cdfb9e2f"
 }
