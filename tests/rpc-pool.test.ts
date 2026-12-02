@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { keccak256 } from 'viem'
 import { createRpcPool, isTransient, spreadStart } from '../server/rpc-pool'
 
 const A = 'https://a.example'
@@ -27,14 +28,14 @@ describe('rpc pool', () => {
     let t = 1_000
     const n = net({ [A]: () => limited, [B]: () => ok(B) })
     const pool = createRpcPool([A, B], { fetchFn: n.fetchFn, now: () => t })
-    expect(await pool.request({ method: 'eth_blockNumber' })).toBe(B)
+    expect(await pool.request({ method: 'eth_getBalance' })).toBe(B)
     expect(n.calls).toEqual([A, B])
     // A rests, so the next request does not touch it, and B stays the one in use (sticky).
-    await pool.request({ method: 'eth_blockNumber' })
+    await pool.request({ method: 'eth_getBalance' })
     expect(n.calls).toEqual([A, B, B])
     // After the cooldown A may be tried again, but B is still preferred because it is the current one.
     t += 6_000
-    await pool.request({ method: 'eth_blockNumber' })
+    await pool.request({ method: 'eth_getBalance' })
     expect(n.calls.slice(-1)).toEqual([B])
     expect(pool.stats().endpoints[0].limited).toBe(1)
     expect(pool.stats().failovers).toBe(1)
@@ -95,5 +96,54 @@ describe('rpc pool', () => {
 
   test('an empty list is refused', () => {
     expect(() => createRpcPool([])).toThrow()
+  })
+})
+
+describe('rpc pool: fewer requests, safe resend', () => {
+  test('identical reads in flight at the same moment share one upstream request', async () => {
+    const n = net({ [A]: () => ok(A) })
+    const pool = createRpcPool([A], { fetchFn: n.fetchFn })
+    const out = await Promise.all([1, 2, 3, 4].map(() => pool.request({ method: 'eth_call', params: [{ to: '0x1', data: '0x2' }, 'latest'] })))
+    expect(out).toEqual([A, A, A, A])
+    expect(n.calls.length).toBe(1)
+    // A different call is a different request.
+    await pool.request({ method: 'eth_call', params: [{ to: '0x1', data: '0x3' }, 'latest'] })
+    expect(n.calls.length).toBe(2)
+  })
+
+  test('the block number is reused for a moment, then read again', async () => {
+    let t = 0
+    const n = net({ [A]: () => ok(A) })
+    const pool = createRpcPool([A], { fetchFn: n.fetchFn, now: () => t })
+    await pool.request({ method: 'eth_blockNumber' })
+    t += 100
+    await pool.request({ method: 'eth_blockNumber' })
+    expect(n.calls.length).toBe(1)
+    t += 500
+    await pool.request({ method: 'eth_blockNumber' })
+    expect(n.calls.length).toBe(2)
+  })
+
+  test('writes and the pending nonce are never shared or reused', async () => {
+    const n = net({ [A]: () => ok(A) })
+    const pool = createRpcPool([A], { fetchFn: n.fetchFn })
+    await Promise.all([pool.request({ method: 'eth_getTransactionCount', params: ['0x1', 'pending'] }), pool.request({ method: 'eth_getTransactionCount', params: ['0x1', 'pending'] })])
+    expect(n.calls.length).toBe(2)
+  })
+
+  test('a signed transaction that reached a second endpoint after a timeout is a success, with its hash', async () => {
+    const raw = '0x02f86b01' as const
+    const n = net({
+      [A]: () => 'throw',
+      [B]: () => ({ body: { jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'already known' } } }),
+    })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn })
+    expect(await pool.request({ method: 'eth_sendRawTransaction', params: [raw] })).toBe(keccak256(raw))
+  })
+
+  test('"nonce too low" on the first and only attempt is a real error', async () => {
+    const n = net({ [A]: () => ({ body: { jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'nonce too low' } } }) })
+    const pool = createRpcPool([A], { fetchFn: n.fetchFn })
+    await expect(pool.request({ method: 'eth_sendRawTransaction', params: ['0x02f86b01'] })).rejects.toMatchObject({ message: 'nonce too low' })
   })
 })

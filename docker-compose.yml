@@ -220,6 +220,8 @@ services:
       VITE_DEFAULT_NETWORK: ${VITE_DEFAULT_NETWORK:-arc-testnet}
       VITE_RPC_URL_ARC_TESTNET: ${VITE_RPC_URL_ARC_TESTNET:-}
       VITE_RPC_URL_ARC: ${VITE_RPC_URL_ARC:-}
+      # Reads go through the API's read-only RPC proxy first (shared answers, keys stay on the server). false = providers only.
+      VITE_RPC_PROXY: ${VITE_RPC_PROXY:-}
       VITE_ORDERS_ADDRESS_ARC_TESTNET: ${VITE_ORDERS_ADDRESS_ARC_TESTNET:-}
       VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
       VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}

@@ -73,8 +73,23 @@ if (ordersAddressFor("arc-testnet", env) && !providers.some((p) => p.startsWith(
   bad("GATEWAY_PROVIDERS has no test-router: the testnet keeper could not execute any swap (orders stay at Ready to execute). Use 0x,kyber,test-router,test-router-b; the test routers never answer on mainnet")
 } else ok(`quote providers: ${providers.join(", ")}`)
 
+// --- RPC endpoints: a list is a pool (failover, rest after a refusal); one URL has nothing to fall back to
+for (const [name, label] of [['RPC_URL_Arc_Testnet', 'testnet'], ['RPC_URL_Arc', 'mainnet']] as const) {
+  const n = (env[name] ?? '').split(',').map((s) => s.trim()).filter(Boolean).length
+  if (n === 0) warn(`${name} is empty: the ${label} workers use the one public endpoint, which rate-limits. Use the list in docs/rpc-scaling.md`)
+  else if (n === 1) warn(`${name} has one endpoint: a refusal (rate limit) has nowhere to go. Add the other public endpoints from docs/rpc-scaling.md`)
+  else ok(`${name}: ${n} endpoints (pool with failover)`)
+}
+// The browser reads env.js, so anything in VITE_RPC_URL_* is public. A URL with a key in it belongs in RPC_URL_* (server side) only.
+for (const name of ['VITE_RPC_URL_ARC_TESTNET', 'VITE_RPC_URL_ARC']) {
+  if (/[/]v2[/][A-Za-z0-9_-]{16,}|[?&](api[_-]?key|key|token)=/i.test(env[name] ?? '')) bad(`${name} looks like it contains an API key. It is written into /env.js for every visitor. Put keyed URLs in ${name.replace('VITE_', '')} (server side) and let the browser use the proxy`)
+}
+if (env.VITE_RPC_PROXY === 'false') warn('VITE_RPC_PROXY=false: browsers read from the providers directly, with no shared answers')
+
 // --- the two keeper wallets must differ, or one network's key is also the other's
-const keyOf = (n: NetKey) => keeperKeyEnvFor(n, env).value ?? ''
+// The shared KEEPER_PRIVATE_KEY is a testnet-only fallback (compose never gives it to the mainnet keeper), so only an explicit
+// mainnet key can collide with the testnet one.
+const keyOf = (n: NetKey) => (n === 'arc' ? (env.KEEPER_PRIVATE_KEY_ARC ?? '') : (keeperKeyEnvFor(n, env).value ?? ''))
 if (keyOf('arc') && keyOf('arc') === keyOf('arc-testnet')) bad('the testnet and mainnet keepers use the same key. Use a separate wallet per network')
 if (env.KEEPER_PRIVATE_KEY && !env.KEEPER_PRIVATE_KEY_ARC_TESTNET) warn('KEEPER_PRIVATE_KEY is only used as the testnet fallback; set KEEPER_PRIVATE_KEY_ARC_TESTNET and KEEPER_PRIVATE_KEY_ARC')
 

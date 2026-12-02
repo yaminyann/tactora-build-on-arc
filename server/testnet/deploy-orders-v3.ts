@@ -7,7 +7,7 @@
  *   - queues the flat keeper fee in USDC (TESTNET_KEEPER_FLAT_FEE in USDC units, default 10000 = 0.01 USDC) behind the timelock;
  *   - sets the treasury (TESTNET_TREASURY, default the deployer) and lowers the percentage keeper fee at once
  *     (TESTNET_KEEPER_FEE_BPS, default 0; lowering needs no queue);
- *   - sets a 0.1 USDC minimum order size;
+ *   - sets the minimum order size (TESTNET_MIN_ORDER in USDC, default 0.1; the mainnet plan is 1);
  *   - records the deployment in src/trading/testnet-harness.json. The v2 contract stays in the record as `ordersV2`.
  *
  *   bun --env-file=.env.stack run server/testnet/deploy-orders-v3.ts
@@ -84,9 +84,11 @@ await send('setTreasury', [treasury])
 console.log(`treasury set to ${treasury}`)
 await send('setKeeperFeeBps', [keeperFeeBps])
 console.log(`percentage keeper fee set to ${keeperFeeBps / 100}%`)
-// Dust floor: 0.1 USDC keeps spam out while leaving the end-to-end test amounts valid.
-await send('setMinOrderQuote', [parseUnits('0.1', 6)])
-console.log('minimum order size set to 0.1 USDC')
+// Dust floor. 0.1 USDC leaves tiny end-to-end test amounts valid; 1 USDC mirrors the mainnet plan.
+const minOrder = process.env.TESTNET_MIN_ORDER ?? '0.1'
+if (!/^[0-9]+(.[0-9]{1,6})?$/.test(minOrder)) throw new Error('TESTNET_MIN_ORDER must be a USDC amount such as 1 or 0.1')
+await send('setMinOrderQuote', [parseUnits(minOrder, 6)])
+console.log(`minimum order size set to ${minOrder} USDC`)
 
 const redeploy = Boolean((h as { ordersV2?: Address }).ordersV2)
 const next = {

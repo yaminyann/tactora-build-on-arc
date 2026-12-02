@@ -10,10 +10,14 @@
  *  - Spread: each process starts at a different endpoint (a number derived from its role and network), so the keeper, the
  *    indexer and the API do not all queue on the first URL.
  *  - Cooldown: a refused endpoint rests (5 s, doubling up to 2 min) and is tried again after that.
+ *  - Identical reads that are in flight at the same moment share one upstream request, and a few answers that are the same for
+ *    everyone for a moment (block number, gas price, chain id) are reused for a fraction of a second.
+ *  - A signed transaction sent twice (once to an endpoint that timed out, once to the next) is not an error: "already known"
+ *    or "nonce too low" after a failover means the first send landed, and the transaction hash is returned.
  *  - Only transient problems move on: rate limits, a node a block behind (-32014), HTTP 429 and 5xx, timeouts, network errors.
  *    A reverted call or a bad request is the caller's answer and is thrown as it is.
  */
-import { custom, type Transport } from 'viem'
+import { custom, keccak256, type Hex, type Transport } from 'viem'
 
 export interface PoolOptions {
   /** Where in the list this process starts (reduced modulo the list length). */
@@ -63,6 +67,12 @@ export function isTransient(err: RpcErr | null, status: number | null): boolean 
 
 let sequence = 0
 
+/** Reads that may share one in-flight request. Never writes, never anything that depends on the pending pool. */
+const COALESCE = new Set(['eth_call', 'eth_getBalance', 'eth_getCode', 'eth_blockNumber', 'eth_gasPrice', 'eth_chainId', 'eth_getBlockByNumber', 'eth_getLogs', 'eth_feeHistory', 'eth_maxPriorityFeePerGas', 'eth_getStorageAt', 'eth_getTransactionReceipt', 'net_version'])
+/** How long an answer is reused, in ms. Short enough that nothing a keeper acts on is stale for a block. */
+const REUSE_MS: Record<string, number> = { eth_chainId: 3_600_000, net_version: 3_600_000, eth_blockNumber: 400, eth_gasPrice: 2_000, eth_maxPriorityFeePerGas: 2_000, eth_feeHistory: 2_000 }
+const ALREADY_SENT = /already known|known transaction|already imported|nonce too low/i
+
 export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): RpcPool {
   const now = opts.now ?? Date.now
   const doFetch = opts.fetchFn ?? ((url, init) => fetch(url, init))
@@ -73,6 +83,8 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
   if (endpoints.length === 0) throw new Error('an RPC pool needs at least one URL')
   let current = (opts.start ?? 0) % endpoints.length
   let failovers = 0
+  const inflight = new Map<string, Promise<unknown>>()
+  const recent = new Map<string, { at: number; value: unknown }>()
 
   const rest = (e: Endpoint) => {
     e.failures += 1
@@ -98,6 +110,30 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
   }
 
   async function request({ method, params }: { method: string; params?: unknown }): Promise<unknown> {
+    if (!COALESCE.has(method)) return send(method, params)
+    const key = method + JSON.stringify(params ?? [])
+    const ttl = REUSE_MS[method]
+    if (ttl) {
+      const hit = recent.get(key)
+      if (hit && now() - hit.at < ttl) return hit.value
+    }
+    const pending = inflight.get(key)
+    if (pending) return pending
+    const p = send(method, params)
+      .then((value) => {
+        if (ttl) {
+          recent.set(key, { at: now(), value })
+          if (recent.size > 200) recent.delete(recent.keys().next().value as string)
+        }
+        return value
+      })
+      .finally(() => inflight.delete(key))
+    inflight.set(key, p)
+    return p
+  }
+
+  async function send(method: string, params: unknown): Promise<unknown> {
+    let attempts = 0
     // Endpoints in the order to try: the current one first, then the others that are not resting, then resting ones soonest first.
     const order = endpoints.map((_, i) => (current + i) % endpoints.length).map((i) => endpoints[i])
     const ready = order.filter((e) => e.restUntil <= now())
@@ -106,6 +142,7 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
     let last: unknown = new Error('no RPC endpoint answered')
     for (const e of tries) {
       try {
+        attempts += 1
         const out = await once(e, method, params)
         if (out.error) {
           if (isTransient(out.error, null)) {
@@ -113,6 +150,10 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
             failovers += 1
             last = Object.assign(new Error(out.error.message ?? 'RPC error'), { code: out.error.code, data: out.error.data })
             continue
+          }
+          // The same signed transaction reached a second endpoint after the first one timed out: it landed.
+          if (method === 'eth_sendRawTransaction' && attempts > 1 && ALREADY_SENT.test(out.error.message ?? '') && typeof (params as unknown[])?.[0] === 'string') {
+            return keccak256((params as Hex[])[0])
           }
           // The caller's answer (a revert, a bad request): not a reason to ask another endpoint.
           e.failures = 0
@@ -162,9 +203,14 @@ export function rpcPoolStats() {
 }
 
 /** A viem transport over a pool. One URL still works (it just has nothing to fail over to). */
-export function poolTransport(urls: readonly string[], name: string, opts: PoolOptions = {}): Transport {
+export function makePool(urls: readonly string[], name: string, opts: PoolOptions = {}): RpcPool {
   const pool = createRpcPool(urls, { start: spreadStart(name), ...opts })
   pools.push(pool)
+  return pool
+}
+
+export function poolTransport(urls: readonly string[], name: string, opts: PoolOptions = {}): Transport {
+  const pool = makePool(urls, name, opts)
   // retryCount 0: the pool already moves a refused request to the next endpoint, so viem must not repeat it on the same one.
   return custom({ request: pool.request as never }, { retryCount: 0 })
 }

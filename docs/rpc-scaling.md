@@ -22,7 +22,8 @@ The visitors scale by themselves (each has an address); the server side is what 
 - **Sticky and spread**: one endpoint serves a process until it fails (so a keeper does not read one block from one provider and the next from a provider that is behind), and each role starts at a different endpoint (keeper, indexer and API are different starting points), so they do not all queue on the first URL.
 - **Fewer keeper reads**: the fee parameters and the keeper balance are reused for 30 s (`KEEPER_PARAMS_TTL_MS`, `KEEPER_BALANCE_TTL_MS`) instead of being read every tick.
 - **Indexer interval 10 s** (was 5 s): history lags a little more, orders themselves are read from the chain by the browser and the keeper.
-- **Browser**: with several URLs in `VITE_RPC_URL_*` each visitor starts at a random one, so visitors spread over all providers.
+- **Browser**: reads go to the API's read-only proxy first (below) and, if it is down or refuses, to the providers directly; with several URLs in `VITE_RPC_URL_*` each visitor starts at a random one.
+- **Fewer upstream calls inside the pool**: identical reads in flight at the same moment are merged into one, the block number, gas price and chain id are reused for a fraction of a second, and a signed transaction that reached a second endpoint after a timeout is reported as sent ("already known") instead of failing.
 - **Visibility**: `/metrics` (operator) has `rpc`: per endpoint requests sent and times it refused. A rising `limited` means add endpoints or a paid key.
 
 ## Phase 1: configuration, free, do now
@@ -51,7 +52,7 @@ The limits of the other public endpoints are not documented either, so watch `/m
 
 ## Phase 3: when traffic grows
 
-1. **Caching proxy for browser reads** (`/api/rpc/<network>`): the API forwards only read methods (`eth_call`, `eth_getLogs`, `eth_blockNumber`, balances, blocks) and caches each answer in Redis for about one block time with request coalescing, so a thousand visitors reading the same oracle price cost one upstream call. Rate limits per client already exist. The browser then uses the proxy first and the providers as a fallback. Build this when the visitor count makes the providers' per-key limits the bottleneck.
+1. **Caching proxy for browser reads** (`POST /api/rpc/<network>`, `server/rpc-proxy.ts`, **built**): the API forwards only read methods (`eth_call`, `eth_getLogs`, `eth_blockNumber`, balances, blocks, receipts), shares each answer for a fraction of a second to a few seconds (in memory, and through Redis across API replicas when Redis is on) and merges identical requests in flight, so a thousand visitors reading the same oracle price cost one upstream call. Sending a transaction, subscriptions, debug and trace methods are refused; a log query needs an address and at most 10,000 blocks; batches are limited to 50; the origin gate and a per-client limit (`RATE_LIMIT_SCALE`) apply. The browser uses the proxy first and the providers directly as a fallback (`VITE_RPC_PROXY=false` turns it off). It also lets a keyed provider serve the browser without the key ever reaching it. Scale it by running more `api` replicas (Redis shares the answers).
 2. **Keeper sharding** (`KEEPER_SHARD`): order ids split across keepers, each with its own key and RPC budget.
 3. **Your own Arc node** (Arc's "Run an Arc node" guide and node requirements) behind the pool for the keeper and indexer, so the busiest, most latency-sensitive traffic does not depend on a third party.
 
