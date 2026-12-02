@@ -226,6 +226,8 @@ export class ZeroExAdapter implements AggregatorAdapter {
 }
 
 export const testRouterAbi = [
+  { type: 'function', name: 'quoteWithFee', stateMutability: 'view', inputs: [{ name: 'tokenIn', type: 'address' }, { name: 'tokenOut', type: 'address' }, { name: 'amountIn', type: 'uint256' }], outputs: [{ name: 'out', type: 'uint256' }, { name: 'fee', type: 'uint256' }] },
+  { type: 'function', name: 'feeBps', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint16' }] },
   { type: 'function', name: 'quote', stateMutability: 'view', inputs: [{ name: 'tokenIn', type: 'address' }, { name: 'tokenOut', type: 'address' }, { name: 'amountIn', type: 'uint256' }], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'swapExactIn', stateMutability: 'nonpayable', inputs: [{ name: 'tokenIn', type: 'address' }, { name: 'tokenOut', type: 'address' }, { name: 'amountIn', type: 'uint256' }], outputs: [{ type: 'uint256' }] },
 ] as const
@@ -245,29 +247,40 @@ export class TestRouterAdapter implements AggregatorAdapter {
   }
 
   private async build(req: SwapQuoteRequest, firm: boolean): Promise<SwapQuote | null> {
-    const router = this.network.testHarness?.router
+    // The market router charges the platform fee in USDC like the real aggregator; without one (an older record) the plain test router is used.
+    const router = this.network.testHarness?.marketRouter ?? this.network.testHarness?.router
     const rpc = getChain(this.network.chainId)?.rpcUrls[0]
     if (!router || !rpc) throw new AggregatorError('NO_ROUTER', 'The test router is not configured.')
     const client = createPublicClient({ transport: http(rpc) })
     let buyAmount: bigint
+    let platformFee: bigint | null = null
     try {
-      buyAmount = await client.readContract({ address: router, abi: testRouterAbi, functionName: 'quote', args: [req.sellToken, req.buyToken, req.sellAmount] })
+      const priced = await client.readContract({ address: router, abi: testRouterAbi, functionName: 'quoteWithFee', args: [req.sellToken, req.buyToken, req.sellAmount] }).catch(() => null)
+      if (priced) {
+        buyAmount = priced[0]
+        platformFee = priced[1]
+      } else {
+        buyAmount = await client.readContract({ address: router, abi: testRouterAbi, functionName: 'quote', args: [req.sellToken, req.buyToken, req.sellAmount] })
+      }
     } catch {
       // No feed for one side of the pair, or a stale feed: say so instead of inventing a price.
       return null
     }
     if (buyAmount === 0n) return null
-    // The router pays USDC from its own balance. If it cannot cover this trade the swap would revert, so there is no route.
-    if (req.buyToken.toLowerCase() === this.network.quote.address.toLowerCase()) {
-      const have = await client.readContract({ address: req.buyToken, abi: erc20Abi, functionName: 'balanceOf', args: [router] }).catch(() => null)
-      if (have !== null && have < buyAmount) return null
-    }
+    // The router pays the output from its own balance. If it cannot cover this trade (and, buying USDC, the fee on top) the swap
+    // would revert, so there is no route.
+    const quoteAddr = this.network.quote.address.toLowerCase()
+    const need = buyAmount + (platformFee !== null && req.buyToken.toLowerCase() === quoteAddr ? platformFee : 0n)
+    const have = await client.readContract({ address: req.buyToken, abi: erc20Abi, functionName: 'balanceOf', args: [router] }).catch(() => null)
+    if (have !== null && have < need) return null
+    const feeBps = platformFee !== null && platformFee > 0n ? Number(await client.readContract({ address: router, abi: testRouterAbi, functionName: 'feeBps' }).catch(() => 0)) : 0
     const allowance = await client.readContract({ address: req.sellToken, abi: erc20Abi, functionName: 'allowance', args: [req.taker, router] })
     return {
       buyAmount,
       minBuyAmount: (buyAmount * BigInt(10_000 - req.slippageBps)) / 10_000n,
       sellAmount: req.sellAmount,
-      route: [{ from: req.sellToken, to: req.buyToken, source: 'Test router (feed price, 0.10% fee)', proportionBps: '10000' }],
+      route: [{ from: req.sellToken, to: req.buyToken, source: platformFee !== null ? 'Test router (feed price)' : 'Test router (feed price, 0.10% fee)', proportionBps: '10000' }],
+      platformFee: platformFee !== null && platformFee > 0n && feeBps > 0 ? { bps: feeBps, amount: platformFee } : undefined,
       networkFeeNative: null,
       allowanceSpender: router,
       allowanceActual: allowance,

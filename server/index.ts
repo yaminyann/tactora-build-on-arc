@@ -45,6 +45,7 @@ import { SecretStore, isSecretName, validSecretValue } from './secrets'
 import { computePlatformStats } from './platform-stats'
 import { erc20Abi, type Address } from 'viem'
 import { getChain, getUsdc } from '../src/onchain-facts'
+import harness from '../src/trading/testnet-harness.json'
 import { publicClientFor } from './rpc'
 import { indexedChainIds, indexerDb, indexerProblem, indexerStatus, initIndexerReadonly, startIndexer, type IndexerHandle } from './indexer/runtime'
 import { NET_KEYS, NETS, netByChainId, ordersAddressFor, parseNetKey, scoped, type NetKey } from './networks'
@@ -424,7 +425,8 @@ const server = Bun.serve({
         const nowSec = Math.floor(Date.now() / 1000)
         // The platform fee is taken by the real aggregators, which exist on mainnet only. The test routers on testnet charge nothing,
         // so an estimate there would show earnings that never reach the fee wallet.
-        const feeApplies = idx.chainId === NETS.arc.chainId
+        // On testnet the fee exists once the market router (the testnet stand-in for the aggregator) is deployed.
+        const feeApplies = idx.chainId === NETS.arc.chainId || Boolean((harness as { marketRouter?: string }).marketRouter)
         const stats = computePlatformStats(rows.events, rows.swaps, { usdc, feeBps: feeApplies ? (platform.fee?.bps ?? null) : null, nowSec, days, topUsers })
         const recipient = platform.fee?.recipient ?? null
         let balanceUnits: string | null = null
