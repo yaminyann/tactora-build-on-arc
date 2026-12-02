@@ -42,7 +42,17 @@ export async function askAgentModel(text: string, tokens: string[], quote: strin
     }
     throw new Error(message)
   }
-  const data = (await res.json()) as { reply?: unknown; command?: unknown; suggestions?: unknown }
+  return checkAnswer((await res.json()) as RawAnswer)
+}
+
+interface RawAnswer {
+  reply?: unknown
+  command?: unknown
+  suggestions?: unknown
+}
+
+/** The same checks for both calls: a command must pass the strict parser, a suggestion needs a label and a valid command. */
+function checkAnswer(data: RawAnswer): ModelAnswer {
   const reply = typeof data.reply === 'string' ? data.reply.slice(0, 700) : ''
   const command = typeof data.command === 'string' && parseCommand(data.command).ok ? data.command : null
   const suggestions: ModelAnswer['suggestions'] = []
@@ -56,4 +66,66 @@ export async function askAgentModel(text: string, tokens: string[], quote: strin
     }
   }
   return { reply, command, suggestions }
+}
+
+async function failure(res: Response): Promise<Error> {
+  let message = 'The chat model did not answer.'
+  try {
+    const j = (await res.json()) as { error?: { message?: string } }
+    if (j.error?.message) message = j.error.message
+  } catch {
+    // keep the default message
+  }
+  return new Error(message)
+}
+
+/**
+ * Like askAgentModel, but the reply arrives word by word (Server-Sent Events): `onDelta` gets each new piece as the model writes it,
+ * and the returned answer is the checked final one. A backend or proxy that answers with plain JSON still works, just all at once.
+ */
+export async function askAgentModelStream(text: string, tokens: string[], quote: string, network: 'arc-testnet' | 'arc' | undefined, ctx: ModelContext, onDelta: (piece: string) => void, signal?: AbortSignal): Promise<ModelAnswer> {
+  const history = (ctx.history ?? []).slice(-10).map((m) => ({ role: m.role, content: m.content.slice(0, 300) }))
+  const res = await fetch('/api/agent-chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...(ctx.token ? { authorization: `Bearer ${ctx.token}` } : {}) },
+    body: JSON.stringify({ text: text.slice(0, 300), tokens: tokens.slice(0, 80), quote, network, language: ctx.language, history }),
+    signal: signal ?? AbortSignal.timeout(40_000),
+  })
+  if (!res.ok) throw await failure(res)
+  if (!(res.headers.get('content-type') ?? '').includes('text/event-stream') || !res.body) return checkAnswer((await res.json()) as RawAnswer)
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let final: ModelAnswer | null = null
+  const handle = (block: string) => {
+    let event = 'message'
+    let data = ''
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim()
+      else if (line.startsWith('data:')) data += line.slice(5).trim()
+    }
+    if (!data) return
+    let body: { text?: unknown; message?: unknown } & RawAnswer
+    try {
+      body = JSON.parse(data) as typeof body
+    } catch {
+      return
+    }
+    if (event === 'delta' && typeof body.text === 'string') onDelta(body.text)
+    else if (event === 'done') final = checkAnswer(body)
+    else if (event === 'error') throw new Error(typeof body.message === 'string' ? body.message : 'The chat model did not answer.')
+  }
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let at: number
+    while ((at = buffer.indexOf('\n\n')) >= 0) {
+      handle(buffer.slice(0, at))
+      buffer = buffer.slice(at + 2)
+    }
+  }
+  if (buffer.trim()) handle(buffer)
+  if (!final) throw new Error('The chat model did not finish its answer.')
+  return final
 }

@@ -14,6 +14,7 @@ import { useTx } from '../tx'
 import { useSettings } from '../settings'
 import { useProtocolConfig } from '../admin'
 import { activityTable, fetchActivity, type ActivityTable } from '../activity'
+import { buildAllocationReport, buildFeeReport, buildPnlReport, buildVolumeReport, fetchPnl, type ReportContext, type ReportData } from '../report'
 import { feeBreakdown, type PlanFees } from './fees'
 import { tr, type Lang } from './lang'
 import { AggregatorError, getAggregator } from '../aggregator'
@@ -55,7 +56,7 @@ export interface AnswerTable extends ActivityTable {
   total: number
   kind: 'history' | 'fees'
 }
-export type Answer = { lines: [string, string][]; text?: string; table?: AnswerTable; note?: string }
+export type Answer = { lines: [string, string][]; text?: string; table?: AnswerTable; note?: string; report?: ReportData; /** The sentence the voice reads instead of the table or charts. */ spoken?: string }
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/
 const usdcNumber = (raw: bigint, decimals: number) => Number(formatUnits(raw, decimals))
@@ -555,6 +556,30 @@ export function useAgentEngine(network: NetworkConfig) {
         }
         return lines.length ? { lines, text: `${r.token.symbol} / ${q.symbol}` } : { lines: [], text: tr(lang, 'noPrice', { symbol: r.token.symbol }) }
       }
+      if (intent.kind === 'pnl' || intent.kind === 'volume' || intent.kind === 'allocation') {
+        if (!address) return { lines: [], text: tr(lang, 'connectHistory') }
+        const ctx: ReportContext = { lang, tokens, quote: q, prices: Object.fromEntries(Object.entries(account.prices).map(([k, v]) => [k, v?.status === 'ok' ? v.price18 : undefined])) }
+        if (intent.kind === 'allocation') {
+          const holdings = account.rows
+            .filter((r) => r.available + r.locked > 0n)
+            .map((r) => {
+              const raw = r.available + r.locked
+              if (r.token.address === q.address) return { name: r.token.symbol, value: Number(formatUnits(raw, q.decimals)) }
+              const o = account.prices[r.token.address.toLowerCase()]
+              return { name: r.token.symbol, value: o?.status === 'ok' ? Number(formatUnits(quoteForBase(raw, o.price18, r.token.decimals, q.decimals), q.decimals)) : null }
+            })
+          const report = buildAllocationReport(holdings, ctx)
+          return report ? { lines: [], text: report.title, report, spoken: report.spoken } : { lines: [], text: tr(lang, 'reportEmpty') }
+        }
+        let pnl
+        try {
+          pnl = await fetchPnl(network.chainId, address)
+        } catch {
+          return { lines: [], text: tr(lang, 'reportDown') }
+        }
+        const report = intent.kind === 'pnl' ? buildPnlReport(pnl, ctx) : buildVolumeReport(pnl, ctx)
+        return report ? { lines: [], text: report.title, report, spoken: report.spoken } : { lines: [], text: tr(lang, 'reportEmpty') }
+      }
       if (intent.kind === 'history' || intent.kind === 'fees') {
         if (!address) return { lines: [], text: tr(lang, 'connectHistory') }
         // The list comes from the indexer only. If it cannot be read, say so: no figure is ever filled in from memory.
@@ -567,7 +592,16 @@ export function useAgentEngine(network: NetworkConfig) {
         if (page.total === 0) return { lines: [], text: tr(lang, 'noTrades') }
         const mode = intent.kind === 'history' ? 'trades' : 'fees'
         const table = activityTable(page.rows, tokens, q, mode)
-        return { lines: [], text: tr(lang, intent.kind === 'history' ? 'historyTitle' : 'feesTitle'), table: { ...table, page: page.page, pages: page.pages, total: page.total, kind: intent.kind }, note: intent.kind === 'fees' ? tr(lang, 'gasNote') : undefined }
+        // The fee chart is the whole log's totals, not just this page: read separately, and left out (never faked) if it cannot be read.
+        let report: ReportData | null = null
+        if (intent.kind === 'fees') {
+          try {
+            report = buildFeeReport(await fetchPnl(network.chainId, address), { lang, tokens, quote: q, prices: {} })
+          } catch {
+            report = null
+          }
+        }
+        return { lines: [], text: tr(lang, intent.kind === 'history' ? 'historyTitle' : 'feesTitle'), table: { ...table, page: page.page, pages: page.pages, total: page.total, kind: intent.kind }, note: intent.kind === 'fees' ? tr(lang, 'gasNote') : undefined, report: report ?? undefined, spoken: report?.spoken }
       }
       return { lines: [] }
     },

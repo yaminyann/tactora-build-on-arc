@@ -146,6 +146,29 @@ export async function orderCreations(db: Db, q: { chainId: number; owner: string
   return out
 }
 
+/** Every fill and swap of a wallet, newest `cap` of them, for the profit and loss figures. `truncated` says older rows exist. */
+export async function activityAll(db: Db, q: { chainId: number; owner: string; cap: number; contract?: string }): Promise<{ rows: ActivityRaw[]; total: number; truncated: boolean }> {
+  const c = (q.contract ?? '').toLowerCase()
+  const o = q.owner.toLowerCase()
+  const cap = Math.min(10_000, Math.max(1, Math.floor(q.cap)))
+  const t = (await db`select
+      (select count(*) from events where chain_id = ${q.chainId} and (${c} = '' or contract = ${c}) and owner = ${o} and (name = 'OrderExecuted' or name = 'DcaExecuted'))
+      + (select count(*) from swaps where chain_id = ${q.chainId} and owner = ${o}) as n`) as { n: number | string }[]
+  const total = num(t[0]?.n)
+  const rows = (await db`select src, tx_hash, block_time, block_number, log_index, name, item_id, data from (
+      select 'e' as src, tx_hash, block_time, block_number, log_index, name, item_id, args as data from events
+        where chain_id = ${q.chainId} and (${c} = '' or contract = ${c}) and owner = ${o} and (name = 'OrderExecuted' or name = 'DcaExecuted')
+      union all
+      select 's' as src, tx_hash, block_time, block_number, 0 as log_index, 'Swap' as name, null as item_id, sell_token || '|' || sell_amount || '|' || buy_token || '|' || buy_amount as data from swaps
+        where chain_id = ${q.chainId} and owner = ${o}
+    ) t order by block_time desc, block_number desc, log_index desc limit ${cap}`) as { src: string; tx_hash: string; block_time: number; block_number: number; log_index: number; name: string; item_id: string | null; data: string }[]
+  return {
+    rows: rows.map((r) => ({ src: r.src === 's' ? 's' : 'e', txHash: r.tx_hash, blockTime: num(r.block_time), blockNumber: num(r.block_number), logIndex: num(r.log_index), name: r.name, itemId: r.item_id, data: r.data })),
+    total,
+    truncated: total > rows.length,
+  }
+}
+
 /** Fee events and fills of the given transactions. A transaction that fills exactly one order carries that order's fees. */
 export async function feeEventsFor(db: Db, q: { chainId: number; txHashes: string[]; contract?: string }): Promise<{ tx: string; name: string; args: Record<string, unknown> }[]> {
   if (q.txHashes.length === 0) return []

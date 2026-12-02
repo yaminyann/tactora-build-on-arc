@@ -54,8 +54,9 @@ import { openDb, type Db } from './indexer/db'
 import { redisSessionStore, redisUserSessionStore } from './session-store'
 import { defaultVerify, UserSessions } from './user-auth'
 import { appendMessages, DEFAULT_PAGE, latestMessages, MAX_PAGE, parseNewMessages, recentContext } from './chat-store'
-import { activityPage, clampPage, feeEventsFor, historyPage, orderCreations, PAGE_DEFAULT, PAGE_MAX, swapsPage } from './indexer/paged'
-import { decodeActivity, GasLookup } from './activity'
+import { activityAll, activityPage, clampPage, feeEventsFor, historyPage, orderCreations, PAGE_DEFAULT, PAGE_MAX, swapsPage } from './indexer/paged'
+import { decodeActivity, GasLookup, type ActivityRow } from './activity'
+import { computePnl } from './pnl'
 import { adminEventsFor, clampLimit, eventCounts, historyFor, platformRows, swapCount, swapsFor, validOwner } from './indexer/queries'
 import { recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
@@ -89,6 +90,9 @@ const limitSpec = {
   chat: Math.round(12 * scale),
   // Microphone clips sent for transcription: a few a minute is a conversation, more is a script.
   voice: Math.max(4, Math.round(10 * scale)),
+  // Per signed-in wallet, on top of the per-address limit: one wallet cannot use up the model or the speech budget by changing address.
+  chatWallet: Math.max(4, Math.round(20 * scale)),
+  voiceWallet: Math.max(3, Math.round(10 * scale)),
   // The browser's reads go through POST /rpc/<network>: batches of a few calls every few seconds per open tab.
   rpc: Math.round(900 * scale),
   // Reading and saving the agent conversation: a few calls per message sent.
@@ -302,6 +306,24 @@ async function controlComponent(net: NetKey, component: Component, action: 'rest
   return { ok: true, message: `${component} ${action === 'resume' ? 'resumed' : 'restarted'}.` }
 }
 
+/** A few seconds of shared cache (Redis when it is on) in front of the history reads: many people asking at once cost one database read. */
+const activityCache = new TtlCache<unknown>(Number(process.env.HISTORY_CACHE_MS ?? 5_000) || 5_000, 2_000, 'activity')
+const pnlCache = new TtlCache<unknown>(Number(process.env.PNL_CACHE_MS ?? 10_000) || 10_000, 1_000, 'pnl')
+const PNL_ROW_CAP = 5_000
+const PNL_GAS_ROWS = 60
+
+const chunks = <T,>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size))
+
+/** Raw log rows to readable ones: order type from the creation event, fees from the filling transaction's events. Queries run in slices. */
+async function decodeAll(idx: { db: Db; chainId: number; contract?: string }, owner: string, raw: Parameters<typeof decodeActivity>[0]): Promise<ActivityRow[]> {
+  const ids = [...new Set(raw.filter((x) => x.src === 'e' && x.itemId).map((x) => x.itemId as string))]
+  const hashes = [...new Set(raw.map((x) => x.txHash))]
+  const creations = new Map<string, Record<string, unknown>>()
+  for (const part of chunks(ids, 400)) for (const [k, v] of await orderCreations(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, ids: part })) creations.set(k, v)
+  const feeEvents = (await Promise.all(chunks(hashes, 400).map((part) => feeEventsFor(idx.db, { chainId: idx.chainId, contract: idx.contract, txHashes: part })))).flat()
+  return decodeActivity(raw, creations, feeEvents, getUsdc(idx.chainId)?.address ?? '')
+}
+
 const gasLookups = new Map<number, GasLookup>()
 /** Receipts for the gas column, one cache per chain. */
 function gasLookupFor(chainId: number): GasLookup {
@@ -413,6 +435,11 @@ const server = Bun.serve({
       if (audio.byteLength < 1_000) return json({ text: '', language: null })
       if (audio.byteLength > voice.maxBytes) return json({ error: { code: 'AUDIO_TOO_LARGE', message: `Keep it under ${voice.maxSeconds} seconds.` } }, 413)
       if (!voiceBudget.take()) return json({ error: { code: 'AGENT_VOICE_BUDGET', message: 'Voice input has reached its daily limit. Typing still works.' } }, 429)
+      const speaker = await userSessions.verify(bearerToken(req.headers.get('authorization')))
+      if (speaker) {
+        const w = await allowRequest('voiceWallet', speaker.address)
+        if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many voice clips from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
+      }
       const symbols = (url.searchParams.get('symbols') ?? '').split(',').slice(0, 20)
       try {
         const out = await transcribe(voice, audio, type as string, { symbols, language: cleanLanguage(url.searchParams.get('language')) })
@@ -459,8 +486,48 @@ const server = Bun.serve({
       } else if (input.history) {
         input.history = input.history.slice(-10)
       }
+      if (who) {
+        const w = await allowRequest('chatWallet', who.address)
+        if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many questions from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
+      }
       if (!chatBudget.take()) return json({ error: { code: 'AGENT_CHAT_BUDGET', message: 'The chat model has reached its daily limit. The built-in rules still work.' } }, 429)
+
+      // Streaming (Accept: text/event-stream): the reply text is sent word by word as the model writes it, then one "done" event with
+      // the checked answer. Everything is async, so any number of streams run side by side without one holding up another.
+      if ((req.headers.get('accept') ?? '').includes('text/event-stream')) {
+        const enc = new TextEncoder()
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            const send = (event: string, data: unknown) => {
+              try {
+                controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+              } catch {
+                /* the visitor went away */
+              }
+            }
+            try {
+              const chain = await runChain(llmStore.get(), input, { usage: llmUsage, onDelta: (text) => send('delta', { text }), signal: req.signal })
+              if (chain.busy) send('error', { code: 'AGENT_CHAT_BUSY', message: 'The chat model is busy. Try again in a moment; the built-in rules still work.' })
+              else if (!chain.out) {
+                metrics.http.upstreamErrors += 1
+                send('error', { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' })
+              } else send('done', { reply: chain.out.reply, command: chain.out.command, suggestions: chain.out.suggestions ?? [], via: chain.attempts.length > 1 ? 'fallback' : 'primary' })
+            } catch {
+              send('error', { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' })
+            } finally {
+              try {
+                controller.close()
+              } catch {
+                /* already closed */
+              }
+            }
+          },
+        })
+        return new Response(stream, { headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no' } })
+      }
+
       const chain = await runChain(llmStore.get(), input, { usage: llmUsage })
+      if (chain.busy) return json({ error: { code: 'AGENT_CHAT_BUSY', message: 'The chat model is busy. Try again in a moment; the built-in rules still work.' } }, 503, { 'retry-after': '3' })
       if (!chain.out) {
         metrics.http.upstreamErrors += 1
         return json({ error: { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' } }, 502)
@@ -663,7 +730,7 @@ const server = Bun.serve({
       }
     }
 
-    if (url.pathname === '/history' || url.pathname === '/swaps' || url.pathname === '/activity' || url.pathname === '/stats' || url.pathname === '/admin-events') {
+    if (url.pathname === '/history' || url.pathname === '/swaps' || url.pathname === '/activity' || url.pathname === '/pnl' || url.pathname === '/stats' || url.pathname === '/admin-events') {
       if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
         return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the history service.' } }, 403)
       }
@@ -701,6 +768,17 @@ const server = Bun.serve({
       const owner = url.searchParams.get('owner')
       if (!validOwner(owner)) return json({ error: { code: 'INPUT_INVALID', message: 'owner must be an address' } }, 400)
       // With ?page the list is cut on the server (page 1 is the newest, default 20 rows, at most 50) and the total comes back.
+      if (url.pathname === '/pnl') {
+        // Everything is read from the indexer in one go and worked out together; a few seconds of cache means a hundred people asking at once cost one read.
+        const body = await pnlCache.get(`${idx.chainId}:${owner.toLowerCase()}`, async () => {
+          const all = await activityAll(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, cap: PNL_ROW_CAP })
+          const rows = await decodeAll(idx, owner, all.rows)
+          // Gas only for the newest rows: each is one receipt read, remembered for good once it succeeds.
+          await gasLookupFor(idx.chainId).fill(rows.slice(0, PNL_GAS_ROWS))
+          return computePnl(rows, getUsdc(idx.chainId)?.address ?? '', all.truncated)
+        })
+        return json(body, 200, { 'cache-control': 'private, max-age=5' })
+      }
       if (url.searchParams.has('page') || url.pathname === '/activity') {
         const pageLimit = clampLimit(url.searchParams.get('limit'), PAGE_DEFAULT, PAGE_MAX)
         const pageNo = clampPage(url.searchParams.get('page'))
@@ -712,14 +790,14 @@ const server = Bun.serve({
           const r = await historyPage(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, page: pageNo, limit: pageLimit })
           return json({ events: r.rows, page: r.page, limit: r.limit, total: r.total, pages: r.pages })
         }
-        const usdcAddr = getUsdc(idx.chainId)?.address
-        const r = await activityPage(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, page: pageNo, limit: pageLimit })
-        const ids = [...new Set(r.rows.filter((x) => x.src === 'e' && x.itemId).map((x) => x.itemId as string))]
-        const creations = await orderCreations(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, ids })
-        const feeEvents = await feeEventsFor(idx.db, { chainId: idx.chainId, contract: idx.contract, txHashes: [...new Set(r.rows.map((x) => x.txHash))] })
-        const rows = decodeActivity(r.rows, creations, feeEvents, usdcAddr ?? '')
-        if (url.searchParams.get('gas') === '1') await gasLookupFor(idx.chainId).fill(rows)
-        return json({ rows, page: r.page, limit: r.limit, total: r.total, pages: r.pages }, 200, { 'cache-control': 'private, max-age=5' })
+        const withGas = url.searchParams.get('gas') === '1'
+        const body = await activityCache.get(`${idx.chainId}:${owner.toLowerCase()}:${pageNo}:${pageLimit}:${withGas ? 1 : 0}`, async () => {
+          const r = await activityPage(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, page: pageNo, limit: pageLimit })
+          const rows = await decodeAll(idx, owner, r.rows)
+          if (withGas) await gasLookupFor(idx.chainId).fill(rows)
+          return { rows, page: r.page, limit: r.limit, total: r.total, pages: r.pages }
+        })
+        return json(body, 200, { 'cache-control': 'private, max-age=5' })
       }
       const limit = clampLimit(url.searchParams.get('limit'))
       if (url.pathname === '/swaps') return json({ swaps: await swapsFor(idx.db, { chainId: idx.chainId, owner, limit }) })

@@ -140,14 +140,14 @@ export const SYSTEM_PROMPT = [
   '  oco 0.001 tBTC sl 80000 tp 100000',
   '  dca 1 USDC into tBTC daily for 7 days   (hourly, daily, weekly or monthly)',
   '  cancel order 12 | pause dca 3 | resume dca 3 | cancel dca 3',
-  '  balance | orders | price tBTC | history | history page 2 | fees | help',
-  'The commands balance, orders, price, history and fees are read-only: the app answers them from live wallet and indexer data.',
+  '  balance | orders | price tBTC | history | history page 2 | fees | pnl | volume | allocation | help',
+  'The commands balance, orders, price, history, fees, pnl, volume and allocation are read-only: the app answers them from live wallet and indexer data.',
   'What you know about Tactora (state nothing about the product beyond this):',
   ...TACTORA_FACTS.map((f) => '- ' + f),
   'Rules:',
   '- Stay inside Tactora: its pages, orders, swaps, DCA, wallets, fees, networks, this chat and how trading works here. For anything else (other products, general chat, coding, news, medical or legal topics) answer in one sentence that you only help with Tactora and give one example of what you can do. command is null.',
   "- Write reply and every suggestion label in the trader's own language and script: English, Bangla (Bengali script), Banglish (Bangla in Latin letters), Hindi (Devanagari) or Hinglish (Hindi in Latin letters), and match their tone (casual with casual, formal with formal). Keep command words, numbers and token symbols exactly as in the grammar.",
-  '- You cannot see balances, prices, fees, orders or transactions, and you never state a number about them. When the trader asks for one, set command to the matching read-only command (balance, orders, price <token>, history, fees) and say in reply that you are fetching it. Never guess, round or recall such a figure from earlier messages.',
+  '- You cannot see balances, prices, fees, orders or transactions, and you never state a number about them. When the trader asks for one, set command to the matching read-only command (balance, orders, price <token>, history, fees, pnl, volume, allocation) and say in reply that you are fetching it. Never guess, round or recall such a figure from earlier messages.',
   "- suggestions are optional short next steps. Each has a label in the trader's language and a command from the grammar above. Never put an amount, price or token in a suggestion that the trader did not mention, and use only listed tokens.",
   '- Be direct and specific: a question gets its answer first, then at most one short next step. If a fact is not listed above, say you are not sure instead of guessing.',
   '- Use only token symbols from the list you are given.',
@@ -219,5 +219,92 @@ export async function askModel(cfg: AgentChatConfig, input: AgentChatInput, fetc
   const data = (await res.json()) as { choices?: { message?: { content?: unknown } }[] }
   const content = data.choices?.[0]?.message?.content
   if (typeof content !== 'string') return null
+  return parseModelOutput(content)
+}
+
+/**
+ * The text of the "reply" field so far, from a model answer that is still arriving. The model writes JSON
+ * ({"reply": "...", "command": ...}); this reads the decoded characters of the reply string as they come, so the page can show
+ * the words while the rest of the JSON is still being written. It stops at the closing quote, and leaves an unfinished escape
+ * (a backslash at the very end, half of a unicode escape) for the next call.
+ */
+export function extractReplyText(partial: string): string {
+  const m = /"reply"\s*:\s*"/.exec(partial)
+  if (!m) return ''
+  let out = ''
+  let i = m.index + m[0].length
+  while (i < partial.length) {
+    const c = partial[i]
+    if (c === '"') return out
+    if (c !== '\\') {
+      out += c
+      i += 1
+      continue
+    }
+    const n = partial[i + 1]
+    if (n === undefined) return out
+    if (n === 'u') {
+      const hex = partial.slice(i + 2, i + 6)
+      if (hex.length < 4) return out
+      out += String.fromCharCode(parseInt(hex, 16) || 0x20)
+      i += 6
+      continue
+    }
+    out += n === 'n' || n === 't' || n === 'r' ? ' ' : n
+    i += 2
+  }
+  return out
+}
+
+/**
+ * Like askModel, but asks the provider to stream and calls onDelta with each new piece of the reply text. The final answer is
+ * checked exactly as before (strict command parser, one line, length caps): streaming changes when the words appear, not what is allowed.
+ * Returns null when the finished answer cannot be read. Throws when the endpoint fails or the stream breaks.
+ */
+export async function askModelStream(cfg: AgentChatConfig, input: AgentChatInput, onDelta: (text: string) => void, fetchImpl: Fetch = fetch, signal?: AbortSignal): Promise<AgentChatOutput | null> {
+  const timeout = AbortSignal.timeout(cfg.timeoutMs * 2)
+  const res = await fetchImpl(`${cfg.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...(cfg.headers ?? {}), ...(cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {}) },
+    body: JSON.stringify({ model: cfg.model, messages: buildMessages(input), temperature: 0, max_tokens: 420, stream: true }),
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+  })
+  if (!res.ok) throw new Error(`model endpoint answered ${res.status}`)
+  if (!res.body) return null
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let content = ''
+  let sent = 0
+  const feed = (line: string) => {
+    if (!line.startsWith('data:')) return
+    const data = line.slice(5).trim()
+    if (!data || data === '[DONE]') return
+    let chunk: { choices?: { delta?: { content?: unknown }; message?: { content?: unknown } }[] }
+    try {
+      chunk = JSON.parse(data) as typeof chunk
+    } catch {
+      return
+    }
+    const piece = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content
+    if (typeof piece !== 'string' || !piece) return
+    content += piece
+    const reply = extractReplyText(content).replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    if (reply.length > sent) {
+      onDelta(reply.slice(sent, 700))
+      sent = Math.min(reply.length, 700)
+    }
+  }
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let nl: number
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      feed(buffer.slice(0, nl).replace(/\r$/, ''))
+      buffer = buffer.slice(nl + 1)
+    }
+  }
+  if (buffer.trim()) feed(buffer.trim())
   return parseModelOutput(content)
 }

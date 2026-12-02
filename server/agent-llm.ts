@@ -15,7 +15,8 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { askModel, type AgentChatConfig, type AgentChatInput, type AgentChatOutput } from './agent-chat'
+import { askModel, askModelStream, type AgentChatConfig, type AgentChatInput, type AgentChatOutput } from './agent-chat'
+import { BusyError, ConcurrencyLimit, intFrom } from './limiter'
 
 export type ProviderId = 'openrouter' | 'openai' | 'gemini' | 'custom'
 
@@ -269,13 +270,21 @@ function errorText(e: unknown): string {
 type Fetch = (input: string, init: RequestInit) => Promise<Response>
 
 /**
+ * How many model calls run at once, all visitors together (AGENT_LLM_MAX_CONCURRENT, default 16), how many may wait (AGENT_LLM_QUEUE,
+ * default 64) and for how long (AGENT_LLM_QUEUE_WAIT_MS, default 10 seconds). Beyond that a visitor is told the model is busy at once.
+ */
+export const llmGate = new ConcurrencyLimit(intFrom(process.env.AGENT_LLM_MAX_CONCURRENT, 16), intFrom(process.env.AGENT_LLM_QUEUE, 64, 0), intFrom(process.env.AGENT_LLM_QUEUE_WAIT_MS, 10_000, 100, 60_000))
+
+/**
  * Asks the chosen model, then the fallback if the first failed. A model that answers with a reply and no command is a
  * success (the user asked a question); only an error, a timeout or an unreadable answer moves on to the fallback.
  */
-export async function runChain(cfg: LlmConfig, input: AgentChatInput, opts: { env?: Env; fetchImpl?: Fetch; usage?: UsageTracker; timeoutMs?: number } = {}): Promise<ChainResult> {
+export async function runChain(cfg: LlmConfig, input: AgentChatInput, opts: { env?: Env; fetchImpl?: Fetch; usage?: UsageTracker; timeoutMs?: number; gate?: ConcurrencyLimit; onDelta?: (text: string) => void; signal?: AbortSignal } = {}): Promise<ChainResult & { busy?: boolean }> {
   const env = opts.env ?? process.env
-  const result: ChainResult = { out: null, used: null, attempts: [] }
+  const result: ChainResult & { busy?: boolean } = { out: null, used: null, attempts: [] }
+  const gate = opts.gate ?? llmGate
   if (!cfg.enabled || !cfg.primary) return result
+  let streamed = false
   const slots: { slot: Slot; role: Attempt['role'] }[] = [{ slot: cfg.primary, role: 'primary' }, ...(cfg.fallback ? [{ slot: cfg.fallback, role: 'fallback' as const }] : [])]
   for (const { slot, role } of slots) {
     const callCfg = slotToConfig(slot, env, opts.timeoutMs)
@@ -287,7 +296,21 @@ export async function runChain(cfg: LlmConfig, input: AgentChatInput, opts: { en
       continue
     }
     try {
-      const out = await askModel(callCfg, input, opts.fetchImpl)
+      // One slot in the gate per call. A streamed answer holds it until the last word, so a burst cannot open unbounded connections.
+      const out = await gate.run(() =>
+        opts.onDelta
+          ? askModelStream(
+              callCfg,
+              input,
+              (t) => {
+                streamed = true
+                opts.onDelta?.(t)
+              },
+              opts.fetchImpl,
+              opts.signal,
+            )
+          : askModel(callCfg, input, opts.fetchImpl),
+      )
       if (out) {
         result.attempts.push({ slot, role, ok: true, ms: Date.now() - started })
         opts.usage?.record(slot, true)
@@ -299,9 +322,16 @@ export async function runChain(cfg: LlmConfig, input: AgentChatInput, opts: { en
       result.attempts.push({ slot, role, ok: false, ms: Date.now() - started, error })
       opts.usage?.record(slot, false, error)
     } catch (e) {
+      if (e instanceof BusyError) {
+        // The gate is shared by every slot, so the fallback would be refused too: report busy rather than trying it.
+        result.busy = true
+        return result
+      }
       const error = errorText(e)
       result.attempts.push({ slot, role, ok: false, ms: Date.now() - started, error })
       opts.usage?.record(slot, false, error)
+      // Words already reached the visitor from this model: a second model answering over them would read as two voices.
+      if (streamed) return result
     }
   }
   return result

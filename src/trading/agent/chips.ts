@@ -6,7 +6,7 @@
 import { tr, type Lang } from './lang'
 import type { Chip } from './messages'
 
-export type After = 'idle' | 'balance' | 'orders' | 'history' | 'fees' | 'price' | 'help' | 'done' | 'error' | 'proposal'
+export type After = 'idle' | 'pnl' | 'volume' | 'allocation' | 'balance' | 'orders' | 'history' | 'fees' | 'price' | 'help' | 'done' | 'error' | 'proposal'
 
 export function chipsAfter(after: After, lang: Lang, o: { symbol?: string; page?: number; pages?: number } = {}): Chip[] {
   const balance: Chip = { label: tr(lang, 'chipBalance'), command: 'balance' }
@@ -18,12 +18,18 @@ export function chipsAfter(after: After, lang: Lang, o: { symbol?: string; page?
   switch (after) {
     case 'balance':
       return [orders, history, ...price].slice(0, 3)
+    case 'pnl':
+      return [{ label: tr(lang, 'chipVolume'), command: 'volume' }, fees, history]
+    case 'volume':
+      return [{ label: tr(lang, 'chipPnl'), command: 'pnl' }, fees, history]
+    case 'allocation':
+      return [{ label: tr(lang, 'chipPnl'), command: 'pnl' }, balance, orders]
     case 'orders':
       return [balance, history, fees]
     case 'history':
       return [...more('history'), fees, balance].slice(0, 3)
     case 'fees':
-      return [...more('fees'), history, balance].slice(0, 3)
+      return [...more('fees'), { label: tr(lang, 'chipPnl'), command: 'pnl' }, history, balance].slice(0, 3)
     case 'price':
       return [balance, orders]
     case 'done':

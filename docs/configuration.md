@@ -50,6 +50,15 @@ Changing a `VITE_` variable needs a dev-server restart.
 | `DATA_DIR` | `./data` | Folder for `agent-llm.json`, the admin's saved chat model choice. Keep it on a volume (the compose file mounts `/app/data`) |
 | `GECKO_CALLS_PER_MIN` | `24` | Budget of GeckoTerminal candle calls per minute for `/market/candles`. The free upstream allows about 30. DexScreener and GeckoTerminal need no key |
 | `AGENT_LLM_DAILY_CALLS` | `2000` | Global limit of model calls per UTC day |
+| `AGENT_LLM_MAX_CONCURRENT` | `16` | Model calls that may run at once, all visitors together |
+| `AGENT_LLM_QUEUE` | `64` | How many more may wait for a free slot; beyond that a visitor is told the model is busy |
+| `AGENT_LLM_QUEUE_WAIT_MS` | `10000` | Longest a request waits in that queue |
+| `HISTORY_CACHE_MS` | `5000` | Shared cache of the paged trade log (Redis when `REDIS_URL` is set) |
+| `PNL_CACHE_MS` | `10000` | Shared cache of the profit and loss summary |
+| `GROQ_API_KEY` | none | Turns voice input on (speech to text, Groq whisper-large-v3-turbo). The audio is never stored |
+| `AGENT_STT_PROVIDER` | auto | `groq`, `openai` (paid, only when named) or `off` |
+| `AGENT_STT_URL`, `AGENT_STT_MODEL` | provider default | Another Whisper-compatible endpoint, and the model name |
+| `AGENT_STT_MAX_SECONDS`, `AGENT_STT_DAILY_CALLS` | `60`, `500` | Longest clip, and the daily cap on clips |
 | `AGENT_LLM_TIMEOUT_MS` | `12000` | Per-call timeout (1000 to 30000) |
 | `ALERT_WEBHOOK_URL` | none | Receives `{"text": "..."}` for keeper and provider alerts (deduplicated, secrets redacted) |
 | `VITE_SWAP_TARGETS_ARC` | none | Frontend. Extra reviewed swap contracts (comma-separated) allowed for market swaps on Arc mainnet, in addition to the 0x AllowanceHolder |

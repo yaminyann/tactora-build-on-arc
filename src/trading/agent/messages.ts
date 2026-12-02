@@ -15,6 +15,7 @@ import { parseCommand, type Intent } from './parser'
 import type { Suggestion } from './chat'
 import type { PlanFees } from './fees'
 import type { Lang } from './lang'
+import type { BarList, Chart, Kpi, ReportData, Stack } from '../report'
 
 export type ConfirmState = 'waiting' | 'running' | 'done' | 'failed' | 'cancelled'
 
@@ -62,6 +63,8 @@ export type Msg =
       tone?: 'error'
       suggestions?: Suggestion[]
       table?: TableData
+      /** KPI tiles, charts and bars, kept as data and drawn as SVG. */
+      report?: ReportData
       note?: string
       chips?: Chip[]
     }
@@ -109,6 +112,42 @@ const strArr = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isStr) : [
 const pairs = (v: unknown): [string, string][] => (Array.isArray(v) ? v.filter((p): p is [string, string] => Array.isArray(p) && p.length === 2 && isStr(p[0]) && isStr(p[1])) : [])
 const chips = (v: unknown): Chip[] => (Array.isArray(v) ? v.filter((c): c is Chip => isObj(c) && isStr(c.label) && isStr(c.command) && parseCommand(c.command).ok).slice(0, 3) : [])
 
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const tone3 = (v: unknown): 'up' | 'down' | 'mute' | undefined => (v === 'up' || v === 'down' || v === 'mute' ? v : undefined)
+
+/** A saved report read back defensively: anything that is not the right shape is dropped, and a report with nothing left is no report. */
+export function cleanReport(raw: unknown): ReportData | undefined {
+  if (!isObj(raw) || !isStr(raw.title) || !(raw.kind === 'pnl' || raw.kind === 'volume' || raw.kind === 'fees' || raw.kind === 'allocation')) return undefined
+  const kpis: Kpi[] = Array.isArray(raw.kpis) ? raw.kpis.filter((k): k is Record<string, unknown> => isObj(k) && isStr(k.label) && isStr(k.value)).slice(0, 12).map((k) => ({ label: k.label as string, value: k.value as string, tone: k.tone === 'up' || k.tone === 'down' ? k.tone : undefined, hint: isStr(k.hint) ? k.hint : undefined })) : []
+  const charts: Chart[] = Array.isArray(raw.charts)
+    ? raw.charts
+        .filter((c): c is Record<string, unknown> => isObj(c) && (c.kind === 'line' || c.kind === 'bars') && isStr(c.title) && isStr(c.unit) && Array.isArray(c.points))
+        .slice(0, 4)
+        .map((c) => ({ kind: c.kind as 'line' | 'bars', title: c.title as string, unit: c.unit as string, points: (c.points as unknown[]).filter((p): p is { x: string; y: number } => isObj(p) && isStr(p.x) && num(p.y)).slice(0, 120).map((p) => ({ x: p.x, y: p.y })) }))
+        .filter((c) => c.points.length > 0)
+    : []
+  const lists: BarList[] = Array.isArray(raw.lists)
+    ? raw.lists
+        .filter((l): l is Record<string, unknown> => isObj(l) && isStr(l.title) && Array.isArray(l.items))
+        .slice(0, 4)
+        .map((l) => ({
+          title: l.title as string,
+          items: (l.items as unknown[])
+            .filter((b): b is Record<string, unknown> => isObj(b) && isStr(b.name) && isStr(b.display) && num(b.value) && num(b.share))
+            .slice(0, 40)
+            .map((b) => ({ name: b.name as string, display: b.display as string, value: b.value as number, share: Math.max(0, Math.min(1, b.share as number)), tone: tone3(b.tone), sub: isStr(b.sub) ? b.sub : undefined })),
+        }))
+    : []
+  const stacks: Stack[] = Array.isArray(raw.stacks)
+    ? raw.stacks
+        .filter((s): s is Record<string, unknown> => isObj(s) && isStr(s.title) && isStr(s.unit) && Array.isArray(s.parts))
+        .slice(0, 4)
+        .map((s) => ({ title: s.title as string, unit: s.unit as string, parts: (s.parts as unknown[]).filter((p): p is { name: string; value: number; display: string } => isObj(p) && isStr(p.name) && num(p.value) && isStr(p.display)).slice(0, 8).map((p) => ({ name: p.name, value: p.value, display: p.display })) }))
+    : []
+  if (kpis.length + charts.length + lists.length + stacks.length === 0) return undefined
+  return { kind: raw.kind, title: raw.title, kpis, charts, lists, stacks, notes: strArr(raw.notes).slice(0, 6), spoken: isStr(raw.spoken) ? raw.spoken : '' }
+}
+
 /** The row to save for a message, or null for messages that are only for this visit (the permission form). */
 export function toStored(m: Msg): { id: string; role: 'user' | 'agent'; content: string; metadata: Record<string, unknown> } | null {
   if (m.role === 'user') return { id: m.id, role: 'user', content: m.text, metadata: m.voice ? { voice: true } : {} }
@@ -120,6 +159,7 @@ export function toStored(m: Msg): { id: string; role: 'user' | 'agent'; content:
     if (m.tone) metadata.tone = m.tone
     if (m.suggestions) metadata.suggestions = m.suggestions
     if (m.table) metadata.table = m.table
+    if (m.report) metadata.report = m.report
     if (m.note) metadata.note = m.note
     if (m.chips) metadata.chips = m.chips
     return { id: m.id, role: 'agent', content: m.text || m.linesTitle || '(no text)', metadata }
@@ -158,6 +198,7 @@ export function fromStored(s: StoredMessage): Msg {
       tone: md.tone === 'error' ? 'error' : undefined,
       suggestions: sugg?.length ? sugg : undefined,
       table,
+      report: cleanReport(md.report),
       note: isStr(md.note) ? md.note : undefined,
       chips: chips(md.chips).length ? chips(md.chips) : undefined,
     }

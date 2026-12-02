@@ -53,6 +53,29 @@ Off until the backend has a speech key. **Input:** the microphone beside the box
 
 **Safety:** speech only becomes text and goes through the same parser and readback as typing. A trade ends in the confirmation card and waits for **Confirm and sign**. A spoken "yes" never confirms: the agent explains that only the button signs. A spoken "no" does cancel.
 
+## Reports: profit and loss, volume, fees, allocation
+
+Ask in any supported language (`pnl`, "amar labh-khoti dekhao", "मेरा मुनाफ़ा", `volume`, `fees`, `allocation`). The answer is drawn in the chat from data, never as a picture:
+
+- **KPI tiles** at a glance: Total PnL, Realized, Unrealized, Win rate, Volume, Net fees.
+- **Interactive SVG charts** (no image, no chart library): the realized-PnL curve by day, daily volume bars, and a segmented fee bar (protocol fee, flat keeper fee, gas). Move the pointer over a point or bar, or focus the chart and use the arrow keys, to read the real figure for that day.
+- **Progress bars** for PnL by token (green gain, red loss) and for portfolio allocation (share of value).
+- **Tables** for the detailed trade and fee history (see above), 20 rows a page from the server.
+
+How the numbers are worked out (`server/pnl.ts`, served by `GET /api/pnl`, cached 10 seconds): average cost in USDC over the wallet's own trade log (order fills, DCA buys, market swaps). A sell removes coins at the average cost; realized PnL is the USDC received (already after protocol and flat fee) minus that cost; win rate is profitable sells over sells with a known cost; volume is the USDC leg of each fill. Unrealized PnL is valued in the browser with the oracle prices it holds. Net fees are the protocol and flat fees from the contract's events plus the gas of the filling transactions (receipts, newest 60 trades). A sell of coins the log never saw bought has no known cost, so it counts in volume but not in profit or win rate, and the report says so. A coin with no price is left out of Unrealized and named in a note. A fee the logs cannot give (a batch, a swap with the fee in its price) is counted in a note, so Net fees is then "at least". Nothing is estimated. If the history service is down the agent says so.
+
+Reports are saved in the conversation as data (not pixels) and drawn again after a reload; they show the figures as they were when asked.
+
+## Streaming and many visitors
+
+- **Everything on the chat and voice path is async**, so one visitor's slow model answer or RPC call never blocks another's request.
+- **Streaming (SSE).** `POST /api/agent-chat` with `Accept: text/event-stream` sends `delta` events with the reply text word by word as the model writes it, then one `done` event with the checked answer (the command still has to pass the strict parser) or an `error` event. A plain JSON call still works. The page shows the words as they arrive, then replaces them with the saved message.
+- **Model concurrency cap.** At most `AGENT_LLM_MAX_CONCURRENT` (16) model calls run at once across all visitors; up to `AGENT_LLM_QUEUE` (64) wait up to `AGENT_LLM_QUEUE_WAIT_MS` (10 s); beyond that a visitor is told the model is busy at once (the built-in rules keep working). A visitor who closes the tab cancels the upstream call. Once words have been streamed, the fallback model is not started over them.
+- **Rate limits** are per client address and, for a signed-in wallet, per wallet as well (`chatWallet` 20 a minute, `voiceWallet` 10 a minute, times `RATE_LIMIT_SCALE`), so changing address does not buy a wallet more model or speech budget.
+- **Shared cache.** The paged trade log is cached 5 seconds (`HISTORY_CACHE_MS`) and the profit and loss summary 10 seconds (`PNL_CACHE_MS`), per wallet, in Redis when `REDIS_URL` is set (shared by every API replica) and in memory otherwise. Identical requests that arrive together share one load, so 100 people asking for the same PnL cost one database read. Token prices already go through the per-pair price cache.
+- **Pools.** The database pool is `DATABASE_POOL_MAX` (10 per process) on Postgres. Calls to the model provider and the speech service use the runtime's keep-alive connections, and the concurrency cap above bounds how many are open.
+- Checked with `tests/concurrency.integration.test.ts` (40 streams at once: all served, at most 8 model calls together, `/health` answered in 16 ms at the slowest during the burst; a full queue answers "busy" at once) and `scripts/load-history.ts` (100 simultaneous requests for one wallet's PnL: all answered in under 100 ms).
+
 ## Trade history and fees in chat
 
 `history`, `history page 2` and `fees` (also in plain words, in any supported language) read the backend's paged trade log (`GET /api/activity`, see [indexer.md](indexer.md)). The table has the date, order type (Market, Limit, Stop-loss, Take-profit, Stop-limit, Trailing stop, OCO, DCA), pair, amount, received amount, price and fees. The fee table splits the protocol fee, the flat keeper fee and the gas of the filling transaction. A figure the chain logs cannot give is a dash: a transaction that filled several orders at once cannot be split between them ("batched"), and a market swap's platform fee is inside its price ("in price"). Gas is the keeper's (the flat fee covers it) and is not added to the total.

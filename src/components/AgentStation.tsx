@@ -10,11 +10,11 @@ import { useAccountSummary } from '@/trading/account'
 import { DcaStatus, OrderType, Side, Status } from '@/trading/types'
 import { useSettings } from '@/trading/settings'
 import { parseOnchainError } from '@/trading/tx'
-import { parseCommand, type Intent } from '@/trading/agent/parser'
+import { isReadOnly, parseCommand, type Intent } from '@/trading/agent/parser'
 import { describeIntent } from '@/trading/agent/summary'
 import { takeAgentPrefill } from '@/trading/agent/prefill'
 import { canonicalizeIntent, interpretChat, type ChatContext, type Suggestion } from '@/trading/agent/chat'
-import { askAgentModel } from '@/trading/agent/llm'
+import { askAgentModelStream } from '@/trading/agent/llm'
 import { useAgentEngine, type Plan } from '@/trading/agent/engine'
 import { detectLanguage, readLookup, tr, type Lang } from '@/trading/agent/lang'
 import { chipsAfter, type After } from '@/trading/agent/chips'
@@ -37,6 +37,8 @@ import {
 import { Badge, Button, Field, Modal, Segmented, Switch } from './ui'
 import { Markdown, MarkdownTable } from './Markdown'
 import { Pager } from './Pager'
+import { ReportView } from './charts'
+import type { ReportData } from '@/trading/report'
 
 const YES = /^(y|yes|yep|yeah|confirm|confirmed|ok|okay|do it|go|go ahead|haan|ha|hya|hyan|haa|theek hai|हाँ|हां|जी|ठीक है|হ্যাঁ|হ্যা|হাঁ|ঠিক আছে)$/i
 const NO = /^(n|no|nope|cancel|stop|abort|na|nah|nahin|nahi|না|नहीं|नही|रद्द)$/i
@@ -174,6 +176,8 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   const [spent, setSpent] = useState(() => loadSpentToday())
   const [panel, setPanel] = useState<null | 'permission' | 'commands'>(null)
   const [lastLang, setLastLang] = useState<Lang>('en')
+  // The model's reply as it is being written. Shown live, then replaced by the saved message when the answer is complete.
+  const [streamText, setStreamText] = useState('')
   const [muted, setMuted] = useVoiceMute()
   const mutedRef = useRef(muted)
   const langRef = useRef<Lang>('en')
@@ -236,13 +240,14 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       { group: 'DCA', items: [`dca 1 USDC into ${sample} daily for 7 days`] },
       { group: 'Manage', items: ['cancel order 12', 'pause dca 3', 'resume dca 3', 'cancel dca 3'] },
       { group: 'Look up', items: [`price ${sample}`, 'balance', 'orders', 'history', 'fees', 'help'] },
+      { group: 'Analytics', items: ['pnl', 'volume', 'allocation'] },
     ],
     [sample],
   )
 
   const push = chat.push
   const say = useCallback(
-    (text: string, extra: { lines?: [string, string][]; linesTitle?: string; tone?: 'error'; suggestions?: Suggestion[]; table?: TableData; note?: string; chips?: Chip[]; spoken?: string } = {}) => {
+    (text: string, extra: { lines?: [string, string][]; linesTitle?: string; tone?: 'error'; suggestions?: Suggestion[]; table?: TableData; report?: ReportData; note?: string; chips?: Chip[]; spoken?: string } = {}) => {
       const { spoken, ...rest } = extra
       const id = push({ role: 'agent', kind: 'text', text, ...rest })
       // Unmuted, the agent reads its reply aloud; a table is summed up in one sentence (`spoken`), never read row by row.
@@ -405,11 +410,11 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       setThinking(true)
       try {
         const a = await engine.answer(intent, lang)
-        const after: After = intent.kind === 'help' ? 'help' : intent.kind === 'history' ? 'history' : intent.kind === 'fees' ? 'fees' : intent.kind === 'balance' ? 'balance' : intent.kind === 'orders' ? 'orders' : intent.kind === 'price' ? 'price' : 'idle'
+        const after: After = intent.kind === 'help' ? 'help' : intent.kind === 'history' ? 'history' : intent.kind === 'fees' ? 'fees' : intent.kind === 'balance' ? 'balance' : intent.kind === 'orders' ? 'orders' : intent.kind === 'price' ? 'price' : intent.kind === 'pnl' ? 'pnl' : intent.kind === 'volume' ? 'volume' : intent.kind === 'allocation' ? 'allocation' : 'idle'
         const table = a.table ? { head: a.table.head, rows: a.table.rows, page: a.table.page, pages: a.table.pages, total: a.table.total, kind: a.table.kind } : undefined
         const chips = chipsAfter(after, lang, { symbol: 'token' in intent ? intent.token : undefined, page: table?.page, pages: table?.pages })
-        const spoken = table ? tr(lang, 'spokenTable', { count: table.rows.length, total: table.total, page: table.page, pages: table.pages }) : a.lines.length ? [a.text, ...a.lines.slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('. ') : undefined
-        say([lead, a.text].filter(Boolean).join('\n'), { lines: a.lines.length ? a.lines : undefined, table, note: a.note, chips, spoken })
+        const spoken = a.spoken && !table ? a.spoken : table ? [tr(lang, 'spokenTable', { count: table.rows.length, total: table.total, page: table.page, pages: table.pages }), a.spoken].filter(Boolean).join(' ') : a.lines.length ? [a.text, ...a.lines.slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('. ') : undefined
+        say([lead, a.text].filter(Boolean).join('\n'), { lines: a.lines.length ? a.lines : undefined, table, report: a.report, note: a.note, chips, spoken })
       } finally {
         setThinking(false)
       }
@@ -460,13 +465,13 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         if (!intent && modelOn) {
           setThinking(true)
           try {
-            const out = await askAgentModel(shown, symbols, chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token() })
+            const out = await askAgentModelStream(shown, symbols, chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token() }, (piece) => setStreamText((t) => (t + piece).slice(0, 700)))
             const p = out.command ? parseCommand(out.command) : null
             const chips: Chip[] = out.suggestions.length ? out.suggestions : chipsAfter('idle', lang)
             if (p?.ok && out.command) {
               intent = p.intent
               source = out.command
-              const readOnly = ['help', 'balance', 'orders', 'price', 'history', 'fees'].includes(p.intent.kind)
+              const readOnly = isReadOnly(p.intent)
               if (readOnly) lead = out.reply || undefined
               else say(`${out.reply ? out.reply + '\n' : ''}I read that as: ${out.command} (from the chat model, check the numbers below).`)
             } else {
@@ -477,6 +482,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
             say(`The chat model is not available right now (${e instanceof Error ? e.message : 'error'}). ${strict.error}`, { tone: 'error', chips: chipsAfter('error', lang) })
             return
           } finally {
+            setStreamText('')
             setThinking(false)
           }
         }
@@ -486,7 +492,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         }
       }
 
-      if (['help', 'balance', 'orders', 'price', 'history', 'fees'].includes(intent.kind)) return void (await answerReadOnly(intent, lang, lead))
+      if (isReadOnly(intent)) return void (await answerReadOnly(intent, lang, lead))
 
       // A new action replaces any readback still waiting, so a stray "yes" can only confirm the latest command.
       for (const m of chat.snapshot()) {
@@ -692,7 +698,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
           if (m.kind === 'text') {
             return (
               <Bubble key={m.id}>
-                {m.text && (
+                {m.text && !(m.report && m.text === m.report.title) && (
                   <div className={clsx(m.tone === 'error' && 'font-semibold text-down')}>
                     <Markdown text={m.text} />
                   </div>
@@ -716,6 +722,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
                     />
                   </div>
                 )}
+                {m.report && <ReportView report={m.report} />}
                 {m.note && <p className="mt-2 text-xs text-mute">{m.note}</p>}
                 {m.suggestions && (
                   <ul className="mt-2 space-y-1.5">
@@ -760,9 +767,16 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
 
         {thinking && (
           <Bubble>
-            <div className="flex items-center gap-2 text-mute" role="status">
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Checking live data...
-            </div>
+            {streamText ? (
+              <div aria-live="off">
+                <Markdown text={streamText} />
+                <span className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 bg-ink" aria-hidden="true" />
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 text-mute" role="status">
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Checking live data...
+              </div>
+            )}
           </Bubble>
         )}
       </div>
@@ -847,7 +861,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       </section>
 
       {/* Right column: permission, voice and commands, filling the height of the chat. */}
-      <aside className="hidden min-h-0 flex-col gap-3 lg:flex">
+      <aside className="thin-scroll hidden min-h-0 flex-col gap-3 overflow-y-auto pr-1 lg:flex" aria-label="Permission, voice and commands">
         <PermissionSummary spent={spent} onEdit={() => setPanel('permission')} onReset={() => setSpent(0)} />
         <section className="shrink-0 rounded-[22px] bg-panel p-4 shadow-card">
           <div className="flex items-center justify-between gap-2">
@@ -859,10 +873,10 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
           </div>
           <p className="mt-1 text-xs text-mute">{voiceOn ? 'Press the microphone beside the box and say it in English, Bangla, Banglish or Hindi. ' : 'Add a Groq key on the backend to turn the microphone on. '}Speech only becomes text: a trade still needs the card and your tap, and a spoken yes never signs.</p>
         </section>
-        <section className="flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-[22px] bg-panel p-4 shadow-card">
+        <section className="flex min-h-[260px] flex-1 flex-col rounded-[22px] bg-panel p-4 shadow-card">
           <h2 className="text-base font-semibold">Commands</h2>
           <p className="mb-2 mt-0.5 text-xs text-mute">Tap one to put it in the box, change the numbers, then send.</p>
-          <div className="thin-scroll -mr-1 min-h-0 flex-1 overflow-y-auto pr-1">
+          <div className="flex-1">
             <CommandList groups={COMMANDS} onPick={insert} />
           </div>
         </section>

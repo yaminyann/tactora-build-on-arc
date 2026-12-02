@@ -14,6 +14,9 @@ export type Intent =
   | { kind: 'price'; token: string }
   | { kind: 'history'; page: number }
   | { kind: 'fees'; page: number }
+  | { kind: 'pnl' }
+  | { kind: 'volume' }
+  | { kind: 'allocation' }
   | { kind: 'swap'; side: Side; token: string; amount: Amount }
   | { kind: 'limit'; side: Side; token: string; amount: Amount; price: string }
   | { kind: 'stop_loss'; token: string; amount: Amount; price: string }
@@ -26,6 +29,10 @@ export type Intent =
   | { kind: 'manage_dca'; action: 'pause' | 'resume' | 'cancel'; id: number }
 
 export type ParseResult = { ok: true; intent: Intent } | { ok: false; error: string; example?: string }
+
+/** Commands that only read: answered at once from live data, nothing to confirm and nothing to sign. */
+export const READ_ONLY_KINDS: readonly Intent['kind'][] = ['help', 'balance', 'orders', 'price', 'history', 'fees', 'pnl', 'volume', 'allocation']
+export const isReadOnly = (i: Intent) => READ_ONLY_KINDS.includes(i.kind)
 
 export const EXAMPLES = {
   buy: 'buy 10 USDC of tBTC',
@@ -190,6 +197,14 @@ export function parseCommand(text: string): ParseResult {
     case 'fee':
     case 'costs':
       return { ok: true, intent: { kind: 'fees', page: pageArg(rest) } }
+    case 'pnl':
+    case 'profit':
+    case 'performance':
+      return { ok: true, intent: { kind: 'pnl' } }
+    case 'volume':
+      return { ok: true, intent: { kind: 'volume' } }
+    case 'allocation':
+      return { ok: true, intent: { kind: 'allocation' } }
     case 'price':
     case 'quote': {
       const token = rest.find((w) => SYMBOL.test(w) && !RESERVED.has(w))
@@ -339,4 +354,5 @@ export const HELP_LINES: [string, string][] = [
   ['Pause, resume or cancel a DCA', EXAMPLES.dcaManage],
   ['Look things up', 'price tBTC · balance · orders'],
   ['Trade history and fees', 'history · fees · history page 2'],
+  ['Profit, volume and allocation', 'pnl · volume · allocation'],
 ]

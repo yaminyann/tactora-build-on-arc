@@ -41,8 +41,10 @@ try {
   await say('history')
   const hist = await until(async () => /Your trades, newest first|No trades yet/.test(await text()), 30_000)
   check('trade history answers (table or an honest empty state)', hist)
+  // The saved thread already holds answers from earlier runs, so wait for a NEW table, not for words that are already on the page.
+  const tablesBefore = (await s.c.eval(`document.querySelectorAll('[role=log] table').length`)) as number
   await say('fees')
-  check('fees answer with a fee table or an honest empty state', await until(async () => /What your trades cost|No trades yet/.test(await text()), 30_000))
+  check('fees answer with a fee table or an honest empty state', await until(async () => ((await s.c.eval(`document.querySelectorAll('[role=log] table').length`)) as number) > tablesBefore || /No trades yet/.test(await text()), 30_000))
   const hasTable = (await s.c.eval(`document.querySelectorAll('[role=log] table').length`)) as number
   console.log('  tables on the page:', hasTable)
   if (hasTable > 0) {
