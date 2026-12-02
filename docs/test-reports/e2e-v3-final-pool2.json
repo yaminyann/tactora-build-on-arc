@@ -1,0 +1,100 @@
+{
+  "label": "v3-final-pool2",
+  "chainId": 5042002,
+  "orders": "0x3d77826ee65c042d016a12568320e1a8ae877a52",
+  "trader": "0x8f1869Ea93c2c870D30eCA35768d25a9946d64fb",
+  "ranAt": "2026-12-02T14:28:21.185Z",
+  "passed": 0,
+  "total": 2,
+  "results": [
+    {
+      "name": "stop-limit: activation persists, no fill below the limit, fills after a rebound",
+      "ok": false,
+      "detail": "timeout waiting for stop-limit fill",
+      "seconds": 174,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x42e35c4932ac325e7bc230a595a5e3c83c639230967ed2cbc67891969a2544a8"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xab043a0a78e173992e1e3f453c268d430ebaa928163aceea20312f4f38e6b59c"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x187a007c819ff98dbaaffac0b84ddda27df72eab25e033d6c5a3d024b5c69fa5"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "StopActivated",
+          "id": "24",
+          "txHash": "0x2550cb2ab57c11efa4e5da022079d0013fe2b52f9210ddc266fd4402de7e4609",
+          "block": "75239545"
+        },
+        {
+          "event": "OrderExecuted",
+          "id": "17",
+          "txHash": "0x9ffc85e3dcecbb118a4a3dc33b3242db3279c2f5c0254ce83cbd97b83c75fe49",
+          "block": "75239545"
+        },
+        {
+          "event": "OrderExecuted",
+          "id": "18",
+          "txHash": "0x9ffc85e3dcecbb118a4a3dc33b3242db3279c2f5c0254ce83cbd97b83c75fe49",
+          "block": "75239545"
+        },
+        {
+          "event": "BatchItemFailed",
+          "id": "19",
+          "txHash": "0x9ffc85e3dcecbb118a4a3dc33b3242db3279c2f5c0254ce83cbd97b83c75fe49",
+          "block": "75239545"
+        },
+        {
+          "event": "OrderExecuted",
+          "id": "21",
+          "txHash": "0x2dee386a853d72f851ae1a8e0b7efeaf8a415e7da7614b8edc7533b30b43b7cf",
+          "block": "75239564"
+        },
+        {
+          "event": "OrderExecuted",
+          "id": "22",
+          "txHash": "0x2dee386a853d72f851ae1a8e0b7efeaf8a415e7da7614b8edc7533b30b43b7cf",
+          "block": "75239564"
+        },
+        {
+          "event": "BatchItemFailed",
+          "id": "23",
+          "txHash": "0x2dee386a853d72f851ae1a8e0b7efeaf8a415e7da7614b8edc7533b30b43b7cf",
+          "block": "75239564"
+        }
+      ]
+    },
+    {
+      "name": "v2: a keeper batches several ready orders into one executeMany transaction",
+      "ok": false,
+      "detail": "timeout waiting for all three batch orders executed",
+      "seconds": 162,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0xab4178562083435d17fa5b898708308522db47db410672bf22f501995318d4b0"
+        },
+        {
+          "fn": "createOrder",
+          "hash": "0xebb8fd907f4f5bb07a043c6c66cfad59dbe31f3ca2d16447676da5ae225a9c7e"
+        },
+        {
+          "fn": "createOrder",
+          "hash": "0x10b114a1831dfc31d62d0d63cba768bcfd660807d4ca59727a1a842e4b044dd6"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x6cf85a2406bfbe9ba087953d24d39925c360f8e27eeb22194fc63231d17b8cae"
+        }
+      ],
+      "contractEvents": []
+    }
+  ]
+}
