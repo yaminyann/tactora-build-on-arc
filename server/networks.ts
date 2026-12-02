@@ -60,8 +60,17 @@ export function keeperKeyEnvFor(net: NetKey, env: Env = process.env): { name: st
   return { name: 'KEEPER_PRIVATE_KEY', value: env.KEEPER_PRIVATE_KEY }
 }
 
+/**
+ * The WebSocket a keeper listens on for new events. The shared KEEPER_WS_URL is only a fallback and is ignored when its
+ * name says it belongs to the other network (a mainnet address under the testnet keeper would wake it for the wrong chain).
+ */
 export function wsUrlFor(net: NetKey, env: Env = process.env): string | undefined {
-  return env[`KEEPER_WS_URL_${NETS[net].suffix}`] || env.KEEPER_WS_URL || undefined
+  const own = env[`KEEPER_WS_URL_${NETS[net].suffix}`]
+  if (own) return own
+  const shared = env.KEEPER_WS_URL
+  if (!shared) return undefined
+  const otherMarker = net === 'arc' ? 'testnet' : 'mainnet'
+  return shared.toLowerCase().includes(otherMarker) ? undefined : shared
 }
 
 /** The scoped name a worker uses for its Redis lock, heartbeat, commands and pause flag. */

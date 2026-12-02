@@ -62,5 +62,9 @@ describe('networks run side by side', () => {
     expect(NETS.arc.chainId).toBe(5042)
     expect(wsUrlFor('arc', { KEEPER_WS_URL: 'wss://x', KEEPER_WS_URL_ARC: 'wss://m' })).toBe('wss://m')
     expect(wsUrlFor('arc-testnet', { KEEPER_WS_URL: 'wss://x' })).toBe('wss://x')
+    // A shared URL that names the other network is not used as a fallback.
+    expect(wsUrlFor('arc-testnet', { KEEPER_WS_URL: 'wss://rpc.mainnet.arc.io' })).toBeUndefined()
+    expect(wsUrlFor('arc', { KEEPER_WS_URL: 'wss://rpc.testnet.arc.io' })).toBeUndefined()
+    expect(wsUrlFor('arc-testnet', { KEEPER_WS_URL: 'wss://rpc.mainnet.arc.io', KEEPER_WS_URL_ARC_TESTNET: 'wss://rpc.testnet.arc.io' })).toBe('wss://rpc.testnet.arc.io')
   })
 })

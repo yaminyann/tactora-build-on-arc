@@ -128,7 +128,7 @@ function Revenue({ data }: { data: PlatformResponse }) {
           </div>
         )}
         <div className="flex flex-wrap justify-between gap-2">
-          <dt className="text-mute">Keeper fees on sell orders</dt>
+          <dt className="text-mute">Keeper fees (USDC)</dt>
           <dd className="num">{usd(f.keeperFeeUsdcUnits)}</dd>
         </div>
       </dl>

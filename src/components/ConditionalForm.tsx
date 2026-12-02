@@ -37,11 +37,12 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
   const contractState = useContractState(network)
   const keeperBps = protocol.data?.keeperFeeBps ?? contractState.data?.keeperFeeBps
   const platformBps = protocol.data?.platformFeeBps ?? 0
+  const flatFee = protocol.data?.keeperFlatFee ?? 0n
   const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`
   const feeText =
     keeperBps === undefined
       ? 'Keeper pays gas and takes a fee from the output'
-      : `Keeper pays gas, takes ${pct(keeperBps)} of output${platformBps > 0 ? `; protocol fee ${pct(platformBps)} in USDC` : ''}`
+      : `Keeper pays gas and takes ${[flatFee > 0n ? `${formatToken(flatFee, network.quote.decimals, 6)} ${network.quote.symbol} flat` : '', keeperBps > 0 ? `${pct(keeperBps)} of output` : ''].filter(Boolean).join(' plus ') || 'no fee'}${platformBps > 0 ? `; protocol fee ${pct(platformBps)} in USDC` : ''}`
   const balance = balances.data?.[escrowToken.address.toLowerCase()]
 
   const [amount, setAmount] = useState('')

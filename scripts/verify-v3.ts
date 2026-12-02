@@ -79,7 +79,7 @@ try {
   await wait(2500)
   t = await text()
   await shot('limit-form')
-  check('order form shows the keeper fee 0.01%', /takes 0\.01% of output/.test(t))
+  check('order form shows the flat keeper fee 0.01 USDC', /takes 0\.01 USDC flat/.test(t))
   check('order form shows the protocol fee 0.10%', /protocol fee 0\.10%/.test(t))
   check('no low-slippage warning at the default slippage', !/Slippage is lower than the fees/.test(t))
   check('limit order is reviewed and placed', (await s.click('Review Limit order')) && (await confirmDialog()))

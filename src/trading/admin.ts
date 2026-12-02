@@ -94,9 +94,11 @@ export interface ProtocolConfig {
   maxDcaBuys: number
   keeperAllowlistEnabled: boolean
   paused: boolean
+  /** Flat keeper fee in quote-token units, always paid in USDC. */
+  keeperFlatFee: bigint
 }
 
-export const QUEUED_KIND_LABEL: Record<number, string> = { 0: 'Change', 1: 'Config delay', 2: 'Protocol fee', 3: 'Keeper fee' }
+export const QUEUED_KIND_LABEL: Record<number, string> = { 0: 'Change', 1: 'Config delay', 2: 'Protocol fee', 3: 'Keeper fee', 4: 'Flat keeper fee' }
 
 /** The v3 parameters in one read. A contract without protocolConfig() (v2) gives null so the page can say so. */
 export function useProtocolConfig(network: NetworkConfig) {
@@ -121,6 +123,7 @@ export function useProtocolConfig(network: NetworkConfig) {
           maxDcaBuys: Number(c.maxDcaBuys),
           keeperAllowlistEnabled: c.keeperAllowlistEnabled,
           paused: c.paused,
+          keeperFlatFee: c.keeperFlatFee,
         }
       } catch {
         return null

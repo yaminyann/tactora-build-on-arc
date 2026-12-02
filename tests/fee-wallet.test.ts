@@ -49,3 +49,11 @@ describe('protocol fee in the statistics', () => {
     expect(stats.fees.protocolFeeOtherTokenCount).toBe(1)
   })
 })
+
+describe('flat keeper fee in the statistics', () => {
+  test('KeeperFlatFeePaid events add to the keeper fees in USDC', () => {
+    const ev = (amount: string) => ({ name: 'KeeperFlatFeePaid', owner: null, itemId: null, blockTime: 1_800_000_000, txHash: '0x1', args: { keeper: WALLET, amount } })
+    const stats = computePlatformStats([ev('10000'), ev('10000')], [], { usdc: USDC, feeBps: null, nowSec: 1_800_000_100, days: 7, topUsers: 5 })
+    expect(stats.fees.keeperFeeUsdcUnits).toBe('20000')
+  })
+})

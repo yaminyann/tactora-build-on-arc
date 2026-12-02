@@ -120,6 +120,9 @@ async function checkNet(net: NetKey) {
           // The swap fee (PLATFORM_FEE_BPS) is taken by the aggregator. Orders and DCA pay the contract's protocol fee instead.
           if (fee.fee && cfg.platformFeeBps === 0) warn(`${label}: market swaps pay ${fee.fee.bps / 100}% but orders and DCA pay no platform fee: the contract protocol fee is 0. Raise it in Admin, Contract (it waits out the config delay)`)
           if (fee.fee && cfg.platformFeeBps > 0 && cfg.treasury.toLowerCase() !== fee.fee.recipient.toLowerCase()) warn(`${label}: the contract treasury ${cfg.treasury} is not the swap fee wallet ${fee.fee.recipient}; platform income is split across two wallets`)
+          const flat = (cfg as { keeperFlatFee?: bigint }).keeperFlatFee
+          if (cfg.keeperFeeBps === 0 && (flat === undefined || flat === 0n)) warn(`${label}: the keeper earns no fee (flat fee 0 and percentage fee 0): every execution costs the keeper wallet its gas. Set a flat keeper fee in Admin, Contract (it waits out the config delay)`)
+          else if (flat !== undefined) ok(`${label}: flat keeper fee ${Number(flat) / 1e6} USDC per execution`)
           if (cfg.keeperAllowlistEnabled && /^0x[0-9a-fA-F]{64}$/.test(keyValue)) {
             const k = privateKeyToAddress(keyValue as Hex)
             const allowed = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'authorizedKeepers', args: [k] })

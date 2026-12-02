@@ -363,3 +363,19 @@ describe('swap amount after the USDC protocol fee', () => {
     expect(swapAmountAfterPlatformFee(5_000n, 0, true)).toBe(5_000n)
   })
 })
+
+describe('flat keeper fee in the keeper helpers', () => {
+  test('a purchase is quoted for the spend minus the protocol fee and the flat fee, the flat fee capped at a tenth', async () => {
+    const { swapAmountAfterPlatformFee } = await import('../server/keeper-core')
+    expect(swapAmountAfterPlatformFee(1_000_000_000n, 10, true, 10_000n)).toBe(1_000_000_000n - 1_000_000n - 10_000n)
+    expect(swapAmountAfterPlatformFee(50_000n, 0, true, 1_000_000n)).toBe(45_000n) // capped at 5,000
+    expect(swapAmountAfterPlatformFee(5_000n, 10, false, 10_000n)).toBe(5_000n) // a sell spends the coin
+  })
+
+  test('the expected keeper fee includes the flat part, capped at a tenth of the swap', async () => {
+    const { expectedFeeUsdc6 } = await import('../server/keeper-core')
+    expect(expectedFeeUsdc6({ outputIsQuoteToken: true, buyAmount: 10_000_000n, sellAmount: 1n, feeBps: 0, flatFee: 10_000n })).toBe(10_000n)
+    expect(expectedFeeUsdc6({ outputIsQuoteToken: false, buyAmount: 1n, sellAmount: 50_000n, feeBps: 0, flatFee: 1_000_000n })).toBe(5_000n)
+    expect(expectedFeeUsdc6({ outputIsQuoteToken: true, buyAmount: 10_000_000n, sellAmount: 1n, feeBps: 10 })).toBe(10_000n)
+  })
+})
