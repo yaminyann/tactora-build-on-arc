@@ -40,7 +40,7 @@ export async function openDb(url: string = defaultDatabaseUrl()): Promise<Db> {
 }
 
 /** Bump when a migration step is added below. */
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 export async function migrate(db: Db, postgres = false): Promise<void> {
   if (postgres) {
@@ -88,6 +88,16 @@ async function applyMigrations(db: Db): Promise<void> {
   // v2: the admin and platform queries filter by event name and time.
   await db`create index if not exists events_name_block on events (chain_id, name, block_number)`
   await db`create index if not exists events_time on events (chain_id, block_time)`
+  // v3: the Agent conversation, one continuous thread per wallet. Rows are never deleted. created_at is milliseconds, so bigint.
+  await db`create table if not exists chat_messages (
+    id text primary key,
+    wallet_address text not null,
+    role text not null,
+    content text not null,
+    metadata_json text not null default '{}',
+    created_at bigint not null
+  )`
+  await db`create index if not exists chat_wallet_time on chat_messages (wallet_address, created_at desc)`
   await db`insert into meta (key, value) values ('schema_version', ${String(SCHEMA_VERSION)}) on conflict (key) do update set value = excluded.value`
 }
 

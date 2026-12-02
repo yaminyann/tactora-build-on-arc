@@ -50,7 +50,10 @@ import { publicClientFor } from './rpc'
 import { indexedChainIds, indexerDb, indexerProblem, indexerStatus, initIndexerReadonly, startIndexer, type IndexerHandle } from './indexer/runtime'
 import { NET_KEYS, NETS, netByChainId, ordersAddressFor, parseNetKey, scoped, type NetKey } from './networks'
 import { isPaused, pushCommand, readHeartbeat, redisConfigured, redisHealthy, redisLastError, releaseLock, setPaused, sharedAllow, tryLock, type Component } from './redis'
-import { redisSessionStore } from './session-store'
+import { openDb, type Db } from './indexer/db'
+import { redisSessionStore, redisUserSessionStore } from './session-store'
+import { defaultVerify, UserSessions } from './user-auth'
+import { appendMessages, DEFAULT_PAGE, latestMessages, MAX_PAGE, parseNewMessages } from './chat-store'
 import { adminEventsFor, clampLimit, eventCounts, historyFor, platformRows, swapCount, swapsFor, validOwner } from './indexer/queries'
 import { recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
@@ -83,6 +86,8 @@ const limitSpec = {
   chat: Math.round(12 * scale),
   // The browser's reads go through POST /rpc/<network>: batches of a few calls every few seconds per open tab.
   rpc: Math.round(900 * scale),
+  // Reading and saving the agent conversation: a few calls per message sent.
+  userChat: Math.round(300 * scale),
   login: Math.max(5, Math.round(15 * scale)),
 }
 const limits = Object.fromEntries(Object.entries(limitSpec).map(([k, n]) => [k, new RateLimiter(n, 60_000)])) as Record<keyof typeof limitSpec, RateLimiter>
@@ -95,6 +100,21 @@ async function allowRequest(bucket: keyof typeof limitSpec, key: string): Promis
   }
   const ok = limits[bucket].allow(key)
   return { allowed: ok, retryAfter: ok ? 0 : limits[bucket].retryAfter(key) }
+}
+
+/**
+ * The database for the agent conversation: the indexer's own connection when there is one (the normal deployment, Postgres), otherwise
+ * the default database opened on first use (a local file for a development run). null when neither can be opened.
+ */
+let chatDbPromise: Promise<Db | null> | null = null
+function chatDb(): Promise<Db | null> {
+  const shared = indexerDb()?.db
+  if (shared) return Promise.resolve(shared)
+  chatDbPromise ??= openDb().catch((e: unknown) => {
+    console.error('[api] the conversation database could not be opened:', e instanceof Error ? e.message.slice(0, 200) : e)
+    return null
+  })
+  return chatDbPromise
 }
 
 const RPC_PATH = new RegExp('^/rpc/(arc|arc-testnet)$')
@@ -121,6 +141,15 @@ let openRouterModels: { at: number; models: ReturnType<typeof pickCheapModels> }
 const adminList = parseAdminAddresses(process.env.PLATFORM_ADMIN_ADDRESSES)
 for (const p of adminList.problems) console.warn(`[api] ${p}`)
 const sessions = new AdminSessions(adminList.addresses, { store: redisConfigured() ? redisSessionStore : undefined })
+// Visitors sign in with their wallet to read and keep their own agent conversation. Smart-contract wallets (the passkey wallet) are
+// accepted through the contract's own signature check on the network the visitor is on.
+const userSessions = new UserSessions({
+  store: redisConfigured() ? redisUserSessionStore : undefined,
+  verify: defaultVerify((address, message, signature, chainId) => {
+    const id = chainId !== undefined && CHAIN_NAMES[chainId] ? chainId : NETS[defaultNet].chainId
+    return publicClientFor(id).verifyMessage({ address: address as Address, message, signature })
+  }),
+})
 console.log(`[api] platform admins: ${adminList.addresses.length}`)
 // Keys saved from the dashboard (encrypted). A saved key is copied into process.env, so existing code picks it up.
 const secretStore = new SecretStore(`${process.env.DATA_DIR ?? './data'}/secrets.json`, process.env.SECRETS_ENCRYPTION_KEY || undefined)
@@ -276,14 +305,16 @@ const server = Bun.serve({
     const isChat = req.method === 'POST' && url.pathname === '/agent-chat'
     const rpcMatch = req.method === 'POST' ? RPC_PATH.exec(url.pathname) : null
     const isRpc = rpcMatch !== null
+    const isUserAuth = req.method === 'POST' && url.pathname.startsWith('/auth/user/')
+    const isChatStore = url.pathname === '/chat'
     const isLlmAdmin = url.pathname.startsWith('/admin/agent-llm')
     const isAdminPath = url.pathname.startsWith('/admin/')
-    if (req.method !== 'GET' && !isSwapReport && !isChat && !isRpc && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
+    if (req.method !== 'GET' && !isSwapReport && !isChat && !isRpc && !isUserAuth && !isChatStore && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
       return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'GET only (POST /swaps reports a confirmed swap, POST /agent-chat asks the optional chat model)' } }, 405)
     }
 
     const socketIp = srv.requestIP(req)?.address
-    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isRpc ? 'rpc' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
+    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isRpc ? 'rpc' : isUserAuth ? 'login' : isChatStore ? 'userChat' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
     const key = resolveClientIp(req.headers.get('x-forwarded-for'), socketIp, trustedHops)
     const verdict = await allowRequest(bucket, key)
     if (!verdict.allowed) {
@@ -608,6 +639,58 @@ const server = Bun.serve({
       const before = beforeRaw && /^[0-9]{1,12}$/.test(beforeRaw) ? Number(beforeRaw) : undefined
       const events = await historyFor(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, limit, before })
       return json({ events, next: events.length === limit ? events[events.length - 1].blockNumber : null })
+    }
+
+    if (isUserAuth || isChatStore) {
+      if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
+        return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the agent conversation.' } }, 403)
+      }
+      const readBody = async (): Promise<Record<string, unknown> | null> => {
+        const text = await req.text()
+        if (text.length > 60_000) return null
+        try {
+          const b: unknown = JSON.parse(text)
+          return typeof b === 'object' && b !== null && !Array.isArray(b) ? (b as Record<string, unknown>) : null
+        } catch {
+          return null
+        }
+      }
+      if (url.pathname === '/auth/user/challenge') {
+        const b = await readBody()
+        if (!b || typeof b.address !== 'string') return json({ error: { code: 'INPUT_INVALID', message: 'Body must be { "address": "0x..." }.' } }, 400)
+        const c = await userSessions.challenge(b.address)
+        if (!c.ok) return json({ error: { code: 'INPUT_INVALID', message: c.message } }, 400)
+        return json({ message: c.message, nonce: c.nonce })
+      }
+      if (url.pathname === '/auth/user/login') {
+        const b = await readBody()
+        if (!b || typeof b.address !== 'string' || typeof b.nonce !== 'string' || typeof b.signature !== 'string') return json({ error: { code: 'INPUT_INVALID', message: 'Body must be { address, nonce, signature, chainId? }.' } }, 400)
+        const r = await userSessions.login(b.address, b.nonce, b.signature, typeof b.chainId === 'number' ? b.chainId : undefined)
+        if (!r.ok) return json({ error: { code: r.code, message: r.message } }, 401)
+        return json({ token: r.token, address: r.address, expiresAt: r.expiresAt })
+      }
+      if (url.pathname === '/auth/user/logout') {
+        await userSessions.logout(bearerToken(req.headers.get('authorization')))
+        return json({ ok: true })
+      }
+      if (url.pathname === '/chat') {
+        const who = await userSessions.verify(bearerToken(req.headers.get('authorization')))
+        if (!who) return json({ error: { code: 'SIGN_IN_REQUIRED', message: 'Sign in with your wallet to read or save the conversation.' } }, 401)
+        const db = await chatDb()
+        if (!db) return json({ error: { code: 'CHAT_STORAGE_DISABLED', message: 'This backend has no database, so the conversation is kept on this device only.' } }, 503)
+        if (req.method === 'GET') {
+          const page = await latestMessages(db, who.address, clampLimit(url.searchParams.get('limit'), DEFAULT_PAGE, MAX_PAGE), url.searchParams.get('before'))
+          return json(page, 200, { 'cache-control': 'no-store' })
+        }
+        if (req.method === 'POST') {
+          const b = await readBody()
+          const parsed = parseNewMessages(b)
+          if (!parsed.ok) return json({ error: { code: 'INPUT_INVALID', message: parsed.message } }, 400)
+          const saved = await appendMessages(db, who.address, parsed.messages)
+          return json(saved, 201)
+        }
+        return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'GET or POST. Messages are never edited or deleted.' } }, 405)
+      }
     }
 
     if (rpcMatch) {

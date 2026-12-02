@@ -9,3 +9,12 @@ export const redisSessionStore: SessionStore = {
   getSession: (hash) => getJson(rkey('adm', 'sess', hash)),
   delSession: (hash) => delKey(rkey('adm', 'sess', hash)),
 }
+
+/** The same, for the visitors' agent sign-in (a separate key space, so an admin session and a visitor session never mix). */
+export const redisUserSessionStore: SessionStore = {
+  putChallenge: (nonce, value, ttlMs) => setJson(rkey('usr', 'ch', nonce), value, ttlMs),
+  takeChallenge: (nonce) => takeJson(rkey('usr', 'ch', nonce)),
+  putSession: (hash, value, ttlMs) => setJson(rkey('usr', 'sess', hash), value, ttlMs),
+  getSession: (hash) => getJson(rkey('usr', 'sess', hash)),
+  delSession: (hash) => delKey(rkey('usr', 'sess', hash)),
+}
