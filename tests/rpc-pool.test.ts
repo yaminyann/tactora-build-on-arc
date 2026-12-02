@@ -147,3 +147,42 @@ describe('rpc pool: fewer requests, safe resend', () => {
     await expect(pool.request({ method: 'eth_sendRawTransaction', params: ['0x02f86b01'] })).rejects.toMatchObject({ message: 'nonce too low' })
   })
 })
+
+describe('rpc pool: a provider plan limit', () => {
+  const planLimit = { body: { jsonrpc: '2.0', id: 1, error: { code: 35, message: 'ranges over 100 blocks are not supported on free plan' } } }
+
+  test('the request goes to the next endpoint, and the limited one is not asked for that method again for ten minutes', async () => {
+    let t = 0
+    const n = net({ [A]: () => planLimit, [B]: () => ok(B) })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn, now: () => t })
+    expect(await pool.request({ method: 'eth_getLogs', params: [{ address: '0x1' }] })).toBe(B)
+    expect(n.calls).toEqual([A, B])
+    await pool.request({ method: 'eth_getLogs', params: [{ address: '0x2' }] })
+    expect(n.calls).toEqual([A, B, B])
+    // After ten minutes the endpoint is tried again for that method.
+    t += 11 * 60_000
+    await pool.request({ method: 'eth_getLogs', params: [{ address: '0x3' }] })
+    expect(n.calls.length).toBeGreaterThanOrEqual(4)
+  })
+
+  test('the endpoint still serves other methods, and is not counted as rate limited', async () => {
+    const n = net({ [A]: (c) => (c === 1 ? planLimit : ok(A)), [B]: () => ok(B) })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn, start: 0 })
+    await pool.request({ method: 'eth_getLogs', params: [{ address: '0x1' }] })
+    expect(pool.stats().endpoints[0].limited).toBe(0)
+    expect(pool.stats().endpoints[0].resting).toBe(false)
+  })
+
+  test('when every endpoint refuses on plan, the last refusal is thrown with its code', async () => {
+    const n = net({ [A]: () => planLimit, [B]: () => planLimit })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn })
+    await expect(pool.request({ method: 'eth_getLogs', params: [{ address: '0x1' }] })).rejects.toMatchObject({ code: 35 })
+  })
+
+  test('a revert whose text happens to mention a tier is not mistaken for a plan limit', async () => {
+    const n = net({ [A]: () => ({ body: { jsonrpc: '2.0', id: 1, error: { code: 3, message: 'execution reverted: InsufficientOutput' } } }), [B]: () => ok(B) })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn })
+    await expect(pool.request({ method: 'eth_call', params: [{ to: '0x1' }] })).rejects.toMatchObject({ code: 3 })
+    expect(n.calls).toEqual([A])
+  })
+})

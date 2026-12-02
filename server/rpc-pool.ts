@@ -14,6 +14,9 @@
  *    everyone for a moment (block number, gas price, chain id) are reused for a fraction of a second.
  *  - A signed transaction sent twice (once to an endpoint that timed out, once to the next) is not an error: "already known"
  *    or "nonce too low" after a failover means the first send landed, and the transaction hash is returned.
+ *  - A provider's plan limit ("ranges over 100 blocks are not supported on free plan", code 35) is that provider's answer, not the
+ *    caller's: the request goes to the next endpoint and this one is skipped for that method for ten minutes, but still serves
+ *    everything else. Arc's public dRPC endpoint answers log queries over 100 blocks this way; the others accept 9,999.
  *  - Only transient problems move on: rate limits, a node a block behind (-32014), HTTP 429 and 5xx, timeouts, network errors.
  *    A reverted call or a bad request is the caller's answer and is thrown as it is.
  */
@@ -33,6 +36,8 @@ interface Endpoint {
   url: string
   restUntil: number
   failures: number
+  /** Methods this endpoint's plan refuses, and until when (ms). */
+  skip: Map<string, number>
   requests: number
   limited: number
 }
@@ -49,12 +54,20 @@ export interface RpcPool {
   stats: () => { failovers: number; endpoints: EndpointStats[] }
 }
 
+const PLAN_LIMIT_TEXT = /free plan|upgrade (your )?plan|plan limit|not supported on (the )?(free|current|your) (plan|tier)/i
+const SKIP_METHOD_MS = 10 * 60_000
 const RATE_LIMIT_TEXT = /rate limit|exceeds defined limit|too many requests|limit exceeded/i
 
 interface RpcErr {
   code?: number
   message?: string
   data?: unknown
+}
+
+/** True when the endpoint's plan, not the request, is the reason for the refusal. */
+export function isPlanLimit(err: RpcErr | null): boolean {
+  if (!err) return false
+  return err.code === 35 || PLAN_LIMIT_TEXT.test(err.message ?? '')
 }
 
 /** True for a refusal that another endpoint, or the same one a little later, may answer. */
@@ -79,7 +92,7 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
   const base = opts.cooldownMs ?? 5_000
   const max = opts.maxCooldownMs ?? 120_000
   const timeoutMs = opts.timeoutMs ?? 10_000
-  const endpoints: Endpoint[] = urls.map((url) => ({ url, restUntil: 0, failures: 0, requests: 0, limited: 0 }))
+  const endpoints: Endpoint[] = urls.map((url) => ({ url, restUntil: 0, failures: 0, skip: new Map<string, number>(), requests: 0, limited: 0 }))
   if (endpoints.length === 0) throw new Error('an RPC pool needs at least one URL')
   let current = (opts.start ?? 0) % endpoints.length
   let failovers = 0
@@ -136,15 +149,23 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
     let attempts = 0
     // Endpoints in the order to try: the current one first, then the others that are not resting, then resting ones soonest first.
     const order = endpoints.map((_, i) => (current + i) % endpoints.length).map((i) => endpoints[i])
-    const ready = order.filter((e) => e.restUntil <= now())
-    const resting = order.filter((e) => e.restUntil > now()).sort((a, b) => a.restUntil - b.restUntil)
-    const tries = [...ready, ...resting]
+    const usable = (e: Endpoint) => (e.skip.get(method) ?? 0) <= now()
+    const ready = order.filter((e) => e.restUntil <= now() && usable(e))
+    const resting = order.filter((e) => e.restUntil > now() && usable(e)).sort((a, b) => a.restUntil - b.restUntil)
+    // Endpoints whose plan refuses this method come last, as a last resort when nothing else answers.
+    const tries = [...ready, ...resting, ...order.filter((e) => !usable(e))]
     let last: unknown = new Error('no RPC endpoint answered')
     for (const e of tries) {
       try {
         attempts += 1
         const out = await once(e, method, params)
         if (out.error) {
+          if (isPlanLimit(out.error) && method !== 'eth_sendRawTransaction') {
+            e.skip.set(method, now() + SKIP_METHOD_MS)
+            failovers += 1
+            last = Object.assign(new Error(out.error.message ?? 'RPC error'), { code: out.error.code, data: out.error.data })
+            continue
+          }
           if (isTransient(out.error, null)) {
             rest(e)
             failovers += 1

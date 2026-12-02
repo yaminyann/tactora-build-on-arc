@@ -61,6 +61,10 @@ try {
   await s.go('#/trade', 8000)
   let t = await text()
   check('trade page opens on Testnet with the wallet connected', /Testnet/.test(t) && /0x[0-9a-fA-F]{4}/.test(t))
+  const viaProxy = (await s.c.eval(`performance.getEntriesByType('resource').filter((r) => r.name.includes('/api/rpc/')).length`)) as number
+  check('browser reads go through the RPC proxy (/api/rpc)', viaProxy > 0, `${viaProxy} requests`)
+  const direct = (await s.c.eval(`performance.getEntriesByType('resource').filter((r) => /rpc[.](testnet|mainnet)[.]arc[.]io|blockdaemon|drpc|quicknode/.test(r.name)).length`)) as number
+  check('and not straight to the public providers while the proxy works', direct === 0, `${direct} direct requests`)
   await fillAll(['0.3'])
   await until(async () => /You receive/.test(await text()), 25_000)
   await shot('market-quote')
@@ -75,7 +79,7 @@ try {
   await s.click('Limit')
   await wait(700)
   const p = await nowPrice()
-  await fillAll(['0.4', String(Math.round(p * 0.9))])
+  await fillAll(['5', String(Math.round(p * 0.9))])
   await wait(2500)
   t = await text()
   await shot('limit-form')
@@ -109,7 +113,7 @@ try {
   await s.click('DCA')
   await wait(700)
   await s.click('Daily')
-  await fillAll(['0.15', '3'])
+  await fillAll(['1.5', '3'])
   await wait(2500)
   check('DCA plan is reviewed and created', (await s.click('Review DCA plan')) && (await confirmDialog()))
   await wait(3500)

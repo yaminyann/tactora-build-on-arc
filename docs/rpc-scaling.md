@@ -41,7 +41,7 @@ KEEPER_WS_URL_ARC=wss://rpc.mainnet.arc.io
 
 `RPC_URL_*` is read by `api` and the workers (restart them); `VITE_RPC_URL_*` by `web` (restart). Known behaviour of the primary endpoint (from Arc's docs): `eth_getLogs` ranges above 10,000 blocks are refused (-32012; the indexer already halves its range when refused), and pinning `toBlock` to a value from `eth_blockNumber` can hit a backend that is a block behind (-32014; the pool treats that as retry).
 
-The limits of the other public endpoints are not documented either, so watch `/metrics` after the change.
+Measured on 2026-12-02 with a log query for one contract: Circle's primary, Blockdaemon and QuickNode accept 9,999 blocks on both networks; **dRPC's public endpoint refuses more than 100 blocks (code 35, "ranges over 100 blocks are not supported on free plan")** on both. The pool treats that as the provider's plan limit: the request goes to the next endpoint and dRPC is skipped for that method for ten minutes (it still serves everything else). The other limits of the public endpoints are not documented, so watch `/metrics` after the change.
 
 ## Phase 2: before mainnet is announced
 

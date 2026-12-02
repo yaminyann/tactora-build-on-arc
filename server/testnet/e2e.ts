@@ -11,7 +11,7 @@
  * pays sells out of its own USDC balance.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
-import { createPublicClient, createWalletClient, erc20Abi, http, keccak256, parseEventLogs, parseUnits, stringToHex, type Abi, type Address, type Hex } from 'viem'
+import { createPublicClient, createWalletClient, erc20Abi, fallback, http, keccak256, parseEventLogs, parseUnits, stringToHex, type Abi, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { arcTestnet } from 'viem/chains'
 import { getChain, getUsdc } from '../../src/onchain-facts'
@@ -21,19 +21,22 @@ import harness from '../../src/trading/testnet-harness.json'
 const deployerKey = process.env.TESTNET_DEPLOYER_PRIVATE_KEY as Hex | undefined
 if (!deployerKey) throw new Error('TESTNET_DEPLOYER_PRIVATE_KEY is not set in .env')
 const rpc = getChain(arcTestnet.id)?.rpcUrls[0]
+// The test hits the public RPC in bursts. With RPC_URL_Arc_Testnet set to a comma-separated list it fails over between them.
+const rpcList = (process.env.RPC_URL_Arc_Testnet ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+const transport = rpcList.length > 1 ? fallback(rpcList.map((u) => http(u, { retryCount: 2, retryDelay: 500 })), { rank: false }) : http(rpc, { retryCount: 3, retryDelay: 800 })
 const usdcFact = getUsdc(arcTestnet.id)
 if (!rpc || !usdcFact) throw new Error('Arc Testnet facts missing')
 const USDC = usdcFact.address as Address
 const ORDERS = harness.orders as Address
 const ROUTER = harness.router as Address
 
-const pub = createPublicClient({ chain: arcTestnet, transport: http(rpc) })
+const pub = createPublicClient({ chain: arcTestnet, transport })
 const deployer = privateKeyToAccount(deployerKey)
 // The throwaway trader key is derived from the deployer key and a seed, so leftover funds are always recoverable.
 const SEED = process.env.E2E_SEED ?? String(Date.now())
 const trader = privateKeyToAccount(keccak256(stringToHex(`${deployerKey}:trader:${SEED}`)))
-const deployerWallet = createWalletClient({ account: deployer, chain: arcTestnet, transport: http(rpc) })
-const traderWallet = createWalletClient({ account: trader, chain: arcTestnet, transport: http(rpc) })
+const deployerWallet = createWalletClient({ account: deployer, chain: arcTestnet, transport })
+const traderWallet = createWalletClient({ account: trader, chain: arcTestnet, transport })
 
 const feedAbi = [
   { type: 'function', name: 'latestRoundData', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint80' }, { type: 'int256' }, { type: 'uint256' }, { type: 'uint256' }, { type: 'uint80' }] },
