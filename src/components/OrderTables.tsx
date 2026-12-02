@@ -7,6 +7,7 @@ import { fmtDateTime, fmtDuration } from '@/trading/format'
 import { DCA_REASON, DCA_STATUS_LABEL, DcaStatus, ORDER_REASON, ORDER_TYPE_LABEL, Side, STATUS_LABEL, Status, type DcaView, type OrderView } from '@/trading/types'
 import { useNowSeconds, type ExecutionLog } from '@/trading/hooks'
 import { Badge, Button, Empty } from './ui'
+import { Pager } from './Pager'
 
 const PAGE_SIZE = 25
 
@@ -43,21 +44,43 @@ export function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[]
           </tbody>
         </table>
       </div>
-      {pages > 1 && (
-        <div className="flex items-center justify-between border-t border-line px-3 py-2 text-xs text-mute">
-          <span className="num">
-            {current * PAGE_SIZE + 1}-{Math.min(rows.length, (current + 1) * PAGE_SIZE)} of {rows.length}
-          </span>
-          <div className="flex gap-1.5">
-            <Button variant="ghost" className="min-h-[30px] px-2 text-xs" disabled={current === 0} onClick={() => setPage(current - 1)}>
-              Previous
-            </Button>
-            <Button variant="ghost" className="min-h-[30px] px-2 text-xs" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
-              Next
-            </Button>
-          </div>
-        </div>
-      )}
+      <Pager page={current + 1} pages={pages} total={rows.length} onPage={(p) => setPage(p - 1)} />
+    </div>
+  )
+}
+
+/** A table whose rows were already cut into a page by the server. Shows the transaction link and the page controls. */
+export function ServerTable({ head, rows, hashes, chainId, page, pages, total, busy, onPage }: { head: string[]; rows: string[][]; hashes: string[]; chainId: number; page: number; pages: number; total: number; busy?: boolean; onPage: (page: number) => void }) {
+  return (
+    <div>
+      <div className="thin-scroll overflow-x-auto">
+        <table className="w-full min-w-[760px] text-left text-xs">
+          <thead>
+            <tr className="border-b border-line text-mute">
+              {[...head, 'Tx'].map((h) => (
+                <th key={h} className="whitespace-nowrap px-3 py-2 font-medium">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={`${hashes[i]}-${i}`} className="border-b border-line/60 last:border-0 hover:bg-raised/40">
+                {r.map((c, j) => (
+                  <td key={j} className="num whitespace-nowrap px-3 py-2.5">
+                    {c}
+                  </td>
+                ))}
+                <td className="num whitespace-nowrap px-3 py-2.5">
+                  <TxLink chainId={chainId} hash={hashes[i]} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Pager page={page} pages={pages} total={total} busy={busy} onPage={onPage} />
     </div>
   )
 }

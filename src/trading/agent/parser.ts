@@ -12,6 +12,11 @@ export type Intent =
   | { kind: 'balance' }
   | { kind: 'orders' }
   | { kind: 'price'; token: string }
+  | { kind: 'history'; page: number }
+  | { kind: 'fees'; page: number }
+  | { kind: 'pnl' }
+  | { kind: 'volume' }
+  | { kind: 'allocation' }
   | { kind: 'swap'; side: Side; token: string; amount: Amount }
   | { kind: 'limit'; side: Side; token: string; amount: Amount; price: string }
   | { kind: 'stop_loss'; token: string; amount: Amount; price: string }
@@ -24,6 +29,10 @@ export type Intent =
   | { kind: 'manage_dca'; action: 'pause' | 'resume' | 'cancel'; id: number }
 
 export type ParseResult = { ok: true; intent: Intent } | { ok: false; error: string; example?: string }
+
+/** Commands that only read: answered at once from live data, nothing to confirm and nothing to sign. */
+export const READ_ONLY_KINDS: readonly Intent['kind'][] = ['help', 'balance', 'orders', 'price', 'history', 'fees', 'pnl', 'volume', 'allocation']
+export const isReadOnly = (i: Intent) => READ_ONLY_KINDS.includes(i.kind)
 
 export const EXAMPLES = {
   buy: 'buy 10 USDC of tBTC',
@@ -151,6 +160,15 @@ function price(slots: Slots, keys: string[]): string | null {
   return null
 }
 
+/** "history page 3" or "history 3": the page asked for, at least 1. */
+function pageArg(rest: string[]): number {
+  for (let i = 0; i < rest.length; i++) {
+    const n = rest[i] === 'page' ? rest[i + 1] : /^\d{1,4}$/.test(rest[i]) ? rest[i] : undefined
+    if (n && /^\d{1,4}$/.test(n)) return Math.max(1, Number(n))
+  }
+  return 1
+}
+
 export function parseCommand(text: string): ParseResult {
   const words = normalize(text)
   if (words.length === 0) return fail('Type a command, for example: ' + EXAMPLES.buy)
@@ -170,6 +188,23 @@ export function parseCommand(text: string): ParseResult {
     case 'orders':
     case 'positions':
       return { ok: true, intent: { kind: 'orders' } }
+    case 'history':
+    case 'trades':
+    case 'activity':
+    case 'transactions':
+      return { ok: true, intent: { kind: 'history', page: pageArg(rest) } }
+    case 'fees':
+    case 'fee':
+    case 'costs':
+      return { ok: true, intent: { kind: 'fees', page: pageArg(rest) } }
+    case 'pnl':
+    case 'profit':
+    case 'performance':
+      return { ok: true, intent: { kind: 'pnl' } }
+    case 'volume':
+      return { ok: true, intent: { kind: 'volume' } }
+    case 'allocation':
+      return { ok: true, intent: { kind: 'allocation' } }
     case 'price':
     case 'quote': {
       const token = rest.find((w) => SYMBOL.test(w) && !RESERVED.has(w))
@@ -318,4 +353,6 @@ export const HELP_LINES: [string, string][] = [
   ['Cancel an order', EXAMPLES.cancel],
   ['Pause, resume or cancel a DCA', EXAMPLES.dcaManage],
   ['Look things up', 'price tBTC · balance · orders'],
+  ['Trade history and fees', 'history · fees · history page 2'],
+  ['Profit, volume and allocation', 'pnl · volume · allocation'],
 ]

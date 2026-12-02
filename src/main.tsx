@@ -1,3 +1,4 @@
+import { ChatProvider } from '@/trading/agent/chatStore'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { WagmiProvider } from 'wagmi'
@@ -34,7 +35,9 @@ createRoot(document.getElementById('root')!).render(
     <WagmiProvider config={config}>
       <QueryClientProvider client={queryClient}>
         <ConnectKitProvider customTheme={walletTheme}>
-          <App />
+          <ChatProvider>
+            <App />
+          </ChatProvider>
         </ConnectKitProvider>
       </QueryClientProvider>
     </WagmiProvider>

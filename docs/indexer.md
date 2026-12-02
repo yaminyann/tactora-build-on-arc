@@ -35,8 +35,13 @@ All read endpoints return `503 INDEXER_DISABLED` when the indexer is off, and ho
 | --- | --- |
 | `GET /history?owner=0x..&limit=50&before=<block>` | The owner's events, newest first. `next` is the block to pass as `before` for the next page, or `null` at the end |
 | `GET /swaps?owner=0x..&limit=50` | The owner's verified market swaps |
+| `GET /history?owner=0x..&page=2&limit=20`, `GET /swaps?owner=0x..&page=2` | The same lists cut by page number (1 is the newest). Returns the rows plus `page`, `limit`, `total` and `pages` |
+| `GET /pnl?owner=0x..` | Profit and loss, win rate, volume, fees (protocol, flat keeper, gas), positions at average cost and a per-day series, worked out from the owner's whole trade log (newest 5,000 rows). Cached 10 seconds. See [agent-station.md](agent-station.md) for the method |
+| `GET /activity?owner=0x..&page=1&limit=20&gas=1` | The trade and fee log: order fills, DCA buys and market swaps in one list, each with its type, amounts, price, protocol fee, flat keeper fee and (with `gas=1`) the filling transaction's gas in USDC units. Always paged |
 | `GET /stats` | Cursor, head, lag in blocks, event counts per name, swap count |
 | `POST /swaps` `{ "chainId": 5042002, "hash": "0x.." }` | Report a confirmed market swap |
+
+**Paging.** `page` starts at 1, `limit` defaults to 20 and is at most 50; a page past the end returns the last page. Reads use the indexes on `(owner, block_time desc)` and `(name, block_time desc)` for events and `(owner, block_time desc)` for swaps (schema version 4). Fees come from the `PlatformFeePaid` and `KeeperFlatFeePaid` events of the filling transaction. A transaction that filled several orders cannot be split between them, so those rows report `feeNote: "batched"` with no fee, and a market swap reports `feeNote: "in-price"`. Gas is read from the receipt for the rows on the page and cached; a missing receipt gives `null`.
 
 `GET /health` includes an `indexer` block (cursor, head, `lagBlocks`, last error; the raw error is shown only to operators).
 

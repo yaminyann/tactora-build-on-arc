@@ -137,8 +137,8 @@ export interface Session {
   close: () => Promise<void>
 }
 
-export async function openSession(width: number, height: number, dsf: number, opts: { wallet?: boolean } = {}): Promise<Session> {
-  const c = await launch({ width, height, dsf, extra: ['--disable-gpu'] })
+export async function openSession(width: number, height: number, dsf: number, opts: { wallet?: boolean; extra?: string[] } = {}): Promise<Session> {
+  const c = await launch({ width, height, dsf, extra: ['--disable-gpu', ...(opts.extra ?? [])] })
   await c.send('Runtime.addBinding', { name: '__bridge' })
   if (opts.wallet !== false) await c.send('Page.addScriptToEvaluateOnNewDocument', { source: PROVIDER })
   c.on((m: CdpEvent) => {

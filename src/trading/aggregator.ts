@@ -312,6 +312,7 @@ export interface BackendHealth {
   automationProviders: { id: string; name: string; state: string; summary: string; evidence: string }[]
   /** True when the operator has switched on the optional chat model for the Agent. */
   agentChat?: { enabled: boolean }
+  agentVoice?: { enabled: boolean; maxSeconds: number }
   /** Fee charged on browser market swaps. `recipient` and `platformFeeProblem` are sent to operators only. */
   platformFee?: { bps: number; recipient?: string } | null
   platformFeeProblem?: string

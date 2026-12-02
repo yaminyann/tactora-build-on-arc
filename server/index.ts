@@ -43,21 +43,28 @@ import { isOperator, originAllowed, parseList, resolveClientIp } from './securit
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
 import { SecretStore, isSecretName, validSecretValue } from './secrets'
 import { computePlatformStats } from './platform-stats'
-import { erc20Abi, type Address } from 'viem'
+import { erc20Abi, type Address, type Hex } from 'viem'
 import { getChain, getUsdc } from '../src/onchain-facts'
 import harness from '../src/trading/testnet-harness.json'
 import { publicClientFor } from './rpc'
 import { indexedChainIds, indexerDb, indexerProblem, indexerStatus, initIndexerReadonly, startIndexer, type IndexerHandle } from './indexer/runtime'
 import { NET_KEYS, NETS, netByChainId, ordersAddressFor, parseNetKey, scoped, type NetKey } from './networks'
 import { isPaused, pushCommand, readHeartbeat, redisConfigured, redisHealthy, redisLastError, releaseLock, setPaused, sharedAllow, tryLock, type Component } from './redis'
-import { redisSessionStore } from './session-store'
+import { openDb, type Db } from './indexer/db'
+import { redisSessionStore, redisUserSessionStore } from './session-store'
+import { defaultVerify, UserSessions } from './user-auth'
+import { appendMessages, DEFAULT_PAGE, latestMessages, MAX_PAGE, parseNewMessages, recentContext } from './chat-store'
+import { activityAll, activityPage, clampPage, feeEventsFor, historyPage, orderCreations, PAGE_DEFAULT, PAGE_MAX, swapsPage } from './indexer/paged'
+import { decodeActivity, GasLookup, type ActivityRow } from './activity'
+import { computePnl } from './pnl'
 import { adminEventsFor, clampLimit, eventCounts, historyFor, platformRows, swapCount, swapsFor, validOwner } from './indexer/queries'
 import { recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
 import { createTokenList } from './gateway/tokens'
 import { DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
 import { parsePlatformFee } from './gateway/fee'
-import { DailyBudget, parseAgentChatInput } from './agent-chat'
+import { cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
+import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './agent-voice'
 import { candidateTokens, feeWalletTokens, type FeeToken } from './fee-wallet'
 import { LlmConfigStore, PROVIDERS, UsageTracker, pickCheapModels, providerOverview, runChain, sanitizeLlmConfig, type ProviderId } from './agent-llm'
 
@@ -81,8 +88,15 @@ const limitSpec = {
   other: Math.round(240 * scale),
   swaps: Math.round(30 * scale),
   chat: Math.round(12 * scale),
+  // Microphone clips sent for transcription: a few a minute is a conversation, more is a script.
+  voice: Math.max(4, Math.round(10 * scale)),
+  // Per signed-in wallet, on top of the per-address limit: one wallet cannot use up the model or the speech budget by changing address.
+  chatWallet: Math.max(4, Math.round(20 * scale)),
+  voiceWallet: Math.max(3, Math.round(10 * scale)),
   // The browser's reads go through POST /rpc/<network>: batches of a few calls every few seconds per open tab.
   rpc: Math.round(900 * scale),
+  // Reading and saving the agent conversation: a few calls per message sent.
+  userChat: Math.round(300 * scale),
   login: Math.max(5, Math.round(15 * scale)),
 }
 const limits = Object.fromEntries(Object.entries(limitSpec).map(([k, n]) => [k, new RateLimiter(n, 60_000)])) as Record<keyof typeof limitSpec, RateLimiter>
@@ -95,6 +109,21 @@ async function allowRequest(bucket: keyof typeof limitSpec, key: string): Promis
   }
   const ok = limits[bucket].allow(key)
   return { allowed: ok, retryAfter: ok ? 0 : limits[bucket].retryAfter(key) }
+}
+
+/**
+ * The database for the agent conversation: the indexer's own connection when there is one (the normal deployment, Postgres), otherwise
+ * the default database opened on first use (a local file for a development run). null when neither can be opened.
+ */
+let chatDbPromise: Promise<Db | null> | null = null
+function chatDb(): Promise<Db | null> {
+  const shared = indexerDb()?.db
+  if (shared) return Promise.resolve(shared)
+  chatDbPromise ??= openDb().catch((e: unknown) => {
+    console.error('[api] the conversation database could not be opened:', e instanceof Error ? e.message.slice(0, 200) : e)
+    return null
+  })
+  return chatDbPromise
 }
 
 const RPC_PATH = new RegExp('^/rpc/(arc|arc-testnet)$')
@@ -114,6 +143,7 @@ function rpcProxyFor(net: NetKey): RpcProxy {
 // Which chat model is used is the admin's choice, kept in the data directory. Keys come from the environment.
 const llmStore = new LlmConfigStore(`${process.env.DATA_DIR ?? './data'}/agent-llm.json`)
 const llmUsage = new UsageTracker()
+const voiceBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_STT_DAILY_CALLS ?? 500)) || 500))
 const chatBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_LLM_DAILY_CALLS ?? 2000)) || 2000))
 let openRouterModels: { at: number; models: ReturnType<typeof pickCheapModels> } | null = null
 
@@ -121,6 +151,15 @@ let openRouterModels: { at: number; models: ReturnType<typeof pickCheapModels> }
 const adminList = parseAdminAddresses(process.env.PLATFORM_ADMIN_ADDRESSES)
 for (const p of adminList.problems) console.warn(`[api] ${p}`)
 const sessions = new AdminSessions(adminList.addresses, { store: redisConfigured() ? redisSessionStore : undefined })
+// Visitors sign in with their wallet to read and keep their own agent conversation. Smart-contract wallets (the passkey wallet) are
+// accepted through the contract's own signature check on the network the visitor is on.
+const userSessions = new UserSessions({
+  store: redisConfigured() ? redisUserSessionStore : undefined,
+  verify: defaultVerify((address, message, signature, chainId) => {
+    const id = chainId !== undefined && CHAIN_NAMES[chainId] ? chainId : NETS[defaultNet].chainId
+    return publicClientFor(id).verifyMessage({ address: address as Address, message, signature })
+  }),
+})
 console.log(`[api] platform admins: ${adminList.addresses.length}`)
 // Keys saved from the dashboard (encrypted). A saved key is copied into process.env, so existing code picks it up.
 const secretStore = new SecretStore(`${process.env.DATA_DIR ?? './data'}/secrets.json`, process.env.SECRETS_ENCRYPTION_KEY || undefined)
@@ -267,23 +306,62 @@ async function controlComponent(net: NetKey, component: Component, action: 'rest
   return { ok: true, message: `${component} ${action === 'resume' ? 'resumed' : 'restarted'}.` }
 }
 
+/** A few seconds of shared cache (Redis when it is on) in front of the history reads: many people asking at once cost one database read. */
+const activityCache = new TtlCache<unknown>(Number(process.env.HISTORY_CACHE_MS ?? 5_000) || 5_000, 2_000, 'activity')
+const pnlCache = new TtlCache<unknown>(Number(process.env.PNL_CACHE_MS ?? 10_000) || 10_000, 1_000, 'pnl')
+const PNL_ROW_CAP = 5_000
+const PNL_GAS_ROWS = 60
+
+const chunks = <T,>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size))
+
+/** Raw log rows to readable ones: order type from the creation event, fees from the filling transaction's events. Queries run in slices. */
+async function decodeAll(idx: { db: Db; chainId: number; contract?: string }, owner: string, raw: Parameters<typeof decodeActivity>[0]): Promise<ActivityRow[]> {
+  const ids = [...new Set(raw.filter((x) => x.src === 'e' && x.itemId).map((x) => x.itemId as string))]
+  const hashes = [...new Set(raw.map((x) => x.txHash))]
+  const creations = new Map<string, Record<string, unknown>>()
+  for (const part of chunks(ids, 400)) for (const [k, v] of await orderCreations(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, ids: part })) creations.set(k, v)
+  const feeEvents = (await Promise.all(chunks(hashes, 400).map((part) => feeEventsFor(idx.db, { chainId: idx.chainId, contract: idx.contract, txHashes: part })))).flat()
+  return decodeActivity(raw, creations, feeEvents, getUsdc(idx.chainId)?.address ?? '')
+}
+
+const gasLookups = new Map<number, GasLookup>()
+/** Receipts for the gas column, one cache per chain. */
+function gasLookupFor(chainId: number): GasLookup {
+  let g = gasLookups.get(chainId)
+  if (!g) {
+    const client = publicClientFor(chainId)
+    g = new GasLookup(async (hash) => {
+      const r = await client.getTransactionReceipt({ hash: hash as Hex })
+      return { gasUsed: r.gasUsed, effectiveGasPrice: r.effectiveGasPrice }
+    })
+    gasLookups.set(chainId, g)
+  }
+  return g
+}
+
 const server = Bun.serve({
   port,
+  // Bun closes a connection that sends nothing for 10 seconds by default. A language model or a speech service can take longer than
+  // that to answer, so the limit is raised (seconds, 255 at most). Streams also send a keep-alive line, see the chat route.
+  idleTimeout: Math.min(255, Math.max(10, Math.floor(Number(process.env.HTTP_IDLE_TIMEOUT_S ?? 90)) || 90)),
   async fetch(req, srv) {
     metrics.http.requests += 1
     const url = new URL(req.url)
     const isSwapReport = req.method === 'POST' && url.pathname === '/swaps'
     const isChat = req.method === 'POST' && url.pathname === '/agent-chat'
+    const isTranscribe = req.method === 'POST' && url.pathname === '/agent/transcribe'
     const rpcMatch = req.method === 'POST' ? RPC_PATH.exec(url.pathname) : null
     const isRpc = rpcMatch !== null
+    const isUserAuth = req.method === 'POST' && url.pathname.startsWith('/auth/user/')
+    const isChatStore = url.pathname === '/chat'
     const isLlmAdmin = url.pathname.startsWith('/admin/agent-llm')
     const isAdminPath = url.pathname.startsWith('/admin/')
-    if (req.method !== 'GET' && !isSwapReport && !isChat && !isRpc && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
+    if (req.method !== 'GET' && !isSwapReport && !isChat && !isTranscribe && !isRpc && !isUserAuth && !isChatStore && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
       return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'GET only (POST /swaps reports a confirmed swap, POST /agent-chat asks the optional chat model)' } }, 405)
     }
 
     const socketIp = srv.requestIP(req)?.address
-    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isRpc ? 'rpc' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
+    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isTranscribe ? 'voice' : isRpc ? 'rpc' : isUserAuth ? 'login' : isChatStore ? 'userChat' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
     const key = resolveClientIp(req.headers.get('x-forwarded-for'), socketIp, trustedHops)
     const verdict = await allowRequest(bucket, key)
     if (!verdict.allowed) {
@@ -323,6 +401,7 @@ const server = Bun.serve({
         defaultNetwork: defaultNet,
         networks,
         agentChat: { enabled: llmStore.get().enabled, mode: llmStore.get().fallback ? 'fallback' : 'single' },
+        agentVoice: { enabled: loadVoiceConfig() !== null, maxSeconds: loadVoiceConfig()?.maxSeconds ?? 0 },
         platformFee: platform.fee ? { bps: platform.fee.bps, ...(operator ? { recipient: platform.fee.recipient } : {}) } : null,
         ...(operator && platform.problem ? { platformFeeProblem: platform.problem } : {}),
       })
@@ -345,29 +424,128 @@ const server = Bun.serve({
       })
     }
 
+    if (isTranscribe) {
+      if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
+        return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the voice service.' } }, 403)
+      }
+      const voice = loadVoiceConfig()
+      if (!voice) return json({ error: { code: 'AGENT_VOICE_DISABLED', message: 'Voice input is not switched on for this backend.' } }, 503)
+      if (Number(req.headers.get('content-length') ?? 0) > voice.maxBytes) return json({ error: { code: 'AUDIO_TOO_LARGE', message: `Keep it under ${voice.maxSeconds} seconds.` } }, 413)
+      const type = req.headers.get('content-type')
+      if (!audioExtension(type)) return json({ error: { code: 'AUDIO_TYPE', message: 'Send the clip as webm, ogg, mp4, mp3 or wav audio.' } }, 415)
+      // The clip lives in this request's memory only: it is forwarded for transcription and never stored.
+      const audio = new Uint8Array(await req.arrayBuffer())
+      if (audio.byteLength < 1_000) return json({ text: '', language: null })
+      if (audio.byteLength > voice.maxBytes) return json({ error: { code: 'AUDIO_TOO_LARGE', message: `Keep it under ${voice.maxSeconds} seconds.` } }, 413)
+      if (!voiceBudget.take()) return json({ error: { code: 'AGENT_VOICE_BUDGET', message: 'Voice input has reached its daily limit. Typing still works.' } }, 429)
+      const speaker = await userSessions.verify(bearerToken(req.headers.get('authorization')))
+      if (speaker) {
+        const w = await allowRequest('voiceWallet', speaker.address)
+        if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many voice clips from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
+      }
+      const symbols = (url.searchParams.get('symbols') ?? '').split(',').slice(0, 20)
+      try {
+        const out = await transcribe(voice, audio, type as string, { symbols, language: cleanLanguage(url.searchParams.get('language')) })
+        return json({ text: out.text, language: out.language }, 200, { 'cache-control': 'no-store' })
+      } catch {
+        metrics.http.upstreamErrors += 1
+        return json({ error: { code: 'AGENT_VOICE_UNAVAILABLE', message: 'The speech service did not answer. Typing still works.' } }, 502)
+      }
+    }
+
     if (isChat) {
       if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
         return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the chat service.' } }, 403)
       }
       if (!llmStore.get().enabled) return json({ error: { code: 'AGENT_CHAT_DISABLED', message: 'The optional chat model is not switched on for this backend.' } }, 503)
-      if (Number(req.headers.get('content-length') ?? 0) > 4000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
+      if (Number(req.headers.get('content-length') ?? 0) > 12_000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
       let body: unknown
       try {
         const raw = await req.text()
-        if (raw.length > 4000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
+        if (raw.length > 12_000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
         body = JSON.parse(raw)
       } catch {
         return json({ error: { code: 'INPUT_INVALID', message: 'Body must be JSON: { "text": string, "tokens": string[], "quote": string }' } }, 400)
       }
       const input = parseAgentChatInput(body)
       if (!input) return json({ error: { code: 'INPUT_INVALID', message: 'A message of 1 to 300 characters and a short token list are required.' } }, 400)
+      // A signed-in wallet's own saved conversation is the context: the last turns come from the database, so the browser cannot
+      // forge them. Without a sign-in, the browser's short history is used (it is quoted as data either way).
+      const who = await userSessions.verify(bearerToken(req.headers.get('authorization')))
+      if (who) {
+        try {
+          const db = await chatDb()
+          if (db) {
+            const recent = await recentContext(db, who.address, 12)
+            // The message being asked is usually already saved as the newest turn; the model gets it separately, so it is not repeated.
+            let hist = cleanHistory(recent.map((m) => ({ role: m.role, content: m.content }))) ?? []
+            const newest = hist[hist.length - 1]
+            if (newest && newest.role === 'user' && newest.content === input.text) hist = hist.slice(0, -1)
+            input.history = hist.length ? hist.slice(-10) : undefined
+          }
+        } catch {
+          /* the saved history is a convenience: without it the model still answers from this one message */
+        }
+      } else if (input.history) {
+        input.history = input.history.slice(-10)
+      }
+      if (who) {
+        const w = await allowRequest('chatWallet', who.address)
+        if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many questions from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
+      }
       if (!chatBudget.take()) return json({ error: { code: 'AGENT_CHAT_BUDGET', message: 'The chat model has reached its daily limit. The built-in rules still work.' } }, 429)
+
+      // Streaming (Accept: text/event-stream): the reply text is sent word by word as the model writes it, then one "done" event with
+      // the checked answer. Everything is async, so any number of streams run side by side without one holding up another.
+      if ((req.headers.get('accept') ?? '').includes('text/event-stream')) {
+        const enc = new TextEncoder()
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            const send = (event: string, data: unknown) => {
+              try {
+                controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+              } catch {
+                /* the visitor went away */
+              }
+            }
+            // A comment line every 8 seconds while the model is silent (some models think for ten seconds or more before the first word).
+            // Without it the server, and any proxy in front of it, sees an idle connection and cuts it.
+            const beat = setInterval(() => {
+              try {
+                controller.enqueue(enc.encode(': keep-alive\n\n'))
+              } catch {
+                /* the visitor went away */
+              }
+            }, 8_000)
+            try {
+              const chain = await runChain(llmStore.get(), input, { usage: llmUsage, onDelta: (text) => send('delta', { text }), signal: req.signal })
+              if (chain.busy) send('error', { code: 'AGENT_CHAT_BUSY', message: 'The chat model is busy. Try again in a moment; the built-in rules still work.' })
+              else if (!chain.out) {
+                metrics.http.upstreamErrors += 1
+                send('error', { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' })
+              } else send('done', { reply: chain.out.reply, command: chain.out.command, suggestions: chain.out.suggestions ?? [], via: chain.attempts.length > 1 ? 'fallback' : 'primary' })
+            } catch {
+              send('error', { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' })
+            } finally {
+              clearInterval(beat)
+              try {
+                controller.close()
+              } catch {
+                /* already closed */
+              }
+            }
+          },
+        })
+        return new Response(stream, { headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no' } })
+      }
+
       const chain = await runChain(llmStore.get(), input, { usage: llmUsage })
+      if (chain.busy) return json({ error: { code: 'AGENT_CHAT_BUSY', message: 'The chat model is busy. Try again in a moment; the built-in rules still work.' } }, 503, { 'retry-after': '3' })
       if (!chain.out) {
         metrics.http.upstreamErrors += 1
         return json({ error: { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' } }, 502)
       }
-      return json({ reply: chain.out.reply, command: chain.out.command, via: chain.attempts.length > 1 ? 'fallback' : 'primary' })
+      return json({ reply: chain.out.reply, command: chain.out.command, suggestions: chain.out.suggestions ?? [], via: chain.attempts.length > 1 ? 'fallback' : 'primary' })
     }
 
     if (url.pathname === '/admin/auth/status') {
@@ -565,7 +743,7 @@ const server = Bun.serve({
       }
     }
 
-    if (url.pathname === '/history' || url.pathname === '/swaps' || url.pathname === '/stats' || url.pathname === '/admin-events') {
+    if (url.pathname === '/history' || url.pathname === '/swaps' || url.pathname === '/activity' || url.pathname === '/pnl' || url.pathname === '/stats' || url.pathname === '/admin-events') {
       if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
         return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the history service.' } }, 403)
       }
@@ -602,12 +780,96 @@ const server = Bun.serve({
       }
       const owner = url.searchParams.get('owner')
       if (!validOwner(owner)) return json({ error: { code: 'INPUT_INVALID', message: 'owner must be an address' } }, 400)
+      // With ?page the list is cut on the server (page 1 is the newest, default 20 rows, at most 50) and the total comes back.
+      if (url.pathname === '/pnl') {
+        // Everything is read from the indexer in one go and worked out together; a few seconds of cache means a hundred people asking at once cost one read.
+        const body = await pnlCache.get(`${idx.chainId}:${owner.toLowerCase()}`, async () => {
+          const all = await activityAll(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, cap: PNL_ROW_CAP })
+          const rows = await decodeAll(idx, owner, all.rows)
+          // Gas only for the newest rows: each is one receipt read, remembered for good once it succeeds.
+          await gasLookupFor(idx.chainId).fill(rows.slice(0, PNL_GAS_ROWS))
+          return computePnl(rows, getUsdc(idx.chainId)?.address ?? '', all.truncated)
+        })
+        return json(body, 200, { 'cache-control': 'private, max-age=5' })
+      }
+      if (url.searchParams.has('page') || url.pathname === '/activity') {
+        const pageLimit = clampLimit(url.searchParams.get('limit'), PAGE_DEFAULT, PAGE_MAX)
+        const pageNo = clampPage(url.searchParams.get('page'))
+        if (url.pathname === '/swaps') {
+          const r = await swapsPage(idx.db, { chainId: idx.chainId, owner, page: pageNo, limit: pageLimit })
+          return json({ swaps: r.rows, page: r.page, limit: r.limit, total: r.total, pages: r.pages })
+        }
+        if (url.pathname === '/history') {
+          const r = await historyPage(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, page: pageNo, limit: pageLimit })
+          return json({ events: r.rows, page: r.page, limit: r.limit, total: r.total, pages: r.pages })
+        }
+        const withGas = url.searchParams.get('gas') === '1'
+        const body = await activityCache.get(`${idx.chainId}:${owner.toLowerCase()}:${pageNo}:${pageLimit}:${withGas ? 1 : 0}`, async () => {
+          const r = await activityPage(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, page: pageNo, limit: pageLimit })
+          const rows = await decodeAll(idx, owner, r.rows)
+          if (withGas) await gasLookupFor(idx.chainId).fill(rows)
+          return { rows, page: r.page, limit: r.limit, total: r.total, pages: r.pages }
+        })
+        return json(body, 200, { 'cache-control': 'private, max-age=5' })
+      }
       const limit = clampLimit(url.searchParams.get('limit'))
       if (url.pathname === '/swaps') return json({ swaps: await swapsFor(idx.db, { chainId: idx.chainId, owner, limit }) })
       const beforeRaw = url.searchParams.get('before')
       const before = beforeRaw && /^[0-9]{1,12}$/.test(beforeRaw) ? Number(beforeRaw) : undefined
       const events = await historyFor(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, limit, before })
       return json({ events, next: events.length === limit ? events[events.length - 1].blockNumber : null })
+    }
+
+    if (isUserAuth || isChatStore) {
+      if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
+        return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the agent conversation.' } }, 403)
+      }
+      const readBody = async (): Promise<Record<string, unknown> | null> => {
+        const text = await req.text()
+        if (text.length > 60_000) return null
+        try {
+          const b: unknown = JSON.parse(text)
+          return typeof b === 'object' && b !== null && !Array.isArray(b) ? (b as Record<string, unknown>) : null
+        } catch {
+          return null
+        }
+      }
+      if (url.pathname === '/auth/user/challenge') {
+        const b = await readBody()
+        if (!b || typeof b.address !== 'string') return json({ error: { code: 'INPUT_INVALID', message: 'Body must be { "address": "0x..." }.' } }, 400)
+        const c = await userSessions.challenge(b.address)
+        if (!c.ok) return json({ error: { code: 'INPUT_INVALID', message: c.message } }, 400)
+        return json({ message: c.message, nonce: c.nonce })
+      }
+      if (url.pathname === '/auth/user/login') {
+        const b = await readBody()
+        if (!b || typeof b.address !== 'string' || typeof b.nonce !== 'string' || typeof b.signature !== 'string') return json({ error: { code: 'INPUT_INVALID', message: 'Body must be { address, nonce, signature, chainId? }.' } }, 400)
+        const r = await userSessions.login(b.address, b.nonce, b.signature, typeof b.chainId === 'number' ? b.chainId : undefined)
+        if (!r.ok) return json({ error: { code: r.code, message: r.message } }, 401)
+        return json({ token: r.token, address: r.address, expiresAt: r.expiresAt })
+      }
+      if (url.pathname === '/auth/user/logout') {
+        await userSessions.logout(bearerToken(req.headers.get('authorization')))
+        return json({ ok: true })
+      }
+      if (url.pathname === '/chat') {
+        const who = await userSessions.verify(bearerToken(req.headers.get('authorization')))
+        if (!who) return json({ error: { code: 'SIGN_IN_REQUIRED', message: 'Sign in with your wallet to read or save the conversation.' } }, 401)
+        const db = await chatDb()
+        if (!db) return json({ error: { code: 'CHAT_STORAGE_DISABLED', message: 'This backend has no database, so the conversation is kept on this device only.' } }, 503)
+        if (req.method === 'GET') {
+          const page = await latestMessages(db, who.address, clampLimit(url.searchParams.get('limit'), DEFAULT_PAGE, MAX_PAGE), url.searchParams.get('before'))
+          return json(page, 200, { 'cache-control': 'no-store' })
+        }
+        if (req.method === 'POST') {
+          const b = await readBody()
+          const parsed = parseNewMessages(b)
+          if (!parsed.ok) return json({ error: { code: 'INPUT_INVALID', message: parsed.message } }, 400)
+          const saved = await appendMessages(db, who.address, parsed.messages)
+          return json(saved, 201)
+        }
+        return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'GET or POST. Messages are never edited or deleted.' } }, 405)
+      }
     }
 
     if (rpcMatch) {

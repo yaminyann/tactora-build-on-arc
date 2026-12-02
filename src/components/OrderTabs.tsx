@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react'
-import { useAccount } from 'wagmi'
-import { useQueryClient } from '@tanstack/react-query'
+import { useAccount, usePublicClient } from 'wagmi'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { erc20Abi, type Address } from 'viem'
+import harness from '@/trading/testnet-harness.json'
 import { clsx } from 'clsx'
 import { useDcas, useExecutionLogs, useNowSeconds, useOracle, useOrders } from '@/trading/hooks'
 import { useLocalTrades } from '@/trading/localTrades'
 import { useServerSwaps } from '@/trading/history'
+import { activityTable, useActivity } from '@/trading/activity'
 import { useTx } from '@/trading/tx'
 import { ordersAbi } from '@/trading/ordersAbi'
 import { averagePrice18, formatPrice18, formatToken } from '@/trading/math'
@@ -13,25 +16,55 @@ import { fmtDateTime } from '@/trading/format'
 import { ORDER_TYPE_LABEL, Side, Status, type DcaView, type OrderView } from '@/trading/types'
 import type { NetworkConfig } from '@/trading/networks'
 import { Empty, Notice, Panel, Skeleton } from './ui'
-import { DcaTable, OpenOrdersTable, OrderHistoryTable, Table, TxLink, lookupToken } from './OrderTables'
+import { DcaTable, OpenOrdersTable, OrderHistoryTable, ServerTable, Table, TxLink, lookupToken } from './OrderTables'
 
 const TABS = [
   { id: 'open', label: 'Open orders' },
   { id: 'dca', label: 'DCA plans' },
   { id: 'history', label: 'Order history' },
   { id: 'trades', label: 'Trades' },
+  { id: 'fees', label: 'Fees and gas' },
   { id: 'positions', label: 'Positions' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
 
+/**
+ * Testnet only. The test routers pay every output from their own USDC balance, so a sell that pays more than a router holds cannot
+ * be filled however long the keeper waits. This says so, with the balances, instead of leaving an order on "Ready to execute".
+ */
+function RouterLiquidity({ network }: { network: NetworkConfig }) {
+  const client = usePublicClient({ chainId: network.chainId })
+  const routers = [
+    { name: 'Router A', address: (harness as { router?: string }).router },
+    { name: 'Router B', address: (harness as { routerB?: string }).routerB },
+  ].filter((r): r is { name: string; address: string } => Boolean(r.address))
+  const balances = useQuery({
+    queryKey: ['router-liquidity', network.chainId],
+    enabled: Boolean(client) && routers.length > 0,
+    refetchInterval: 20_000,
+    retry: false,
+    queryFn: async () => Promise.all(routers.map(async (r) => ({ ...r, usdc: await client!.readContract({ address: network.quote.address, abi: erc20Abi, functionName: 'balanceOf', args: [r.address as Address] }) }))),
+  })
+  if (!balances.data) return null
+  return (
+    <p className="mt-1.5">
+      Test router USDC: {balances.data.map((b) => `${b.name} ${formatToken(b.usdc, network.quote.decimals, 2)}`).join(', ')}. A sell is paid out of this balance, so an order that pays more than a router holds waits until it is topped up
+      (send test USDC to the router address; the Circle faucet accepts any address).
+    </p>
+  )
+}
+
 export function OrderTabs({ network }: { network: NetworkConfig }) {
   const { address } = useAccount()
   const [tab, setTab] = useState<TabId>('open')
+  // The Trades and Fees tabs read one page at a time from the backend history (20 rows a page), not the whole log.
+  const [pageNo, setPageNo] = useState(1)
   const orders = useOrders(network, address)
   const dcas = useDcas(network, address)
   const logs = useExecutionLogs(network, address)
   const local = useLocalTrades().filter((t) => t.chainId === network.chainId)
   const serverSwaps = useServerSwaps(network.chainId, address)
+  const activity = useActivity(network.chainId, address, pageNo)
   const tx = useTx(network)
   const qc = useQueryClient()
 
@@ -80,6 +113,7 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
               <div className="px-3 pt-3">
                 <Notice tone="warn" title={`${stuck.length} order(s) ready but not filled yet`}>
                   They wait for a keeper. If the market is worse than your limit or minimum output they stay open until they expire; you can cancel and get the escrow back at any time.
+                  {network.testHarness && <RouterLiquidity network={network} />}
                 </Notice>
               </div>
             )}
@@ -98,6 +132,12 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
         body = <OrderHistoryTable network={network} orders={all.filter((o) => o.status !== Status.OPEN)} logs={logList} />
         break
       case 'trades': {
+        // With the backend history running, the server cuts the list into pages. Without it the browser builds the list itself, below.
+        if (activity.data && (activity.data.total > 0 || !activity.isError)) {
+          const t = activityTable(activity.data.rows, network.bases, network.quote, 'trades')
+          body = activity.data.total === 0 ? <Empty title="No trades yet">Filled orders, DCA buys and market swaps appear here.</Empty> : <ServerTable head={t.head} rows={t.rows} hashes={activity.data.rows.map((r) => r.txHash)} chainId={network.chainId} page={activity.data.page} pages={activity.data.pages} total={activity.data.total} busy={activity.isFetching} onPage={setPageNo} />
+          break
+        }
         const rows: { time: number; cells: React.ReactNode[] }[] = []
         for (const o of all.filter((x) => x.status === Status.EXECUTED)) {
           const t = lookupToken(network, o.base)
@@ -183,6 +223,25 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
             {logs.data?.partial && <div className="px-3 pb-3"><Notice>Execution history may be incomplete because the RPC limited the log range. It will keep filling in on the next refresh.</Notice></div>}
           </>
         )
+        break
+      }
+      case 'fees': {
+        if (activity.isError || !activity.data) {
+          body = <div className="p-4"><Notice tone="warn" title="The history service is not available">Fees and gas are read from the backend history. It will retry on its own; nothing is estimated in the meantime.</Notice></div>
+          break
+        }
+        const t = activityTable(activity.data.rows, network.bases, network.quote, 'fees')
+        body =
+          activity.data.total === 0 ? (
+            <Empty title="No fees yet">Fees appear after your first filled order, DCA buy or swap.</Empty>
+          ) : (
+            <>
+              <ServerTable head={t.head} rows={t.rows} hashes={activity.data.rows.map((r) => r.txHash)} chainId={network.chainId} page={activity.data.page} pages={activity.data.pages} total={activity.data.total} busy={activity.isFetching} onPage={setPageNo} />
+              <div className="px-3 pb-3">
+                <Notice>Protocol and flat keeper fees are paid in USDC out of the fill. Gas is the filling transaction's: the keeper pays it and the flat fee covers it. A dash means the chain logs cannot say, and a swap's fee is inside its price.</Notice>
+              </div>
+            </>
+          )
         break
       }
       case 'positions':

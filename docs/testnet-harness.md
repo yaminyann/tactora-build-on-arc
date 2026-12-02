@@ -88,7 +88,7 @@ The live end-to-end test gained v2 scenarios: dust rejection, paged views agreei
 
 ## Router liquidity
 
-Buying a test token mints it, so that side has no limit. Selling a test token pays **USDC from the router's balance**. The harness seeds the router with the deployer's spare testnet USDC at deploy time; keep sell sizes small (a few USDC) and top the router up by sending it USDC if sells start failing with `InsufficientLiquidity`. The Testnet tools panel shows the router's USDC balance and warns when it is low.
+Buying a test token mints it, so that side has no limit. Selling a test token pays **USDC from the router's balance**. The harness seeds the router with the deployer's spare testnet USDC at deploy time; keep sell sizes small (a few USDC) and top the router up by sending it USDC if sells start failing with `InsufficientLiquidity`. The Testnet tools panel shows the router's USDC balance and warns when it is low. An order that is "Ready to execute" but never fills on testnet usually means this: a sell pays out of the router's USDC, and the test price feed can be far from the chart, so one sell can pay more than a router holds. The Open orders tab then shows both routers' balances. Fix it by sending test USDC to the router address (the Circle faucet accepts any address).
 
 ## Live end-to-end test
 

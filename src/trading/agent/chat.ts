@@ -12,6 +12,7 @@
  * held to the same rule: it may only produce text that the strict parser accepts.
  */
 import { parseCommand, type Intent } from './parser'
+import { normalizeForRules } from './lang'
 
 export interface ChatToken {
   symbol: string
@@ -556,7 +557,8 @@ const THANKS = /^(thanks|thank you|thx|ty|dhonnobad|shukriya)\b/
 
 /** Understands one chat message. Returns `none` when the rules cannot read it. */
 export function interpretChat(text: string, ctx: ChatContext): ChatResult {
-  const raw = text.trim()
+  // Bangla and Hindi words for buy, sell and dollars, and non-Latin digits, are rewritten to the words the rules know.
+  const raw = normalizeForRules(text.trim())
   if (!raw) return { kind: 'none' }
   const lower = raw.toLowerCase().replace(/\s+/g, ' ')
   const price = (sym: string) => ctx.prices[sym] ?? null
