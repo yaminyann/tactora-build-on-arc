@@ -94,8 +94,8 @@ Changing a `VITE_` variable needs a dev-server restart.
 
 For each chain the backend uses, in order:
 
-0. Browser: `VITE_RPC_URL_ARC_TESTNET` and `VITE_RPC_URL_ARC` (one URL or several separated by commas, tried in order). Unset, the browser uses the public endpoint, which rate-limits. Set these at build time for any real deployment. Requests are JSON-RPC batched and multicalls use 16 KB batches.
-1. `RPC_URL_<chain>` (for example `RPC_URL_Arc_Testnet`, `RPC_URL_Arc`): your own provider URL, or several separated by commas. With several, a failing endpoint falls over to the next. Recommended for any deployed keeper.
+0. Browser: reads go first to the API proxy (`POST /api/rpc/<network>`, read-only, shared answers; `VITE_RPC_PROXY=false` turns it off) and then to `VITE_RPC_URL_ARC_TESTNET` and `VITE_RPC_URL_ARC` (one URL or several separated by commas, tried in order). Unset, the browser uses the public endpoint, which rate-limits. Set these at build time for any real deployment. Requests are JSON-RPC batched and multicalls use 16 KB batches.
+1. `RPC_URL_<chain>` (for example `RPC_URL_Arc_Testnet`, `RPC_URL_Arc`): your own provider URL, or several separated by commas. With several they form a pool (`server/rpc-pool.ts`): a refused request goes to the next endpoint, the refused one rests, and each role starts at a different endpoint. Recommended for any deployed keeper; the plan and the public endpoint list are in [rpc-scaling.md](rpc-scaling.md).
 2. The provisioned proxy (`RPC_PROXY_BASE_URL`, `RPC_PROXY_TOKEN`, `RPC_PROXY_CHAINS`) when present. It exists only inside Arc Studio and is never available on other hosts.
 3. The public Arc RPC from the generated chain facts.
 

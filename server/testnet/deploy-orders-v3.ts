@@ -4,9 +4,10 @@
  *
  *   - queues the oracle feeds and swap targets (timelocked, one hour here);
  *   - queues the protocol fee (TESTNET_PROTOCOL_FEE_BPS, default 10 = 0.10%) behind the same timelock;
- *   - sets the treasury (TESTNET_TREASURY, default the deployer) and lowers the keeper fee at once
- *     (TESTNET_KEEPER_FEE_BPS, default 1 = 0.01%; lowering needs no queue);
- *   - sets a 0.1 USDC minimum order size;
+ *   - queues the flat keeper fee in USDC (TESTNET_KEEPER_FLAT_FEE in USDC units, default 10000 = 0.01 USDC) behind the timelock;
+ *   - sets the treasury (TESTNET_TREASURY, default the deployer) and lowers the percentage keeper fee at once
+ *     (TESTNET_KEEPER_FEE_BPS, default 0; lowering needs no queue);
+ *   - sets the minimum order size (TESTNET_MIN_ORDER in USDC, default 0.1; the mainnet plan is 1);
  *   - records the deployment in src/trading/testnet-harness.json. The v2 contract stays in the record as `ordersV2`.
  *
  *   bun --env-file=.env.stack run server/testnet/deploy-orders-v3.ts
@@ -43,7 +44,9 @@ if ((h as { ordersV2?: Address }).ordersV2 && process.env.TESTNET_REDEPLOY !== '
 const treasury = (process.env.TESTNET_TREASURY ?? account.address) as Address
 if (!isAddress(treasury)) throw new Error('TESTNET_TREASURY is not an address')
 const protocolFeeBps = Number(process.env.TESTNET_PROTOCOL_FEE_BPS ?? 10)
-const keeperFeeBps = Number(process.env.TESTNET_KEEPER_FEE_BPS ?? 1)
+const keeperFeeBps = Number(process.env.TESTNET_KEEPER_FEE_BPS ?? 0)
+const keeperFlatFee = BigInt(process.env.TESTNET_KEEPER_FLAT_FEE ?? 10_000)
+if (keeperFlatFee < 0n || keeperFlatFee > 1_000_000n) throw new Error('TESTNET_KEEPER_FLAT_FEE must be 0 to 1,000,000 (USDC units, 1 USDC at most)')
 if (!Number.isInteger(protocolFeeBps) || protocolFeeBps < 1 || protocolFeeBps > 300) throw new Error('TESTNET_PROTOCOL_FEE_BPS must be 1 to 300')
 if (!Number.isInteger(keeperFeeBps) || keeperFeeBps < 0 || keeperFeeBps > 10) throw new Error('TESTNET_KEEPER_FEE_BPS must be 0 to 10 (it can only be lowered here)')
 
@@ -75,14 +78,17 @@ for (const a of h.assets) await queue(`${a.symbol} feed`, 'queueTokenConfig', [a
 await queue('swap router', 'queueSwapTarget', [h.router, true], 'ConfigQueued')
 if (h.routerB) await queue('swap router B', 'queueSwapTarget', [h.routerB, true], 'ConfigQueued')
 await queue(`protocol fee ${protocolFeeBps / 100}%`, 'queueParam', [2, protocolFeeBps], 'ParamQueued')
+if (keeperFlatFee > 0n) await queue(`flat keeper fee ${Number(keeperFlatFee) / 1e6} USDC`, 'queueParam', [4, keeperFlatFee], 'ParamQueued')
 
 await send('setTreasury', [treasury])
 console.log(`treasury set to ${treasury}`)
 await send('setKeeperFeeBps', [keeperFeeBps])
-console.log(`keeper fee set to ${keeperFeeBps / 100}%`)
-// Dust floor: 0.1 USDC keeps spam out while leaving the end-to-end test amounts valid.
-await send('setMinOrderQuote', [parseUnits('0.1', 6)])
-console.log('minimum order size set to 0.1 USDC')
+console.log(`percentage keeper fee set to ${keeperFeeBps / 100}%`)
+// Dust floor. 0.1 USDC leaves tiny end-to-end test amounts valid; 1 USDC mirrors the mainnet plan.
+const minOrder = process.env.TESTNET_MIN_ORDER ?? '0.1'
+if (!/^[0-9]+(.[0-9]{1,6})?$/.test(minOrder)) throw new Error('TESTNET_MIN_ORDER must be a USDC amount such as 1 or 0.1')
+await send('setMinOrderQuote', [parseUnits(minOrder, 6)])
+console.log(`minimum order size set to ${minOrder} USDC`)
 
 const redeploy = Boolean((h as { ordersV2?: Address }).ordersV2)
 const next = {

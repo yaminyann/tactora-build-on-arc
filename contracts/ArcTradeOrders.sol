@@ -49,6 +49,10 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     /// @notice Hard ceilings that no owner action can exceed.
     uint16 public constant MAX_PLATFORM_FEE_BPS = 300;
     uint16 public constant MAX_KEEPER_FEE_BPS = 100;
+    /// @notice Ceiling of the flat keeper fee, in quote-token smallest units (1 USDC with 6 decimals).
+    uint256 public constant MAX_KEEPER_FLAT_FEE = 1_000_000;
+    /// @notice The flat keeper fee never takes more than this share of one swap (1/10), so a dust order cannot be eaten by it.
+    uint256 private constant FLAT_FEE_SHARE_DIVISOR = 10;
     uint16 public constant MAX_SLIPPAGE_CEILING_BPS = 5000;
 
     enum Side { BUY, SELL }
@@ -78,6 +82,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     uint8 public constant KIND_DELAY = 1;
     uint8 public constant KIND_PLATFORM_FEE = 2;
     uint8 public constant KIND_KEEPER_FEE = 3;
+    uint8 public constant KIND_KEEPER_FLAT_FEE = 4;
 
     /// @notice Every operating parameter in one read, for admin screens and keepers.
     struct ProtocolConfig {
@@ -91,6 +96,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         uint16 maxDcaBuys;
         bool keeperAllowlistEnabled;
         bool paused;
+        uint256 keeperFlatFee;
     }
 
     struct CreateParams {
@@ -150,6 +156,9 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     uint16 public keeperFeeBps = 10;
     /// @notice Protocol fee in basis points, paid to the treasury always in the quote token (USDC): from the output of a sell, from the spend of a buy or DCA purchase. Zero until the owner raises it (queued).
     uint16 public platformFeeBps;
+    /// @notice Flat keeper fee per execution in quote-token (USDC) units, always paid in the quote token: from the output of a
+    ///         sell, from the spend of a buy or DCA purchase. Capped at 1/10 of the swap. Starts at 0; raising it is queued.
+    uint256 public keeperFlatFee;
     /// @notice Receives the protocol fee. Starts as the owner.
     address public treasury;
     /// @notice Largest slippage a user may set on an order or plan.
@@ -225,6 +234,8 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     event KeeperSet(address indexed keeper, bool authorized);
     event KeeperAllowlistSet(bool enabled);
     event PlatformFeePaid(address indexed token, address indexed treasury, uint256 amount);
+    event KeeperFlatFeeSet(uint256 fee);
+    event KeeperFlatFeePaid(address indexed keeper, uint256 amount);
     event OrderCreated(uint256 indexed id, address indexed owner, address indexed base, CreateParams params, uint256 peakPrice, uint40 createdAt);
     event OrderExecuted(uint256 indexed id, address indexed owner, address indexed keeper, uint256 amountIn, uint256 net, uint256 keeperFee, uint256 executionPrice);
     event OrderCancelled(uint256 indexed id, address indexed owner, uint256 refund);
@@ -270,6 +281,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         if (pending.kind == KIND_DELAY) _setDelay(uint32(pending.value));
         else if (pending.kind == KIND_PLATFORM_FEE) _setPlatformFee(uint16(pending.value));
         else if (pending.kind == KIND_KEEPER_FEE) _setKeeperFee(uint16(pending.value));
+        else if (pending.kind == KIND_KEEPER_FLAT_FEE) _setKeeperFlatFee(pending.value);
         else if (pending.isToken) _setToken(pending.subject, pending.feed, pending.maxStaleness);
         else _setSwapTarget(pending.subject, pending.allowed);
     }
@@ -286,6 +298,9 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         } else if (kind == KIND_KEEPER_FEE) {
             if (value > MAX_KEEPER_FEE_BPS) revert FeeTooHigh();
             if (value <= keeperFeeBps) revert InvalidParameters();
+        } else if (kind == KIND_KEEPER_FLAT_FEE) {
+            if (value > MAX_KEEPER_FLAT_FEE) revert FeeTooHigh();
+            if (value <= keeperFlatFee) revert InvalidParameters();
         } else {
             revert InvalidParameters();
         }
@@ -340,7 +355,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
 
     /// @notice All operating parameters in one call.
     function protocolConfig() external view returns (ProtocolConfig memory c) {
-        c = ProtocolConfig(configDelay, keeperFeeBps, platformFeeBps, treasury, minOrderQuote, maxSlippageBps, minDcaInterval, maxDcaBuys, keeperAllowlistEnabled, paused());
+        c = ProtocolConfig(configDelay, keeperFeeBps, platformFeeBps, treasury, minOrderQuote, maxSlippageBps, minDcaInterval, maxDcaBuys, keeperAllowlistEnabled, paused(), keeperFlatFee);
     }
 
     function _setDelay(uint32 newDelay) private {
@@ -354,6 +369,12 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         if (feeBps != 0 && treasury == address(0)) revert TreasuryNotSet();
         platformFeeBps = feeBps;
         emit PlatformFeeSet(feeBps);
+    }
+
+    function _setKeeperFlatFee(uint256 fee) private {
+        if (fee > MAX_KEEPER_FLAT_FEE) revert FeeTooHigh();
+        keeperFlatFee = fee;
+        emit KeeperFlatFeeSet(fee);
     }
 
     function _setKeeperFee(uint16 feeBps) private {
@@ -424,6 +445,12 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     function setKeeperFeeBps(uint16 feeBps) external onlyOwner nonReentrant {
         if (feeBps > keeperFeeBps) revert InvalidParameters();
         _setKeeperFee(feeBps);
+    }
+
+    /// @notice Lowers the flat keeper fee at once. Raising it (up to MAX_KEEPER_FLAT_FEE) goes through queueParam.
+    function setKeeperFlatFee(uint256 fee) external onlyOwner nonReentrant {
+        if (fee > keeperFlatFee) revert InvalidParameters();
+        _setKeeperFlatFee(fee);
     }
 
     /// @notice Sets the minimum order size in quote-token units. It only affects orders created afterwards,
@@ -551,7 +578,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         uint256 minOut = _orderMinOut(o, price);
         address tokenIn = o.side == Side.BUY ? quote : o.base;
         address tokenOut = o.side == Side.BUY ? o.base : quote;
-        (uint256 net, uint256 fee) = _swap(tokenIn, tokenOut, o.amountIn, minOut, target, data);
+        (uint256 net, uint256 fee) = _swap(tokenIn, tokenOut, o.amountIn, minOut, target, data, keeper);
         o.status = Status.EXECUTED;
         o.executedAt = _time(block.timestamp);
         o.amountOut = net;
@@ -690,7 +717,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         if (d.maxPrice != 0 && price > d.maxPrice) revert PriceAboveCap(price, d.maxPrice);
         uint256 amountIn = Math.min(d.amountPerBuy, d.budgetRemaining);
         uint256 minOut = _floor(baseForQuote(d.base, amountIn, price), d.maxSlippageBps);
-        (uint256 net, uint256 fee) = _swap(quote, d.base, amountIn, minOut, target, data);
+        (uint256 net, uint256 fee) = _swap(quote, d.base, amountIn, minOut, target, data, keeper);
         d.budgetRemaining -= amountIn;
         d.totalSpent += amountIn;
         d.totalBought += net;
@@ -846,16 +873,22 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     }
 
     function _swap(
-        address tokenIn, address tokenOut, uint256 amountIn, uint256 minOut, address target, bytes calldata data
+        address tokenIn, address tokenOut, uint256 amountIn, uint256 minOut, address target, bytes calldata data, address keeper
     ) private returns (uint256 net, uint256 fee) {
         if (!swapTargets[target]) revert SwapTargetNotAllowed(target);
         // The protocol fee is always taken in the quote token (USDC), never in the traded coin. When the quote token is
         // being spent (buys and DCA) it comes out of the spend before the swap: the router is paid amountIn minus the fee,
         // and the user's minimum output is scaled to that smaller spend, so a limit price still means the price paid for
         // the part that was swapped. When the quote token is being bought (sells) it comes out of the output below.
-        uint256 inputFee = tokenIn == quote && platformFeeBps != 0 ? Math.mulDiv(amountIn, platformFeeBps, BPS) : 0;
-        uint256 swapIn = amountIn - inputFee;
-        if (inputFee != 0) minOut = Math.mulDiv(minOut, swapIn, amountIn);
+        // The flat keeper fee follows the same rule: always USDC, from the spend of a buy and from the output of a sell.
+        uint256 inputFee;
+        uint256 flatFee;
+        if (tokenIn == quote) {
+            if (platformFeeBps != 0) inputFee = Math.mulDiv(amountIn, platformFeeBps, BPS);
+            flatFee = Math.min(keeperFlatFee, amountIn / FLAT_FEE_SHARE_DIVISOR);
+        }
+        uint256 swapIn = amountIn - inputFee - flatFee;
+        if (inputFee + flatFee != 0) minOut = Math.mulDiv(minOut, swapIn, amountIn);
         uint256 inputBefore = IERC20(tokenIn).balanceOf(address(this));
         uint256 outputBefore = IERC20(tokenOut).balanceOf(address(this));
         IERC20(tokenIn).forceApprove(target, swapIn);
@@ -874,7 +907,9 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         uint256 received = outputAfter - outputBefore;
         fee = Math.mulDiv(received, keeperFeeBps, BPS);
         uint256 protocolFee = tokenOut == quote && platformFeeBps != 0 ? Math.mulDiv(received, platformFeeBps, BPS) : 0;
-        net = received - fee - protocolFee;
+        // A sell pays the flat fee out of its USDC output; a buy already paid it out of the spend above.
+        uint256 outputFlat = tokenOut == quote ? Math.min(keeperFlatFee, received / FLAT_FEE_SHARE_DIVISOR) : 0;
+        net = received - fee - protocolFee - outputFlat;
         if (net < minOut) revert InsufficientOutput(net, minOut);
         // Prevent zero-sized realized-price denominators and dust executions paying nothing to users.
         if (net == 0) revert InsufficientOutput(0, Math.max(minOut, 1));
@@ -885,6 +920,11 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         if (protocolFee != 0) {
             IERC20(tokenOut).safeTransfer(treasury, protocolFee);
             emit PlatformFeePaid(tokenOut, treasury, protocolFee);
+        }
+        flatFee += outputFlat;
+        if (flatFee != 0) {
+            IERC20(quote).safeTransfer(keeper, flatFee);
+            emit KeeperFlatFeePaid(keeper, flatFee);
         }
     }
 

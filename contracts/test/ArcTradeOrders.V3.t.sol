@@ -488,6 +488,137 @@ contract ArcTradeOrdersV3Test is ArcTradeOrdersTestBase {
         assertEq(usdc.balanceOf(address(arc)), 0);
     }
 
+    // ------------------------------------------------------------ the flat keeper fee (always USDC)
+
+    uint8 internal constant KF = 4; // ArcTradeOrders.KIND_KEEPER_FLAT_FEE
+
+    /// @dev Raises the flat keeper fee through the delay and turns the percentage keeper fee off, so only the flat fee is in play.
+    function _flatOn(uint256 fee) internal {
+        vm.startPrank(owner);
+        arc.setKeeperFeeBps(0);
+        bytes32 id = arc.queueParam(KF, fee);
+        vm.stopPrank();
+        skip(DELAY);
+        vm.prank(owner);
+        arc.applyConfig(id);
+        _touch();
+    }
+
+    function test_FlatKeeperFee_Kind_MatchesTheContract() public view {
+        assertEq(arc.KIND_KEEPER_FLAT_FEE(), KF);
+        assertEq(arc.keeperFlatFee(), 0);
+        assertEq(arc.protocolConfig().keeperFlatFee, 0);
+    }
+
+    function test_FlatKeeperFee_RaiseNeedsTheDelay_LowerAtOnce_CappedAtOneUsdc() public {
+        vm.startPrank(owner);
+        vm.expectRevert(ArcTradeOrders.InvalidParameters.selector);
+        arc.setKeeperFlatFee(5); // raising is not allowed through the instant setter
+        vm.expectRevert(ArcTradeOrders.FeeTooHigh.selector);
+        arc.queueParam(KF, 1_000_001);
+        vm.stopPrank();
+        _flatOn(1_000_000);
+        assertEq(arc.keeperFlatFee(), 1_000_000);
+        vm.expectEmit(false, false, false, true, address(arc));
+        emit ArcTradeOrders.KeeperFlatFeeSet(10_000);
+        vm.prank(owner);
+        arc.setKeeperFlatFee(10_000);
+        assertEq(arc.keeperFlatFee(), 10_000);
+        vm.prank(owner);
+        arc.setKeeperFlatFee(0);
+        assertEq(arc.protocolConfig().keeperFlatFee, 0);
+    }
+
+    function test_FlatKeeperFee_OnASell_IsTakenFromTheUsdcOutput_AndPaidToTheKeeperInUsdc() public {
+        _flatOn(10_000); // 0.01 USDC
+        uint256 id = _limitSellBtc(65_000);
+        _setBtc(66_000);
+        uint256 gross = _marketOut(id);
+        uint256 aliceBefore = usdc.balanceOf(alice);
+        bytes memory data = _prep(id, gross);
+        vm.expectEmit(true, false, false, true, address(arc));
+        emit ArcTradeOrders.KeeperFlatFeePaid(keeper, 10_000);
+        vm.prank(keeper);
+        arc.execute(id, address(dex), data);
+        assertEq(usdc.balanceOf(keeper), 10_000, "keeper is paid the flat fee in USDC");
+        assertEq(usdc.balanceOf(alice), aliceBefore + gross - 10_000);
+        assertEq(arc.getOrder(id).amountOut, gross - 10_000);
+        assertEq(usdc.balanceOf(address(arc)), 0);
+    }
+
+    function test_FlatKeeperFee_OnABuy_IsTakenFromTheUsdcSpend_NotFromTheCoin() public {
+        _flatOn(10_000);
+        uint256 spend = 1_000e6;
+        uint256 id = _limitBuyBtc(spend);
+        uint256 swapIn = spend - 10_000;
+        (uint256 price,) = arc.currentPrice(address(wbtc));
+        uint256 gross = arc.baseForQuote(address(wbtc), swapIn, price);
+        dex.setRate(gross, swapIn);
+        bytes memory data = _swapData(address(usdc), address(wbtc), swapIn);
+        uint256 aliceBtc = wbtc.balanceOf(alice);
+        vm.prank(keeper);
+        arc.execute(id, address(dex), data);
+        assertEq(usdc.balanceOf(keeper), 10_000, "keeper is paid in USDC");
+        assertEq(wbtc.balanceOf(keeper), 0, "no coin goes to the keeper");
+        assertEq(wbtc.balanceOf(alice), aliceBtc + gross, "the user keeps all the coin the router paid");
+        assertEq(usdc.balanceOf(address(arc)), 0);
+        assertEq(usdc.allowance(address(arc), address(dex)), 0);
+    }
+
+    function test_FlatKeeperFee_IsCappedAtATenthOfTheSwap_SoADustOrderIsNotEaten() public {
+        _flatOn(1_000_000); // 1 USDC, far above a 0.05 USDC order
+        uint256 spend = 50_000; // 0.05 USDC
+        uint256 id = _limitBuyBtc(spend);
+        uint256 swapIn = spend - 5_000; // capped at 10%
+        (uint256 price,) = arc.currentPrice(address(wbtc));
+        uint256 gross = arc.baseForQuote(address(wbtc), swapIn, price);
+        dex.setRate(gross, swapIn);
+        bytes memory data = _swapData(address(usdc), address(wbtc), swapIn);
+        vm.prank(keeper);
+        arc.execute(id, address(dex), data);
+        assertEq(usdc.balanceOf(keeper), 5_000);
+        assertEq(uint8(arc.getOrder(id).status), uint8(ArcTradeOrders.Status.EXECUTED));
+    }
+
+    function test_FlatKeeperFee_WithTheProtocolFee_BothComeOutOfTheUsdcSpendOfABuy() public {
+        vm.prank(owner);
+        arc.setTreasury(treasuryWallet);
+        _raisePlatformFee(10); // 0.10%
+        _flatOn(10_000);
+        uint256 spend = 1_000e6;
+        uint256 id = _limitBuyBtc(spend);
+        uint256 protocol = Math.mulDiv(spend, 10, 10_000);
+        uint256 swapIn = spend - protocol - 10_000;
+        (uint256 price,) = arc.currentPrice(address(wbtc));
+        uint256 gross = arc.baseForQuote(address(wbtc), swapIn, price);
+        dex.setRate(gross, swapIn);
+        bytes memory data = _swapData(address(usdc), address(wbtc), swapIn);
+        vm.prank(keeper);
+        arc.execute(id, address(dex), data);
+        assertEq(usdc.balanceOf(treasuryWallet), protocol);
+        assertEq(usdc.balanceOf(keeper), 10_000);
+        assertEq(usdc.balanceOf(address(arc)), 0);
+        assertEq(wbtc.balanceOf(address(arc)), 0);
+    }
+
+    function test_FlatKeeperFee_OnADcaBuy_IsTakenFromTheUsdcSpend() public {
+        _flatOn(10_000);
+        uint256 perBuy = 100e6;
+        vm.prank(alice);
+        uint256 id = arc.createDca(address(wbtc), perBuy, 4, 1 days, 0, SLIP, 0);
+        uint256 swapIn = perBuy - 10_000;
+        (uint256 price,) = arc.currentPrice(address(wbtc));
+        uint256 gross = arc.baseForQuote(address(wbtc), swapIn, price);
+        dex.setRate(gross, swapIn);
+        bytes memory data = _swapData(address(usdc), address(wbtc), swapIn);
+        vm.prank(keeper);
+        arc.executeDca(id, address(dex), data);
+        assertEq(usdc.balanceOf(keeper), 10_000);
+        assertEq(wbtc.balanceOf(keeper), 0);
+        assertEq(arc.getDca(id).totalSpent, perBuy);
+        assertEq(usdc.balanceOf(address(arc)), 3 * perBuy);
+    }
+
     // ------------------------------------------------------------ fuzz: fees can never exceed their ceilings
 
     function testFuzz_FeesNeverExceedCeilings(uint256 platformBps, uint256 keeperBps) public {

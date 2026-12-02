@@ -147,6 +147,11 @@ interface Ctx {
   feeBps: number
   /** Protocol fee in bps (contract v3), taken in USDC from the spend of a buy or DCA purchase. 0 on older contracts. */
   platformBps: number
+  /** When the contract parameters and the wallet balance were last read. They change rarely, so they are not read every tick. */
+  paramsAt: number
+  balanceAt: number
+  /** Flat keeper fee in USDC units (contract v3.1), paid in USDC. 0 on older contracts. */
+  keeperFlatFee: bigint
   /** True when the contract has executeMany (v2) and batching is not disabled. Unknown until the first check. */
   batch: boolean | undefined
   batchMax: number
@@ -165,6 +170,13 @@ async function multi<T>(ctx: Ctx, calls: { functionName: string; args: readonly 
   })) as unknown as { status: 'success' | 'failure'; result?: unknown }[]
   return res.map((r) => (r.status === 'success' ? (r.result as T) : undefined))
 }
+
+/** How long the contract parameters and the keeper balance are reused between ticks (KEEPER_PARAMS_TTL_MS, KEEPER_BALANCE_TTL_MS). */
+const PARAMS_TTL_MS = Math.max(0, Number(process.env.KEEPER_PARAMS_TTL_MS ?? 30_000) || 0)
+const BALANCE_TTL_MS = Math.max(0, Number(process.env.KEEPER_BALANCE_TTL_MS ?? 30_000) || 0)
+
+/** The network this process keeps, for log lines. */
+const keeperNetKey = () => parseNetKey(process.env.KEEPER_NETWORK)
 
 export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
   status.enabled = process.env.KEEPER_ENABLED === 'true'
@@ -194,7 +206,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
   // A standby watches every item; sharding only applies to primaries.
   const shardCount = role === 'standby' ? 1 : envInt('KEEPER_SHARD_COUNT', 1, 1, 256)
   const shardIndex = role === 'standby' ? 0 : envInt('KEEPER_SHARD_INDEX', 0, 0, shardCount - 1)
-  const transport = transportFor(resolveRpcUrls(compassChain, facts.rpcUrls))
+  const transport = transportFor(resolveRpcUrls(compassChain, facts.rpcUrls), `keeper:${compassChain}`)
   const account = privateKeyToAccount(pk as Hex)
   const ctx: Ctx = {
     publicClient: createPublicClient({ chain, transport }) as PublicClient,
@@ -228,6 +240,9 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     usdc: (facts.usdc?.address ?? '0x3600000000000000000000000000000000000000') as Address,
     feeBps: 10,
     platformBps: 0,
+    paramsAt: 0,
+    balanceAt: 0,
+    keeperFlatFee: 0n,
     batch: process.env.KEEPER_USE_BATCH === 'false' ? false : undefined,
     batchMax: envInt('KEEPER_BATCH_MAX', 10, 2, 50),
   }
@@ -273,6 +288,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
   // every new order. Re-stamping them (price unchanged) is free for users and keeps the testnet usable.
   const keepFeedsFresh = !mainnet && process.env.KEEPER_REFRESH_TEST_FEEDS !== 'false'
   let lastFeedCheck = 0
+  let lastIdleLog = 0
   const loop = async () => {
     while (!stopped) {
       const started = Date.now()
@@ -300,6 +316,11 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
       status.lastTick = Date.now()
       status.openOrders = ctx.openOrders.size
       status.openDcas = ctx.openDcas.size
+      // A quiet keeper is not a broken one: say so now and then, so logs show it is alive and what it is waiting for.
+      if (Date.now() - lastIdleLog > 600_000) {
+        lastIdleLog = Date.now()
+        console.log(`[keeper@${net}] alive: ${ctx.openOrders.size} open orders, ${ctx.openDcas.size} DCA plans, ${metrics.keeper.executed} executed so far, balance ${metrics.keeper.balanceUsdc} USDC`)
+      }
       status.backedOff = ctx.backoff.size
       metrics.keeper.openOrders = ctx.openOrders.size
       metrics.keeper.openDcas = ctx.openDcas.size
@@ -369,11 +390,22 @@ async function tick(ctx: Ctx) {
   ])
   ctx.quoteToken ??= await publicClient.readContract({ address, abi: ordersAbi, functionName: 'quote' })
   const quoteToken = ctx.quoteToken
-  ctx.feeBps = Number(await publicClient.readContract({ address, abi: ordersAbi, functionName: 'keeperFeeBps' }))
-  // v3 only: an older contract has no protocolConfig and charges no protocol fee.
-  ctx.platformBps = await publicClient.readContract({ address, abi: ordersAbi, functionName: 'protocolConfig' }).then((c) => Number(c.platformFeeBps), () => 0)
-  const balance = await publicClient.readContract({ address: ctx.usdc, abi: erc20Abi, functionName: 'balanceOf', args: [ctx.wallet.account!.address] }).catch(() => null)
-  if (balance !== null) metrics.keeper.balanceUsdc = Number(balance) / 1e6
+  // Fees and limits change only when the owner changes them (and a raise waits out the config delay), and the balance only
+  // moves when this wallet sends. Reading them every tick was most of a quiet keeper's RPC traffic, so they are read now and then.
+  const sinceParams = Date.now() - ctx.paramsAt
+  if (sinceParams > PARAMS_TTL_MS || ctx.paramsAt === 0) {
+    ctx.feeBps = Number(await publicClient.readContract({ address, abi: ordersAbi, functionName: 'keeperFeeBps' }))
+    // v3 only: an older contract has no protocolConfig and charges no protocol fee.
+    const protocol = await publicClient.readContract({ address, abi: ordersAbi, functionName: 'protocolConfig' }).catch(() => null)
+    ctx.platformBps = protocol ? Number(protocol.platformFeeBps) : 0
+    ctx.keeperFlatFee = protocol ? protocol.keeperFlatFee : 0n
+    ctx.paramsAt = Date.now()
+  }
+  if (Date.now() - ctx.balanceAt > BALANCE_TTL_MS || ctx.balanceAt === 0) {
+    const balance = await publicClient.readContract({ address: ctx.usdc, abi: erc20Abi, functionName: 'balanceOf', args: [ctx.wallet.account!.address] }).catch(() => null)
+    if (balance !== null) metrics.keeper.balanceUsdc = Number(balance) / 1e6
+    ctx.balanceAt = Date.now()
+  }
   const now = BigInt(Math.floor(Date.now() / 1000))
   const nowKey = Date.now()
 
@@ -513,7 +545,7 @@ async function tick(ctx: Ctx) {
     const built = await mapLimit(batch, ctx.quoteConcurrency, async (c): Promise<Job | null> => {
       const key = keyOf(c)
       try {
-        const { ranked } = await gateway.rank('quote', { chainId: ctx.chainId, sellToken: c.sellToken, buyToken: c.buyToken, sellAmount: swapAmountAfterPlatformFee(c.sellAmount, ctx.platformBps, c.sellToken.toLowerCase() === quoteToken.toLowerCase()).toString(), taker: address, slippageBps: Math.min(c.slippageBps, 100) }, { simulate: false })
+        const { ranked } = await gateway.rank('quote', { chainId: ctx.chainId, sellToken: c.sellToken, buyToken: c.buyToken, sellAmount: swapAmountAfterPlatformFee(c.sellAmount, ctx.platformBps, c.sellToken.toLowerCase() === quoteToken.toLowerCase(), ctx.keeperFlatFee).toString(), taker: address, slippageBps: Math.min(c.slippageBps, 100) }, { simulate: false })
         // Every quote whose target the contract owner has allowlisted, best first. The first that simulates
         // successfully is used, so a provider that is out of liquidity or failing does not block the order.
         const options: JobOption[] = []
@@ -523,7 +555,7 @@ async function tick(ctx: Ctx) {
             status.lastError = `${q.provider} target ${q.transaction.to} is not allowlisted on the orders contract.`
             continue
           }
-          const feeUsdc6 = expectedFeeUsdc6({ outputIsQuoteToken: c.buyToken.toLowerCase() === quoteToken.toLowerCase(), buyAmount: q.buyAmount, sellAmount: c.sellAmount, feeBps: ctx.feeBps })
+          const feeUsdc6 = expectedFeeUsdc6({ outputIsQuoteToken: c.buyToken.toLowerCase() === quoteToken.toLowerCase(), buyAmount: q.buyAmount, sellAmount: c.sellAmount, feeBps: ctx.feeBps, flatFee: ctx.keeperFlatFee })
           options.push({ args: [c.id, q.transaction.to as Address, q.transaction.data as Hex], feeUsdc6, provider: q.provider })
         }
         if (options.length > 0) return { fn: c.fn, args: options[0].args, key, maintenance: false, feeUsdc6: options[0].feeUsdc6, options }
@@ -649,9 +681,10 @@ async function tick(ctx: Ctx) {
       } as never)
       metrics.keeper.txSent += 1
       sent.push({ p, hash })
-    } catch {
+    } catch (e) {
       // A failed send can leave a nonce gap. Stop here; the next tick re-reads the pending count.
       metrics.keeper.txFailed += 1
+      console.log(`[keeper@${keeperNetKey()}] ${p.job.fn} could not be sent: ${e instanceof Error ? redactSecrets(e.message).split(/\r?\n/)[0].slice(0, 160) : 'unknown error'}`)
       break
     }
   }
@@ -664,6 +697,8 @@ async function tick(ctx: Ctx) {
         ok = false
       }
       const { job } = p
+      // One line per transaction so the operator can see what the keeper did without a debugger.
+      console.log(`[keeper@${keeperNetKey()}] ${job.fn} ${job.members ? `x${job.members.length}` : String(job.args[0] ?? '')} ${ok ? 'confirmed' : 'FAILED'} ${hash}`)
       if (job.members) {
         // executeMany skips items that cannot execute: count what actually ran from the receipt events.
         let done = new Set<string>()

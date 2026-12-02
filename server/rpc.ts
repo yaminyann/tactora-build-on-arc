@@ -6,9 +6,10 @@
  *   2. The provisioned proxy (Arc Studio only).
  *   3. The public RPC from the generated chain facts.
  */
-import { createPublicClient, fallback, http, type Chain, type PublicClient, type Transport } from 'viem'
+import { createPublicClient, http, type Chain, type PublicClient, type Transport } from 'viem'
 import { arc, arcTestnet } from 'viem/chains'
 import { getChain } from '../src/onchain-facts'
+import { poolTransport } from './rpc-pool'
 
 export function resolveRpcUrls(name: string, fallbackUrls: readonly string[], env: Record<string, string | undefined> = process.env): string[] {
   const own = (env[`RPC_URL_${name}`] ?? '')
@@ -21,13 +22,14 @@ export function resolveRpcUrls(name: string, fallbackUrls: readonly string[], en
   return [...fallbackUrls]
 }
 
-/** A single URL uses plain http; several use viem's fallback transport (retry the next endpoint on failure). */
-export function transportFor(urls: readonly string[]): Transport {
+/**
+ * A single URL uses plain http. Several use a pool (server/rpc-pool.ts): sticky, a different starting endpoint per role so
+ * the keeper, indexer and API do not all queue on the first URL, and a refused endpoint rests before it is used again.
+ * `name` says which process this is (for example `keeper:Arc`).
+ */
+export function transportFor(urls: readonly string[], name = `${process.env.ROLE ?? 'all'}:rpc`): Transport {
   if (urls.length <= 1) return http(urls[0])
-  return fallback(
-    urls.map((u) => http(u, { retryCount: 1, timeout: 8000 })),
-    { rank: false, retryCount: 1 },
-  )
+  return poolTransport(urls, name)
 }
 
 export const CHAIN_NAMES: Readonly<Record<number, { chain: Chain; rpcName: string }>> = {
@@ -44,7 +46,7 @@ export function publicClientFor(chainId: number): PublicClient {
   const entry = CHAIN_NAMES[chainId]
   const facts = getChain(chainId)
   if (!entry || !facts) throw new Error(`Unsupported chain ${chainId}`)
-  const client = createPublicClient({ chain: entry.chain, transport: transportFor(resolveRpcUrls(entry.rpcName, facts.rpcUrls)) }) as PublicClient
+  const client = createPublicClient({ chain: entry.chain, transport: transportFor(resolveRpcUrls(entry.rpcName, facts.rpcUrls), `${process.env.ROLE ?? 'all'}:${entry.rpcName}`) }) as PublicClient
   clients.set(chainId, client)
   return client
 }

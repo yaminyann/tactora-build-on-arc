@@ -21,9 +21,17 @@ function rpcUrls(custom: string | undefined, fromFacts: string | undefined, viem
 }
 
 /** JSON-RPC batching turns the many small reads a page makes into a few requests, which keeps rate limits away. */
-function transportFor(urls: string[]) {
+function transportFor(urls: string[], proxyNetwork: 'arc-testnet' | 'arc') {
   const one = (u: string) => http(u, { batch: { wait: 25, batchSize: 50 }, retryCount: 2, retryDelay: 400, timeout: 12_000 })
-  return urls.length > 1 ? fallback(urls.map(one), { rank: false }) : one(urls[0])
+  // With several endpoints each visitor starts at a random one (so thousands of visitors spread over all of them) and moves
+  // on to the next when one refuses.
+  const start = urls.length > 1 ? Math.floor(Math.random() * urls.length) : 0
+  const rotated = [...urls.slice(start), ...urls.slice(0, start)]
+  // The server's read-only proxy comes first: visitors share its answers and the provider keys stay on the server. If it is
+  // down or refuses, the visitor falls back to the providers directly. VITE_RPC_PROXY=false turns it off.
+  const proxied = env.VITE_RPC_PROXY !== 'false' && typeof window !== 'undefined'
+  const all = proxied ? [new URL(`/api/rpc/${proxyNetwork}`, window.location.origin).href, ...rotated] : rotated
+  return all.length > 1 ? fallback(all.map(one), { rank: false }) : one(all[0])
 }
 
 const testnetUrls = rpcUrls(env.VITE_RPC_URL_ARC_TESTNET, getChain(arcTestnet.id)?.rpcUrls[0], arcTestnet.rpcUrls.default.http[0])
@@ -37,8 +45,8 @@ export const config = createConfig({
   // four or five requests. 16 KB keeps each refresh to a single request.
   batch: { multicall: { batchSize: 16_384, wait: 25 } },
   transports: {
-    [arcTestnet.id]: transportFor(testnetUrls),
-    [arc.id]: transportFor(mainnetUrls),
+    [arcTestnet.id]: transportFor(testnetUrls, 'arc-testnet'),
+    [arc.id]: transportFor(mainnetUrls, 'arc'),
     [mainnet.id]: http(), // ENS resolution uses mainnet
   },
 })

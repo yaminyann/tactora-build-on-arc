@@ -205,6 +205,10 @@ export function computePlatformStats(
         note({ kind: 'order_filled', owner: e.owner, txHash: e.txHash, time: e.blockTime, usdcUnits: leg === null ? null : leg.toString() })
         break
       }
+      case 'KeeperFlatFeePaid':
+        // Flat keeper fee, always USDC, paid to the wallet that ran the execution.
+        keeperUsdc += big(e.args.amount)
+        break
       case 'PlatformFeePaid': {
         const amount = big(e.args.amount)
         if (String(e.args.token ?? '').toLowerCase() === usdc) protocolUsdc += amount

@@ -254,7 +254,7 @@ const TOPICS: Topic[] = [
   {
     match: /keeper/,
     title: 'Keepers',
-    text: 'A keeper is any wallet that calls execute on an order whose condition is met. It earns a small fee taken from the output (the current rate is shown in the order form, and the contract caps it). Orders do not run if no keeper is running.',
+    text: 'A keeper is any wallet that calls execute on an order whose condition is met. It earns a small fee in USDC for its gas (a flat amount per execution, shown in the order form, capped by the contract). Orders do not run if no keeper is running.',
     example: 'orders',
   },
   {
@@ -308,7 +308,7 @@ const TOPICS: Topic[] = [
   {
     match: /\bfees?\b|cost|charge/,
     title: 'Fees',
-    text: 'Orders pay a keeper fee out of the output when they fill; the order form shows the current rate before you confirm. Market swaps may carry a small platform fee set by the operator; it is a line in the readback before you confirm. Gas is paid in USDC.',
+    text: 'Orders pay a small flat keeper fee and a platform fee when they fill, both in USDC; the order form shows them before you confirm. Market swaps may carry the platform fee too, as a line in the readback. Gas is paid in USDC.',
     example: 'buy 10 USDC of tBTC',
   },
   {

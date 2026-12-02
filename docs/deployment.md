@@ -5,7 +5,7 @@
 | Item | Value |
 | --- | --- |
 | Network | Arc Testnet (5042002) |
-| Contract (current testnet) | v3 at `0xb7b2736a0a1720dff95fe0eaa35575955b71d084` (harness, owner = deployer key, protocol fee 0.10% to the fee wallet, keeper fee 0.01%, unaudited). Replaces v2 `0xa83efe842010dbd470dfe7cc210d61c4edd908aa`. See [testnet-harness.md](testnet-harness.md) |
+| Contract (current testnet) | v3 at `0x3d77826ee65c042d016a12568320e1a8ae877a52` (harness, owner = deployer key, protocol fee 0.10% to the fee wallet, keeper fee 0.01%, unaudited). Replaces v2 `0xa83efe842010dbd470dfe7cc210d61c4edd908aa`. See [testnet-harness.md](testnet-harness.md) |
 | Contract (superseded) | Superseded: `0x7da5f7d0cf7f5c751dfed545ebf72400c87b724e` (shared owner, cannot register feeds). The current testnet deployment is the harness contract in [testnet-harness.md](testnet-harness.md) |
 | Constructor | owner = the shared platform deployer wallet, quote = USDC `0x3600000000000000000000000000000000000000`, configDelay = 3600 s |
 | Deployed | 2026-11-11 |

@@ -31,7 +31,7 @@ x-backend-env: &backend-env
   RPC_URL_Arc_Testnet: ${RPC_URL_Arc_Testnet:-}
   # Both networks run side by side. Set a network's contract pair after you deploy there; until then its workers idle.
   INDEXER_ENABLED: ${INDEXER_ENABLED:-true}
-  INDEXER_INTERVAL_MS: ${INDEXER_INTERVAL_MS:-5000}
+  INDEXER_INTERVAL_MS: ${INDEXER_INTERVAL_MS:-10000}
   VITE_ORDERS_ADDRESS_ARC_TESTNET: ${VITE_ORDERS_ADDRESS_ARC_TESTNET:-}
   VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
   VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}
@@ -220,6 +220,8 @@ services:
       VITE_DEFAULT_NETWORK: ${VITE_DEFAULT_NETWORK:-arc-testnet}
       VITE_RPC_URL_ARC_TESTNET: ${VITE_RPC_URL_ARC_TESTNET:-}
       VITE_RPC_URL_ARC: ${VITE_RPC_URL_ARC:-}
+      # Reads go through the API's read-only RPC proxy first (shared answers, keys stay on the server). false = providers only.
+      VITE_RPC_PROXY: ${VITE_RPC_PROXY:-}
       VITE_ORDERS_ADDRESS_ARC_TESTNET: ${VITE_ORDERS_ADDRESS_ARC_TESTNET:-}
       VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
       VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}

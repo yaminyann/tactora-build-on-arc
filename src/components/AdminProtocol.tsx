@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { isAddress } from 'viem'
+import { isAddress, parseUnits } from 'viem'
 import type { NetworkConfig } from '@/trading/networks'
 import { useAdminConfig, useProtocolConfig, type ContractState } from '@/trading/admin'
 import { fmtDuration, shortAddr } from '@/trading/format'
@@ -12,6 +12,8 @@ type Run = (label: string, fn: string, args: readonly unknown[]) => Promise<void
 const KIND_DELAY = 1
 const KIND_PLATFORM_FEE = 2
 const KIND_KEEPER_FEE = 3
+const KIND_KEEPER_FLAT_FEE = 4
+const MAX_KEEPER_FLAT_FEE = 1_000_000n // 1 USDC, the contract ceiling (quote-token units)
 const MAX_KEEPER_FEE = 100
 const MAX_PLATFORM_FEE = 300
 
@@ -28,6 +30,7 @@ export function ProtocolSection({ network, s, busy, run }: { network: NetworkCon
   const cfg = useAdminConfig(network)
   const [keeperFee, setKeeperFee] = useState('')
   const [platformFee, setPlatformFee] = useState('')
+  const [flatFee, setFlatFee] = useState('')
   const [treasury, setTreasury] = useState('')
   const [delayHours, setDelayHours] = useState('')
   const [slip, setSlip] = useState('')
@@ -53,6 +56,8 @@ export function ProtocolSection({ network, s, busy, run }: { network: NetworkCon
   const kf = Number(keeperFee)
   const pf = Number(platformFee)
   const kfOk = whole(keeperFee) && kf <= MAX_KEEPER_FEE && kf !== c.keeperFeeBps
+  const flatUnits = /^[0-9]+(.[0-9]{1,6})?$/.test(flatFee) ? parseUnits(flatFee, network.quote.decimals) : null
+  const flatOk = flatUnits !== null && flatUnits <= MAX_KEEPER_FLAT_FEE && flatUnits !== c.keeperFlatFee
   const pfOk = whole(platformFee) && pf <= MAX_PLATFORM_FEE && pf !== c.platformFeeBps
   const dh = Number(delayHours)
   const delaySec = Math.round(dh * 3600)
@@ -66,7 +71,8 @@ export function ProtocolSection({ network, s, busy, run }: { network: NetworkCon
   return (
     <Section title="Fees and parameters" hint={`Changes that only help users apply at once. A fee increase or a shorter delay is queued and applies after ${fmtDuration(c.configDelay)}, so users can cancel first.`}>
       <div className="divide-y divide-line/60 rounded-2xl bg-panel px-4">
-        <Row label="Keeper fee (paid to whoever executes)" value={`${pct(c.keeperFeeBps)} of output, ceiling ${pct(MAX_KEEPER_FEE)}`} />
+        <Row label="Flat keeper fee (paid to whoever executes, in USDC)" value={`${formatToken(c.keeperFlatFee, q.decimals, 6)} ${q.symbol} per execution, ceiling ${formatToken(MAX_KEEPER_FLAT_FEE, q.decimals, 6)} ${q.symbol}`} />
+        <Row label="Keeper fee on output (older percentage fee)" value={`${pct(c.keeperFeeBps)} of output, ceiling ${pct(MAX_KEEPER_FEE)}`} />
         <Row label="Protocol fee (paid to the treasury)" value={`${pct(c.platformFeeBps)} paid in USDC, ceiling ${pct(MAX_PLATFORM_FEE)}`} />
         <Row label="Treasury" value={<AddressLink network={network} address={c.treasury} />} />
         <Row label="Config change delay" value={fmtDuration(c.configDelay)} />
@@ -78,6 +84,13 @@ export function ProtocolSection({ network, s, busy, run }: { network: NetworkCon
       </div>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-2">
+        <div className="space-y-2">
+          <Field label={`Flat keeper fee in ${q.symbol} (0 to ${formatToken(MAX_KEEPER_FLAT_FEE, q.decimals, 6)})`} placeholder={formatToken(c.keeperFlatFee, q.decimals, 6)} value={flatFee} onChange={(e) => setFlatFee(e.target.value.trim())} right={q.symbol} error={flatFee !== '' && !flatOk ? 'An amount up to the ceiling, not the current value' : null} />
+          <Button variant="ghost" className="w-full" disabled={busy || !flatOk} onClick={() => void (flatUnits !== null && flatUnits < c.keeperFlatFee ? run('Lower flat keeper fee', 'setKeeperFlatFee', [flatUnits]) : run('Queue flat keeper fee raise', 'queueParam', [KIND_KEEPER_FLAT_FEE, flatUnits ?? 0n]))}>
+            {flatOk && flatUnits !== null && flatUnits > c.keeperFlatFee ? 'Queue the raise' : 'Lower now'}
+          </Button>
+          <p className="text-[11px] text-mute">Taken in USDC from the output of a sell and from the spend of a buy or DCA purchase, never more than a tenth of the swap. It pays the keeper's gas.</p>
+        </div>
         <div className="space-y-2">
           <Field label={`Keeper fee in bps (0 to ${MAX_KEEPER_FEE})`} placeholder={String(c.keeperFeeBps)} value={keeperFee} onChange={(e) => setKeeperFee(e.target.value)} right="bps" error={keeperFee !== '' && !kfOk ? `Whole number 0 to ${MAX_KEEPER_FEE}, not the current value` : null} />
           <Button variant="ghost" className="w-full" disabled={busy || !kfOk} onClick={() => void (kf < c.keeperFeeBps ? run('Lower keeper fee', 'setKeeperFeeBps', [kf]) : run('Queue keeper fee raise', 'queueParam', [KIND_KEEPER_FEE, BigInt(kf)]))}>

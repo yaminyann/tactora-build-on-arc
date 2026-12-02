@@ -35,9 +35,12 @@ export function gasCostUsdc6(gasUnits: bigint, gasPriceWei: bigint): bigint {
  * spent (buys and DCA), so the swap is for the amount minus that fee, rounded down exactly as the contract does.
  * A sell spends the coin, so its amount is unchanged (its fee comes out of the USDC output instead).
  */
-export function swapAmountAfterPlatformFee(sellAmount: bigint, platformFeeBps: number, spendsQuoteToken: boolean): bigint {
-  if (!spendsQuoteToken || platformFeeBps <= 0) return sellAmount
-  return sellAmount - (sellAmount * BigInt(platformFeeBps)) / 10_000n
+export function swapAmountAfterPlatformFee(sellAmount: bigint, platformFeeBps: number, spendsQuoteToken: boolean, flatKeeperFee = 0n): bigint {
+  if (!spendsQuoteToken) return sellAmount
+  const protocol = platformFeeBps > 0 ? (sellAmount * BigInt(platformFeeBps)) / 10_000n : 0n
+  // The flat keeper fee is also taken from the USDC spend, never more than a tenth of it (as the contract does).
+  const flat = flatKeeperFee < sellAmount / 10n ? flatKeeperFee : sellAmount / 10n
+  return sellAmount - protocol - flat
 }
 
 /**
@@ -45,9 +48,12 @@ export function swapAmountAfterPlatformFee(sellAmount: bigint, platformFeeBps: n
  * pay the fee on the output. Buy-side and DCA orders pay it in the base token, so the quote-token
  * value of the fee is approximated by the input amount, which the base output is worth at the swap price.
  */
-export function expectedFeeUsdc6(args: { outputIsQuoteToken: boolean; buyAmount: bigint; sellAmount: bigint; feeBps: number }): bigint {
+export function expectedFeeUsdc6(args: { outputIsQuoteToken: boolean; buyAmount: bigint; sellAmount: bigint; feeBps: number; flatFee?: bigint }): bigint {
   const gross = args.outputIsQuoteToken ? args.buyAmount : args.sellAmount
-  return (gross * BigInt(args.feeBps)) / 10_000n
+  // The flat keeper fee is paid in USDC on both sides, and is at most a tenth of the USDC amount of the swap.
+  const flat = args.flatFee ?? 0n
+  const flatCap = gross / 10n
+  return (gross * BigInt(args.feeBps)) / 10_000n + (flat < flatCap ? flat : flatCap)
 }
 
 export interface ProfitPolicy {

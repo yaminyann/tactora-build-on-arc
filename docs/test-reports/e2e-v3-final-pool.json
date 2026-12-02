@@ -1,0 +1,144 @@
+{
+  "label": "v3-final-pool",
+  "chainId": 5042002,
+  "orders": "0x3d77826ee65c042d016a12568320e1a8ae877a52",
+  "trader": "0xA3AB89F1b690B96c4A340A66B38C223606C3ee59",
+  "ranAt": "2026-12-02T14:15:11.895Z",
+  "passed": 3,
+  "total": 5,
+  "results": [
+    {
+      "name": "limit sell fills through keeper after price rises",
+      "ok": true,
+      "detail": "received 3.804928 USDC at execution price 95280.25",
+      "seconds": 16,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x0520c50020f3fdb7c83c9d0dd8c37dc0ed93c7b922a2de5a54168923f3cdb31e"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xa75c502652145e2f84502d1a28a4fbac9907420b1f3205e2a6a0f7bd4a636c05"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xd3a71be76323eab56d764005642e172e2a46cf5f41e3f0d974b2daa0fe79e63f"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "OrderExecuted",
+          "id": "14",
+          "txHash": "0xa2ca6b795656d2434f3103818d3929f234a0806565510ebbba95924d5913d15f",
+          "block": "75237834"
+        }
+      ]
+    },
+    {
+      "name": "stop-limit: activation persists, no fill below the limit, fills after a rebound",
+      "ok": false,
+      "detail": "timeout waiting for stop-limit fill",
+      "seconds": 174,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x04f9068f37c943d7f63fbcf753314e00098d8fea1ac363ba10d27d8f4212bc1e"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x8670a31e4f3e595ded11f833db84afb4c18a97ea44fb2e30c9cc71fd9820be5f"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xeb1d7b4b3bc331976bc96fcea749d1ff6fa2c64b1ac10223f6922e24abeb47fc"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "StopActivated",
+          "id": "15",
+          "txHash": "0xee3ba5ffaa3b7844d923267e43d157aec7410d3ed6734b4ef8a9ad5bf9e90eb0",
+          "block": "75237864"
+        }
+      ]
+    },
+    {
+      "name": "expired order is refunded by a keeper",
+      "ok": true,
+      "detail": "expired and refunded",
+      "seconds": 51,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x902979963d5df5611d8a82a414288a8a9493713e112260ff00aa059905e17335"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "OrderExpired",
+          "id": "16",
+          "txHash": "0x5211f515483833c3b8f72e5c21debb695428dcbb29c7c7aca430a009fc56cc9e",
+          "block": "75238283"
+        }
+      ]
+    },
+    {
+      "name": "DCA buys on schedule, then pause, resume and cancel refund the rest",
+      "ok": true,
+      "detail": "1 buy executed (1 USDC), the remaining budget was refunded",
+      "seconds": 16,
+      "txs": [
+        {
+          "fn": "createDca",
+          "hash": "0x49a060f416e034472bd873d1d9b4a7b0702950a246c420cc7baf5583048c68d3"
+        },
+        {
+          "fn": "pauseDca",
+          "hash": "0xb7f78afd5899b5c9b9ae768e1c2965d3def71b1305acd443964bbcaba8f43bf5"
+        },
+        {
+          "fn": "resumeDca",
+          "hash": "0x2cc233f51d48daaacc00b800b06a365bfd34216e9a6158442e3f91feb3ebf3d1"
+        },
+        {
+          "fn": "cancelDca",
+          "hash": "0x1ae70a3f3af3a6a23df04806f7ffedffa24702c8866a91e6912f3054dbf34d4f"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "DcaExecuted",
+          "id": "4",
+          "txHash": "0x2a14f7f75026a7b360542640fff38fa5bab2748beb6c5b21061efcc21a88a007",
+          "block": "75238305"
+        }
+      ]
+    },
+    {
+      "name": "v2: a keeper batches several ready orders into one executeMany transaction",
+      "ok": false,
+      "detail": "timeout waiting for all three batch orders executed",
+      "seconds": 159,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x43ef6c4e104c9e93782870b617849824a60182973095e56b1db72f0728caf6b2"
+        },
+        {
+          "fn": "createOrder",
+          "hash": "0x91b2494a5da8558ed826efee42e24d091a0e01ef9a6876e2e47081b893497caf"
+        },
+        {
+          "fn": "createOrder",
+          "hash": "0x511d230bcfaa57d54d090081891370c095df695beb3dcf6c2d79f5d4d3e77a31"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x99ae11ad3a33704a72c75671ef07c047549e3237eb86b4472e85e71bed1cff8b"
+        }
+      ],
+      "contractEvents": []
+    }
+  ]
+}

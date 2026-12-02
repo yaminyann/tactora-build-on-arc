@@ -29,6 +29,9 @@
  *   OPENROUTER_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / AGENT_LLM_URL / AGENT_LLM_DAILY_CALLS  chat model keys, see agent-llm.ts
  */
 import { isApiError, parseQuoteRequest, ZEROEX_SUPPORTED_CHAINS } from './zerox'
+import { makePool, rpcPoolStats } from './rpc-pool'
+import { CHAIN_NAMES, resolveRpcUrls } from './rpc'
+import { MAX_BODY_CHARS, RpcProxy } from './rpc-proxy'
 import { gateway, readAllowance } from './gateway/instance'
 import { NEUTRAL_TAKER, withTakerAllowance } from './gateway/gateway'
 import { renderPrometheus } from './prometheus'
@@ -41,7 +44,7 @@ import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
 import { SecretStore, isSecretName, validSecretValue } from './secrets'
 import { computePlatformStats } from './platform-stats'
 import { erc20Abi, type Address } from 'viem'
-import { getUsdc } from '../src/onchain-facts'
+import { getChain, getUsdc } from '../src/onchain-facts'
 import { publicClientFor } from './rpc'
 import { indexedChainIds, indexerDb, indexerProblem, indexerStatus, initIndexerReadonly, startIndexer, type IndexerHandle } from './indexer/runtime'
 import { NET_KEYS, NETS, netByChainId, ordersAddressFor, parseNetKey, scoped, type NetKey } from './networks'
@@ -77,6 +80,8 @@ const limitSpec = {
   other: Math.round(240 * scale),
   swaps: Math.round(30 * scale),
   chat: Math.round(12 * scale),
+  // The browser's reads go through POST /rpc/<network>: batches of a few calls every few seconds per open tab.
+  rpc: Math.round(900 * scale),
   login: Math.max(5, Math.round(15 * scale)),
 }
 const limits = Object.fromEntries(Object.entries(limitSpec).map(([k, n]) => [k, new RateLimiter(n, 60_000)])) as Record<keyof typeof limitSpec, RateLimiter>
@@ -89,6 +94,20 @@ async function allowRequest(bucket: keyof typeof limitSpec, key: string): Promis
   }
   const ok = limits[bucket].allow(key)
   return { allowed: ok, retryAfter: ok ? 0 : limits[bucket].retryAfter(key) }
+}
+
+const RPC_PATH = new RegExp('^/rpc/(arc|arc-testnet)$')
+const rpcProxies = new Map<NetKey, RpcProxy>()
+/** One read-only RPC proxy per network, over its own endpoint pool (its own starting endpoint, so it does not queue behind the keeper). */
+function rpcProxyFor(net: NetKey): RpcProxy {
+  let p = rpcProxies.get(net)
+  if (!p) {
+    const entry = CHAIN_NAMES[NETS[net].chainId]
+    const pool = makePool(resolveRpcUrls(entry.rpcName, getChain(NETS[net].chainId)?.rpcUrls ?? []), `proxy:${entry.rpcName}`)
+    p = new RpcProxy((method, params) => pool.request({ method, params }), `rpc:${net}`)
+    rpcProxies.set(net, p)
+  }
+  return p
 }
 
 // Which chat model is used is the admin's choice, kept in the data directory. Keys come from the environment.
@@ -254,14 +273,16 @@ const server = Bun.serve({
     const url = new URL(req.url)
     const isSwapReport = req.method === 'POST' && url.pathname === '/swaps'
     const isChat = req.method === 'POST' && url.pathname === '/agent-chat'
+    const rpcMatch = req.method === 'POST' ? RPC_PATH.exec(url.pathname) : null
+    const isRpc = rpcMatch !== null
     const isLlmAdmin = url.pathname.startsWith('/admin/agent-llm')
     const isAdminPath = url.pathname.startsWith('/admin/')
-    if (req.method !== 'GET' && !isSwapReport && !isChat && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
+    if (req.method !== 'GET' && !isSwapReport && !isChat && !isRpc && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
       return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'GET only (POST /swaps reports a confirmed swap, POST /agent-chat asks the optional chat model)' } }, 405)
     }
 
     const socketIp = srv.requestIP(req)?.address
-    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
+    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isRpc ? 'rpc' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
     const key = resolveClientIp(req.headers.get('x-forwarded-for'), socketIp, trustedHops)
     const verdict = await allowRequest(bucket, key)
     if (!verdict.allowed) {
@@ -318,6 +339,8 @@ const server = Bun.serve({
         http: { ...metrics.http, priceCacheEntries: priceCache.size },
         keeper: metrics.keeper,
         gateway: gateway.status(),
+        // Per endpoint: requests sent and times it refused (rate limit, 5xx, timeout). A rising number means add endpoints.
+        rpc: rpcPoolStats(),
       })
     }
 
@@ -583,6 +606,24 @@ const server = Bun.serve({
       const before = beforeRaw && /^[0-9]{1,12}$/.test(beforeRaw) ? Number(beforeRaw) : undefined
       const events = await historyFor(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, limit, before })
       return json({ events, next: events.length === limit ? events[events.length - 1].blockNumber : null })
+    }
+
+    if (rpcMatch) {
+      const net = rpcMatch[1] as NetKey
+      if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
+        return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the RPC proxy.' } }, 403)
+      }
+      if (!apiNets.includes(net)) return badNetwork()
+      const text = await req.text()
+      if (text.length > MAX_BODY_CHARS) return json({ error: { code: 'BODY_TOO_LARGE', message: 'Request body is too large.' } }, 413)
+      let body: unknown
+      try {
+        body = JSON.parse(text)
+      } catch {
+        return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400)
+      }
+      const { status, reply } = await rpcProxyFor(net).handle(body)
+      return json(reply, status, { 'cache-control': 'no-store' })
     }
 
     if (url.pathname === '/price' || url.pathname === '/quote') {

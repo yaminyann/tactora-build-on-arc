@@ -1,0 +1,353 @@
+{
+  "label": "v3-final",
+  "chainId": 5042002,
+  "orders": "0x3d77826ee65c042d016a12568320e1a8ae877a52",
+  "trader": "0xF15677815F06669d99D17eD24B691EC7F57288E5",
+  "ranAt": "2026-12-02T13:58:00.081Z",
+  "passed": 14,
+  "total": 14,
+  "results": [
+    {
+      "name": "oracle reads test feeds through the order contract",
+      "ok": true,
+      "detail": "tBTC $92040.00, tETH $4783.56, tSOL $78.35",
+      "seconds": 1,
+      "txs": [],
+      "contractEvents": []
+    },
+    {
+      "name": "limit sell fills through keeper after price rises",
+      "ok": true,
+      "detail": "received 3.804928 USDC at execution price 95280.25",
+      "seconds": 12,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x122c232d4225fe5a611a964b2710cd7fb1513e3b2df558696b72768b45c37cea"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x71f68e7ec6e2d7162de4e90f4821010c4329b579c502945485f0b7024e861eae"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x62a86fa7c9a3f26d8be23c2cce5dfe43aa09f9dc2d98ad88fb1843c0610dfac1"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "OrderExecuted",
+          "id": "1",
+          "txHash": "0x8fa777e9762f1e550e33041a5a65392d4a5a8f7a870ad6c471aa961e3494631f",
+          "block": "75236209"
+        }
+      ]
+    },
+    {
+      "name": "stop-loss sells on a drop",
+      "ok": true,
+      "detail": "filled at 4382.0779999999995",
+      "seconds": 12,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0xbef9f3eaac74a01823b94c04ae6255ab6807349711f8cd122be4a83524b32115"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x2e02fd0344de9c6daaba1172122d8a1c3456778cbc91d24071e760a731b8aa22"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xc35ec8fc5ad2712dac134646c1fdf58855b7e125e396b06963eca27308f129cd"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "OrderExecuted",
+          "id": "2",
+          "txHash": "0x61f9d40f84d50b1e76d68f013478bd3db9bd90f8860cbc906b297f2494434ef5",
+          "block": "75236224"
+        }
+      ]
+    },
+    {
+      "name": "take-profit sells on a rise",
+      "ok": true,
+      "detail": "filled at 83.52405714285713",
+      "seconds": 15,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0xb4d6e6cffaa9e5298f87f69f84371ecbf867202bb18366297267f65429ab1f09"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x670fa5b78a36a3b0af5f4a70bdfb9496384b38e37fdd709674b3e5b4beebe0c0"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xbd7453c42889ddaefce338170cbd77e0b1b081c9d7bee0f3edb14937d5a9caaa"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "OrderExecuted",
+          "id": "3",
+          "txHash": "0x7bedf16f52da139eb3bff6437aa6ab9b15bc5e3b6e2d7b1c5aaa02629be7fd97",
+          "block": "75236254"
+        }
+      ]
+    },
+    {
+      "name": "trailing stop records the peak then sells on reversal",
+      "ok": true,
+      "detail": "peak 103084.8, filled at 92340.825",
+      "seconds": 20,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x133ed4aabd43aabbed5a0e3620c140d912801154ee685b81ef4ea42b0a37973a"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x9ca76da5a38e4249503eba54bbaeee4348cf49362db8b67e709340201cbebbdf"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xa815d959acc3dd5ad49cbb3bc3464b022a3f74ba582b4f0cf74c60db254b0cc7"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xeb5b0856502fa4833cbe599223ce7f4a1963ddf34841ff143a8a3675ad4c78d4"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "TrailingPeakUpdated",
+          "id": "4",
+          "txHash": "0xc41523aefa97b913d40b4b419e67ad26359fd6400934da299bdad3bfc936da51",
+          "block": "75236280"
+        },
+        {
+          "event": "OrderExecuted",
+          "id": "4",
+          "txHash": "0x7a72f3d8dd7f52929e4e8b03ca177b50f11efa32489169fd97955bf0dacdd2e1",
+          "block": "75236293"
+        }
+      ]
+    },
+    {
+      "name": "OCO: take-profit leg fires once and the order cannot run again",
+      "ok": true,
+      "detail": "executed once; further execution reports \"not open\"",
+      "seconds": 12,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x6e4b6be8d9e200285e2b6f2de1fb37c2a78bdae8ff7607087a25fb77e124b149"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xf6b71fe9a19f704d13fef76b1dad4b9fce926b3d2fefa44d9127eaf5de2c7756"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x46cacfce882eddd7d97adf990b804e310827e41a8ce84f91cf0329922d87ebe3"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "OrderExecuted",
+          "id": "5",
+          "txHash": "0xe2ed7679e49254942cb0e31a9dc6c9e8c90f75bef6a96250c63869ec7118621c",
+          "block": "75236324"
+        }
+      ]
+    },
+    {
+      "name": "stop-limit: activation persists, no fill below the limit, fills after a rebound",
+      "ok": true,
+      "detail": "activated, held unfilled below limit, filled at 73.7499 after rebound",
+      "seconds": 41,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x1f64e6b20e643a66bd704f7cedd97078bc5cbd4079b1960a95ec125e1d2f3ff7"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x08f8fe5c7ec959107bd76ec09f597e1defead47391d7676770cd280e7f67a7e2"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xda0a281ca92e6c77fc009d9329c5dc5cd9e8292c71c5d6d63ed8fda7aec5420d"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x22bcca356c8fcff0388c4e19bcfbc002fff487cfee18cd2098b12b38017f3e8d"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "StopActivated",
+          "id": "6",
+          "txHash": "0xac0f2020fca7d99dd4907e8ddd887eef0abdad37ab40ac5ef3da560fa01599b6",
+          "block": "75236347"
+        },
+        {
+          "event": "OrderExecuted",
+          "id": "6",
+          "txHash": "0xd7b670bb3ae10a1d204f44542e9010ac795073b76cbc793b10e3d9b25f4464f6",
+          "block": "75236393"
+        }
+      ]
+    },
+    {
+      "name": "cancel refunds the escrow",
+      "ok": true,
+      "detail": "escrow taken then fully refunded",
+      "seconds": 8,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x4913defc9d5f1b4fe6883d4e7eafe906bace08933be966ac8ea57c9be309711d"
+        },
+        {
+          "fn": "cancelOrder",
+          "hash": "0x423556bda73a75ba4ce5b27d8e106e731f4baa5e882ac6a459a344f5cf93a87e"
+        }
+      ],
+      "contractEvents": []
+    },
+    {
+      "name": "expired order is refunded by a keeper",
+      "ok": true,
+      "detail": "expired and refunded",
+      "seconds": 51,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x75e5dde0363e65e4d515ac724de010fdbd458a4027c65941d3115b1695690791"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "OrderExpired",
+          "id": "8",
+          "txHash": "0x2de523fe0e9e6176edb4e41fcc8543bea9cbcbb664c34bdec7a172d8dff48237",
+          "block": "75236520"
+        }
+      ]
+    },
+    {
+      "name": "DCA buys on schedule, then pause, resume and cancel refund the rest",
+      "ok": true,
+      "detail": "1 buy executed (1 USDC), the remaining budget was refunded",
+      "seconds": 12,
+      "txs": [
+        {
+          "fn": "createDca",
+          "hash": "0xe102a1700997cb2574f3d0a42b739cc779eea43a2cf6f69d31e934328ee4b748"
+        },
+        {
+          "fn": "pauseDca",
+          "hash": "0x25a37994c0cb57d479c1a757443acc710527d0f9659e39883d663f3ba0aaa4e6"
+        },
+        {
+          "fn": "resumeDca",
+          "hash": "0xa22b49d5385afb348adad07f29ec2fed107f6badd8eaabaf3ae7d4a794a37ca5"
+        },
+        {
+          "fn": "cancelDca",
+          "hash": "0x208124a0a32b946ad7a6796c328ca541a8eecbdc143d65872a921c98f3f87f90"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "DcaExecuted",
+          "id": "1",
+          "txHash": "0xdb063701aa3ddfe6e886b41c390c9cc103effc3d1fb1e2aa45fb202e72462117",
+          "block": "75236534"
+        }
+      ]
+    },
+    {
+      "name": "market swap through the test router (what the UI sends)",
+      "ok": true,
+      "detail": "0.3 USDC bought 0.000062652085476983 tETH",
+      "seconds": 4,
+      "txs": [
+        {
+          "fn": "approve",
+          "hash": "0x2a7b23b1d43eb5dcd0dd71148523ba50fc1fd4b9833640ce5dc146367482710c"
+        },
+        {
+          "fn": "swapExactIn",
+          "hash": "0x91dbd58c120cdaa9d95023ca31cb31ab956022aeebfd7093b36d4a555572d915"
+        }
+      ],
+      "contractEvents": []
+    },
+    {
+      "name": "v2: an order below the minimum size is rejected",
+      "ok": true,
+      "detail": "0.5 USDC rejected (minimum 1)",
+      "seconds": 1,
+      "txs": [],
+      "contractEvents": []
+    },
+    {
+      "name": "v2: paged views agree with the full id list",
+      "ok": true,
+      "detail": "8 orders, page of 3 matches",
+      "seconds": 2,
+      "txs": [],
+      "contractEvents": []
+    },
+    {
+      "name": "v2: a keeper batches several ready orders into one executeMany transaction",
+      "ok": true,
+      "detail": "3 orders executed in 1 transaction(s), 3 in a single executeMany",
+      "seconds": 17,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x45508b22a03147134e7f5fdf4f69e9a52c9b7ae9207b1eb3a4df73bce0e4d604"
+        },
+        {
+          "fn": "createOrder",
+          "hash": "0x104ebf0fb795654ec56ac21a0f3e24b7112c612688c31511939973c03d61db72"
+        },
+        {
+          "fn": "createOrder",
+          "hash": "0x23dcc506adaa37fb50103f5a5c9d5dc8bb157e482cc0073b1781ee50007d69b5"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x3048dfc58ed0f97e20d4dc430df9346c7f98a4cc45e0fc0eac170d3d80938409"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "OrderExecuted",
+          "id": "9",
+          "txHash": "0x5a4643d41bedd1b1eadb0370646474a0b31ab229a03b3773a9f1d020e27ff0e8",
+          "block": "75236590"
+        },
+        {
+          "event": "OrderExecuted",
+          "id": "10",
+          "txHash": "0x5a4643d41bedd1b1eadb0370646474a0b31ab229a03b3773a9f1d020e27ff0e8",
+          "block": "75236590"
+        },
+        {
+          "event": "OrderExecuted",
+          "id": "11",
+          "txHash": "0x5a4643d41bedd1b1eadb0370646474a0b31ab229a03b3773a9f1d020e27ff0e8",
+          "block": "75236590"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "label": "v3-flat-part",
+  "chainId": 5042002,
+  "orders": "0x15564c7638ec9af9d3bc9006564008e1acb667f9",
+  "trader": "0xad51710cabAB13461477A5F93437757131a005B1",
+  "ranAt": "2026-12-02T12:03:05.252Z",
+  "passed": 0,
+  "total": 1,
+  "results": [
+    {
+      "name": "stop-limit: activation persists, no fill below the limit, fills after a rebound",
+      "ok": false,
+      "detail": "timeout waiting for stop-limit fill",
+      "seconds": 173,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x4fe23a493cfe3e017d4c7d5866c64b7364062835341fb3afacc2b250fa2c899c"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xf331342b2589c6573e53646d86a49088e6f04a9c7f5401247f67e85217c2023c"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xb2b90b946b090d254a1f9bd1c8c7127f1426e34350e91f757471647c249133b4"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "StopActivated",
+          "id": "38",
+          "txHash": "0x2843b99f218b1e947208e36c42df3ab18fc96028b25206e0756e1557761320ae",
+          "block": "75222711"
+        }
+      ]
+    }
+  ]
+}

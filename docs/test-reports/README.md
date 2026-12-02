@@ -273,3 +273,24 @@ Order contract `0xb7b2736a0a1720dff95fe0eaa35575955b71d084` (protocol fee 0.10% 
 - Tiny orders round the fee down to zero, which is harmless (no revert, no fee).
 - The keeper log showed no reverts. Measured gas per execution is about 0.007 USDC at 25 gwei, so a 0.01% keeper fee only covers gas above about 70 USDC per order.
 
+## v3 with a flat keeper fee in USDC (2026-12-02)
+
+Order contract `0x15564c7638ec9af9d3bc9006564008e1acb667f9`: protocol fee 0.10% and a flat keeper fee of 0.01 USDC per execution, both in USDC (percentage keeper fee 0). It replaced `0xb7b2736a0a1720dff95fe0eaa35575955b71d084` (percentage keeper fee in the bought coin).
+
+- Foundry: 225 tests pass (6 new for the flat fee), contract 23,756 of 24,576 bytes.
+- `scripts/verify-v3.ts` (headless Chrome with the test wallet): 21 of 21 checks pass, including the order form text "takes 0.01 USDC flat; protocol fee 0.10% in USDC". The test wallet now retries on the public RPC's rate limit; without that two earlier runs lost one check each to it.
+- On chain: 24 executions (20 orders and 4 DCA runs) paid exactly 0.24 USDC of keeper fee (0.01 each) and the fee wallet received the protocol fee in USDC only.
+- `server/testnet/e2e.ts`: 11 of 14 scenarios passed directly (oracle, limit sell, stop-loss, trailing, OCO, cancel, expiry refund, DCA, market swap, minimum size, paged views). Take-profit, stop-limit and the executeMany batch did not give a clean pass on this contract: the public RPC rate limit, test orders left open by earlier failed runs, and a drained test router (it pays sells from its own USDC) kept them from finishing, and the testnet wallets then had no more USDC to refill the router. The keeper log shows `activateStop` and `executeMany` transactions confirmed during these runs, and the same scenarios passed on the previous contract, but treat them as not re-confirmed here.
+- A flat fee is a larger share of a small order: on a 2 USDC sell 0.01 USDC is 0.5%, which is enough to keep a limit order with a thin margin from filling. The mainnet minimum order size is set to 1 USDC by decision, where the flat fee is 1% of the smallest order (the order form warns when slippage is below the fees); a larger minimum would make it a smaller share.
+- The keeper now logs one line per transaction and an "alive" line every 10 minutes.
+
+## Final testnet contract (2026-12-02)
+
+Order contract `0x3d77826ee65c042d016a12568320e1a8ae877a52`: protocol fee 0.10% and flat keeper fee 0.01 USDC (both USDC), minimum order 1 USDC, percentage keeper fee 0.
+
+- `server/testnet/e2e.ts`: **14 of 14 scenarios passed in one run** (`e2e-v3-final.json`), with orders of about 3 to 5 USDC (above the 1 USDC minimum) and the script failing over between four RPC endpoints.
+- `scripts/verify-v3.ts` (headless Chrome with the test wallet): **all checks passed**, including that every browser RPC read goes through `/api/rpc/<network>` (8 requests, 0 straight to a provider after the dRPC plan-limit fix).
+- Live RPC proxy checks: allowed methods answered, `eth_sendRawTransaction` refused inside a batch without spoiling the other items, bad JSON gives -32700, a revert comes back as an error reply, 60 parallel identical calls cost 6 upstream requests.
+- Measured provider behaviour: the public dRPC endpoint refuses log queries over 100 blocks (code 35) on both networks; Circle, Blockdaemon and QuickNode accept 9,999. The pool skips a provider for a method its plan refuses.
+- After the pool change a further subset run (limit sell, expiry refund, DCA) passed; stop-limit and the executeMany batch did not finish in two later subset runs. The test routers had been drained and the shared test prices had drifted (tETH reached 6,039) after many repeated runs, and open orders left by earlier runs became ready and took the routers' USDC. The keeper log in the same period shows `activateStop` and `executeMany x3` confirmed and no failed or unsent transaction. Treat those two as passed in the full run and not re-confirmed after the pool change. The prices were put back to tBTC 88,500, tETH 3,500, tSOL 74.
+- Test routers pay sells from their own USDC and every full run uses about 40 USDC of it; refill with `bun --env-file=.env.stack run server/testnet/refill-routers.ts A=18 B=14` (run it alone, with a single RPC URL).
