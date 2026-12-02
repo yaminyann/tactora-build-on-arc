@@ -54,6 +54,7 @@ import { createTokenList } from './gateway/tokens'
 import { DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
 import { parsePlatformFee } from './gateway/fee'
 import { DailyBudget, parseAgentChatInput } from './agent-chat'
+import { candidateTokens, feeWalletTokens, type FeeToken } from './fee-wallet'
 import { LlmConfigStore, PROVIDERS, UsageTracker, pickCheapModels, providerOverview, runChain, sanitizeLlmConfig, type ProviderId } from './agent-llm'
 
 const role = process.env.ROLE ?? 'all'
@@ -396,7 +397,7 @@ const server = Bun.serve({
         if (statsCache && statsCache.key === cacheKey && Date.now() - statsCache.at < 20_000) return json(statsCache.body)
         const usdc = getUsdc(idx.chainId)?.address
         if (!usdc) return json({ error: { code: 'NO_USDC', message: 'No USDC is known for the indexed chain.' } }, 500)
-        const rows = await platformRows(idx.db, idx.chainId)
+        const rows = await platformRows(idx.db, idx.chainId, undefined, idx.contract)
         const nowSec = Math.floor(Date.now() / 1000)
         // The platform fee is taken by the real aggregators, which exist on mainnet only. The test routers on testnet charge nothing,
         // so an estimate there would show earnings that never reach the fee wallet.
@@ -411,11 +412,25 @@ const server = Bun.serve({
             balanceUnits = null
           }
         }
+        let tokens: FeeToken[] = []
+        if (recipient) {
+          try {
+            const client = publicClientFor(idx.chainId)
+            const cands = candidateTokens(
+              rows.swaps.map((s) => s.sellToken),
+              rows.events.filter((e) => e.name === 'PlatformFeePaid').map((e) => String(e.args.token ?? '')),
+              usdc,
+            )
+            tokens = await feeWalletTokens((a) => client.multicall(a as never) as never, recipient as Address, cands)
+          } catch {
+            tokens = []
+          }
+        }
         const body = {
           chainId: idx.chainId,
           generatedAt: nowSec,
           stats,
-          fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits, appliesOnThisChain: feeApplies },
+          fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits, tokens, appliesOnThisChain: feeApplies },
           indexer: await indexerView(net),
         }
         statsCache = { key: cacheKey, at: Date.now(), body }
@@ -554,11 +569,11 @@ const server = Bun.serve({
 
       if (url.pathname === '/admin-events') {
         // Owner actions are public chain data; the admin page uses them to list tokens, routers and pending changes.
-        return json({ events: await adminEventsFor(idx.db, { chainId: idx.chainId, limit: clampLimit(url.searchParams.get('limit'), 200, 500) }) })
+        return json({ events: await adminEventsFor(idx.db, { chainId: idx.chainId, contract: idx.contract, limit: clampLimit(url.searchParams.get('limit'), 200, 500) }) })
       }
       if (url.pathname === '/stats') {
         const ix = await indexerView(reqNet ?? defaultNet)
-        return json({ chainId: idx.chainId, indexer: { cursor: ix.cursor, head: ix.head, lagBlocks: ix.lagBlocks }, events: await eventCounts(idx.db, idx.chainId), swaps: await swapCount(idx.db, idx.chainId) })
+        return json({ chainId: idx.chainId, indexer: { cursor: ix.cursor, head: ix.head, lagBlocks: ix.lagBlocks }, events: await eventCounts(idx.db, idx.chainId, idx.contract), swaps: await swapCount(idx.db, idx.chainId) })
       }
       const owner = url.searchParams.get('owner')
       if (!validOwner(owner)) return json({ error: { code: 'INPUT_INVALID', message: 'owner must be an address' } }, 400)
@@ -566,7 +581,7 @@ const server = Bun.serve({
       if (url.pathname === '/swaps') return json({ swaps: await swapsFor(idx.db, { chainId: idx.chainId, owner, limit }) })
       const beforeRaw = url.searchParams.get('before')
       const before = beforeRaw && /^[0-9]{1,12}$/.test(beforeRaw) ? Number(beforeRaw) : undefined
-      const events = await historyFor(idx.db, { chainId: idx.chainId, owner, limit, before })
+      const events = await historyFor(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, limit, before })
       return json({ events, next: events.length === limit ? events[events.length - 1].blockNumber : null })
     }
 

@@ -77,6 +77,9 @@ export interface PlatformStats {
     swapsFeeNotValued: number
     keeperFeeUsdcUnits: string
     keeperFeeOtherTokenCount: number
+    /** Protocol fee the order contract (v3) paid to its treasury, USDC part. Zero on a contract that predates v3. */
+    protocolFeeUsdcUnits: string
+    protocolFeeOtherTokenCount: number
   }
   days: DayPoint[]
   topUsers: UserStat[]
@@ -164,6 +167,8 @@ export function computePlatformStats(
   let swapVol = 0n
   let keeperUsdc = 0n
   let keeperOther = 0
+  let protocolUsdc = 0n
+  let protocolOther = 0
   const recent: ActivityItem[] = []
   const note = (item: ActivityItem) => recent.push(item)
 
@@ -198,6 +203,12 @@ export function computePlatformStats(
           bump(e.blockTime, 'order', leg)
         }
         note({ kind: 'order_filled', owner: e.owner, txHash: e.txHash, time: e.blockTime, usdcUnits: leg === null ? null : leg.toString() })
+        break
+      }
+      case 'PlatformFeePaid': {
+        const amount = big(e.args.amount)
+        if (String(e.args.token ?? '').toLowerCase() === usdc) protocolUsdc += amount
+        else if (amount > 0n) protocolOther += 1
         break
       }
       case 'OrderCancelled':
@@ -243,9 +254,11 @@ export function computePlatformStats(
       if (opts.feeBps) feeEstimate += (leg * BigInt(opts.feeBps)) / 10_000n
     } else if (s.buyToken.toLowerCase() === usdc) {
       leg = big(s.buyAmount)
+      // Bought with the fee on the output: the stored amount is net, so the fee is net * bps / (1 - bps).
+      if (opts.feeBps) feeEstimate += (leg * BigInt(opts.feeBps)) / BigInt(10_000 - opts.feeBps)
     }
-    // The fee is taken from what was sold. When that was not USDC the fee is in another token and is not valued here.
-    if (opts.feeBps && s.sellToken.toLowerCase() !== usdc) feeNotValued += 1
+    // The fee is only taken in USDC. A swap with no USDC side pays no fee.
+    if (opts.feeBps && leg === null) feeNotValued += 1
     if (leg !== null) {
       swapsValued += 1
       swapVol += leg
@@ -278,6 +291,8 @@ export function computePlatformStats(
       swapsFeeNotValued: feeNotValued,
       keeperFeeUsdcUnits: keeperUsdc.toString(),
       keeperFeeOtherTokenCount: keeperOther,
+      protocolFeeUsdcUnits: protocolUsdc.toString(),
+      protocolFeeOtherTokenCount: protocolOther,
     },
     days: [...series].map(([date, d]) => ({ date, orderUnits: d.order.toString(), dcaUnits: d.dca.toString(), swapUnits: d.swap.toString(), totalUnits: (d.order + d.dca + d.swap).toString(), trades: d.trades })),
     topUsers,

@@ -146,7 +146,7 @@ export function useAgentEngine(network: NetworkConfig) {
         ['Max slippage', `${(slippageBps / 100).toFixed(2)}%`],
         ['Route', quote.provider ?? (network.testHarness ? 'test router' : 'aggregator')],
       ]
-      if (quote.platformFee) lines.push([`Platform fee (${(quote.platformFee.bps / 100).toFixed(2)}%)`, `${formatToken(quote.platformFee.amount, sellToken.decimals, 6)} ${sellToken.symbol}`])
+      if (quote.platformFee) lines.push([`Platform fee (${(quote.platformFee.bps / 100).toFixed(2)}%)`, `${formatToken(quote.platformFee.amount, q.decimals, 6)} ${q.symbol}`])
       const valueUsdc = side === 'buy' ? usdcNumber(sellAmount, q.decimals) : usdcNumber(quote.buyAmount, q.decimals)
 
       return {

@@ -209,9 +209,11 @@ describe('platform statistics', () => {
     expect(BigInt(stats.volumeUnits.total)).toBe(BigInt(stats.volumeUnits.orders) + BigInt(stats.volumeUnits.dca) + BigInt(stats.volumeUnits.swaps))
   })
 
-  test('estimates the swap fee only where USDC was sold, and says what it could not value', () => {
-    expect(stats.fees.swapFeeEstimateUnits).toBe(((100_000_000n * 30n) / 10_000n).toString())
-    expect(stats.fees.swapsFeeNotValued).toBe(2)
+  test('estimates the swap fee on the USDC side (sold, or bought with the fee on the output), and counts swaps with no USDC side as unpriced', () => {
+    const sold = (100_000_000n * 30n) / 10_000n
+    const bought = (40_000_000n * 30n) / 9_970n
+    expect(stats.fees.swapFeeEstimateUnits).toBe((sold + bought).toString())
+    expect(stats.fees.swapsFeeNotValued).toBe(1)
     expect(stats.fees.keeperFeeUsdcUnits).toBe('20000')
     expect(stats.fees.keeperFeeOtherTokenCount).toBe(2)
     const off = computePlatformStats(events, swaps, { usdc: USDC, feeBps: null, nowSec: NOW, days: 7, topUsers: 10 })

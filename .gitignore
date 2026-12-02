@@ -17,3 +17,6 @@ data/
 deploy/coolify/*.env
 powershell.cmd
 .scratch
+
+# forge writes the failed-test list here
+/cache/

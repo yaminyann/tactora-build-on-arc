@@ -50,6 +50,8 @@ x-keeper-env: &keeper-env
   KEEPER_INTERVAL_MS: ${KEEPER_INTERVAL_MS:-5000}
   KEEPER_MAX_ACTIONS_PER_TICK: ${KEEPER_MAX_ACTIONS_PER_TICK:-25}
   KEEPER_MIN_BALANCE_USDC: ${KEEPER_MIN_BALANCE_USDC:-1}
+  # Empty = default (on for mainnet, off for testnet). Set false when the keeper fee is very low and you accept paying the gas.
+  KEEPER_REQUIRE_PROFIT: ${KEEPER_REQUIRE_PROFIT:-}
 
 x-indexer-env: &indexer-env
   <<: *backend-env

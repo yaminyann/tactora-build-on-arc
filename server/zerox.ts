@@ -119,7 +119,8 @@ export async function fetchZeroEx(kind: QuoteKind, req: QuoteRequest, signal?: A
   if (req.fee) {
     url.searchParams.set('swapFeeRecipient', req.fee.recipient)
     url.searchParams.set('swapFeeBps', String(req.fee.bps))
-    url.searchParams.set('swapFeeToken', req.sellToken)
+    // Always USDC: the sell token when USDC is sold, otherwise the buy token (the caller sends a fee only when one side is USDC).
+    url.searchParams.set('swapFeeToken', req.sellToken.toLowerCase() === '0x3600000000000000000000000000000000000000' ? req.sellToken : req.buyToken)
   }
 
   const res = await fetch(url, { headers: { '0x-api-key': key, '0x-version': 'v2' }, signal })

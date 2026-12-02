@@ -442,7 +442,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       for (const m of messagesRef.current) if (m.role === 'agent' && m.kind === 'confirm' && m.state === 'waiting') patch(m.id, { state: 'cancelled', note: 'Replaced by a newer command' })
       await startAction(source, intent)
     },
-    [thinking, push, confirmLatest, cancelLatest, say, engine, patch, startAction, chatCtx, modelOn],
+    [thinking, push, confirmLatest, cancelLatest, say, engine, patch, startAction, chatCtx, modelOn, network.isTestnet],
   )
 
   // After a grant, `s.agent` has not re-rendered yet; run the first command with the fresh permission.

@@ -31,6 +31,16 @@ export function gasCostUsdc6(gasUnits: bigint, gasPriceWei: bigint): bigint {
 }
 
 /**
+ * What the router must be quoted and paid. The contract takes its protocol fee in USDC from the spend when USDC is being
+ * spent (buys and DCA), so the swap is for the amount minus that fee, rounded down exactly as the contract does.
+ * A sell spends the coin, so its amount is unchanged (its fee comes out of the USDC output instead).
+ */
+export function swapAmountAfterPlatformFee(sellAmount: bigint, platformFeeBps: number, spendsQuoteToken: boolean): bigint {
+  if (!spendsQuoteToken || platformFeeBps <= 0) return sellAmount
+  return sellAmount - (sellAmount * BigInt(platformFeeBps)) / 10_000n
+}
+
+/**
  * Keeper fee a quote would earn, in 6-decimal USDC units. Sell orders (output is the quote token)
  * pay the fee on the output. Buy-side and DCA orders pay it in the base token, so the quote-token
  * value of the fee is approximated by the input amount, which the base output is worth at the swap price.

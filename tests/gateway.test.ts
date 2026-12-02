@@ -349,3 +349,17 @@ describe('alerts and metrics', () => {
     expect(text).toContain('arc_keeper_last_ok_tick_age_seconds -1')
   })
 })
+
+describe('swap amount after the USDC protocol fee', () => {
+  test('a purchase with USDC is quoted for the spend minus the fee, rounded down like the contract', async () => {
+    const { swapAmountAfterPlatformFee } = await import('../server/keeper-core')
+    expect(swapAmountAfterPlatformFee(1_000_000_000n, 10, true)).toBe(999_000_000n)
+    expect(swapAmountAfterPlatformFee(1_234_567n, 10, true)).toBe(1_234_567n - 1_234n)
+  })
+
+  test('a sell, a zero fee and an older contract leave the amount alone', async () => {
+    const { swapAmountAfterPlatformFee } = await import('../server/keeper-core')
+    expect(swapAmountAfterPlatformFee(5_000n, 10, false)).toBe(5_000n)
+    expect(swapAmountAfterPlatformFee(5_000n, 0, true)).toBe(5_000n)
+  })
+})

@@ -41,6 +41,8 @@ export function indexerStatus(): IndexerStatus {
 interface Open {
   db: Db
   chainId: number
+  /** Lower-case address of the order contract this network reads. History is limited to it. */
+  contract: string
   reader: TxReader
 }
 /** Every chain this process can read history for, keyed by chain id. */
@@ -141,7 +143,7 @@ async function prepare(net: NetKey, own = true): Promise<Prepared | null> {
     // One database connection serves every network: rows carry their chain id.
     const db = sharedDb ?? (await openDb())
     sharedDb = db
-    opened.set(chain.id, { db, chainId: chain.id, reader: readers.tx })
+    opened.set(chain.id, { db, chainId: chain.id, contract: contract.toLowerCase(), reader: readers.tx })
     defaultChainId ??= chain.id
     problems.delete(net)
     if (own) {

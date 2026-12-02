@@ -36,7 +36,7 @@ export interface SwapQuote {
   /** Spender that must hold an ERC-20 allowance for the sell token, when not already approved. */
   allowanceSpender: Address | null
   allowanceActual: bigint | null
-  /** Platform fee already taken out of the sell amount, when the backend charges one. */
+  /** Platform fee in USDC (the quote token), already deducted from the quote, when the backend charges one. */
   platformFee?: { bps: number; amount: bigint }
   /** Present for firm quotes only. */
   transaction?: { to: Address; data: Hex; value: bigint; gas: bigint | null }

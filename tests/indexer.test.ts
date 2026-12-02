@@ -189,3 +189,20 @@ describe('swap verification', () => {
     expect(swapTargetsFor(1)).toEqual([])
   })
 })
+
+describe('history is limited to the active contract', () => {
+  const OLD = '0xa83efe842010dbd470dfe7cc210d61c4edd908aa' as Address
+
+  test('a chain that moved to a new contract does not mix the old events into history or counts', async () => {
+    const db = await freshDb()
+    await indexOnce({ db, reader: reader(20n, LOGS), chainId: 5042002, contract: OLD, startBlock: 0n })
+    const next: RawLog[] = [log(30, 0, 'OrderCreated', { id: 1n, owner: ALICE, base: TBTC })]
+    await indexOnce({ db, reader: reader(40n, next), chainId: 5042002, contract: CONTRACT, startBlock: 25n })
+    // Both contracts have an "order 1" for Alice; each view sees only its own.
+    expect((await historyFor(db, { chainId: 5042002, owner: ALICE, limit: 10, contract: CONTRACT })).length).toBe(1)
+    expect((await historyFor(db, { chainId: 5042002, owner: ALICE, limit: 10, contract: OLD })).length).toBe(2)
+    expect((await historyFor(db, { chainId: 5042002, owner: ALICE, limit: 10 })).length).toBe(3)
+    expect(Object.values(await eventCounts(db, 5042002, CONTRACT)).reduce((a, b) => a + b, 0)).toBe(1)
+    expect(Object.values(await eventCounts(db, 5042002, OLD)).reduce((a, b) => a + b, 0)).toBe(4)
+  })
+})
