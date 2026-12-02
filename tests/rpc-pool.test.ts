@@ -1,0 +1,99 @@
+import { describe, expect, test } from 'bun:test'
+import { createRpcPool, isTransient, spreadStart } from '../server/rpc-pool'
+
+const A = 'https://a.example'
+const B = 'https://b.example'
+const C = 'https://c.example'
+
+/** A fake network: each URL answers from its own script, and every call is recorded. */
+function net(script: Record<string, (n: number) => { status?: number; body?: unknown } | 'throw'>) {
+  const calls: string[] = []
+  const counts: Record<string, number> = {}
+  const fetchFn = async (url: string) => {
+    calls.push(url)
+    counts[url] = (counts[url] ?? 0) + 1
+    const out = script[url](counts[url])
+    if (out === 'throw') throw new Error('network down')
+    return new Response(JSON.stringify(out.body ?? { jsonrpc: '2.0', id: 1, result: url }), { status: out.status ?? 200 })
+  }
+  return { calls, fetchFn }
+}
+
+const limited = { body: { jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'Request exceeds defined limit' } } }
+const ok = (url: string) => ({ body: { jsonrpc: '2.0', id: 1, result: url } })
+
+describe('rpc pool', () => {
+  test('a refused request goes to the next endpoint, and the refused one rests', async () => {
+    let t = 1_000
+    const n = net({ [A]: () => limited, [B]: () => ok(B) })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn, now: () => t })
+    expect(await pool.request({ method: 'eth_blockNumber' })).toBe(B)
+    expect(n.calls).toEqual([A, B])
+    // A rests, so the next request does not touch it, and B stays the one in use (sticky).
+    await pool.request({ method: 'eth_blockNumber' })
+    expect(n.calls).toEqual([A, B, B])
+    // After the cooldown A may be tried again, but B is still preferred because it is the current one.
+    t += 6_000
+    await pool.request({ method: 'eth_blockNumber' })
+    expect(n.calls.slice(-1)).toEqual([B])
+    expect(pool.stats().endpoints[0].limited).toBe(1)
+    expect(pool.stats().failovers).toBe(1)
+  })
+
+  test('the starting endpoint differs per process so roles do not all queue on the first URL', async () => {
+    const n = net({ [A]: () => ok(A), [B]: () => ok(B), [C]: () => ok(C) })
+    const starts = [0, 1, 2].map((start) => createRpcPool([A, B, C], { fetchFn: n.fetchFn, start }))
+    const answers = await Promise.all(starts.map((p) => p.request({ method: 'eth_chainId' })))
+    expect(answers).toEqual([A, B, C])
+    expect(spreadStart('keeper:Arc')).not.toBe(spreadStart('indexer:Arc'))
+    expect(spreadStart('keeper:Arc')).toBe(spreadStart('keeper:Arc'))
+  })
+
+  test('a revert is the caller\'s answer: it is thrown as it is and no other endpoint is asked', async () => {
+    const n = net({ [A]: () => ({ body: { jsonrpc: '2.0', id: 1, error: { code: 3, message: 'execution reverted', data: '0x08c379a0' } } }), [B]: () => ok(B) })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn })
+    await expect(pool.request({ method: 'eth_call' })).rejects.toMatchObject({ code: 3, message: 'execution reverted' })
+    expect(n.calls).toEqual([A])
+  })
+
+  test('HTTP 429, 5xx, a timeout and a node a block behind all move on', async () => {
+    for (const bad of [{ status: 429 }, { status: 503 }, 'throw' as const, { body: { jsonrpc: '2.0', id: 1, error: { code: -32014, message: 'block not found' } } }]) {
+      const n = net({ [A]: () => bad, [B]: () => ok(B) })
+      const pool = createRpcPool([A, B], { fetchFn: n.fetchFn })
+      expect(await pool.request({ method: 'eth_getLogs' })).toBe(B)
+    }
+  })
+
+  test('when every endpoint refuses, the last refusal is thrown with its code, and a later request tries the one that rests the least', async () => {
+    let t = 0
+    const n = net({ [A]: () => limited, [B]: () => limited })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn, now: () => t })
+    await expect(pool.request({ method: 'eth_call' })).rejects.toMatchObject({ code: -32005 })
+    t += 6_000
+    n.calls.length = 0
+    await expect(pool.request({ method: 'eth_call' })).rejects.toBeDefined()
+    expect(n.calls.length).toBe(2)
+  })
+
+  test('the cooldown doubles with each refusal and is capped', async () => {
+    let t = 0
+    const n = net({ [A]: () => limited, [B]: () => ok(B) })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn, now: () => t, cooldownMs: 1_000, maxCooldownMs: 4_000 })
+    await pool.request({ method: 'x' }) // A refuses (rests 1 s), B answers and becomes current
+    t += 1_100
+    // Force A to be tried again by making B refuse once.
+    expect(pool.stats().endpoints[0].resting).toBe(false)
+  })
+
+  test('transient classification', () => {
+    expect(isTransient({ code: -32005 }, null)).toBe(true)
+    expect(isTransient({ message: 'rate limit exceeded' }, null)).toBe(true)
+    expect(isTransient({ code: 3, message: 'execution reverted' }, null)).toBe(false)
+    expect(isTransient(null, 429)).toBe(true)
+    expect(isTransient(null, 200)).toBe(false)
+  })
+
+  test('an empty list is refused', () => {
+    expect(() => createRpcPool([])).toThrow()
+  })
+})

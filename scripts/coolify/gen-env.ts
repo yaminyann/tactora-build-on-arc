@@ -116,15 +116,18 @@ GATEWAY_PROVIDERS=0x,kyber,test-router,test-router-b
 # Optional. Without it only KyberSwap answers on mainnet.
 ZEROEX_API_KEY=
 
-# ---- RPC (comma-separated = failover in order; empty = public RPC) --------------------------------------
-RPC_URL_Arc_Testnet=${carry('RPC_URL_Arc_Testnet', 'https://rpc.testnet.arc.io')}
-RPC_URL_Arc=
+# ---- RPC (comma-separated: each worker starts at a different endpoint and a refused one rests, see docs/rpc-scaling.md) ----
+# The four public endpoints Arc lists, no key needed. Put a paid provider with your own key FIRST when you have one.
+RPC_URL_Arc_Testnet=${carry('RPC_URL_Arc_Testnet', 'https://rpc.testnet.arc.io,https://rpc.blockdaemon.testnet.arc.io,https://rpc.drpc.testnet.arc.io,https://rpc.quicknode.testnet.arc.io')}
+RPC_URL_Arc=${carry('RPC_URL_Arc', 'https://rpc.mainnet.arc.io,https://rpc.blockdaemon.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io,https://rpc.quicknode.mainnet.arc.io')}
+VITE_RPC_URL_ARC_TESTNET=${carry('VITE_RPC_URL_ARC_TESTNET', 'https://rpc.testnet.arc.io,https://rpc.blockdaemon.testnet.arc.io,https://rpc.drpc.testnet.arc.io,https://rpc.quicknode.testnet.arc.io')}
+VITE_RPC_URL_ARC=${carry('VITE_RPC_URL_ARC', 'https://rpc.mainnet.arc.io,https://rpc.blockdaemon.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io,https://rpc.quicknode.mainnet.arc.io')}
 KEEPER_WS_URL_ARC_TESTNET=${carry('KEEPER_WS_URL_ARC_TESTNET', 'wss://rpc.testnet.arc.io')}
 KEEPER_WS_URL_ARC=${carry('KEEPER_WS_URL_ARC', 'wss://rpc.mainnet.arc.io')}
 
 # ---- Indexer ----------------------------------------------------------------------------------------------
 INDEXER_ENABLED=true
-INDEXER_INTERVAL_MS=5000
+INDEXER_INTERVAL_MS=10000
 
 # ---- Database and Redis (docker-compose builds DATABASE_URL and REDIS_URL from these) ------------------------
 POSTGRES_USER=tactora

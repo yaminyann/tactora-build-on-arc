@@ -23,7 +23,11 @@ function rpcUrls(custom: string | undefined, fromFacts: string | undefined, viem
 /** JSON-RPC batching turns the many small reads a page makes into a few requests, which keeps rate limits away. */
 function transportFor(urls: string[]) {
   const one = (u: string) => http(u, { batch: { wait: 25, batchSize: 50 }, retryCount: 2, retryDelay: 400, timeout: 12_000 })
-  return urls.length > 1 ? fallback(urls.map(one), { rank: false }) : one(urls[0])
+  // With several endpoints each visitor starts at a random one (so thousands of visitors spread over all of them) and moves
+  // on to the next when one refuses.
+  const start = urls.length > 1 ? Math.floor(Math.random() * urls.length) : 0
+  const rotated = [...urls.slice(start), ...urls.slice(0, start)]
+  return rotated.length > 1 ? fallback(rotated.map(one), { rank: false }) : one(rotated[0])
 }
 
 const testnetUrls = rpcUrls(env.VITE_RPC_URL_ARC_TESTNET, getChain(arcTestnet.id)?.rpcUrls[0], arcTestnet.rpcUrls.default.http[0])

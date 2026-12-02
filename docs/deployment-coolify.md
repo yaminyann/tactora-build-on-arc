@@ -87,7 +87,7 @@ Compose healthchecks decide readiness: `postgres` and `redis` first, then `api` 
 | `PLATFORM_FEE_BPS`, `PLATFORM_FEE_RECIPIENT` | No (`0`) | Swap fee (max 100 = 1%) and where it is paid |
 | `GATEWAY_PROVIDERS` | No | Quote providers. Default includes both testnet routers; they never answer on mainnet |
 | `ZEROEX_API_KEY` | No | Adds 0x as a provider on mainnet. KyberSwap needs no key |
-| `RPC_URL_Arc`, `RPC_URL_Arc_Testnet` | No | Comma-separated RPC list with failover. Empty uses the public RPC |
+| `RPC_URL_Arc`, `RPC_URL_Arc_Testnet` | No | Comma-separated RPC list (pool: failover, rest after a refusal, a different starting endpoint per role). Empty uses the one public RPC. Use the lists in [rpc-scaling.md](rpc-scaling.md) |
 | `KEEPER_WS_URL_ARC_TESTNET`, `KEEPER_WS_URL_ARC` | No | WebSocket RPC per network so new orders wake that network's keeper immediately |
 | `INDEXER_ENABLED`, `INDEXER_INTERVAL_MS` | No | Indexer worker on by default. Compose builds `DATABASE_URL` for the bundled Postgres. For an external database set `DATABASE_URL` in the compose file yourself; a plain `bun run server` still defaults to SQLite |
 | `TRUSTED_PROXY_HOPS` | No (`2`) | Proxies between the internet and `api`. Coolify's proxy + nginx = 2; add 1 behind Cloudflare |

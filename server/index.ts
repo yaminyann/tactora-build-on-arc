@@ -29,6 +29,7 @@
  *   OPENROUTER_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / AGENT_LLM_URL / AGENT_LLM_DAILY_CALLS  chat model keys, see agent-llm.ts
  */
 import { isApiError, parseQuoteRequest, ZEROEX_SUPPORTED_CHAINS } from './zerox'
+import { rpcPoolStats } from './rpc-pool'
 import { gateway, readAllowance } from './gateway/instance'
 import { NEUTRAL_TAKER, withTakerAllowance } from './gateway/gateway'
 import { renderPrometheus } from './prometheus'
@@ -318,6 +319,8 @@ const server = Bun.serve({
         http: { ...metrics.http, priceCacheEntries: priceCache.size },
         keeper: metrics.keeper,
         gateway: gateway.status(),
+        // Per endpoint: requests sent and times it refused (rate limit, 5xx, timeout). A rising number means add endpoints.
+        rpc: rpcPoolStats(),
       })
     }
 

@@ -1,0 +1,62 @@
+# RPC rate limits: what happens and the plan to scale past them
+
+## What happened
+
+The public Arc endpoints answer `Request exceeds defined limit` (JSON-RPC code -32005) when too many requests come from one address. It showed up on Arc Testnet when the keeper, the indexer, the API and a test run all used `https://rpc.testnet.arc.io` from one machine: keeper ticks failed ("keeper ticks are failing: Request exceeds defined limit"), test scenarios timed out, and orders that were ready waited. Arc's documentation states no rate limit, so the number is unknown; what is known is that one endpoint refused at this load.
+
+## Where the traffic comes from
+
+| Source | Calls | Whose address the endpoint sees |
+|---|---|---|
+| Browser (each visitor) | multicall batches for balances, orders, oracle prices, a few every few seconds per open tab | the visitor's own address |
+| Keeper (one per network) | each tick: order and DCA counters, one multicall for the open set, one for oracle prices, gas price when it acts, plus a WebSocket for new orders | the server |
+| Indexer (one per network) | block number and a log range every interval | the server |
+| API | health, platform statistics, the fee wallet balance, quote gateway (the aggregator's HTTP, not RPC) | the server |
+| Test scripts | many calls in bursts | the developer's machine |
+
+The visitors scale by themselves (each has an address); the server side is what concentrates on one address, so that is what needs the work.
+
+## Phase 0: in the code (this change)
+
+- **RPC pool** (`server/rpc-pool.ts`): with several URLs in `RPC_URL_Arc_Testnet` / `RPC_URL_Arc`, a refused request (rate limit, a node a block behind, HTTP 429 or 5xx, a timeout) goes to the next endpoint and the refused one rests for 5 s, doubling up to 2 minutes. A revert or bad request is thrown as it is.
+- **Sticky and spread**: one endpoint serves a process until it fails (so a keeper does not read one block from one provider and the next from a provider that is behind), and each role starts at a different endpoint (keeper, indexer and API are different starting points), so they do not all queue on the first URL.
+- **Fewer keeper reads**: the fee parameters and the keeper balance are reused for 30 s (`KEEPER_PARAMS_TTL_MS`, `KEEPER_BALANCE_TTL_MS`) instead of being read every tick.
+- **Indexer interval 10 s** (was 5 s): history lags a little more, orders themselves are read from the chain by the browser and the keeper.
+- **Browser**: with several URLs in `VITE_RPC_URL_*` each visitor starts at a random one, so visitors spread over all providers.
+- **Visibility**: `/metrics` (operator) has `rpc`: per endpoint requests sent and times it refused. A rising `limited` means add endpoints or a paid key.
+
+## Phase 1: configuration, free, do now
+
+Arc lists these public endpoints (no key; all eight answered `eth_chainId` correctly when checked). Set them in Coolify:
+
+```
+RPC_URL_Arc_Testnet=https://rpc.testnet.arc.io,https://rpc.blockdaemon.testnet.arc.io,https://rpc.drpc.testnet.arc.io,https://rpc.quicknode.testnet.arc.io
+RPC_URL_Arc=https://rpc.mainnet.arc.io,https://rpc.blockdaemon.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io,https://rpc.quicknode.mainnet.arc.io
+VITE_RPC_URL_ARC_TESTNET=(the same list as RPC_URL_Arc_Testnet)
+VITE_RPC_URL_ARC=(the same list as RPC_URL_Arc)
+KEEPER_WS_URL_ARC_TESTNET=wss://rpc.testnet.arc.io
+KEEPER_WS_URL_ARC=wss://rpc.mainnet.arc.io
+```
+
+`RPC_URL_*` is read by `api` and the workers (restart them); `VITE_RPC_URL_*` by `web` (restart). Known behaviour of the primary endpoint (from Arc's docs): `eth_getLogs` ranges above 10,000 blocks are refused (-32012; the indexer already halves its range when refused), and pinning `toBlock` to a value from `eth_blockNumber` can hit a backend that is a block behind (-32014; the pool treats that as retry).
+
+The limits of the other public endpoints are not documented either, so watch `/metrics` after the change.
+
+## Phase 2: before mainnet is announced
+
+1. **A paid or keyed provider first in the list.** Arc's node-providers page names Alchemy, Blockdaemon, dRPC, Goldsky and QuickNode; Alchemy's mainnet URL needs a key (`https://arc-mainnet.g.alchemy.com/v2/<key>`). Plans, prices and limits are on the providers' own sites (Arc's page gives none). Put the keyed URL first and the public ones after it as a fallback.
+2. **A separate key per role** (keeper, indexer, API, browser). A browser key is public: restrict it by domain or use a lower plan, never the keeper's key.
+3. **Keeper WebSocket** (`KEEPER_WS_URL_ARC`) so new orders wake the keeper at once and the poll interval can be longer.
+4. **Alerts**: the existing "keeper ticks are failing" alert plus a webhook (`ALERT_WEBHOOK_URL`) so an RPC problem reaches you before a trader does.
+
+## Phase 3: when traffic grows
+
+1. **Caching proxy for browser reads** (`/api/rpc/<network>`): the API forwards only read methods (`eth_call`, `eth_getLogs`, `eth_blockNumber`, balances, blocks) and caches each answer in Redis for about one block time with request coalescing, so a thousand visitors reading the same oracle price cost one upstream call. Rate limits per client already exist. The browser then uses the proxy first and the providers as a fallback. Build this when the visitor count makes the providers' per-key limits the bottleneck.
+2. **Keeper sharding** (`KEEPER_SHARD`): order ids split across keepers, each with its own key and RPC budget.
+3. **Your own Arc node** (Arc's "Run an Arc node" guide and node requirements) behind the pool for the keeper and indexer, so the busiest, most latency-sensitive traffic does not depend on a third party.
+
+## What to check after each phase
+
+- `/metrics` `rpc[].endpoints[].limited` stays near zero; `failovers` low.
+- Keeper log has no "could not be sent" lines and the admin System tab shows a recent "Last tick".
+- Order fills still happen within a few seconds of a trigger (test with the Testnet tools price).

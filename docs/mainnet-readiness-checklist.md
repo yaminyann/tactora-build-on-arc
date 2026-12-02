@@ -21,7 +21,7 @@ Legend: **Done** = verified by an automated or live test (evidence given). **Par
 | 1.11 | Oracle quality on mainnet: Chainlink feeds have a 24 h heartbeat and about 0.5% deviation threshold | **Open** | Stop-loss and trailing triggers follow a lagging price. A low-latency or second oracle (Data Streams, Pyth) with a deviation guard is not built |
 | 1.12 | `renounceOwnership` disabled; two-step ownership transfer | Done | Live scenario "ownership" |
 | 1.13 | Pause blocks creation and execution but never cancel, refund or expiry | Done | Live scenario "pause" |
-| 1.14 | Minimum order size to keep dust out | Done (testnet) | Live: 0.05 USDC rejected with minimum 0.1. Choose the mainnet value deliberately |
+| 1.14 | Minimum order size to keep dust out | Done (testnet) | Live: 0.05 USDC rejected with minimum 0.1. Mainnet value decided: 1 USDC (the 0.01 USDC flat keeper fee is then 1% of the smallest order) |
 | 1.15 | Fee-on-transfer, rebasing and blocklist tokens | **Open** | Documented as unsupported (security.md T7). Only list plain tokens; test each real token on a fork |
 | 1.16 | Swap-target policy: never allowlist a token or any contract that holds privileges over the orders contract | **Owner** | The contract only checks non-zero, not self, has code. Governance rule, not code |
 | 1.17 | Real aggregator calldata survives the exact-spend and net-output checks | **Open** | `scripts/fork-mainnet-test.ts` is written but stock anvil cannot move Arc USDC; needs Arc's Foundry fork |
