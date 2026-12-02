@@ -23,6 +23,7 @@ async function seed() {
   await ev(db, 'OrderExecuted', ALICE, '7', 5, '0xt1', { id: '7', owner: ALICE, amountIn: '1000000', net: '990000', keeperFee: '0', executionPrice: '80000000000000000000000' })
   await ev(db, 'PlatformFeePaid', null, null, 5, '0xt1', { token: USDC, treasury: BOB, amount: '990' }, 1)
   await ev(db, 'KeeperFlatFeePaid', null, null, 5, '0xt1', { keeper: BOB, amount: '10000' }, 2)
+  await ev(db, 'DcaCreated', ALICE, '3', 1, '0xc2', { id: '3', owner: ALICE, plan: { base: TBTC } })
   await ev(db, 'DcaExecuted', ALICE, '3', 6, '0xt2', { id: '3', owner: ALICE, amountIn: '2000000', net: '1900000', keeperFee: '0' })
   await ev(db, 'OrderExecuted', ALICE, '8', 7, '0xt3', { id: '8', owner: ALICE, amountIn: '5000000', net: '4900000', keeperFee: '0', executionPrice: '1' })
   await ev(db, 'OrderExecuted', BOB, '9', 7, '0xt3', { id: '9', owner: BOB, amountIn: '5000000', net: '4900000', keeperFee: '0', executionPrice: '1' }, 1)
@@ -45,14 +46,14 @@ describe('paged history', () => {
   test('historyPage cuts by page, reports the total and pages, and never runs past the last page', async () => {
     const db = await seed()
     const first = await historyPage(db, { chainId: 1, owner: ALICE, page: 1, limit: 3 })
-    expect(first.total).toBe(4)
+    expect(first.total).toBe(5)
     expect(first.pages).toBe(2)
     expect(first.rows).toHaveLength(3)
     const last = await historyPage(db, { chainId: 1, owner: ALICE, page: 99, limit: 3 })
     expect(last.page).toBe(2)
-    expect(last.rows).toHaveLength(1)
+    expect(last.rows).toHaveLength(2)
     const all = [...first.rows, ...last.rows]
-    expect(new Set(all.map((r) => r.id)).size).toBe(4)
+    expect(new Set(all.map((r) => r.id)).size).toBe(5)
     // Newest first.
     expect(all.map((r) => r.blockNumber)).toEqual([...all.map((r) => r.blockNumber)].sort((a, b) => b - a))
   })
@@ -93,7 +94,7 @@ describe('activity log', () => {
   test('decodes the order type and the fees of the filling transaction', async () => {
     const db = await seed()
     const page = await activityPage(db, { chainId: 1, owner: ALICE, page: 1, limit: 20, contract: CONTRACT })
-    const creations = await orderCreations(db, { chainId: 1, owner: ALICE, contract: CONTRACT, ids: ['7', '8'] })
+    const creations = await orderCreations(db, { chainId: 1, owner: ALICE, contract: CONTRACT, ids: ['7', '8', '3'] })
     const fees = await feeEventsFor(db, { chainId: 1, contract: CONTRACT, txHashes: page.rows.map((r) => r.txHash) })
     const rows = decodeActivity(page.rows, creations, fees, USDC)
     const stop = rows.find((r) => r.txHash === '0xt1')!
@@ -102,7 +103,7 @@ describe('activity log', () => {
     const batched = rows.find((r) => r.txHash === '0xt3')!
     expect(batched).toMatchObject({ protocolFee: null, flatFee: null, feeNote: 'batched' })
     const dca = rows.find((r) => r.kind === 'dca')!
-    expect(dca).toMatchObject({ type: 'DCA buy', side: 'buy', amountIn: '2000000', net: '1900000' })
+    expect(dca).toMatchObject({ type: 'DCA buy', side: 'buy', amountIn: '2000000', net: '1900000', base: TBTC })
     const swap = rows.find((r) => r.kind === 'swap')!
     expect(swap).toMatchObject({ type: 'Market swap', side: 'buy', base: TBTC, feeNote: 'in-price', protocolFee: null })
   })

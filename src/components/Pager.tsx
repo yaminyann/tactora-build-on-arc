@@ -7,7 +7,7 @@ import { Button } from './ui'
 export function Pager({ page, pages, total, onPage, busy, className }: { page: number; pages: number; total?: number; onPage: (page: number) => void; busy?: boolean; className?: string }) {
   if (pages <= 1) return null
   return (
-    <nav aria-label="Pages" className={className ?? 'flex items-center justify-between gap-2 border-t border-line px-3 py-2 text-xs text-mute'}>
+    <nav aria-label="Page controls" className={className ?? 'flex items-center justify-between gap-2 border-t border-line px-3 py-2 text-xs text-mute'}>
       <Button variant="ghost" className="min-h-[36px] px-3 text-xs" disabled={page <= 1 || busy} onClick={() => onPage(page - 1)}>
         Previous
       </Button>

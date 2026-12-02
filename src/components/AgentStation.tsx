@@ -740,7 +740,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
                 e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 128)}px`
               }}
               onKeyDown={onKey}
-              placeholder={`Ask or describe a trade, for example: Buy $100 worth of ${example} when the price drops 5%`}
+              placeholder="Ask or describe a trade"
               autoComplete="off"
               className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-ink outline-none placeholder:text-mute"
             />

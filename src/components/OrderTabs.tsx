@@ -5,6 +5,7 @@ import { clsx } from 'clsx'
 import { useDcas, useExecutionLogs, useNowSeconds, useOracle, useOrders } from '@/trading/hooks'
 import { useLocalTrades } from '@/trading/localTrades'
 import { useServerSwaps } from '@/trading/history'
+import { activityTable, useActivity } from '@/trading/activity'
 import { useTx } from '@/trading/tx'
 import { ordersAbi } from '@/trading/ordersAbi'
 import { averagePrice18, formatPrice18, formatToken } from '@/trading/math'
@@ -13,13 +14,14 @@ import { fmtDateTime } from '@/trading/format'
 import { ORDER_TYPE_LABEL, Side, Status, type DcaView, type OrderView } from '@/trading/types'
 import type { NetworkConfig } from '@/trading/networks'
 import { Empty, Notice, Panel, Skeleton } from './ui'
-import { DcaTable, OpenOrdersTable, OrderHistoryTable, Table, TxLink, lookupToken } from './OrderTables'
+import { DcaTable, OpenOrdersTable, OrderHistoryTable, ServerTable, Table, TxLink, lookupToken } from './OrderTables'
 
 const TABS = [
   { id: 'open', label: 'Open orders' },
   { id: 'dca', label: 'DCA plans' },
   { id: 'history', label: 'Order history' },
   { id: 'trades', label: 'Trades' },
+  { id: 'fees', label: 'Fees and gas' },
   { id: 'positions', label: 'Positions' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
@@ -27,11 +29,14 @@ type TabId = (typeof TABS)[number]['id']
 export function OrderTabs({ network }: { network: NetworkConfig }) {
   const { address } = useAccount()
   const [tab, setTab] = useState<TabId>('open')
+  // The Trades and Fees tabs read one page at a time from the backend history (20 rows a page), not the whole log.
+  const [pageNo, setPageNo] = useState(1)
   const orders = useOrders(network, address)
   const dcas = useDcas(network, address)
   const logs = useExecutionLogs(network, address)
   const local = useLocalTrades().filter((t) => t.chainId === network.chainId)
   const serverSwaps = useServerSwaps(network.chainId, address)
+  const activity = useActivity(network.chainId, address, pageNo)
   const tx = useTx(network)
   const qc = useQueryClient()
 
@@ -98,6 +103,12 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
         body = <OrderHistoryTable network={network} orders={all.filter((o) => o.status !== Status.OPEN)} logs={logList} />
         break
       case 'trades': {
+        // With the backend history running, the server cuts the list into pages. Without it the browser builds the list itself, below.
+        if (activity.data && (activity.data.total > 0 || !activity.isError)) {
+          const t = activityTable(activity.data.rows, network.bases, network.quote, 'trades')
+          body = activity.data.total === 0 ? <Empty title="No trades yet">Filled orders, DCA buys and market swaps appear here.</Empty> : <ServerTable head={t.head} rows={t.rows} hashes={activity.data.rows.map((r) => r.txHash)} chainId={network.chainId} page={activity.data.page} pages={activity.data.pages} total={activity.data.total} busy={activity.isFetching} onPage={setPageNo} />
+          break
+        }
         const rows: { time: number; cells: React.ReactNode[] }[] = []
         for (const o of all.filter((x) => x.status === Status.EXECUTED)) {
           const t = lookupToken(network, o.base)
@@ -183,6 +194,25 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
             {logs.data?.partial && <div className="px-3 pb-3"><Notice>Execution history may be incomplete because the RPC limited the log range. It will keep filling in on the next refresh.</Notice></div>}
           </>
         )
+        break
+      }
+      case 'fees': {
+        if (activity.isError || !activity.data) {
+          body = <div className="p-4"><Notice tone="warn" title="The history service is not available">Fees and gas are read from the backend history. It will retry on its own; nothing is estimated in the meantime.</Notice></div>
+          break
+        }
+        const t = activityTable(activity.data.rows, network.bases, network.quote, 'fees')
+        body =
+          activity.data.total === 0 ? (
+            <Empty title="No fees yet">Fees appear after your first filled order, DCA buy or swap.</Empty>
+          ) : (
+            <>
+              <ServerTable head={t.head} rows={t.rows} hashes={activity.data.rows.map((r) => r.txHash)} chainId={network.chainId} page={activity.data.page} pages={activity.data.pages} total={activity.data.total} busy={activity.isFetching} onPage={setPageNo} />
+              <div className="px-3 pb-3">
+                <Notice>Protocol and flat keeper fees are paid in USDC out of the fill. Gas is the filling transaction's: the keeper pays it and the flat fee covers it. A dash means the chain logs cannot say, and a swap's fee is inside its price.</Notice>
+              </div>
+            </>
+          )
         break
       }
       case 'positions':

@@ -39,6 +39,32 @@ Examples the built-in rules understand:
 
 **Missing details are asked for.** "buy bitcoin" asks how much USDC; a DCA without a length asks for one. Prices and amounts are never invented. A percentage move ("if it drops 5%") uses the oracle price shown in the answer.
 
+## Languages
+
+The agent reads and answers in **English, Bangla, Banglish** (Bangla in Latin letters), **Hindi and Hinglish**. Fixed rules on the device do the work (`src/trading/agent/lang.ts`): the language of a message is detected from its script and from word lists, Bangla and Hindi words for buy, sell and dollars (and non-Latin digits) are rewritten to the words the command rules know, and look-ups ("amar balance dekhao", "मेरा बैलेंस दिखाओ", "ফি কত") become read-only commands. Reply templates exist in all five languages; a phrase without a translation falls back to English. With the optional model on, free-form questions are answered in the language of the message, in the same tone.
+
+The agent never states a figure from memory. Balance, orders, prices, trade history and fees are answered by the app from live data (wallet reads, the oracle, the indexer) and shown as tables. If the history service is down, it says so instead of guessing.
+
+## Trade history and fees in chat
+
+`history`, `history page 2` and `fees` (also in plain words, in any supported language) read the backend's paged trade log (`GET /api/activity`, see [indexer.md](indexer.md)). The table has the date, order type (Market, Limit, Stop-loss, Take-profit, Stop-limit, Trailing stop, OCO, DCA), pair, amount, received amount, price and fees. The fee table splits the protocol fee, the flat keeper fee and the gas of the filling transaction. A figure the chain logs cannot give is a dash: a transaction that filled several orders at once cannot be split between them ("batched"), and a market swap's platform fee is inside its price ("in price"). Gas is the keeper's (the flat fee covers it) and is not added to the total.
+
+## Order confirmation card
+
+Every action is a card in the chat before anything is signed. It shows the pair and amounts, the exact terms from live data, a **fee breakdown** (protocol fee, flat keeper fee, total; read from the contract's own settings, and left out when the contract cannot report them), a **small-order warning** when the fees are about as large as the slippage limit (the same test as the order form), and the buttons **Confirm and sign**, **Edit** and **Cancel**. Two to three suggestion chips in the user's language sit above the input. Chips are fixed by what was just answered, and each is one command of the strict grammar.
+
+## One conversation per wallet
+
+Each wallet has one continuous thread, kept by the backend in the `chat_messages` table (`id, wallet_address, role, content, metadata_json, created_at`, with an index on `(wallet_address, created_at desc)`). There is no delete, no edit and no second thread, in the page or in the API.
+
+- **Sign-in.** The wallet signs one plain message (no transaction, no gas) the first time the Agent opens in a tab. The session token lasts 24 hours and is kept for the tab only. Smart-contract wallets (the passkey wallet) work through ERC-1271. If the visitor declines, or the backend has no database, the conversation still works and stays on the page; the page says so and offers to save it.
+- **Loading.** Opening the Agent loads the newest 30 messages. **Load older messages** at the top adds 30 more each time (cursor paging, one indexed read).
+- **Survives navigation.** The thread lives above the pages, so leaving for Trade or Dashboard and coming back shows the same conversation at once.
+- **Saving.** Every message is saved as it is written, in order, and retried if the network drops. A proposal is saved as shown; when it ends, a short status note records the result. A proposal read back from the store is never "waiting": it has no function to run, so a stale quote cannot be signed after a reload.
+- **Model context.** Only the last 10 to 12 messages go to the optional model, quoted as data. For a signed-in wallet the server reads them from its own database, so the browser cannot forge them.
+
+API: `POST /api/auth/user/challenge`, `POST /api/auth/user/login`, `POST /api/auth/user/logout`, `GET /api/chat?limit=30&before=<cursor>`, `POST /api/chat` (up to 20 messages per request, 8,000 characters each). Every `/chat` call needs the bearer token of the wallet whose thread it is.
+
 ## Optional language model
 
 Off until the admin switches it on in **Platform > Agent chat model** (platform admin wallet, or `ADMIN_TOKEN`). Keys live only in the backend environment; [api-keys.md](api-keys.md) says where to get each one.
@@ -106,7 +132,7 @@ After that, commands inside the permission do not ask for permission again. The 
 - Limits and scopes are checked before the readback, so an over-limit command never reaches a confirmation.
 - Untrusted text never becomes an instruction: only the user's own typing is read, and nothing from a page, token name or quote is executed. Model output is only ever a candidate command for the strict parser.
 - Chat rewrites are shown before they are used, and a rewrite that the strict parser rejects is discarded.
-- Messages are kept in memory for the open tab and are not saved.
+- The conversation is saved per wallet (see "One conversation per wallet" below).
 
 ## Code map
 
@@ -116,6 +142,13 @@ After that, commands inside the permission do not ask for permission again. The 
 | `src/trading/agent/engine.ts` | Intent to plan (validation, quotes, oracle) and plan to transactions |
 | `src/trading/agent-permission.ts` | Grant, limits, scopes, daily usage, the gate. Pure, tested |
 | `src/components/AgentStation.tsx` | Chat, confirmation cards, permission panel |
+| `src/trading/agent/lang.ts` | Language detection, other-language look-ups, reply templates (en, bn, banglish, hi, hinglish) |
+| `src/trading/agent/fees.ts` | Fee breakdown and the small-order test for the confirmation card |
+| `src/trading/agent/chips.ts` | The follow-up buttons above the input |
+| `src/trading/agent/messages.ts` | Message types, and how they are saved and read back |
+| `src/trading/agent/chatStore.tsx` | The per-wallet thread: sign-in, load, load older, save, retry |
+| `src/trading/activity.ts`, `server/activity.ts` | The paged trade and fee log, client and server |
+| `server/chat-store.ts`, `server/user-auth.ts` | Saved messages and the wallet sign-in |
 
 ## Extending it
 

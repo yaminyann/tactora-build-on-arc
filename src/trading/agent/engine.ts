@@ -69,6 +69,12 @@ export function useAgentEngine(network: NetworkConfig) {
   const tokens = useTokenList(network).tokens
   const account = useAccountSummary(network)
   const protocol = useProtocolConfig(network)
+  const { data: protocolData, refetch: refetchProtocol } = protocol
+  /**
+   * The contract's fee settings, read now if they have not arrived yet. null means this contract cannot say (an older version
+   * without protocolConfig), and then the card shows no fee breakdown at all: a zero must never stand in for "unknown".
+   */
+  const protocolNow = useCallback(async () => (protocolData !== undefined ? protocolData : ((await refetchProtocol()).data ?? null)), [protocolData, refetchProtocol])
   const q = network.quote
 
   const resolveToken = useCallback(
@@ -319,7 +325,8 @@ export function useAgentEngine(network: NetworkConfig) {
         if (min > 0n && valueQuote < min) return fail(`That is below the minimum order size of ${formatToken(min, q.decimals, 6)} ${q.symbol}.`)
       }
 
-      const orderFees = feeBreakdown({ value: valueQuote, platformBps: protocol.data?.platformFeeBps ?? 0, keeperBps: protocol.data?.keeperFeeBps ?? 0, flat: protocol.data?.keeperFlatFee ?? 0n, slippageBps, decimals: q.decimals, symbol: q.symbol })
+      const cfg = await protocolNow()
+      const orderFees = cfg ? feeBreakdown({ value: valueQuote, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol }) : undefined
       const execPrice = intent.kind === 'stop_limit' ? second : intent.kind === 'oco' ? first : first || now
       const estimate = buy ? baseForQuote(amountIn, execPrice, base.decimals, q.decimals) : quoteForBase(amountIn, execPrice, base.decimals, q.decimals)
       const out = buy ? base : q
@@ -362,7 +369,7 @@ export function useAgentEngine(network: NetworkConfig) {
         },
       }
     },
-    [address, resolveToken, ordersReady, q, resolveAmount, client, slippageBps, expiryDays, ensureAllowance, tx, protocol.data],
+    [address, resolveToken, ordersReady, q, resolveAmount, client, slippageBps, expiryDays, ensureAllowance, tx, protocolNow],
   )
 
   // ---------- DCA ----------
@@ -385,7 +392,8 @@ export function useAgentEngine(network: NetworkConfig) {
       const cap = intent.cap ? parsePrice18(intent.cap) : 0n
       if (intent.cap && !cap) return fail('The price cap is not valid.')
 
-      const dcaFees = feeBreakdown({ value: perBuy, platformBps: protocol.data?.platformFeeBps ?? 0, keeperBps: protocol.data?.keeperFeeBps ?? 0, flat: protocol.data?.keeperFlatFee ?? 0n, slippageBps, decimals: q.decimals, symbol: q.symbol })
+      const cfg = await protocolNow()
+      const dcaFees = cfg ? feeBreakdown({ value: perBuy, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol }) : undefined
       return {
         ok: true,
         plan: {
@@ -415,7 +423,7 @@ export function useAgentEngine(network: NetworkConfig) {
         },
       }
     },
-    [address, resolveToken, ordersReady, q, balanceOf, slippageBps, ensureAllowance, tx, protocol.data],
+    [address, resolveToken, ordersReady, q, balanceOf, slippageBps, ensureAllowance, tx, protocolNow],
   )
 
   // ---------- manage ----------

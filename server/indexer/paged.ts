@@ -133,13 +133,16 @@ export async function activityPage(db: Db, q: { chainId: number; owner: string; 
   }
 }
 
-/** The creation record of each order id: type, side and token. A fill event does not repeat them. */
+/**
+ * The creation record of each order or DCA plan: type, side and token. A fill event does not repeat them. Orders and plans count
+ * their ids separately, so the map is keyed "order:7" or "dca:3".
+ */
 export async function orderCreations(db: Db, q: { chainId: number; owner: string; ids: string[]; contract?: string }): Promise<Map<string, Record<string, unknown>>> {
   const out = new Map<string, Record<string, unknown>>()
   if (q.ids.length === 0) return out
   const c = (q.contract ?? '').toLowerCase()
-  const rows = (await db`select item_id, args from events where chain_id = ${q.chainId} and (${c} = '' or contract = ${c}) and owner = ${q.owner.toLowerCase()} and name = 'OrderCreated' and item_id in ${db(q.ids)}`) as { item_id: string; args: string }[]
-  for (const r of rows) out.set(r.item_id, JSON.parse(r.args) as Record<string, unknown>)
+  const rows = (await db`select name, item_id, args from events where chain_id = ${q.chainId} and (${c} = '' or contract = ${c}) and owner = ${q.owner.toLowerCase()} and (name = 'OrderCreated' or name = 'DcaCreated') and item_id in ${db(q.ids)}`) as { name: string; item_id: string; args: string }[]
+  for (const r of rows) out.set(`${r.name === 'DcaCreated' ? 'dca' : 'order'}:${r.item_id}`, JSON.parse(r.args) as Record<string, unknown>)
   return out
 }
 

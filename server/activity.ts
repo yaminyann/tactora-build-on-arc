@@ -85,9 +85,10 @@ export function decodeActivity(raw: ActivityRaw[], creations: Map<string, Record
     const single = (fills.get(r.txHash) ?? 0) <= 1
     const feeFields = single ? { protocolFee: protocolOf(r.txHash), flatFee: flatOf(r.txHash), feeNote: null } : { protocolFee: null, flatFee: null, feeNote: 'batched' as const }
     if (r.name === 'DcaExecuted') {
-      return { ...base, kind: 'dca', type: 'DCA buy', side: 'buy', base: null, sellToken: null, buyToken: null, amountIn: str(args.amountIn), net: str(args.net), price18: null, ...feeFields }
+      const plan = (r.itemId ? creations.get(`dca:${r.itemId}`)?.plan : undefined) as Record<string, unknown> | undefined
+      return { ...base, kind: 'dca', type: 'DCA buy', side: 'buy', base: str(plan?.base), sellToken: null, buyToken: null, amountIn: str(args.amountIn), net: str(args.net), price18: null, ...feeFields }
     }
-    const created = r.itemId ? creations.get(r.itemId) : undefined
+    const created = r.itemId ? creations.get(`order:${r.itemId}`) : undefined
     const params = (created?.params ?? {}) as Record<string, unknown>
     const type = ORDER_TYPE_LABEL[Number(params.orderType)] ?? 'Order'
     const side = params.side === undefined ? null : Number(params.side) === 0 ? 'buy' : 'sell'

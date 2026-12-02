@@ -684,7 +684,7 @@ const server = Bun.serve({
         }
         const usdcAddr = getUsdc(idx.chainId)?.address
         const r = await activityPage(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, page: pageNo, limit: pageLimit })
-        const ids = [...new Set(r.rows.filter((x) => x.src === 'e' && x.name === 'OrderExecuted' && x.itemId).map((x) => x.itemId as string))]
+        const ids = [...new Set(r.rows.filter((x) => x.src === 'e' && x.itemId).map((x) => x.itemId as string))]
         const creations = await orderCreations(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, ids })
         const feeEvents = await feeEventsFor(idx.db, { chainId: idx.chainId, contract: idx.contract, txHashes: [...new Set(r.rows.map((x) => x.txHash))] })
         const rows = decodeActivity(r.rows, creations, feeEvents, usdcAddr ?? '')

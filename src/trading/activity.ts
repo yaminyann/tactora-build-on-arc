@@ -102,7 +102,8 @@ export function activityTable(rows: ActivityRowDto[], tokens: TokenLike[], quote
       if (p > 0n) price = formatPrice18(p)
     }
     const when = fmtDateTime(r.time)
-    const kind = r.side ? `${r.type} ${r.side}` : r.type
+    // "Limit sell", "Market buy", "DCA buy": the side is part of the name for DCA and says nothing more.
+    const kind = r.kind === 'order' && r.side ? `${r.type} ${r.side}` : r.kind === 'swap' && r.side ? `Market ${r.side}` : r.type
     const pair = base ? `${base.symbol}/${quote.symbol}` : '-'
     const p = big(r.protocolFee)
     const f = big(r.flatFee)
