@@ -273,3 +273,13 @@ Order contract `0xb7b2736a0a1720dff95fe0eaa35575955b71d084` (protocol fee 0.10% 
 - Tiny orders round the fee down to zero, which is harmless (no revert, no fee).
 - The keeper log showed no reverts. Measured gas per execution is about 0.007 USDC at 25 gwei, so a 0.01% keeper fee only covers gas above about 70 USDC per order.
 
+## v3 with a flat keeper fee in USDC (2026-12-02)
+
+Order contract `0x15564c7638ec9af9d3bc9006564008e1acb667f9`: protocol fee 0.10% and a flat keeper fee of 0.01 USDC per execution, both in USDC (percentage keeper fee 0). It replaced `0xb7b2736a0a1720dff95fe0eaa35575955b71d084` (percentage keeper fee in the bought coin).
+
+- Foundry: 225 tests pass (6 new for the flat fee), contract 23,756 of 24,576 bytes.
+- `scripts/verify-v3.ts` (headless Chrome with the test wallet): 21 of 21 checks pass, including the order form text "takes 0.01 USDC flat; protocol fee 0.10% in USDC". The test wallet now retries on the public RPC's rate limit; without that two earlier runs lost one check each to it.
+- On chain: 24 executions (20 orders and 4 DCA runs) paid exactly 0.24 USDC of keeper fee (0.01 each) and the fee wallet received the protocol fee in USDC only.
+- `server/testnet/e2e.ts`: 11 of 14 scenarios passed directly (oracle, limit sell, stop-loss, trailing, OCO, cancel, expiry refund, DCA, market swap, minimum size, paged views). Take-profit, stop-limit and the executeMany batch did not give a clean pass on this contract: the public RPC rate limit, test orders left open by earlier failed runs, and a drained test router (it pays sells from its own USDC) kept them from finishing, and the testnet wallets then had no more USDC to refill the router. The keeper log shows `activateStop` and `executeMany` transactions confirmed during these runs, and the same scenarios passed on the previous contract, but treat them as not re-confirmed here.
+- A flat fee is a larger share of a small order: on a 2 USDC sell 0.01 USDC is 0.5%, which is enough to keep a limit order with a thin margin from filling. Use a minimum order size of about 10 USDC on mainnet (0.1%).
+- The keeper now logs one line per transaction and an "alive" line every 10 minutes.

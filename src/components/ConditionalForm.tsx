@@ -114,6 +114,9 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
         : quoteForBase(amountIn, execPrice, base.decimals, network.quote.decimals)
       : null
   const outToken = buy ? base : network.quote
+  // The flat keeper fee as a share of this order (rounded up), so a small order is warned about before it is placed.
+  const orderQuote = buy ? amountIn : estimate
+  const flatBps = orderQuote !== null && orderQuote > 0n && flatFee > 0n ? Number((flatFee * 10_000n + orderQuote - 1n) / orderQuote) : 0
   const floor = estimate !== null ? applySlippage(estimate, slippageBps) : null
 
   const submit = async () => {
@@ -220,9 +223,9 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
         <Row label="Execution" value={feeText} tone="mute" />
       </div>
 
-      {keeperBps !== undefined && slippageBps < keeperBps + platformBps + 5 && (
+      {keeperBps !== undefined && slippageBps < keeperBps + platformBps + flatBps + 5 && (
         <Notice tone="warn" title="Slippage is lower than the fees">
-          The fees ({pct(keeperBps + platformBps)}) come out of the output, so with a slippage limit of {pct(slippageBps)} this order may never fill. Raise the slippage in Settings, Trading.
+          The fees (about {pct(keeperBps + platformBps + flatBps)} of this order, the flat keeper fee included) come out of the output, so with a slippage limit of {pct(slippageBps)} this order may never fill. Raise the slippage in Settings, Trading, or use a larger order.
         </Notice>
       )}
       {kind === 'oco' && <Notice>One escrow, two exits: whichever price is hit first executes, and the other can never run.</Notice>}

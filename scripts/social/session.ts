@@ -75,7 +75,26 @@ const PROVIDER = `
 
 const hexBig = (v: unknown) => (v === undefined || v === null ? undefined : BigInt(v as string))
 
+/** The public RPC answers "Request exceeds defined limit" under load. A short wait and a retry gets past it. */
+async function patient<T>(fn: () => Promise<T>): Promise<T> {
+  let last: unknown
+  for (let i = 0; i < 5; i++) {
+    try {
+      return await fn()
+    } catch (e) {
+      last = e
+      if (!/exceeds defined limit|rate limit|429/i.test(String((e as Error)?.message ?? e) + String((e as { details?: string })?.details ?? ''))) throw e
+      await wait(1500 * (i + 1))
+    }
+  }
+  throw last
+}
+
 async function handle(method: string, params: unknown[]): Promise<unknown> {
+  return patient(() => handleOnce(method, params))
+}
+
+async function handleOnce(method: string, params: unknown[]): Promise<unknown> {
   switch (method) {
     case 'eth_requestAccounts':
     case 'eth_accounts':
