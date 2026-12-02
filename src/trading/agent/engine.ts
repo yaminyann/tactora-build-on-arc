@@ -12,6 +12,10 @@ import { useTokenList } from '../tokens'
 import { useAccountSummary } from '../account'
 import { useTx } from '../tx'
 import { useSettings } from '../settings'
+import { useProtocolConfig } from '../admin'
+import { activityTable, fetchActivity, type ActivityTable } from '../activity'
+import { feeBreakdown, type PlanFees } from './fees'
+import { tr, type Lang } from './lang'
 import { AggregatorError, getAggregator } from '../aggregator'
 import { readOracle } from '../hooks'
 import { ordersAbi } from '../ordersAbi'
@@ -38,12 +42,20 @@ export interface Plan {
   valueUsdc: number | null
   /** Risk-reducing sell order (stop, take-profit, trailing, OCO): exempt from the spending limits, always asks for a yes. */
   protective?: boolean
+  /** Protocol, flat keeper and keeper fees for the confirmation card, and whether they are large next to the slippage limit. */
+  fees?: PlanFees
   builtAt: number
   run: (progress: (message: string) => void) => Promise<RunResult>
 }
 
 export type PlanResult = { ok: true; plan: Plan } | { ok: false; error: string }
-export type Answer = { lines: [string, string][]; text?: string }
+export interface AnswerTable extends ActivityTable {
+  page: number
+  pages: number
+  total: number
+  kind: 'history' | 'fees'
+}
+export type Answer = { lines: [string, string][]; text?: string; table?: AnswerTable; note?: string }
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/
 const usdcNumber = (raw: bigint, decimals: number) => Number(formatUnits(raw, decimals))
@@ -56,6 +68,7 @@ export function useAgentEngine(network: NetworkConfig) {
   const { slippageBps, expiryDays } = useSettings()
   const tokens = useTokenList(network).tokens
   const account = useAccountSummary(network)
+  const protocol = useProtocolConfig(network)
   const q = network.quote
 
   const resolveToken = useCallback(
@@ -148,6 +161,8 @@ export function useAgentEngine(network: NetworkConfig) {
       ]
       if (quote.platformFee) lines.push([`Platform fee (${(quote.platformFee.bps / 100).toFixed(2)}%)`, `${formatToken(quote.platformFee.amount, q.decimals, 6)} ${q.symbol}`])
       const valueUsdc = side === 'buy' ? usdcNumber(sellAmount, q.decimals) : usdcNumber(quote.buyAmount, q.decimals)
+      const swapFee = quote.platformFee ? `${formatToken(quote.platformFee.amount, q.decimals, 6)} ${q.symbol}` : `0 ${q.symbol}`
+      const swapFees: PlanFees = { protocol: swapFee, flat: `0 ${q.symbol}`, total: swapFee, keeperBps: 0, totalBps: quote.platformFee?.bps ?? 0, slippageBps, small: false }
 
       return {
         ok: true,
@@ -157,6 +172,7 @@ export function useAgentEngine(network: NetworkConfig) {
           lines,
           warnings: [],
           valueUsdc,
+          fees: swapFees,
           builtAt: Date.now(),
           run: async (progress) => {
             const hashes: Hex[] = []
@@ -303,6 +319,7 @@ export function useAgentEngine(network: NetworkConfig) {
         if (min > 0n && valueQuote < min) return fail(`That is below the minimum order size of ${formatToken(min, q.decimals, 6)} ${q.symbol}.`)
       }
 
+      const orderFees = feeBreakdown({ value: valueQuote, platformBps: protocol.data?.platformFeeBps ?? 0, keeperBps: protocol.data?.keeperFeeBps ?? 0, flat: protocol.data?.keeperFlatFee ?? 0n, slippageBps, decimals: q.decimals, symbol: q.symbol })
       const execPrice = intent.kind === 'stop_limit' ? second : intent.kind === 'oco' ? first : first || now
       const estimate = buy ? baseForQuote(amountIn, execPrice, base.decimals, q.decimals) : quoteForBase(amountIn, execPrice, base.decimals, q.decimals)
       const out = buy ? base : q
@@ -326,6 +343,7 @@ export function useAgentEngine(network: NetworkConfig) {
           ],
           warnings: [...warnings, 'Your funds are escrowed in the order contract until it fills, you cancel, or it expires. You can cancel at any time.'],
           valueUsdc: usdcNumber(valueQuote, q.decimals),
+          fees: orderFees,
           protective: intent.kind !== 'limit',
           builtAt: Date.now(),
           run: async (progress) => {
@@ -344,7 +362,7 @@ export function useAgentEngine(network: NetworkConfig) {
         },
       }
     },
-    [address, resolveToken, ordersReady, q, resolveAmount, client, slippageBps, expiryDays, ensureAllowance, tx],
+    [address, resolveToken, ordersReady, q, resolveAmount, client, slippageBps, expiryDays, ensureAllowance, tx, protocol.data],
   )
 
   // ---------- DCA ----------
@@ -367,6 +385,7 @@ export function useAgentEngine(network: NetworkConfig) {
       const cap = intent.cap ? parsePrice18(intent.cap) : 0n
       if (intent.cap && !cap) return fail('The price cap is not valid.')
 
+      const dcaFees = feeBreakdown({ value: perBuy, platformBps: protocol.data?.platformFeeBps ?? 0, keeperBps: protocol.data?.keeperFeeBps ?? 0, flat: protocol.data?.keeperFlatFee ?? 0n, slippageBps, decimals: q.decimals, symbol: q.symbol })
       return {
         ok: true,
         plan: {
@@ -383,6 +402,7 @@ export function useAgentEngine(network: NetworkConfig) {
           ],
           warnings: ['The whole budget is escrowed in the order contract now. Each buy runs when a keeper submits it. You can pause, resume or cancel and withdraw the rest at any time.'],
           valueUsdc: usdcNumber(total, q.decimals),
+          fees: dcaFees,
           builtAt: Date.now(),
           run: async (progress) => {
             const hashes: Hex[] = []
@@ -395,7 +415,7 @@ export function useAgentEngine(network: NetworkConfig) {
         },
       }
     },
-    [address, resolveToken, ordersReady, q, balanceOf, slippageBps, ensureAllowance, tx],
+    [address, resolveToken, ordersReady, q, balanceOf, slippageBps, ensureAllowance, tx, protocol.data],
   )
 
   // ---------- manage ----------
@@ -485,16 +505,16 @@ export function useAgentEngine(network: NetworkConfig) {
 
   /** Read-only commands: answered at once, nothing to confirm. */
   const answer = useCallback(
-    async (intent: Intent): Promise<Answer> => {
+    async (intent: Intent, lang: Lang = 'en'): Promise<Answer> => {
       if (intent.kind === 'help') return { lines: HELP_LINES, text: 'Here is what I understand. I always read an action back and wait for your yes before anything is sent.' }
       if (intent.kind === 'balance') {
-        if (!address) return { lines: [], text: 'Connect your wallet to see balances.' }
-        const lines: [string, string][] = [['Account value', `${formatToken(account.total, q.decimals, 2)} ${q.symbol}`], ['Available', `${formatToken(account.available, q.decimals, 2)} ${q.symbol}`], ['In orders', `${formatToken(account.locked, q.decimals, 2)} ${q.symbol}`]]
+        if (!address) return { lines: [], text: tr(lang, 'connectBalance') }
+        const lines: [string, string][] = [[tr(lang, 'accountValue'), `${formatToken(account.total, q.decimals, 2)} ${q.symbol}`], [tr(lang, 'available'), `${formatToken(account.available, q.decimals, 2)} ${q.symbol}`], [tr(lang, 'inOrders'), `${formatToken(account.locked, q.decimals, 2)} ${q.symbol}`]]
         for (const r of account.rows) if (r.token.address !== q.address && r.available + r.locked > 0n) lines.push([r.token.symbol, formatToken(r.available + r.locked, r.token.decimals, 8)])
         return { lines }
       }
       if (intent.kind === 'orders') {
-        if (!address) return { lines: [], text: 'Connect your wallet to see your orders.' }
+        if (!address) return { lines: [], text: tr(lang, 'connectOrders') }
         const sym = (a: string) => tokens.find((t) => t.address.toLowerCase() === a.toLowerCase())
         const open = account.orders.filter((o) => o.status === Status.OPEN)
         const plans = account.dcas.filter((d) => d.status === DcaStatus.ACTIVE || d.status === DcaStatus.PAUSED)
@@ -505,7 +525,7 @@ export function useAgentEngine(network: NetworkConfig) {
           lines.push([`Order #${o.id}`, `${ORDER_TYPE_LABEL[o.orderType]} ${o.side === Side.BUY ? 'buy' : 'sell'} ${t?.symbol ?? '?'}, ${when}`])
         }
         for (const d of plans) lines.push([`DCA #${d.id}`, `${sym(d.base)?.symbol ?? '?'}, ${formatToken(d.amountPerBuy, q.decimals, 4)} ${q.symbol} each, ${d.status === DcaStatus.PAUSED ? 'paused' : 'active'}, ${formatToken(d.budgetRemaining, q.decimals, 4)} left`])
-        return lines.length ? { lines } : { lines: [], text: 'You have no open orders or DCA plans.' }
+        return lines.length ? { lines } : { lines: [], text: tr(lang, 'noOrders') }
       }
       if (intent.kind === 'price') {
         const r = resolveToken(intent.token)
@@ -525,7 +545,21 @@ export function useAgentEngine(network: NetworkConfig) {
             /* the quote service is optional here */
           }
         }
-        return lines.length ? { lines, text: `${r.token.symbol} / ${q.symbol}` } : { lines: [], text: `I could not read a price for ${r.token.symbol} right now.` }
+        return lines.length ? { lines, text: `${r.token.symbol} / ${q.symbol}` } : { lines: [], text: tr(lang, 'noPrice', { symbol: r.token.symbol }) }
+      }
+      if (intent.kind === 'history' || intent.kind === 'fees') {
+        if (!address) return { lines: [], text: tr(lang, 'connectHistory') }
+        // The list comes from the indexer only. If it cannot be read, say so: no figure is ever filled in from memory.
+        let page
+        try {
+          page = await fetchActivity(network.chainId, address, intent.page)
+        } catch {
+          return { lines: [], text: tr(lang, 'historyDown') }
+        }
+        if (page.total === 0) return { lines: [], text: tr(lang, 'noTrades') }
+        const mode = intent.kind === 'history' ? 'trades' : 'fees'
+        const table = activityTable(page.rows, tokens, q, mode)
+        return { lines: [], text: tr(lang, intent.kind === 'history' ? 'historyTitle' : 'feesTitle'), table: { ...table, page: page.page, pages: page.pages, total: page.total, kind: intent.kind }, note: intent.kind === 'fees' ? tr(lang, 'gasNote') : undefined }
       }
       return { lines: [] }
     },

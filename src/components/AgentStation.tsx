@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ArrowUp, Check, ExternalLink, Loader2, Pencil, RotateCcw, ShieldCheck, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { ArrowUp, ExternalLink, Loader2, Pencil, RotateCcw, ShieldCheck, SlidersHorizontal, TerminalSquare } from 'lucide-react'
 import { formatUnits } from 'viem'
 import { clsx } from 'clsx'
-import { BRAND } from '@/brand'
 import { buildTxExplorerUrl } from '@/onchain-facts'
 import type { NetworkConfig } from '@/trading/networks'
 import { useTokenList } from '@/trading/tokens'
@@ -16,7 +15,12 @@ import { describeIntent } from '@/trading/agent/summary'
 import { takeAgentPrefill } from '@/trading/agent/prefill'
 import { canonicalizeIntent, interpretChat, type ChatContext, type Suggestion } from '@/trading/agent/chat'
 import { askAgentModel } from '@/trading/agent/llm'
-import { useAgentEngine, type Answer, type Plan, type RunResult } from '@/trading/agent/engine'
+import { useAgentEngine, type Plan } from '@/trading/agent/engine'
+import { detectLanguage, readLookup, tr, type Lang } from '@/trading/agent/lang'
+import { chipsAfter, type After } from '@/trading/agent/chips'
+import { pct } from '@/trading/agent/fees'
+import type { Chip, Msg, TableData } from '@/trading/agent/messages'
+import { useChat } from '@/trading/agent/chatStore'
 import {
   addSpent,
   DEFAULT_AGENT,
@@ -29,22 +33,15 @@ import {
   type AgentPermission,
   type AgentScope,
 } from '@/trading/agent-permission'
-import { Badge, Button, Field, Panel, Segmented, Switch } from './ui'
+import { Badge, Button, Field, Modal, Segmented, Switch } from './ui'
+import { Markdown, MarkdownTable } from './Markdown'
+import { Pager } from './Pager'
 
-type ConfirmState = 'waiting' | 'running' | 'done' | 'failed' | 'cancelled'
-
-type Msg =
-  | { id: number; role: 'user'; text: string }
-  | { id: number; role: 'agent'; kind: 'text'; text: string; lines?: [string, string][]; linesTitle?: string; tone?: 'error'; suggestions?: Suggestion[] }
-  | { id: number; role: 'agent'; kind: 'confirm'; intent: Intent; command: string; plan: Plan; state: ConfirmState; auto: boolean; progress?: string; result?: RunResult; error?: string; note?: string }
-  | { id: number; role: 'agent'; kind: 'grant'; pending: string | null; open: boolean }
-
-/** A message before it gets its id. Distributes over the union so each variant keeps its own fields. */
-type NewMsg = Msg extends infer M ? (M extends { id: number } ? Omit<M, 'id'> : never) : never
-
-const YES = /^(y|yes|yep|yeah|confirm|confirmed|ok|okay|do it|go|go ahead|haan|ha)$/i
-const NO = /^(n|no|nope|cancel|stop|abort|na|nah)$/i
+const YES = /^(y|yes|yep|yeah|confirm|confirmed|ok|okay|do it|go|go ahead|haan|ha|hya|hyan|haa|theek hai|हाँ|हां|जी|ठीक है|হ্যাঁ|হ্যা|হাঁ|ঠিক আছে)$/i
+const NO = /^(n|no|nope|cancel|stop|abort|na|nah|nahin|nahi|না|नहीं|नही|रद्द)$/i
 const STALE_MS = 60_000
+
+type ConfirmMsg = Extract<Msg, { kind: 'confirm' }>
 
 /** One-time permission form. It never touches keys: the wallet still signs every transaction. */
 function GrantForm({ initial, onGrant }: { initial: AgentPermission; onGrant: (p: AgentPermission) => void }) {
@@ -113,18 +110,18 @@ function GrantForm({ initial, onGrant }: { initial: AgentPermission; onGrant: (p
 }
 
 /** One message. The agent's carries the Tactora mark, the user's sits on the right. */
-function Message({ children, mine }: { children: ReactNode; mine?: boolean }) {
+function Bubble({ children, mine }: { children: ReactNode; mine?: boolean }) {
   if (mine) {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[92%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-sm text-accent-ink sm:max-w-[80%]">{children}</div>
+        <div className="max-w-[92%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-sm text-accent-ink sm:max-w-[78%]">{children}</div>
       </div>
     )
   }
   return (
-    <div className="flex items-start gap-2.5">
-      <img src="/tactora-mark-wide.png" alt="" aria-hidden="true" className="mt-1 hidden h-5 w-auto shrink-0 sm:block" />
-      <div className="min-w-0 max-w-full flex-1 rounded-2xl rounded-tl-md border border-line bg-panel px-4 py-3 text-sm sm:max-w-[88%]">{children}</div>
+    <div className="flex items-start gap-2">
+      <img src="/tactora-mark-wide.png" alt="" aria-hidden="true" className="mt-1.5 hidden h-4 w-auto shrink-0 sm:block" />
+      <div className="min-w-0 max-w-full flex-1 rounded-2xl rounded-tl-md border border-line bg-panel px-3.5 py-2.5 text-sm sm:max-w-[90%]">{children}</div>
     </div>
   )
 }
@@ -134,7 +131,7 @@ function Fields({ fields, dense }: { fields: [string, string][]; dense?: boolean
   return (
     <dl className="flex flex-wrap gap-px overflow-hidden rounded-lg border border-line bg-line">
       {fields.map(([k, v], i) => (
-        <div key={`${k}-${i}`} className={clsx('min-w-0 grow bg-raised px-3 py-2', dense ? 'basis-[7rem]' : 'basis-[8.5rem]')}>
+        <div key={`${k}-${i}`} className={clsx('min-w-0 grow bg-raised px-2.5 py-1.5', dense ? 'basis-[7rem]' : 'basis-[8rem]')}>
           <dt className="text-[11px] text-mute">{k}</dt>
           <dd className="num mt-0.5 break-words text-[13px] font-semibold">{v}</dd>
         </div>
@@ -143,7 +140,7 @@ function Fields({ fields, dense }: { fields: [string, string][]; dense?: boolean
   )
 }
 
-const STATE_TAG: Record<ConfirmState, { label: string; tone: 'accent' | 'warn' | 'up' | 'down' | 'mute' }> = {
+const STATE_TAG: Record<ConfirmMsg['state'], { label: string; tone: 'accent' | 'warn' | 'up' | 'down' | 'mute' }> = {
   waiting: { label: 'Proposal', tone: 'accent' },
   running: { label: 'Waiting for wallet', tone: 'warn' },
   done: { label: 'Confirmed', tone: 'up' },
@@ -151,47 +148,17 @@ const STATE_TAG: Record<ConfirmState, { label: string; tone: 'accent' | 'warn' |
   cancelled: { label: 'Not sent', tone: 'mute' },
 }
 
-const STEPS = ['Interpreted', 'Review', 'Approve', 'Result'] as const
-
-/** Where a strategy is in its life. A proposal is only ever at "Review": nothing is sent until the wallet approves. */
-function Steps({ state }: { state: ConfirmState }) {
-  const at = state === 'waiting' ? 1 : state === 'running' || state === 'failed' ? 2 : state === 'done' ? 3 : -1
-  return (
-    <ol className="flex items-center gap-1.5 text-[11px]" aria-label="Progress">
-      {STEPS.map((label, i) => {
-        const complete = state === 'done' ? i <= 3 : i < at
-        const current = i === at && state !== 'done'
-        const bad = current && state === 'failed'
-        return (
-          <li key={label} className="flex items-center gap-1.5" aria-current={current ? 'step' : undefined}>
-            <span
-              className={clsx(
-                'grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-bold',
-                bad ? 'bg-down text-canvas' : complete ? 'bg-accent text-accent-ink' : current ? 'border-2 border-[rgb(var(--ring))] text-ink' : 'border border-control text-mute',
-              )}
-            >
-              {complete ? <Check className="h-3 w-3" aria-hidden="true" /> : bad ? <X className="h-3 w-3" aria-hidden="true" /> : i + 1}
-            </span>
-            <span className={clsx(current || complete ? 'font-semibold text-ink' : 'text-mute', i > 0 && 'hidden sm:inline', current && 'inline')}>{label}</span>
-            {i < STEPS.length - 1 && <span className="h-px w-3 bg-control sm:w-5" aria-hidden="true" />}
-          </li>
-        )
-      })}
-    </ol>
-  )
-}
-
-type View = 'chat' | 'permission' | 'commands'
-
 /** Plain-words prompts for the empty state. Each one goes through the real chat rules, so every card does something. */
 function starters(sym: string): { title: string; text: string; run?: boolean }[] {
   return [
     { title: 'Buy a dip', text: `Buy $100 worth of ${sym} when the price drops 5%` },
     { title: 'Average in', text: `DCA $500 into ${sym} over the next 7 days` },
     { title: 'Protect a position', text: `Create an OCO order for ${sym}` },
-    { title: 'Ask for ideas', text: 'What should I do with what I hold?', run: true },
+    { title: 'Trade history and fees', text: 'What did I pay in fees?', run: true },
   ]
 }
+
+const short = (a: string) => `${a.slice(0, 6)}...${a.slice(-4)}`
 
 export function AgentStation({ network }: { network: NetworkConfig }) {
   const s = useSettings()
@@ -199,25 +166,31 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   const tokens = useTokenList(network).tokens
   const account = useAccountSummary(network)
   const health = useBackendHealth()
+  const chat = useChat()
   const modelOn = health.data?.agentChat?.enabled === true
-  const [messages, setMessages] = useState<Msg[]>([])
   const [input, setInput] = useState(() => takeAgentPrefill())
   const [thinking, setThinking] = useState(false)
   const [spent, setSpent] = useState(() => loadSpentToday())
-  const [view, setView] = useState<View>('chat')
-  const nextId = useRef(1)
+  const [panel, setPanel] = useState<null | 'permission' | 'commands'>(null)
+  const [lastLang, setLastLang] = useState<Lang>('en')
+  const plans = useRef(new Map<string, Plan>())
   const scroller = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const messagesRef = useRef<Msg[]>([])
-  useEffect(() => {
-    messagesRef.current = messages
-  }, [messages])
+  const anchor = useRef<number | null>(null)
+  const seen = useRef(0)
+  const messages = chat.messages
 
   const sample = tokens[0]?.symbol ?? 'tBTC'
   // The prompt examples talk about ETH when the list has it, and about the first listed token otherwise.
   const example = tokens.find((t) => /^[wt]?eth$/i.test(t.symbol))?.symbol ?? sample
   const nowMs = useNowSeconds(10_000) * 1000
   const active = isGrantActive(s.agent, nowMs)
+
+  // Opening the Agent loads this wallet's conversation (and asks for the sign-in once if there is none yet).
+  const { open } = chat
+  useEffect(() => {
+    open()
+  }, [open, chat.address])
 
   // What the chat layer may look at: symbols, oracle prices and what the wallet holds. It never leaves the browser
   // unless the operator's optional model is on, and then only the typed message and the symbol list are sent.
@@ -249,6 +222,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       activeDca: account.dcas.filter((d) => d.status === DcaStatus.ACTIVE).length,
     }
   }, [account, network, tokens])
+  const symbols = useMemo(() => chatCtx.tokens.map((t) => t.symbol), [chatCtx.tokens])
 
   const COMMANDS = useMemo(
     () => [
@@ -256,48 +230,71 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       { group: 'Orders', items: [`limit buy ${sample} 5 USDC at 70000`, `stop loss 0.001 ${sample} at 80000`, `take profit 0.001 ${sample} at 100000`, `trailing stop 0.001 ${sample} 5%`, `oco 0.001 ${sample} sl 80000 tp 100000`] },
       { group: 'DCA', items: [`dca 1 USDC into ${sample} daily for 7 days`] },
       { group: 'Manage', items: ['cancel order 12', 'pause dca 3', 'resume dca 3', 'cancel dca 3'] },
-      { group: 'Look up', items: [`price ${sample}`, 'balance', 'orders', 'help'] },
+      { group: 'Look up', items: [`price ${sample}`, 'balance', 'orders', 'history', 'fees', 'help'] },
     ],
     [sample],
   )
 
-  const push = useCallback((m: NewMsg) => {
-    const id = nextId.current++
-    setMessages((prev) => [...prev.slice(-99), { ...m, id }])
-    return id
-  }, [])
-  const patch = useCallback((id: number, change: Partial<Extract<Msg, { kind: 'confirm' }>>) => {
-    setMessages((prev) => prev.map((m) => (m.id === id && m.role === 'agent' && m.kind === 'confirm' ? { ...m, ...change } : m)))
-  }, [])
+  const push = chat.push
+  const say = useCallback(
+    (text: string, extra: { lines?: [string, string][]; linesTitle?: string; tone?: 'error'; suggestions?: Suggestion[]; table?: TableData; note?: string; chips?: Chip[] } = {}) => push({ role: 'agent', kind: 'text', text, ...extra }),
+    [push],
+  )
 
-  useEffect(() => {
-    // The empty state is read from the top; only a conversation follows its newest message.
-    if (messages.length === 0) return
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })
+  // Scrolling: a new message follows to the bottom; older messages added at the top keep the reader where they were.
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    if (anchor.current !== null) {
+      el.scrollTop += el.scrollHeight - anchor.current
+      anchor.current = null
+      seen.current = messages.length
+      return
+    }
+    if (messages.length > seen.current || thinking) el.scrollTo({ top: el.scrollHeight, behavior: seen.current === 0 ? 'auto' : 'smooth' })
+    seen.current = messages.length
   }, [messages, thinking])
 
-  const say = useCallback((text: string, extra: { lines?: [string, string][]; linesTitle?: string; tone?: 'error'; suggestions?: Suggestion[] } = {}) => push({ role: 'agent', kind: 'text', text, ...extra }), [push])
+  const loadOlder = async () => {
+    const el = scroller.current
+    if (el) anchor.current = el.scrollHeight
+    const before = messages.length
+    await chat.loadOlder()
+    // Nothing arrived (the request failed): drop the anchor so the next new message scrolls normally.
+    if (chat.snapshot().length === before) anchor.current = null
+  }
 
   const run = useCallback(
-    async (id: number, plan: Plan) => {
-      patch(id, { state: 'running', progress: 'Starting...' })
+    async (id: string, plan: Plan) => {
+      chat.patch(id, { state: 'running', progress: 'Starting...' })
       try {
-        const result = await plan.run((progress) => patch(id, { progress }))
+        const result = await plan.run((progress) => chat.patch(id, { progress }))
         if (plan.valueUsdc) setSpent(addSpent(plan.valueUsdc))
-        patch(id, { state: 'done', result, progress: undefined })
+        chat.finish(id, { state: 'done', result: { summary: result.summary, hashes: result.hashes } })
       } catch (e) {
         const msg = e instanceof Error && e.message && !/^(Something|The transaction)/.test(parseOnchainError(e)) ? parseOnchainError(e) : e instanceof Error ? e.message : 'Something went wrong.'
-        patch(id, { state: 'failed', error: msg, progress: undefined })
+        chat.finish(id, { state: 'failed', error: msg })
+      } finally {
+        plans.current.delete(id)
       }
     },
-    [patch],
+    [chat],
+  )
+
+  const addProposal = useCallback(
+    (intent: Intent, command: string, plan: Plan, auto: boolean, lang: Lang, note?: string) => {
+      const id = push({ role: 'agent', kind: 'confirm', intent, command, plan, state: 'waiting', auto, lang, note })
+      plans.current.set(id, plan)
+      return id
+    },
+    [push],
   )
 
   const startAction = useCallback(
-    async (text: string, intent: Intent, skipGrantCheck = false) => {
+    async (text: string, intent: Intent, lang: Lang, skipGrantCheck = false) => {
       if (!engine.connected) {
         // The strategy is still understood without a wallet, so show how it was read.
-        const view = describeIntent(intent, chatCtx.tokens.map((t) => t.symbol))
+        const view = describeIntent(intent, symbols)
         say('Connect your wallet to turn this into a plan with live prices. Nothing has been prepared or sent.', { lines: view?.fields, linesTitle: view ? `Understood as: ${view.label}` : undefined })
         return
       }
@@ -309,7 +306,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       try {
         const built = await engine.buildPlan(intent)
         if (!built.ok) {
-          say(built.error, { tone: 'error' })
+          say(built.error, { tone: 'error', chips: chipsAfter('error', lang) })
           return
         }
         const plan = built.plan
@@ -318,7 +315,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
           say(`${gate.reason} Change the limits in the permission panel if you want to allow it.`, { tone: 'error' })
           return
         }
-        const id = push({ role: 'agent', kind: 'confirm', intent, command: text, plan, state: 'waiting', auto: gate.autoRun })
+        const id = addProposal(intent, text, plan, gate.autoRun, lang)
         if (gate.autoRun) {
           setThinking(false)
           await run(id, plan)
@@ -327,122 +324,165 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         setThinking(false)
       }
     },
-    [engine, s.agent, say, push, run, chatCtx.tokens],
+    [engine, s.agent, say, push, run, addProposal, symbols],
   )
 
-  const confirmLatest = useCallback(async () => {
-    const waiting = [...messagesRef.current].reverse().find((m) => m.role === 'agent' && m.kind === 'confirm' && m.state === 'waiting') as Extract<Msg, { kind: 'confirm' }> | undefined
-    if (!waiting) {
-      say('There is nothing waiting for a yes. Send a command first.')
-      return
-    }
-    if (!isGrantActive(s.agent, Date.now())) {
-      patch(waiting.id, { state: 'cancelled' })
-      push({ role: 'agent', kind: 'grant', pending: null, open: true })
-      return
-    }
-    // A quote older than a minute may no longer be what the user read. Rebuild and ask again.
-    if (Date.now() - waiting.plan.builtAt > STALE_MS) {
-      patch(waiting.id, { state: 'cancelled', note: 'Expired' })
-      setThinking(true)
-      try {
-        const built = await engine.buildPlan(waiting.intent)
-        if (!built.ok) return void say(built.error, { tone: 'error' })
-        push({ role: 'agent', kind: 'confirm', intent: waiting.intent, command: waiting.command, plan: built.plan, state: 'waiting', auto: false, note: 'Prices may have moved while you were reading, so here is the fresh version. Confirm again if it is still right.' })
-      } finally {
-        setThinking(false)
-      }
-      return
-    }
-    await run(waiting.id, waiting.plan)
-  }, [engine, s.agent, say, push, patch, run])
+  const waitingProposal = () => [...chat.snapshot()].reverse().find((m): m is ConfirmMsg => m.role === 'agent' && m.kind === 'confirm' && m.state === 'waiting')
 
-  const cancelLatest = useCallback(() => {
-    const waiting = [...messagesRef.current].reverse().find((m) => m.role === 'agent' && m.kind === 'confirm' && m.state === 'waiting')
-    if (!waiting) return void say('There is nothing to cancel.')
-    patch(waiting.id, { state: 'cancelled' })
-    say('Cancelled. Nothing was sent.')
-  }, [say, patch])
+  const confirmLatest = useCallback(
+    async (lang: Lang) => {
+      const waiting = waitingProposal()
+      const plan = waiting ? plans.current.get(waiting.id) : undefined
+      if (!waiting || !plan) {
+        say(tr(lang, 'nothingWaiting'))
+        return
+      }
+      if (!isGrantActive(s.agent, Date.now())) {
+        chat.finish(waiting.id, { state: 'cancelled' })
+        push({ role: 'agent', kind: 'grant', pending: null, open: true })
+        return
+      }
+      // A quote older than a minute may no longer be what the user read. Rebuild and ask again.
+      if (Date.now() - plan.builtAt > STALE_MS) {
+        chat.finish(waiting.id, { state: 'cancelled', note: 'Expired' })
+        setThinking(true)
+        try {
+          const built = await engine.buildPlan(waiting.intent)
+          if (!built.ok) return void say(built.error, { tone: 'error' })
+          addProposal(waiting.intent, waiting.command, built.plan, false, lang, 'Prices may have moved while you were reading, so here is the fresh version. Confirm again if it is still right.')
+        } finally {
+          setThinking(false)
+        }
+        return
+      }
+      await run(waiting.id, plan)
+    },
+    // waitingProposal only reads the live snapshot, so it is not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [engine, s.agent, say, push, chat, run, addProposal],
+  )
+
+  const cancelLatest = useCallback(
+    (lang: Lang) => {
+      const waiting = waitingProposal()
+      if (!waiting) return void say(tr(lang, 'nothingWaiting'))
+      chat.finish(waiting.id, { state: 'cancelled' })
+      plans.current.delete(waiting.id)
+      say(tr(lang, 'cancelled'))
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [say, chat],
+  )
 
   /** Puts a strategy's command back in the composer so its numbers can be changed. A waiting proposal is dropped. */
   const edit = useCallback(
-    (m: Extract<Msg, { kind: 'confirm' }>) => {
-      if (m.state === 'waiting') patch(m.id, { state: 'cancelled', note: 'Sent back for editing. Nothing was sent.' })
+    (m: ConfirmMsg) => {
+      if (m.state === 'waiting') {
+        chat.finish(m.id, { state: 'cancelled', note: 'Sent back for editing. Nothing was sent.' })
+        plans.current.delete(m.id)
+      }
       setInput(m.command)
-      setView('chat')
+      setPanel(null)
       requestAnimationFrame(() => inputRef.current?.focus())
     },
-    [patch],
+    [chat],
+  )
+
+  const answerReadOnly = useCallback(
+    async (intent: Intent, lang: Lang, lead?: string) => {
+      setThinking(true)
+      try {
+        const a = await engine.answer(intent, lang)
+        const after: After = intent.kind === 'help' ? 'help' : intent.kind === 'history' ? 'history' : intent.kind === 'fees' ? 'fees' : intent.kind === 'balance' ? 'balance' : intent.kind === 'orders' ? 'orders' : intent.kind === 'price' ? 'price' : 'idle'
+        const table = a.table ? { head: a.table.head, rows: a.table.rows, page: a.table.page, pages: a.table.pages, total: a.table.total, kind: a.table.kind } : undefined
+        const chips = chipsAfter(after, lang, { symbol: 'token' in intent ? intent.token : undefined, page: table?.page, pages: table?.pages })
+        say([lead, a.text].filter(Boolean).join('\n'), { lines: a.lines.length ? a.lines : undefined, table, note: a.note, chips })
+      } finally {
+        setThinking(false)
+      }
+    },
+    [engine, say],
   )
 
   const submit = useCallback(
-    async (raw: string) => {
+    async (raw: string, opts: { display?: string } = {}) => {
       const text = raw.trim()
       if (!text || thinking) return
       setInput('')
       if (inputRef.current) inputRef.current.style.height = ''
-      push({ role: 'user', text })
-      if (YES.test(text)) return void (await confirmLatest())
-      if (NO.test(text)) return cancelLatest()
+      const shown = (opts.display ?? text).trim()
+      const lang = detectLanguage(shown)
+      setLastLang(lang)
+      push({ role: 'user', text: shown })
+      if (YES.test(text)) return void (await confirmLatest(lang))
+      if (NO.test(text)) return cancelLatest(lang)
 
-      // 1. The strict grammar. 2. Plain wording, read by fixed rules (free). 3. The operator's optional model.
-      // Every route ends in the same place: one command of the grammar, a readback, and a wallet signature.
+      // 1. The strict grammar. 2. A look-up in any supported language. 3. Plain wording, read by fixed rules (free).
+      // 4. The operator's optional model. Every action ends in the same place: one command of the grammar, a readback, a wallet signature.
       let intent: Intent | null = null
       let source = text
+      let lead: string | undefined
       const strict = parseCommand(text)
       if (strict.ok) intent = canonicalizeIntent(strict.intent, chatCtx.tokens)
       else {
-        const chat = interpretChat(text, chatCtx)
-        if (chat.kind === 'reply') return void say(chat.text, { suggestions: chat.suggestions?.length ? chat.suggestions : undefined })
-        if (chat.kind === 'command') {
-          const p = parseCommand(chat.command)
-          if (p.ok) {
-            intent = p.intent
-            source = chat.command
-            say(chat.note)
+        const look = readLookup(text, symbols)
+        if (look) intent = look
+        else {
+          const rules = interpretChat(text, chatCtx)
+          if (rules.kind === 'reply') {
+            const body = lang !== 'en' && !modelOn ? `${rules.text}\n\n${tr(lang, 'modelOff')}` : rules.text
+            return void say(body, { suggestions: rules.suggestions?.length ? rules.suggestions : undefined, chips: chipsAfter('idle', lang) })
+          }
+          if (rules.kind === 'command') {
+            const p = parseCommand(rules.command)
+            if (p.ok) {
+              intent = p.intent
+              source = rules.command
+              say(rules.note)
+            }
           }
         }
         if (!intent && modelOn) {
           setThinking(true)
           try {
-            const out = await askAgentModel(text, chatCtx.tokens.map((t) => t.symbol), chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc')
+            const out = await askAgentModel(shown, symbols, chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token() })
             const p = out.command ? parseCommand(out.command) : null
+            const chips: Chip[] = out.suggestions.length ? out.suggestions : chipsAfter('idle', lang)
             if (p?.ok && out.command) {
               intent = p.intent
               source = out.command
-              say(`${out.reply ? out.reply + '\n' : ''}I read that as: ${out.command} (from the chat model, check the numbers below).`)
+              const readOnly = ['help', 'balance', 'orders', 'price', 'history', 'fees'].includes(p.intent.kind)
+              if (readOnly) lead = out.reply || undefined
+              else say(`${out.reply ? out.reply + '\n' : ''}I read that as: ${out.command} (from the chat model, check the numbers below).`)
             } else {
-              say(out.reply || `I could not turn that into an order. ${strict.error}`, { tone: out.reply ? undefined : 'error' })
+              say(out.reply || `I could not turn that into an order. ${strict.error}`, { tone: out.reply ? undefined : 'error', chips })
               return
             }
           } catch (e) {
-            say(`The chat model is not available right now (${e instanceof Error ? e.message : 'error'}). ${strict.error}`, { tone: 'error' })
+            say(`The chat model is not available right now (${e instanceof Error ? e.message : 'error'}). ${strict.error}`, { tone: 'error', chips: chipsAfter('error', lang) })
             return
           } finally {
             setThinking(false)
           }
         }
         if (!intent) {
-          say(strict.error + (strict.example ? `\nExample: ${strict.example}` : '') + '\nYou can also write it in your own words, or ask "what should I do?".', { tone: 'error' })
+          say(strict.error + (strict.example ? `\nExample: ${strict.example}` : '') + '\nYou can also write it in your own words, or ask "what should I do?".', { tone: 'error', chips: chipsAfter('error', lang) })
           return
         }
       }
 
-      if (intent.kind === 'help' || intent.kind === 'balance' || intent.kind === 'orders' || intent.kind === 'price') {
-        setThinking(true)
-        try {
-          const a: Answer = await engine.answer(intent)
-          say(a.text ?? '', { lines: a.lines.length ? a.lines : undefined })
-        } finally {
-          setThinking(false)
-        }
-        return
-      }
+      if (['help', 'balance', 'orders', 'price', 'history', 'fees'].includes(intent.kind)) return void (await answerReadOnly(intent, lang, lead))
+
       // A new action replaces any readback still waiting, so a stray "yes" can only confirm the latest command.
-      for (const m of messagesRef.current) if (m.role === 'agent' && m.kind === 'confirm' && m.state === 'waiting') patch(m.id, { state: 'cancelled', note: 'Replaced by a newer command' })
-      await startAction(source, intent)
+      for (const m of chat.snapshot()) {
+        if (m.role === 'agent' && m.kind === 'confirm' && m.state === 'waiting') {
+          chat.finish(m.id, { state: 'cancelled', note: 'Replaced by a newer command' })
+          plans.current.delete(m.id)
+        }
+      }
+      await startAction(source, intent, lang)
     },
-    [thinking, push, confirmLatest, cancelLatest, say, engine, patch, startAction, chatCtx, modelOn, network.isTestnet],
+    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, modelOn, network.isTestnet, answerReadOnly, startAction],
   )
 
   // After a grant, `s.agent` has not re-rendered yet; run the first command with the fresh permission.
@@ -454,7 +494,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       if (!built.ok) return void say(built.error, { tone: 'error' })
       const gate = gateCommand(p, built.plan.scope, built.plan.valueUsdc, loadSpentToday(), Date.now(), built.plan.protective)
       if (!gate.allowed) return void say(gate.reason, { tone: 'error' })
-      const id = push({ role: 'agent', kind: 'confirm', intent, command, plan: built.plan, state: 'waiting', auto: gate.autoRun })
+      const id = addProposal(intent, command, built.plan, gate.autoRun, lastLang)
       if (gate.autoRun) {
         setThinking(false)
         await run(id, built.plan)
@@ -464,9 +504,9 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     }
   }
 
-  const onGrant = (p: AgentPermission, pending: string | null, grantMsgId?: number) => {
+  const onGrant = (p: AgentPermission, pending: string | null, grantMsgId?: string) => {
     s.setAgent(p)
-    if (grantMsgId !== undefined) setMessages((prev) => prev.map((m) => (m.id === grantMsgId && m.role === 'agent' && m.kind === 'grant' ? { ...m, open: false } : m)))
+    if (grantMsgId !== undefined) chat.patch(grantMsgId, { open: false })
     say(`Permission granted${p.expiresAt ? ` until ${new Date(p.expiresAt).toLocaleString()}` : ' until you revoke it'}. Limits: ${p.maxPerCommand} USDC per command, ${p.dailyLimit} USDC per day.`)
     if (pending) {
       // Carry on with the command that asked for permission, using the grant that was just made.
@@ -477,13 +517,13 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
 
   const insert = (command: string) => {
     setInput(command)
-    setView('chat')
+    setPanel(null)
     requestAnimationFrame(() => {
       const el = inputRef.current
       if (!el) return
       el.focus()
       el.style.height = 'auto'
-      el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+      el.style.height = `${Math.min(el.scrollHeight, 128)}px`
     })
   }
 
@@ -494,280 +534,370 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     }
   }
 
-  const chatHidden = view !== 'chat' ? 'hidden lg:flex' : 'flex'
-  const sideHidden = (v: View) => (view !== v ? 'hidden lg:block' : 'block')
-  const cards = starters(example)
+  // The follow-up buttons: those of the newest agent message, or sensible starters when the thread is empty or a proposal just ended.
+  const last = messages[messages.length - 1]
+  const chips: Chip[] = useMemo(() => {
+    if (thinking) return []
+    if (!last) return chipsAfter('idle', 'en', { symbol: example })
+    if (last.role === 'agent' && last.kind === 'text') return last.chips ?? []
+    if (last.role === 'agent' && last.kind === 'confirm') return last.state === 'done' ? chipsAfter('done', last.lang) : last.state === 'failed' || last.state === 'cancelled' ? chipsAfter('error', last.lang) : []
+    return []
+  }, [last, thinking, example])
+
+  const statusBadge = thinking ? <Badge tone="warn">Working</Badge> : <Badge tone="up">Ready</Badge>
+  const emptyThread = messages.length === 0 && chat.mode !== 'loading'
 
   return (
-    <div className="mx-auto max-w-[1280px]">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
-        <div className="min-w-0">
-          <h1 className="text-3xl sm:text-4xl">Agent</h1>
-          <p className="mt-1 max-w-xl text-sm text-mute">Describe a strategy. The agent reads it back as a proposal with exact numbers. You review it, edit it if you want, and approve it in your wallet.</p>
+    <div className="mx-auto flex h-[calc(100dvh-11.5rem)] min-h-[420px] w-full max-w-[920px] flex-col overflow-hidden rounded-[24px] border border-line bg-panel/70 shadow-card backdrop-blur-xl md:h-[calc(100dvh-7.25rem)]">
+      {/* Top bar: who and what state. No delete, no session list: the conversation is one thread per wallet. */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <h1 className="text-lg font-semibold sm:text-xl">Agent</h1>
+          {statusBadge}
+          {!active && <Badge tone="warn">No permission yet</Badge>}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge tone={active ? 'up' : 'warn'}>{active ? 'Permission granted' : 'Permission not granted'}</Badge>
-          <Badge tone="mute">{modelOn ? 'Chat model on' : 'Rules on your device'}</Badge>
-          <Badge tone="mute">{network.isTestnet ? 'Testnet' : 'Mainnet'}</Badge>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="num hidden rounded-full border border-line bg-raised px-2.5 py-1 text-[11px] text-mute sm:inline" title={chat.address ?? undefined}>
+            {chat.address ? short(chat.address) : 'No wallet'}
+          </span>
+          <button onClick={() => setPanel('permission')} aria-label="Permission and limits" title="Permission and limits" className="press grid h-9 w-9 place-items-center rounded-full border border-line bg-raised hover:bg-panel">
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button onClick={() => setPanel('commands')} aria-label="Commands" title="Commands" className="press grid h-9 w-9 place-items-center rounded-full border border-line bg-raised hover:bg-panel">
+            <TerminalSquare className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       </div>
 
-      <div className="mb-3 lg:hidden">
-        <Segmented className="w-full" value={view} onChange={(v) => { setView(v); window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }) }} options={[{ id: 'chat', label: 'Chat' }, { id: 'permission', label: 'Permission' }, { id: 'commands', label: 'Commands' }]} />
-      </div>
+      {(chat.mode === 'local' || chat.mode === 'needs-sign-in') && chat.address && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-raised px-3 py-1.5 text-xs text-mute sm:px-4" role="status">
+          <span>
+            {chat.reason === 'no-storage'
+              ? 'This backend keeps no chat history, so the conversation stays on this page.'
+              : chat.reason === 'offline'
+                ? 'The history service is not reachable. Messages stay here and are saved when it is back.'
+                : 'This conversation is not being saved yet.'}
+          </span>
+          {chat.reason !== 'no-storage' && (
+            <button onClick={() => void chat.signIn()} className="min-h-[32px] font-semibold text-ink underline underline-offset-2">
+              Sign in with your wallet to save it
+            </button>
+          )}
+        </div>
+      )}
+      {!chat.address && (
+        <div className="shrink-0 border-b border-line bg-raised px-3 py-1.5 text-xs text-mute sm:px-4" role="status">
+          Connect a wallet to turn a request into a plan and to keep this conversation.
+        </div>
+      )}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <Panel raised className={clsx('min-w-0 flex-col', chatHidden, 'h-[calc(100dvh-23rem)] min-h-[400px] lg:sticky lg:top-24 lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px] lg:self-start')}>
-          <div ref={scroller} className="thin-scroll flex-1 space-y-4 overflow-y-auto p-3 sm:p-5" role="log" aria-live="polite" aria-label="Agent conversation">
-            {messages.length === 0 && (
-              <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center gap-6 py-4">
-                <div>
-                  <h2 className="text-2xl sm:text-3xl">What do you want to trade?</h2>
-                  <p className="mt-2 text-sm text-mute">Write it the way you would say it. Nothing is sent until you review the proposal and your wallet signs.</p>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {cards.map((c) => (
-                    <button key={c.title} onClick={() => (c.run ? void submit(c.text) : insert(c.text))} className="press rounded-xl border border-line bg-raised p-3.5 text-left hover:border-control">
-                      <span className="block text-sm font-semibold">{c.title}</span>
-                      <span className="mt-1 block text-[13px] leading-snug text-mute">{c.text}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="text-xs text-mute">
-                  {modelOn
-                    ? "Wording the built-in rules cannot read may be sent to the operator's language model. Only your message and the token symbols are sent, never balances or your address."
-                    : 'Messages are read by fixed rules on your device. Nothing is sent anywhere and it costs nothing.'}{' '}
-                  Everything the agent proposes comes from a fixed set of commands, so the proposal always matches what will run.
-                </p>
-              </div>
-            )}
-
-            {messages.map((m) => {
-              if (m.role === 'user') return <Message key={m.id} mine>{m.text}</Message>
-              if (m.kind === 'text') {
-                return (
-                  <Message key={m.id}>
-                    {m.text && <div className={clsx('whitespace-pre-wrap break-words', m.tone === 'error' && 'font-semibold text-down')}>{m.text}</div>}
-                    {m.lines && (
-                      <div className="mt-3">
-                        {m.linesTitle && <div className="mb-1.5 text-xs font-semibold">{m.linesTitle}</div>}
-                        <Fields fields={m.lines} />
-                      </div>
-                    )}
-                    {m.suggestions && (
-                      <ul className="mt-3 space-y-2">
-                        {m.suggestions.map((sg) => (
-                          <li key={sg.label + sg.command}>
-                            <button
-                              onClick={() => (sg.mode === 'run' ? void submit(sg.command) : insert(sg.command))}
-                              disabled={thinking}
-                              className="press w-full rounded-lg border border-control bg-raised px-3 py-2.5 text-left hover:bg-panel disabled:opacity-50"
-                            >
-                              <span className="block text-xs font-semibold">{sg.label}</span>
-                              <span className="num mt-0.5 block break-words text-xs">{sg.command}</span>
-                              <span className="mt-1 block text-xs text-mute">{sg.why}</span>
-                              <span className="mt-1 block text-[11px] font-semibold text-brand">{sg.mode === 'run' ? 'Review the exact terms' : 'Put it in the box and edit'}</span>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </Message>
-                )
-              }
-              if (m.kind === 'grant') {
-                return (
-                  <Message key={m.id}>
-                    <div className="flex items-center gap-2 text-base font-semibold">
-                      <ShieldCheck className="h-4 w-4 text-brand" aria-hidden="true" /> Allow the agent to act for you?
-                    </div>
-                    <p className="mt-1 text-xs text-mute">You do this once. After that, commands inside your limits do not ask for permission again. Your wallet still signs every transaction.</p>
-                    {m.open ? (
-                      <div className="mt-3">
-                        <GrantForm initial={s.agent.granted ? s.agent : DEFAULT_AGENT} onGrant={(p) => onGrant(p, m.pending, m.id)} />
-                      </div>
-                    ) : (
-                      <p className="mt-2 text-xs font-semibold text-up">Granted.</p>
-                    )}
-                  </Message>
-                )
-              }
-              const tag = STATE_TAG[m.state]
-              const view = describeIntent(m.intent, chatCtx.tokens.map((t) => t.symbol))
-              return (
-                <Message key={m.id}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Steps state={m.state} />
-                    <Badge tone={tag.tone}>{tag.label}</Badge>
-                  </div>
-                  <h3 className="mt-3 text-lg">{m.plan.title}</h3>
-                  {m.state === 'waiting' && <p className="text-xs text-mute">This is a proposal. Nothing has been sent, and nothing runs until you approve it in your wallet.</p>}
-                  {m.note && <p className="mt-1 text-xs font-semibold text-warn">{m.note}</p>}
-
-                  {view && (
-                    <div className="mt-3">
-                      <div className="mb-1.5 text-xs font-semibold">How I read your request</div>
-                      <Fields fields={view.fields} dense />
-                    </div>
-                  )}
-                  <div className="mt-3">
-                    <div className="mb-1.5 text-xs font-semibold">Exact terms from live prices</div>
-                    <Fields fields={m.plan.lines} />
-                  </div>
-                  {m.plan.warnings.length > 0 && m.state === 'waiting' && (
-                    <ul className="mt-3 space-y-1 rounded-lg border border-line bg-raised p-3 text-xs text-mute">
-                      {m.plan.warnings.map((w) => (
-                        <li key={w} className="flex gap-2">
-                          <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-warn" aria-hidden="true" />
-                          {w}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-
-                  {m.state === 'waiting' && (
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      <Button variant="primary" className="min-w-[10rem] flex-1" onClick={() => void confirmLatest()}>
-                        Approve and sign
-                      </Button>
-                      <Button onClick={() => edit(m)}>
-                        <Pencil className="h-4 w-4" aria-hidden="true" /> Edit
-                      </Button>
-                      <Button onClick={cancelLatest}>Cancel</Button>
-                    </div>
-                  )}
-                  {m.state === 'running' && (
-                    <div className="mt-4 flex items-center gap-2 rounded-lg bg-raised px-3 py-2.5 text-xs font-semibold" role="status">
-                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-                      <span>
-                        {m.auto ? 'Running inside your limits. ' : ''}
-                        {m.progress}
-                      </span>
-                    </div>
-                  )}
-                  {m.state === 'done' && m.result && (
-                    <div className="mt-4 space-y-1.5 rounded-lg border border-line bg-raised p-3 text-xs">
-                      <div className="font-semibold text-up">{m.result.summary}</div>
-                      {m.result.hashes.map((h) => (
-                        <a key={h} href={buildTxExplorerUrl(network.chainId, h)} target="_blank" rel="noopener noreferrer" className="num flex items-center gap-1 underline underline-offset-2">
-                          {h.slice(0, 10)}...{h.slice(-6)} <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                        </a>
-                      ))}
-                    </div>
-                  )}
-                  {m.state === 'failed' && (
-                    <div className="mt-4 space-y-2">
-                      <div className="rounded-lg border border-down/50 bg-raised p-3 text-xs font-semibold text-down" role="alert">
-                        Nothing was completed: {m.error}
-                      </div>
-                      <Button onClick={() => edit(m)}>
-                        <RotateCcw className="h-4 w-4" aria-hidden="true" /> Edit and try again
-                      </Button>
-                    </div>
-                  )}
-                  {m.state === 'cancelled' && (
-                    <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-mute">
-                      <span>{m.note ?? 'Cancelled. Nothing was sent.'}</span>
-                      <button onClick={() => edit(m)} className="min-h-[32px] font-semibold text-ink underline underline-offset-2">
-                        Use this command again
-                      </button>
-                    </div>
-                  )}
-                </Message>
-              )
-            })}
-
-            {thinking && (
-              <Message>
-                <div className="flex items-center gap-2 text-mute" role="status">
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Reading your request and checking live prices and balances...
-                </div>
-                <div className="mt-3 space-y-2" aria-hidden="true">
-                  <div className="h-3 w-2/3 animate-pulse rounded bg-raised" />
-                  <div className="h-3 w-1/2 animate-pulse rounded bg-raised" />
-                </div>
-              </Message>
-            )}
+      <div ref={scroller} className="thin-scroll min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:px-5" role="log" aria-live="polite" aria-label="Agent conversation">
+        {chat.mode === 'loading' && messages.length === 0 && (
+          <div className="space-y-2" role="status" aria-label="Loading your conversation">
+            <div className="h-10 w-2/3 animate-pulse rounded-2xl bg-raised" />
+            <div className="ml-auto h-8 w-1/3 animate-pulse rounded-2xl bg-raised" />
+            <div className="h-14 w-3/4 animate-pulse rounded-2xl bg-raised" />
           </div>
+        )}
 
-          <form
-            className="border-t border-line p-3 sm:p-4"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void submit(input)
-            }}
-          >
-            <label className="sr-only" htmlFor="agent-command">
-              Describe a strategy or type a command
-            </label>
-            <div className="flex items-end gap-2 rounded-xl border border-control bg-raised p-2 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[rgb(var(--ring))]">
-              <textarea
-                id="agent-command"
-                ref={inputRef}
-                rows={2}
-                value={input}
-                onChange={(e) => {
-                  setInput(e.target.value)
-                  e.currentTarget.style.height = 'auto'
-                  e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 160)}px`
-                }}
-                onKeyDown={onKey}
-                placeholder={`Describe a strategy, for example: Buy $100 worth of ${example} when the price drops 5%`}
-                autoComplete="off"
-                className="min-h-[52px] min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-ink outline-none placeholder:text-mute"
-              />
-              <button type="submit" disabled={!input.trim() || thinking} aria-label="Send" className="press grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-accent text-accent-ink hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">
-                {thinking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-5 w-5" aria-hidden="true" />}
-              </button>
+        {chat.hasOlder && (
+          <div className="flex justify-center">
+            <button onClick={() => void loadOlder()} disabled={chat.loadingOlder} className="press inline-flex min-h-[36px] items-center gap-2 rounded-full border border-line bg-raised px-4 text-xs font-semibold hover:bg-panel disabled:opacity-60">
+              {chat.loadingOlder && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              Load older messages
+            </button>
+          </div>
+        )}
+
+        {emptyThread && (
+          <div className="mx-auto flex max-w-xl flex-col gap-4 py-4">
+            <div>
+              <h2 className="text-xl sm:text-2xl">What do you want to trade?</h2>
+              <p className="mt-1.5 text-sm text-mute">Write it the way you would say it, in English, Bangla, Banglish or Hindi. Nothing is sent until you review the proposal and your wallet signs.</p>
             </div>
-            <p className="mt-2 hidden text-[11px] text-mute sm:block">Enter sends, Shift and Enter adds a line. You can also type a command such as buy 10 USDC of {sample}.</p>
-          </form>
-        </Panel>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {starters(example).map((c) => (
+                <button key={c.title} onClick={() => (c.run ? void submit(c.text) : insert(c.text))} className="press rounded-xl border border-line bg-raised p-3 text-left hover:border-control">
+                  <span className="block text-sm font-semibold">{c.title}</span>
+                  <span className="mt-0.5 block text-[13px] leading-snug text-mute">{c.text}</span>
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-mute">
+              {modelOn ? "Wording the built-in rules cannot read may go to the operator's language model, with your message, the token symbols and your last few messages. Never balances or your address." : 'Messages are read by fixed rules on your device.'} Every proposal comes from a fixed set of commands, so it always matches what will run.
+            </p>
+          </div>
+        )}
 
-        <aside className="min-w-0 space-y-4">
-          <div className={sideHidden('permission')}>
-            <PermissionPanel spent={spent} onReset={() => setSpent(0)} />
+        {messages.map((m) => {
+          if (m.role === 'user') return <Bubble key={m.id} mine>{m.text}</Bubble>
+          if (m.kind === 'text') {
+            return (
+              <Bubble key={m.id}>
+                {m.text && (
+                  <div className={clsx(m.tone === 'error' && 'font-semibold text-down')}>
+                    <Markdown text={m.text} />
+                  </div>
+                )}
+                {m.lines && (
+                  <div className="mt-2">
+                    {m.linesTitle && <div className="mb-1 text-xs font-semibold">{m.linesTitle}</div>}
+                    <Fields fields={m.lines} />
+                  </div>
+                )}
+                {m.table && (
+                  <div className="mt-2">
+                    <MarkdownTable head={m.table.head} rows={m.table.rows} />
+                    <Pager
+                      page={m.table.page}
+                      pages={m.table.pages}
+                      total={m.table.total}
+                      busy={thinking}
+                      className="mt-1 flex items-center justify-between gap-2 text-xs text-mute"
+                      onPage={(p) => void submit(`${m.table!.kind} page ${p}`)}
+                    />
+                  </div>
+                )}
+                {m.note && <p className="mt-2 text-xs text-mute">{m.note}</p>}
+                {m.suggestions && (
+                  <ul className="mt-2 space-y-1.5">
+                    {m.suggestions.map((sg) => (
+                      <li key={sg.label + sg.command}>
+                        <button
+                          onClick={() => (sg.mode === 'run' ? void submit(sg.command) : insert(sg.command))}
+                          disabled={thinking}
+                          className="press w-full rounded-lg border border-control bg-raised px-3 py-2 text-left hover:bg-panel disabled:opacity-50"
+                        >
+                          <span className="block text-xs font-semibold">{sg.label}</span>
+                          <span className="num mt-0.5 block break-words text-xs">{sg.command}</span>
+                          <span className="mt-0.5 block text-xs text-mute">{sg.why}</span>
+                          <span className="mt-0.5 block text-[11px] font-semibold text-brand">{sg.mode === 'run' ? 'Review the exact terms' : 'Put it in the box and edit'}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Bubble>
+            )
+          }
+          if (m.kind === 'grant') {
+            return (
+              <Bubble key={m.id}>
+                <div className="flex items-center gap-2 text-base font-semibold">
+                  <ShieldCheck className="h-4 w-4 text-brand" aria-hidden="true" /> Allow the agent to act for you?
+                </div>
+                <p className="mt-1 text-xs text-mute">You do this once. After that, commands inside your limits do not ask for permission again. Your wallet still signs every transaction.</p>
+                {m.open ? (
+                  <div className="mt-3">
+                    <GrantForm initial={s.agent.granted ? s.agent : DEFAULT_AGENT} onGrant={(p) => onGrant(p, m.pending, m.id)} />
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs font-semibold text-up">Granted.</p>
+                )}
+              </Bubble>
+            )
+          }
+          return <ConfirmCard key={m.id} m={m} network={network} symbols={symbols} onConfirm={() => void confirmLatest(m.lang)} onCancel={() => cancelLatest(m.lang)} onEdit={() => edit(m)} />
+        })}
+
+        {thinking && (
+          <Bubble>
+            <div className="flex items-center gap-2 text-mute" role="status">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Checking live data...
+            </div>
+          </Bubble>
+        )}
+      </div>
+
+      <div className="shrink-0 border-t border-line px-3 pb-3 pt-2 sm:px-4">
+        {chips.length > 0 && (
+          <div className="thin-scroll -mx-1 mb-2 flex gap-1.5 overflow-x-auto px-1 pb-0.5" aria-label="Suggestions">
+            {chips.map((c) => (
+              <button key={c.label + c.command} onClick={() => void submit(c.command, { display: c.label })} disabled={thinking} className="press min-h-[36px] shrink-0 whitespace-nowrap rounded-full border border-control bg-raised px-3.5 text-xs font-semibold hover:bg-panel disabled:opacity-50">
+                {c.label}
+              </button>
+            ))}
           </div>
-          <div className={sideHidden('commands')}>
-            <Panel className="p-4">
-              <h2 className="text-lg">Commands</h2>
-              <p className="mb-3 mt-0.5 text-xs text-mute">Tap one to put it in the box. Change the numbers, then send.</p>
-              <div className="divide-y divide-line overflow-hidden rounded-lg border border-line">
-                {COMMANDS.map((g, i) => (
-                  <details key={g.group} open={i === 0} className="group">
-                    <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between px-3 text-sm font-semibold hover:bg-raised">
-                      {g.group}
-                      <span className="num text-xs font-normal text-mute group-open:hidden">{g.items.length}</span>
-                    </summary>
-                    <ul className="space-y-1.5 px-2 pb-2">
-                      {g.items.map((c) => (
-                        <li key={c}>
-                          <button onClick={() => insert(c)} className="num min-h-[40px] w-full rounded-md border border-line bg-raised px-2.5 text-left text-xs hover:border-control">
-                            {c}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
+        )}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void submit(input)
+          }}
+        >
+          <label className="sr-only" htmlFor="agent-command">
+            Describe a strategy or type a command
+          </label>
+          <div className="flex items-end gap-2 rounded-2xl border border-control bg-raised p-1.5 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[rgb(var(--ring))]">
+            <textarea
+              id="agent-command"
+              ref={inputRef}
+              rows={1}
+              value={input}
+              onChange={(e) => {
+                setInput(e.target.value)
+                e.currentTarget.style.height = 'auto'
+                e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 128)}px`
+              }}
+              onKeyDown={onKey}
+              placeholder={`Ask or describe a trade, for example: Buy $100 worth of ${example} when the price drops 5%`}
+              autoComplete="off"
+              className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-ink outline-none placeholder:text-mute"
+            />
+            <button type="submit" disabled={!input.trim() || thinking} aria-label="Send" className="press grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent text-accent-ink hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">
+              {thinking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-5 w-5" aria-hidden="true" />}
+            </button>
+          </div>
+          <p className="mt-1.5 hidden text-[11px] text-mute sm:block">Enter sends, Shift and Enter adds a line.</p>
+        </form>
+      </div>
+
+      <Modal open={panel === 'permission'} onClose={() => setPanel(null)} title="Permission and limits">
+        <PermissionPanel spent={spent} onReset={() => setSpent(0)} />
+        <ul className="mt-4 space-y-1.5 text-xs text-mute">
+          <li>Your wallet signs every transaction. The agent never holds keys.</li>
+          <li>Every action is read back with exact amounts, prices and fees first.</li>
+          <li>A plan older than a minute is rebuilt and shown again.</li>
+          <li>It uses your slippage and expiry settings and the same checks as the order forms.</li>
+        </ul>
+      </Modal>
+      <Modal open={panel === 'commands'} onClose={() => setPanel(null)} title="Commands">
+        <p className="mb-3 text-xs text-mute">Tap one to put it in the box. Change the numbers, then send.</p>
+        <div className="divide-y divide-line overflow-hidden rounded-lg border border-line">
+          {COMMANDS.map((g, i) => (
+            <details key={g.group} open={i === 0} className="group">
+              <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between px-3 text-sm font-semibold hover:bg-raised">
+                {g.group}
+                <span className="num text-xs font-normal text-mute group-open:hidden">{g.items.length}</span>
+              </summary>
+              <ul className="space-y-1.5 px-2 pb-2">
+                {g.items.map((c) => (
+                  <li key={c}>
+                    <button onClick={() => insert(c)} className="num min-h-[40px] w-full rounded-md border border-line bg-raised px-2.5 text-left text-xs hover:border-control">
+                      {c}
+                    </button>
+                  </li>
                 ))}
-              </div>
-            </Panel>
-          </div>
-        </aside>
-      </div>
-      <div className="mt-4 hidden lg:block">
-        <Panel glass className="p-5">
-          <h2 className="text-lg font-semibold">How it stays safe</h2>
-          <ul className="mt-3 grid gap-x-8 gap-y-2 text-sm text-mute lg:grid-cols-3">
-            <li>Your wallet signs every transaction. {BRAND.name} never holds keys.</li>
-            <li>Every action is read back with exact amounts, prices and fees first.</li>
-            <li>Limits per command and per day, and a switch for each kind of action.</li>
-            <li>A plan older than a minute is rebuilt and shown again.</li>
-            <li>It uses your slippage and expiry settings and the same checks as the order forms.</li>
-          </ul>
-        </Panel>
-      </div>
+              </ul>
+            </details>
+          ))}
+        </div>
+      </Modal>
     </div>
+  )
+}
+
+/** The order confirmation card: the exact terms, the fee breakdown, any small-order warning, and the two buttons that matter. */
+function ConfirmCard({ m, network, symbols, onConfirm, onCancel, onEdit }: { m: ConfirmMsg; network: NetworkConfig; symbols: string[]; onConfirm: () => void; onCancel: () => void; onEdit: () => void }) {
+  const tag = STATE_TAG[m.state]
+  const view = describeIntent(m.intent, symbols)
+  const fees = m.plan.fees
+  const lang = m.lang
+  return (
+    <Bubble>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-base font-semibold">{m.plan.title}</h3>
+        <Badge tone={tag.tone}>{tag.label}</Badge>
+      </div>
+      {m.state === 'waiting' && <p className="mt-0.5 text-xs text-mute">{tr(lang, 'proposalNote')}</p>}
+      {m.note && <p className="mt-1 text-xs font-semibold text-warn">{m.note}</p>}
+
+      <div className="mt-2.5">
+        <div className="mb-1 text-xs font-semibold">{tr(lang, 'reviewTitle')}</div>
+        <Fields fields={m.plan.lines} />
+      </div>
+
+      {fees && (
+        <div className="mt-2.5">
+          <div className="mb-1 text-xs font-semibold">{tr(lang, 'feeBreakdown')}</div>
+          <Fields
+            dense
+            fields={[
+              [tr(lang, 'protocolFee'), fees.protocol],
+              [tr(lang, 'flatFee'), fees.flat],
+              ...(fees.keeperBps > 0 ? ([['Keeper fee', pct(fees.keeperBps)]] as [string, string][]) : []),
+              [tr(lang, 'totalFees'), fees.total],
+            ]}
+          />
+        </div>
+      )}
+      {fees?.small && m.state === 'waiting' && (
+        <p className="mt-2 rounded-lg border border-warn/60 bg-raised px-3 py-2 text-xs font-semibold" role="alert">
+          {tr(lang, 'smallOrder', { pct: pct(fees.totalBps), slip: pct(fees.slippageBps) })}
+        </p>
+      )}
+
+      {view && (
+        <details className="mt-2 text-xs">
+          <summary className="cursor-pointer text-mute">How I read your request</summary>
+          <div className="mt-1.5">
+            <Fields fields={view.fields} dense />
+          </div>
+        </details>
+      )}
+
+      {m.plan.warnings.length > 0 && m.state === 'waiting' && (
+        <ul className="mt-2 space-y-1 rounded-lg border border-line bg-raised p-2.5 text-xs text-mute">
+          {m.plan.warnings.map((w) => (
+            <li key={w} className="flex gap-2">
+              <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-warn" aria-hidden="true" />
+              {w}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {m.state === 'waiting' && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="primary" className="min-h-[44px] min-w-[10rem] flex-1" onClick={onConfirm}>
+            {tr(lang, 'confirmSign')}
+          </Button>
+          <Button className="min-h-[44px]" onClick={onEdit}>
+            <Pencil className="h-4 w-4" aria-hidden="true" /> {tr(lang, 'edit')}
+          </Button>
+          <Button className="min-h-[44px]" onClick={onCancel}>
+            {tr(lang, 'cancel')}
+          </Button>
+        </div>
+      )}
+      {m.state === 'running' && (
+        <div className="mt-3 flex items-center gap-2 rounded-lg bg-raised px-3 py-2 text-xs font-semibold" role="status">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+          <span>
+            {m.auto ? 'Running inside your limits. ' : ''}
+            {m.progress}
+          </span>
+        </div>
+      )}
+      {m.state === 'done' && m.result && (
+        <div className="mt-3 space-y-1 rounded-lg border border-line bg-raised p-2.5 text-xs">
+          <div className="font-semibold text-up">{m.result.summary}</div>
+          {m.result.hashes.map((h) => (
+            <a key={h} href={buildTxExplorerUrl(network.chainId, h)} target="_blank" rel="noopener noreferrer" className="num flex items-center gap-1 underline underline-offset-2">
+              {h.slice(0, 10)}...{h.slice(-6)} <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+          ))}
+        </div>
+      )}
+      {m.state === 'failed' && (
+        <div className="mt-3 space-y-2">
+          <div className="rounded-lg border border-down/50 bg-raised p-2.5 text-xs font-semibold text-down" role="alert">
+            Nothing was completed: {m.error}
+          </div>
+          <Button onClick={onEdit}>
+            <RotateCcw className="h-4 w-4" aria-hidden="true" /> Edit and try again
+          </Button>
+        </div>
+      )}
+      {m.state === 'cancelled' && (
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-mute">
+          <span>{m.note ?? tr(lang, 'cancelled')}</span>
+          <button onClick={onEdit} className="min-h-[32px] font-semibold text-ink underline underline-offset-2">
+            Use this command again
+          </button>
+        </div>
+      )}
+    </Bubble>
   )
 }
 
@@ -785,9 +915,11 @@ function PermissionPanel({ spent, onReset }: { spent: number; onReset: () => voi
   )
 
   return (
-    <Panel className="p-4">
+    <div>
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="text-lg">Permission</h2>
+        <h2 className="flex items-center gap-2 text-base font-semibold">
+          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" /> Permission
+        </h2>
         <Badge tone={active ? 'up' : p.granted ? 'down' : 'mute'}>{active ? 'Granted' : p.granted ? 'Expired' : 'Not granted'}</Badge>
       </div>
 
@@ -833,6 +965,7 @@ function PermissionPanel({ spent, onReset }: { spent: number; onReset: () => voi
           />
         </>
       )}
-    </Panel>
+    </div>
   )
 }
+

@@ -1,0 +1,159 @@
+/**
+ * Language support for the Agent chat: English, Bangla, Banglish (Bangla in Latin letters), Hindi and Hinglish.
+ *
+ * Everything here is fixed text and fixed word lists, so it runs on the device, costs nothing and cannot invent a fact:
+ *   - detectLanguage()   picks the language of a message from its script and a few hundred common words
+ *   - normalizeForRules() rewrites known Bangla and Hindi words (and digits) to the English words the command rules know
+ *   - readLookup()       turns a plain request to see balance, orders, history, fees or a price into a read-only intent
+ *   - tr()               the reply templates; numbers, prices and fees are slotted in by code from live data, never written here
+ *
+ * A phrase with no translation falls back to English, so a missing entry never shows a blank.
+ */
+import type { Intent } from './parser'
+
+export type Lang = 'en' | 'bn' | 'banglish' | 'hi' | 'hinglish'
+
+const BENGALI = /[ঀ-৿]/
+const DEVANAGARI = /[ऀ-ॿ]/
+
+const BANGLISH_WORDS = new Set(
+  'ami amar amader tumi tomar apni apnar koto kemon kothay keno kibhabe dekhao dekhau dekhan dekhi koro korbo korun kore dao daw den dite lagbe lagche ache achhe nai nei hobe hoy holo hoyeche taka kinbo kinte kinun kena bikri bechbo kharoch khoroch jeno shudhu ekta kichu bolo bolun amake bujhi bujhlam kintu ebar tahole dam ekhon ekhono pathao pathan theke jonno er ke ta gula guli sob shob kon kono'.split(' '),
+)
+const HINGLISH_WORDS = new Set(
+  'kya mera meri mere mujhe mujhko aap aapka apka kitna kitni kitne dikhao dikhaiye dikha batao bataiye bata hai hain nahi nahin karo kijiye karna chahiye kharido kharidna kharidu bechna paisa rupaye kaise kyun abhi sab thoda ka ki ke ko se mein par aur lekin kab kahan wala wali'.split(' '),
+)
+
+/** Which language a message is written in. Script wins; Latin text is scored against the Bangla and Hindi word lists. */
+export function detectLanguage(text: string): Lang {
+  if (BENGALI.test(text)) return 'bn'
+  if (DEVANAGARI.test(text)) return 'hi'
+  const words = text.toLowerCase().split(/[^a-z]+/).filter(Boolean)
+  let bn = 0
+  let hi = 0
+  for (const w of words) {
+    if (BANGLISH_WORDS.has(w)) bn += 1
+    if (HINGLISH_WORDS.has(w)) hi += 1
+  }
+  if (bn === 0 && hi === 0) return 'en'
+  // Shared short words ("ki", "ke") score for both; the more specific list decides, and a tie stays English.
+  if (bn > hi) return 'banglish'
+  if (hi > bn) return 'hinglish'
+  return 'en'
+}
+
+// ---------- understanding other languages ----------
+
+const DIGITS: Record<string, string> = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9', '०': '0', '१': '1', '२': '2', '३': '3', '४': '4', '५': '5', '६': '6', '७': '7', '८': '8', '९': '9' }
+
+/** Word (any script) to the English rule word. Only words whose meaning is certain are listed. */
+const WORDS: [RegExp, string][] = [
+  // buy / sell
+  [/(কিনব|কিনবো|কিনতে|কিনুন|কিনে|কিনি)/g, ' buy '],
+  [/(বিক্রি|বেচব|বেচবো|বেচতে|বেচুন)/g, ' sell '],
+  [/(खरीदो|खरीदना|खरीदूं|खरीदें|खरीद)/g, ' buy '],
+  [/(बेचो|बेचना|बेचूं|बेचें|बेच)/g, ' sell '],
+  [/\b(kinbo|kinte|kinun|kena|kino)\b/g, ' buy '],
+  [/\b(bechbo|bikri|bikroy)\b/g, ' sell '],
+  [/\b(kharido|kharidna|kharidu|khareedo|khareed|kharid)\b/g, ' buy '],
+  [/\b(bechna|bechu|bechiye)\b/g, ' sell '],
+  // quote currency
+  [/(ডলার|ইউএসডিসি)/g, ' usdc '],
+  [/(डॉलर|यूएसडीसी)/g, ' usdc '],
+]
+
+/** Digits to ASCII and known buy, sell and currency words to English, so the normal rules can read the message. */
+export function normalizeForRules(text: string): string {
+  let t = text.replace(/[০-৯०-९]/g, (d) => DIGITS[d] ?? d)
+  for (const [re, to] of WORDS) t = t.replace(re, to)
+  return t.replace(/\s+/g, ' ').trim()
+}
+
+const has = (t: string, words: string[]) => words.some((w) => t.includes(w))
+
+const BALANCE = ['balance', 'bal ', 'wallet', 'holdings', 'ব্যালেন্স', 'ব্যালান্স', 'बैलेंस', 'बैलेन्स', 'koto taka', 'kitna paisa', 'kitne paise', 'ki ache', 'কত টাকা', 'কত আছে', 'कितना पैसा', 'कितने पैसे']
+const ORDERS = ['my orders', 'open orders', 'orders', 'order list', ' order ', 'অর্ডার', 'অর্ডারগুলো', 'ऑर्डर', 'आर्डर']
+const HISTORY = ['history', 'transactions', 'transaction', 'past trades', 'my trades', 'trade log', 'activity', 'itihash', 'itihas', 'লেনদেন', 'ইতিহাস', 'হিস্ট্রি', 'इतिहास', 'हिस्ट्री', 'लेनदेन']
+const FEES = ['fees', 'fee', 'charges', 'charge', 'platform fee', 'kharoch', 'khoroch', 'shulk', 'ফি', 'ফী', 'খরচ', 'চার্জ', 'फीस', 'शुल्क', 'चार्ज']
+const PRICE_WORDS = ['price', 'dam ', 'daam', 'kimat', 'bhav', 'দাম', 'মূল্য', 'কত দাম', 'कीमत', 'भाव', 'दाम', 'क़ीमत']
+const SHOW = ['show', 'see', 'list', 'how much', 'dekhao', 'dekhau', 'dekhan', 'dekhi', 'dikhao', 'dikhaiye', 'dikha', 'batao', 'bataiye', 'koto', 'kitna', 'kitne', 'দেখাও', 'দেখান', 'দেখি', 'কত', 'दिखाओ', 'दिखाइए', 'बताओ', 'बताइए', 'कितना', 'কি কি', 'my ', 'amar', 'amader', 'mera', 'meri', 'আমার', 'मेरा', 'मेरी', 'मेरे']
+
+/**
+ * A request to read something, in any supported language, as a read-only intent. Returns null for anything else, so only
+ * look-ups are ever answered this way; every action still goes through the strict grammar, the readback and the wallet.
+ * `tokens` are the listed symbols, used to find which token a price question is about.
+ */
+export function readLookup(raw: string, tokens: string[]): Intent | null {
+  const t = ` ${normalizeForRules(raw).toLowerCase()} `
+  if (t.length > 160) return null
+  // An action word means the user wants to do something, not look something up.
+  if (/\b(buy|sell|limit|stop|take profit|dca|oco|trailing|cancel|pause|resume)\b/.test(t)) return null
+  const asks = has(t, SHOW) || t.trim().split(/\s+/).length <= 3
+  if (has(t, HISTORY)) return { kind: 'history', page: pageOf(t) }
+  if (has(t, FEES)) return { kind: 'fees', page: pageOf(t) }
+  if (has(t, PRICE_WORDS)) {
+    const sym = tokens.find((s) => new RegExp(`(^|[^a-z0-9])${s.toLowerCase()}([^a-z0-9]|$)`).test(t))
+    if (sym) return { kind: 'price', token: sym }
+    return null
+  }
+  if (asks && has(t, BALANCE)) return { kind: 'balance' }
+  if (asks && has(t, ORDERS)) return { kind: 'orders' }
+  return null
+}
+
+function pageOf(t: string): number {
+  const m = /(?:page|পেজ|पेज|pg)\s*(\d{1,4})/.exec(t)
+  return m ? Math.max(1, Number(m[1])) : 1
+}
+
+// ---------- reply templates ----------
+
+type Entry = Partial<Record<Lang, string>> & { en: string }
+
+const P = {
+  connectBalance: { en: 'Connect your wallet to see balances.', bn: 'ব্যালেন্স দেখতে আপনার ওয়ালেট কানেক্ট করুন।', banglish: 'Balance dekhte apnar wallet connect korun.', hi: 'बैलेंस देखने के लिए अपना वॉलेट कनेक्ट करें।', hinglish: 'Balance dekhne ke liye apna wallet connect karein.' },
+  connectOrders: { en: 'Connect your wallet to see your orders.', bn: 'অর্ডার দেখতে আপনার ওয়ালেট কানেক্ট করুন।', banglish: 'Order dekhte apnar wallet connect korun.', hi: 'ऑर्डर देखने के लिए अपना वॉलेट कनेक्ट करें।', hinglish: 'Order dekhne ke liye apna wallet connect karein.' },
+  connectHistory: { en: 'Connect your wallet to see your history.', bn: 'ইতিহাস দেখতে আপনার ওয়ালেট কানেক্ট করুন।', banglish: 'History dekhte apnar wallet connect korun.', hi: 'इतिहास देखने के लिए अपना वॉलेट कनेक्ट करें।', hinglish: 'History dekhne ke liye apna wallet connect karein.' },
+  noOrders: { en: 'You have no open orders or DCA plans.', bn: 'আপনার কোনো খোলা অর্ডার বা DCA প্ল্যান নেই।', banglish: 'Apnar kono open order ba DCA plan nei.', hi: 'आपके कोई खुले ऑर्डर या DCA प्लान नहीं हैं।', hinglish: 'Aapke koi open order ya DCA plan nahin hain.' },
+  accountValue: { en: 'Account value', bn: 'অ্যাকাউন্টের মূল্য', banglish: 'Account value', hi: 'खाते का मूल्य', hinglish: 'Account value' },
+  available: { en: 'Available', bn: 'ব্যবহারযোগ্য', banglish: 'Available', hi: 'उपलब्ध', hinglish: 'Available' },
+  inOrders: { en: 'In orders', bn: 'অর্ডারে আটকে', banglish: 'Order-e aatke', hi: 'ऑर्डर में', hinglish: 'Orders mein' },
+  historyTitle: { en: 'Your trades, newest first', bn: 'আপনার ট্রেড, নতুনগুলো আগে', banglish: 'Apnar trade, notun gulo age', hi: 'आपके ट्रेड, नए पहले', hinglish: 'Aapke trades, naye pehle' },
+  feesTitle: { en: 'What your trades cost, newest first', bn: 'আপনার ট্রেডে কত খরচ হয়েছে, নতুনগুলো আগে', banglish: 'Apnar trade-e koto khoroch hoyeche, notun gulo age', hi: 'आपके ट्रेड पर कितना खर्च हुआ, नए पहले', hinglish: 'Aapke trades par kitna kharch hua, naye pehle' },
+  noTrades: { en: 'No trades yet. Filled orders, DCA buys and market swaps will appear here.', bn: 'এখনো কোনো ট্রেড নেই। পূর্ণ হওয়া অর্ডার, DCA ক্রয় আর মার্কেট সোয়াপ এখানে দেখা যাবে।', banglish: 'Ekhono kono trade nei. Fill hoye jawa order, DCA buy ar market swap ekhane dekha jabe.', hi: 'अभी कोई ट्रेड नहीं है। पूरे हुए ऑर्डर, DCA खरीद और मार्केट स्वैप यहाँ दिखेंगे।', hinglish: 'Abhi koi trade nahin hai. Fill hue orders, DCA buys aur market swaps yahan dikhenge.' },
+  historyDown: { en: 'I cannot load your history right now: the history service is not available. I will not guess numbers, so please try again in a moment.', bn: 'এই মুহূর্তে ইতিহাস আনতে পারছি না: হিস্ট্রি সার্ভিস পাওয়া যাচ্ছে না। আমি অনুমানে সংখ্যা বলব না, একটু পরে আবার চেষ্টা করুন।', banglish: 'Ekhon history ante parchi na: history service paowa jacche na. Ami anuman kore songkha bolbo na, ektu pore abar chesta korun.', hi: 'अभी इतिहास नहीं ला पा रहा हूँ: हिस्ट्री सेवा उपलब्ध नहीं है। मैं अंदाज़े से संख्याएँ नहीं बताऊँगा, थोड़ी देर बाद फिर कोशिश करें।', hinglish: 'Abhi history nahin la pa raha: history service available nahin hai. Main andaze se numbers nahin bataunga, thodi der baad dobara try karein.' },
+  pageOf: { en: 'Page {page} of {pages}, {total} in total.', bn: 'পেজ {page}/{pages}, মোট {total}টি।', banglish: 'Page {page}/{pages}, mot {total} ta.', hi: 'पेज {page}/{pages}, कुल {total}।', hinglish: 'Page {page}/{pages}, kul {total}.' },
+  gasNote: { en: 'Gas is the filling transaction\'s. The keeper pays it and the flat fee covers it, so it is not added to your total. A dash means the logs cannot say.', bn: 'গ্যাস হলো ফিল করা ট্রানজ্যাকশনের। কিপার দেয় আর ফ্ল্যাট ফি তা মেটায়, তাই আপনার মোটে যোগ হয়নি। ড্যাশ মানে লগ থেকে জানা যায় না।', banglish: 'Gas holo fill kora transaction er. Keeper ta dey ar flat fee ta metay, tai apnar total-e jog hoyni. Dash mane log theke jana jay na.', hi: 'गैस भरने वाले ट्रांज़ैक्शन की है। कीपर देता है और फ्लैट फीस उसे कवर करती है, इसलिए आपके कुल में नहीं जुड़ी। डैश का मतलब लॉग से पता नहीं चलता।', hinglish: 'Gas fill karne wale transaction ki hai. Keeper deta hai aur flat fee use cover karti hai, isliye aapke total mein nahin judi. Dash ka matlab logs se pata nahin chalta.' },
+  noPrice: { en: 'I could not read a price for {symbol} right now.', bn: 'এই মুহূর্তে {symbol} এর দাম পড়তে পারছি না।', banglish: 'Ekhon {symbol} er dam porte parchi na.', hi: 'अभी {symbol} की कीमत नहीं पढ़ पा रहा हूँ।', hinglish: 'Abhi {symbol} ki price nahin padh pa raha.' },
+  // Order confirmation card
+  reviewTitle: { en: 'Review before you sign', bn: 'সাইন করার আগে দেখে নিন', banglish: 'Sign korar age dekhe nin', hi: 'साइन करने से पहले देख लें', hinglish: 'Sign karne se pehle dekh lein' },
+  proposalNote: { en: 'This is a proposal. Nothing has been sent, and nothing runs until you approve it in your wallet.', bn: 'এটি একটি প্রস্তাব। কিছুই পাঠানো হয়নি, আর আপনি ওয়ালেটে অনুমোদন না করা পর্যন্ত কিছুই চলবে না।', banglish: 'Eta ekta proposal. Kichu pathano hoyni, ar apni wallet-e approve na korle kichu cholbe na.', hi: 'यह एक प्रस्ताव है। कुछ भेजा नहीं गया है, और आपके वॉलेट में मंज़ूरी देने तक कुछ नहीं चलेगा।', hinglish: 'Yeh ek proposal hai. Kuch bheja nahin gaya, aur aapke wallet mein approve karne tak kuch nahin chalega.' },
+  confirmSign: { en: 'Confirm and sign', bn: 'নিশ্চিত করে সাইন করুন', banglish: 'Confirm kore sign korun', hi: 'पुष्टि करें और साइन करें', hinglish: 'Confirm karke sign karein' },
+  cancel: { en: 'Cancel', bn: 'বাতিল', banglish: 'Cancel', hi: 'रद्द करें', hinglish: 'Cancel' },
+  edit: { en: 'Edit', bn: 'সম্পাদনা', banglish: 'Edit', hi: 'बदलें', hinglish: 'Edit' },
+  feeBreakdown: { en: 'Fee breakdown', bn: 'ফি-এর হিসাব', banglish: 'Fee-er hishab', hi: 'फीस का हिसाब', hinglish: 'Fee ka hisaab' },
+  protocolFee: { en: 'Protocol fee', bn: 'প্রটোকল ফি', banglish: 'Protocol fee', hi: 'प्रोटोकॉल फीस', hinglish: 'Protocol fee' },
+  flatFee: { en: 'Flat keeper fee', bn: 'ফ্ল্যাট কিপার ফি', banglish: 'Flat keeper fee', hi: 'फ्लैट कीपर फीस', hinglish: 'Flat keeper fee' },
+  totalFees: { en: 'Total fees', bn: 'মোট ফি', banglish: 'Mot fee', hi: 'कुल फीस', hinglish: 'Kul fee' },
+  smallOrder: { en: 'Small order: the fees are about {pct} of it, more than your slippage limit of {slip}. This order may never fill. Raise the slippage in Settings or use a larger amount.', bn: 'ছোট অর্ডার: ফি প্রায় {pct}, যা আপনার স্লিপেজ সীমা {slip} এর চেয়ে বেশি। এই অর্ডার হয়তো কখনোই ফিল হবে না। সেটিংসে স্লিপেজ বাড়ান অথবা বড় অঙ্ক দিন।', banglish: 'Choto order: fee prai {pct}, ja apnar slippage limit {slip} er cheye beshi. Ei order hoyto kokhono fill hobe na. Settings-e slippage baran othoba boro amount din.', hi: 'छोटा ऑर्डर: फीस लगभग {pct} है, जो आपकी स्लिपेज सीमा {slip} से ज़्यादा है। यह ऑर्डर शायद कभी भरे ही नहीं। सेटिंग्स में स्लिपेज बढ़ाएँ या बड़ी रकम रखें।', hinglish: 'Chhota order: fee lagbhag {pct} hai, jo aapki slippage limit {slip} se zyada hai. Yeh order shayad kabhi fill na ho. Settings mein slippage badhayein ya bada amount rakhein.' },
+  cancelled: { en: 'Cancelled. Nothing was sent.', bn: 'বাতিল করা হয়েছে। কিছুই পাঠানো হয়নি।', banglish: 'Cancel kora hoyeche. Kichu pathano hoyni.', hi: 'रद्द किया गया। कुछ भेजा नहीं गया।', hinglish: 'Cancel kiya gaya. Kuch bheja nahin gaya.' },
+  nothingWaiting: { en: 'There is nothing waiting for a yes. Send a command first.', bn: 'হ্যাঁ বলার মতো কিছু অপেক্ষায় নেই। আগে একটি কমান্ড পাঠান।', banglish: 'Haan bolar moto kichu opekkhay nei. Age ekta command pathan.', hi: 'हाँ कहने के लिए कुछ इंतज़ार में नहीं है। पहले कोई कमांड भेजें।', hinglish: 'Haan kehne ke liye kuch intezaar mein nahin hai. Pehle koi command bhejein.' },
+  oldProposal: { en: 'Earlier proposal. Ask again for a fresh quote.', bn: 'আগের প্রস্তাব। নতুন কোটের জন্য আবার বলুন।', banglish: 'Ager proposal. Notun quote-er jonno abar bolun.', hi: 'पहले का प्रस्ताव। नया कोट पाने के लिए फिर से कहें।', hinglish: 'Pehle ka proposal. Naya quote paane ke liye dobara kahein.' },
+  modelOff: { en: 'I can only answer in English for this one because the language model is off. Commands and look-ups work in your language.', bn: 'ল্যাঙ্গুয়েজ মডেল বন্ধ থাকায় এটির উত্তর শুধু ইংরেজিতে দিতে পারছি। কমান্ড আর দেখার অনুরোধ আপনার ভাষাতেই চলে।', banglish: 'Language model bondho thakay eta shudhu English-e uttor dite parchi. Command ar dekhar request apnar bhashatei cholbe.', hi: 'लैंग्वेज मॉडल बंद होने से इसका जवाब सिर्फ़ अंग्रेज़ी में दे सकता हूँ। कमांड और देखने के अनुरोध आपकी भाषा में चलते हैं।', hinglish: 'Language model band hone se iska jawab sirf English mein de sakta hoon. Commands aur dekhne ke requests aapki bhasha mein chalte hain.' },
+  // Suggestion chips
+  chipBalance: { en: 'Show my balance', bn: 'আমার ব্যালেন্স দেখাও', banglish: 'Amar balance dekhao', hi: 'मेरा बैलेंस दिखाओ', hinglish: 'Mera balance dikhao' },
+  chipOrders: { en: 'My open orders', bn: 'আমার খোলা অর্ডার', banglish: 'Amar open order', hi: 'मेरे खुले ऑर्डर', hinglish: 'Mere open orders' },
+  chipHistory: { en: 'Trade history', bn: 'ট্রেড ইতিহাস', banglish: 'Trade history', hi: 'ट्रेड इतिहास', hinglish: 'Trade history' },
+  chipFees: { en: 'What did I pay in fees?', bn: 'ফি কত দিয়েছি?', banglish: 'Fee koto diyechi?', hi: 'मैंने कितनी फीस दी?', hinglish: 'Maine kitni fee di?' },
+  chipPrice: { en: 'Price of {symbol}', bn: '{symbol} এর দাম', banglish: '{symbol} er dam', hi: '{symbol} की कीमत', hinglish: '{symbol} ki price' },
+  chipNextPage: { en: 'Next page', bn: 'পরের পেজ', banglish: 'Porer page', hi: 'अगला पेज', hinglish: 'Agla page' },
+  chipHelp: { en: 'What can you do?', bn: 'তুমি কী কী করতে পারো?', banglish: 'Tumi ki ki korte paro?', hi: 'तुम क्या-क्या कर सकते हो?', hinglish: 'Tum kya kya kar sakte ho?' },
+} satisfies Record<string, Entry>
+
+export type PhraseKey = keyof typeof P
+
+/** The phrase in the user's language with `{name}` slots filled from `vars`; English when that language has no entry. */
+export function tr(lang: Lang, key: PhraseKey, vars: Record<string, string | number> = {}): string {
+  const e = P[key] as Entry
+  const text = e[lang] ?? e.en
+  return text.replace(/\{(\w+)\}/g, (_m, k: string) => (k in vars ? String(vars[k]) : `{${k}}`))
+}

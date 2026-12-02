@@ -43,7 +43,7 @@ import { isOperator, originAllowed, parseList, resolveClientIp } from './securit
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
 import { SecretStore, isSecretName, validSecretValue } from './secrets'
 import { computePlatformStats } from './platform-stats'
-import { erc20Abi, type Address } from 'viem'
+import { erc20Abi, type Address, type Hex } from 'viem'
 import { getChain, getUsdc } from '../src/onchain-facts'
 import harness from '../src/trading/testnet-harness.json'
 import { publicClientFor } from './rpc'
@@ -53,14 +53,16 @@ import { isPaused, pushCommand, readHeartbeat, redisConfigured, redisHealthy, re
 import { openDb, type Db } from './indexer/db'
 import { redisSessionStore, redisUserSessionStore } from './session-store'
 import { defaultVerify, UserSessions } from './user-auth'
-import { appendMessages, DEFAULT_PAGE, latestMessages, MAX_PAGE, parseNewMessages } from './chat-store'
+import { appendMessages, DEFAULT_PAGE, latestMessages, MAX_PAGE, parseNewMessages, recentContext } from './chat-store'
+import { activityPage, clampPage, feeEventsFor, historyPage, orderCreations, PAGE_DEFAULT, PAGE_MAX, swapsPage } from './indexer/paged'
+import { decodeActivity, GasLookup } from './activity'
 import { adminEventsFor, clampLimit, eventCounts, historyFor, platformRows, swapCount, swapsFor, validOwner } from './indexer/queries'
 import { recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
 import { createTokenList } from './gateway/tokens'
 import { DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
 import { parsePlatformFee } from './gateway/fee'
-import { DailyBudget, parseAgentChatInput } from './agent-chat'
+import { cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
 import { candidateTokens, feeWalletTokens, type FeeToken } from './fee-wallet'
 import { LlmConfigStore, PROVIDERS, UsageTracker, pickCheapModels, providerOverview, runChain, sanitizeLlmConfig, type ProviderId } from './agent-llm'
 
@@ -296,6 +298,21 @@ async function controlComponent(net: NetKey, component: Component, action: 'rest
   return { ok: true, message: `${component} ${action === 'resume' ? 'resumed' : 'restarted'}.` }
 }
 
+const gasLookups = new Map<number, GasLookup>()
+/** Receipts for the gas column, one cache per chain. */
+function gasLookupFor(chainId: number): GasLookup {
+  let g = gasLookups.get(chainId)
+  if (!g) {
+    const client = publicClientFor(chainId)
+    g = new GasLookup(async (hash) => {
+      const r = await client.getTransactionReceipt({ hash: hash as Hex })
+      return { gasUsed: r.gasUsed, effectiveGasPrice: r.effectiveGasPrice }
+    })
+    gasLookups.set(chainId, g)
+  }
+  return g
+}
+
 const server = Bun.serve({
   port,
   async fetch(req, srv) {
@@ -381,24 +398,44 @@ const server = Bun.serve({
         return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the chat service.' } }, 403)
       }
       if (!llmStore.get().enabled) return json({ error: { code: 'AGENT_CHAT_DISABLED', message: 'The optional chat model is not switched on for this backend.' } }, 503)
-      if (Number(req.headers.get('content-length') ?? 0) > 4000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
+      if (Number(req.headers.get('content-length') ?? 0) > 12_000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
       let body: unknown
       try {
         const raw = await req.text()
-        if (raw.length > 4000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
+        if (raw.length > 12_000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
         body = JSON.parse(raw)
       } catch {
         return json({ error: { code: 'INPUT_INVALID', message: 'Body must be JSON: { "text": string, "tokens": string[], "quote": string }' } }, 400)
       }
       const input = parseAgentChatInput(body)
       if (!input) return json({ error: { code: 'INPUT_INVALID', message: 'A message of 1 to 300 characters and a short token list are required.' } }, 400)
+      // A signed-in wallet's own saved conversation is the context: the last turns come from the database, so the browser cannot
+      // forge them. Without a sign-in, the browser's short history is used (it is quoted as data either way).
+      const who = await userSessions.verify(bearerToken(req.headers.get('authorization')))
+      if (who) {
+        try {
+          const db = await chatDb()
+          if (db) {
+            const recent = await recentContext(db, who.address, 12)
+            // The message being asked is usually already saved as the newest turn; the model gets it separately, so it is not repeated.
+            let hist = cleanHistory(recent.map((m) => ({ role: m.role, content: m.content }))) ?? []
+            const newest = hist[hist.length - 1]
+            if (newest && newest.role === 'user' && newest.content === input.text) hist = hist.slice(0, -1)
+            input.history = hist.length ? hist.slice(-10) : undefined
+          }
+        } catch {
+          /* the saved history is a convenience: without it the model still answers from this one message */
+        }
+      } else if (input.history) {
+        input.history = input.history.slice(-10)
+      }
       if (!chatBudget.take()) return json({ error: { code: 'AGENT_CHAT_BUDGET', message: 'The chat model has reached its daily limit. The built-in rules still work.' } }, 429)
       const chain = await runChain(llmStore.get(), input, { usage: llmUsage })
       if (!chain.out) {
         metrics.http.upstreamErrors += 1
         return json({ error: { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' } }, 502)
       }
-      return json({ reply: chain.out.reply, command: chain.out.command, via: chain.attempts.length > 1 ? 'fallback' : 'primary' })
+      return json({ reply: chain.out.reply, command: chain.out.command, suggestions: chain.out.suggestions ?? [], via: chain.attempts.length > 1 ? 'fallback' : 'primary' })
     }
 
     if (url.pathname === '/admin/auth/status') {
@@ -596,7 +633,7 @@ const server = Bun.serve({
       }
     }
 
-    if (url.pathname === '/history' || url.pathname === '/swaps' || url.pathname === '/stats' || url.pathname === '/admin-events') {
+    if (url.pathname === '/history' || url.pathname === '/swaps' || url.pathname === '/activity' || url.pathname === '/stats' || url.pathname === '/admin-events') {
       if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
         return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the history service.' } }, 403)
       }
@@ -633,6 +670,27 @@ const server = Bun.serve({
       }
       const owner = url.searchParams.get('owner')
       if (!validOwner(owner)) return json({ error: { code: 'INPUT_INVALID', message: 'owner must be an address' } }, 400)
+      // With ?page the list is cut on the server (page 1 is the newest, default 20 rows, at most 50) and the total comes back.
+      if (url.searchParams.has('page') || url.pathname === '/activity') {
+        const pageLimit = clampLimit(url.searchParams.get('limit'), PAGE_DEFAULT, PAGE_MAX)
+        const pageNo = clampPage(url.searchParams.get('page'))
+        if (url.pathname === '/swaps') {
+          const r = await swapsPage(idx.db, { chainId: idx.chainId, owner, page: pageNo, limit: pageLimit })
+          return json({ swaps: r.rows, page: r.page, limit: r.limit, total: r.total, pages: r.pages })
+        }
+        if (url.pathname === '/history') {
+          const r = await historyPage(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, page: pageNo, limit: pageLimit })
+          return json({ events: r.rows, page: r.page, limit: r.limit, total: r.total, pages: r.pages })
+        }
+        const usdcAddr = getUsdc(idx.chainId)?.address
+        const r = await activityPage(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, page: pageNo, limit: pageLimit })
+        const ids = [...new Set(r.rows.filter((x) => x.src === 'e' && x.name === 'OrderExecuted' && x.itemId).map((x) => x.itemId as string))]
+        const creations = await orderCreations(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, ids })
+        const feeEvents = await feeEventsFor(idx.db, { chainId: idx.chainId, contract: idx.contract, txHashes: [...new Set(r.rows.map((x) => x.txHash))] })
+        const rows = decodeActivity(r.rows, creations, feeEvents, usdcAddr ?? '')
+        if (url.searchParams.get('gas') === '1') await gasLookupFor(idx.chainId).fill(rows)
+        return json({ rows, page: r.page, limit: r.limit, total: r.total, pages: r.pages }, 200, { 'cache-control': 'private, max-age=5' })
+      }
       const limit = clampLimit(url.searchParams.get('limit'))
       if (url.pathname === '/swaps') return json({ swaps: await swapsFor(idx.db, { chainId: idx.chainId, owner, limit }) })
       const beforeRaw = url.searchParams.get('before')
