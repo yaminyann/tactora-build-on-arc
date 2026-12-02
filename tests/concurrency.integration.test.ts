@@ -36,18 +36,28 @@ const model: Server = createServer((req, res) => {
     }
     res.setHeader('content-type', 'text/event-stream')
     const pieces = ['{"reply": "', ...words.map((w) => `${w} `), '", "command": null}']
-    let i = 0
-    const tick = setInterval(() => {
-      if (i < pieces.length) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: pieces[i] } }] })}\n\n`)
-      else {
-        res.write('data: [DONE]\n\n')
-        res.end()
-        clearInterval(tick)
-        finish()
-      }
-      i += 1
-    }, 50)
-    res.on('close', () => clearInterval(tick))
+    // A request containing SLOW-MODEL makes the stand-in stay silent for 12 seconds first, like a model that thinks before its first word.
+    let tick: ReturnType<typeof setInterval> | undefined
+    const wait = setTimeout(
+      () => {
+      let i = 0
+      tick = setInterval(() => {
+        if (i < pieces.length) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: pieces[i] } }] })}\n\n`)
+        else {
+          res.write('data: [DONE]\n\n')
+          res.end()
+          clearInterval(tick)
+          finish()
+        }
+        i += 1
+      }, 50)
+      },
+      JSON.stringify(body).includes('SLOW-MODEL') ? 12_000 : 0,
+    )
+    res.on('close', () => {
+      clearTimeout(wait)
+      if (tick) clearInterval(tick)
+    })
   })
 })
 
@@ -117,8 +127,8 @@ interface Events {
   done: { reply: string; command: string | null } | null
   error: { code: string } | null
 }
-async function stream(port: number): Promise<Events> {
-  const res = await fetch(`http://127.0.0.1:${port}/agent-chat`, { method: 'POST', headers: { ...headers, accept: 'text/event-stream' }, body })
+async function stream(port: number, payload = body): Promise<Events> {
+  const res = await fetch(`http://127.0.0.1:${port}/agent-chat`, { method: 'POST', headers: { ...headers, accept: 'text/event-stream' }, body: payload })
   expect(res.headers.get('content-type')).toContain('text/event-stream')
   const text = await res.text()
   const out: Events = { deltas: [], done: null, error: null }
@@ -191,6 +201,14 @@ describe('streaming and a burst of visitors', () => {
     expect(ok.length + busy.length).toBe(8)
     // And it recovers: once the burst is over, a new request is served.
     expect((await stream(B)).done).not.toBeNull()
+  })
+
+  test('a model that is silent for 12 seconds does not get the connection cut (Bun closes idle connections after 10 s by default)', async () => {
+    const t0 = performance.now()
+    const e = await stream(A, JSON.stringify({ text: 'SLOW-MODEL tell me about stop loss', tokens: ['tBTC'], quote: 'USDC', language: 'en' }))
+    expect(performance.now() - t0).toBeGreaterThan(11_000)
+    expect(e.error).toBeNull()
+    expect(e.done?.reply).toBe('Streaming works one word at a time here.')
   })
 
   test('a visitor who leaves mid-answer does not break the next one', async () => {

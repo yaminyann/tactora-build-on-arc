@@ -16,8 +16,18 @@ async function ev(db: Db, name: string, owner: string | null, itemId: string | n
     values (${`1:${tx}:${logIndex}:${n}`}, ${1}, ${CONTRACT}, ${block}, ${block * 10}, ${tx}, ${logIndex}, ${name}, ${owner}, ${itemId}, ${JSON.stringify(args)})`
 }
 
+/** Set PG_TEST_URL=postgres://... to run these same tests on Postgres instead of in-memory SQLite. */
+const PG = process.env.PG_TEST_URL
+
+// One connection pool for the whole file on Postgres (a pool per test would run the server out of connections).
+let shared: Db | null = null
+
 async function seed() {
-  const db = await openDb('sqlite://:memory:')
+  const db = PG ? (shared ??= await openDb(PG)) : await openDb('sqlite://:memory:')
+  if (PG) {
+    await db`delete from events`
+    await db`delete from swaps`
+  }
   // Alice: a stop-loss order (id 7) filled in tx t1 with both fees, a DCA buy in t2, a batched fill pair in t3, and a swap.
   await ev(db, 'OrderCreated', ALICE, '7', 1, '0xc1', { id: '7', owner: ALICE, base: TBTC, params: { side: 1, orderType: 1 } })
   await ev(db, 'OrderExecuted', ALICE, '7', 5, '0xt1', { id: '7', owner: ALICE, amountIn: '1000000', net: '990000', keeperFee: '0', executionPrice: '80000000000000000000000' })
@@ -74,6 +84,14 @@ describe('paged history', () => {
 
   test('the history queries use the owner and time indexes', async () => {
     const db = await seed()
+    if (PG) {
+      // Tables this small are read by a sequential scan whatever the indexes, so on Postgres check the indexes exist and are on the right columns.
+      const rows = (await db`select indexname, indexdef from pg_indexes where indexname in ('events_owner_time', 'events_name_time', 'swaps_owner_time', 'chat_wallet_time')`) as { indexname: string; indexdef: string }[]
+      expect(rows.map((r) => r.indexname).sort()).toEqual(['chat_wallet_time', 'events_name_time', 'events_owner_time', 'swaps_owner_time'])
+      expect(rows.find((r) => r.indexname === 'events_owner_time')!.indexdef).toMatch(/\(owner, block_time DESC\)/)
+      expect(rows.find((r) => r.indexname === 'chat_wallet_time')!.indexdef).toMatch(/\(wallet_address, created_at DESC\)/)
+      return
+    }
     const plan = (await db`explain query plan select * from events where owner = ${ALICE} order by block_time desc limit 20`) as { detail: string }[]
     expect(plan.map((p) => p.detail).join(' ')).toContain('events_owner')
     const names = (await db`select name from sqlite_master where type = 'index'`) as { name: string }[]

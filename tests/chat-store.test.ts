@@ -6,9 +6,15 @@ import { appendMessages, cursorOf, latestMessages, normalizeWallet, parseCursor,
 const A = '0x00000000000000000000000000000000000a11ce'
 const B = '0x0000000000000000000000000000000000000b0b'
 
+/** Set PG_TEST_URL=postgres://... to run these same tests on Postgres instead of in-memory SQLite. */
+const PG = process.env.PG_TEST_URL
+
+let shared: InstanceType<typeof SQL> | null = null
+
 async function fresh() {
-  const db = new SQL('sqlite://:memory:')
-  await migrate(db)
+  const db = PG ? (shared ??= new SQL(PG)) : new SQL('sqlite://:memory:')
+  await migrate(db, Boolean(PG))
+  if (PG) await db`delete from chat_messages`
   return db
 }
 
@@ -97,6 +103,11 @@ describe('chat store', () => {
 
   test('the query uses the (wallet, time) index', async () => {
     const db = await fresh()
+    if (PG) {
+      const rows = (await db`select indexdef from pg_indexes where indexname = 'chat_wallet_time'`) as { indexdef: string }[]
+      expect(rows[0]?.indexdef).toMatch(/\(wallet_address, created_at DESC\)/)
+      return
+    }
     const plan = (await db`explain query plan select id from chat_messages where wallet_address = ${A} order by created_at desc, id desc limit 31`) as { detail: string }[]
     expect(plan.map((p) => p.detail).join(' ')).toContain('chat_wallet_time')
   })

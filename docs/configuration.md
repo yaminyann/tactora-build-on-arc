@@ -51,6 +51,7 @@ Changing a `VITE_` variable needs a dev-server restart.
 | `GECKO_CALLS_PER_MIN` | `24` | Budget of GeckoTerminal candle calls per minute for `/market/candles`. The free upstream allows about 30. DexScreener and GeckoTerminal need no key |
 | `AGENT_LLM_DAILY_CALLS` | `2000` | Global limit of model calls per UTC day |
 | `AGENT_LLM_MAX_CONCURRENT` | `16` | Model calls that may run at once, all visitors together |
+| `HTTP_IDLE_TIMEOUT_S` | `90` | Seconds a connection may stay silent before the server closes it (Bun defaults to 10, which cut off slow model answers). A proxy in front needs a read timeout at least this long for streamed answers |
 | `AGENT_LLM_QUEUE` | `64` | How many more may wait for a free slot; beyond that a visitor is told the model is busy |
 | `AGENT_LLM_QUEUE_WAIT_MS` | `10000` | Longest a request waits in that queue |
 | `HISTORY_CACHE_MS` | `5000` | Shared cache of the paged trade log (Redis when `REDIS_URL` is set) |

@@ -3,6 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { privateKeyToAccount } from 'viem/accounts'
+import { SQL } from 'bun'
+
+/** PG_TEST_URL=postgres://... runs the whole backend on Postgres instead of a SQLite file. */
+const PG = process.env.PG_TEST_URL
 
 /**
  * The real backend as a child process, with a database file of its own: a wallet signs in, saves messages, reads them back a page at a time,
@@ -29,6 +33,13 @@ async function waitReady(): Promise<void> {
 }
 
 beforeAll(async () => {
+  if (PG) {
+    // The server creates the tables; start from an empty conversation table so the counts below are exact.
+    const clean = new SQL(PG)
+    await clean`create table if not exists chat_messages (id text primary key, wallet_address text not null, role text not null, content text not null, metadata_json text not null default '{}', created_at bigint not null)`
+    await clean`delete from chat_messages`
+    await clean.close()
+  }
   proc = Bun.spawn(['bun', 'run', 'server/index.ts'], {
     env: {
       ...process.env,
@@ -37,7 +48,7 @@ beforeAll(async () => {
       GATEWAY_PROVIDERS: 'none',
       KEEPER_ENABLED: 'false',
       INDEXER_ENABLED: 'false',
-      DATABASE_URL: `sqlite://${path.join(dir, 'chat.db').split(path.sep).join('/')}`,
+      DATABASE_URL: PG ?? `sqlite://${path.join(dir, 'chat.db').split(path.sep).join('/')}`,
       REDIS_URL: '',
       TRUSTED_PROXY_HOPS: '0',
       ALLOWED_ORIGINS: '',

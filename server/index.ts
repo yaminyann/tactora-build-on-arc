@@ -341,6 +341,9 @@ function gasLookupFor(chainId: number): GasLookup {
 
 const server = Bun.serve({
   port,
+  // Bun closes a connection that sends nothing for 10 seconds by default. A language model or a speech service can take longer than
+  // that to answer, so the limit is raised (seconds, 255 at most). Streams also send a keep-alive line, see the chat route.
+  idleTimeout: Math.min(255, Math.max(10, Math.floor(Number(process.env.HTTP_IDLE_TIMEOUT_S ?? 90)) || 90)),
   async fetch(req, srv) {
     metrics.http.requests += 1
     const url = new URL(req.url)
@@ -505,6 +508,15 @@ const server = Bun.serve({
                 /* the visitor went away */
               }
             }
+            // A comment line every 8 seconds while the model is silent (some models think for ten seconds or more before the first word).
+            // Without it the server, and any proxy in front of it, sees an idle connection and cuts it.
+            const beat = setInterval(() => {
+              try {
+                controller.enqueue(enc.encode(': keep-alive\n\n'))
+              } catch {
+                /* the visitor went away */
+              }
+            }, 8_000)
             try {
               const chain = await runChain(llmStore.get(), input, { usage: llmUsage, onDelta: (text) => send('delta', { text }), signal: req.signal })
               if (chain.busy) send('error', { code: 'AGENT_CHAT_BUSY', message: 'The chat model is busy. Try again in a moment; the built-in rules still work.' })
@@ -515,6 +527,7 @@ const server = Bun.serve({
             } catch {
               send('error', { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' })
             } finally {
+              clearInterval(beat)
               try {
                 controller.close()
               } catch {
