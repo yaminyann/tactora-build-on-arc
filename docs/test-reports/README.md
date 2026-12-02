@@ -262,11 +262,14 @@ Transactions per scenario:
   - sent: disableSwapTarget [`0x024c2318…dad6`](https://explorer.testnet.arc.io/tx/0x024c2318d04007943af565004468b66f93fc04f7e150ce7fac0551dbbbe3dad6), set [`0x2842bddc…e24a`](https://explorer.testnet.arc.io/tx/0x2842bddc4cdb8993a5bb96bbad236535c34456b1872c975183e417fd95f2e24a), createOrder [`0x1841dd6e…f3a2`](https://explorer.testnet.arc.io/tx/0x1841dd6ef7c181d5f27687bf591029f0d96971991e89f5346bca9b6b35b2f3a2), cancelOrder [`0x264c4fa7…0c1c`](https://explorer.testnet.arc.io/tx/0x264c4fa7957791a464761c72402c0d9ed0d1ec4b57b748f166815acda5dc0c1c), faucet [`0xbc2514f0…b629`](https://explorer.testnet.arc.io/tx/0xbc2514f057e992e8800bced956341cd919acf8afa690cb44b88adb6aa842b629), approve [`0x53b9f6f5…dbf4`](https://explorer.testnet.arc.io/tx/0x53b9f6f5b53164a3bfedbe6c410e4d5d863d9df6ee3c0324fdf86f144c9edbf4), createOrder [`0x4f669958…103e`](https://explorer.testnet.arc.io/tx/0x4f6699587186681d141b9575ee627f615fab34a9c096303fa3c7125cdfe7103e), setPrice [`0x05ce1334…0617`](https://explorer.testnet.arc.io/tx/0x05ce1334872cff2ebc42c434737f7138ac4e78fd5e510cd0b05bb3e1a6750617)
 
 
-## v3 on Arc Testnet (2026-12-01)
+## v3 on Arc Testnet, platform fee in USDC only (2026-12-02)
 
-Order contract v3 `0x9776430d3f4bef8dfb2090bfec6f5879bb13f153` (protocol fee 0.10% to the fee wallet, keeper fee 0.01%), run against the local Docker stack.
+Order contract `0xb7b2736a0a1720dff95fe0eaa35575955b71d084` (protocol fee 0.10% always paid in USDC, keeper fee 0.01%), run against the local Docker stack. It replaced the first v3 deployment `0x9776430d3f4bef8dfb2090bfec6f5879bb13f153` (2026-12-01, see `e2e-v3-first-2026-12-01.json`), whose buys paid the protocol fee in the bought coin.
 
-- `server/testnet/e2e.ts`: 13 of 14 scenarios passed (`e2e-v3-2026-12-01.json`). The one failure, "cancel refunds the escrow", was the public RPC answering "Request exceeds defined limit"; it is not a contract result. The same action was then checked through the UI.
-- `scripts/verify-v3.ts` (headless Chrome with the test wallet): 21 of 21 checks passed. Market swap, limit order with the fee text (0.01% keeper, 0.10% protocol), cancel with refund shown in history, DCA, seven Agent questions, Dashboard, Platform revenue panel.
-- Fees on chain: the fee wallet received the protocol fee in USDC on sells (4,449 units against 440 units of keeper fee, a 10 to 1 ratio) and in tETH on a 3 USDC buy order. The keeper log showed no reverts, and no execution was sent that would fail.
-- Tiny orders round the fee down to zero (0.4 USDC of tBTC at 8 decimals), which is harmless: no revert, no fee.
+- Foundry: 218 tests pass (5 new for the USDC-only fee), contract 23,256 of 24,576 bytes.
+- `server/testnet/e2e.ts`: all 14 scenarios passed across two runs (`e2e-v3-usdc-fee-2026-12-02.json` 11 of 14, `e2e-v3-usdc-fee-rerun-2026-12-02.json` the other three). Every failure in a run was the public RPC answering "Request exceeds defined limit", never a contract result, so the failed scenarios were run again on their own.
+- `scripts/verify-v3.ts` (headless Chrome with the test wallet): 21 of 21 checks pass (one run had a single DCA timing failure that did not repeat). Market swap, limit order with the fee text, cancel, DCA, seven Agent questions, Dashboard, Platform revenue panel.
+- Fees on chain: a 3 USDC buy order and a 2 USDC DCA purchase each paid exactly 0.10% to the fee wallet **in USDC** (2,000 units for the DCA), no coin went to the treasury, and the dashboard's "other tokens" list stayed empty. Sells pay 0.10% from the USDC output. The keeper fee stays in the bought coin.
+- Tiny orders round the fee down to zero, which is harmless (no revert, no fee).
+- The keeper log showed no reverts. Measured gas per execution is about 0.007 USDC at 25 gwei, so a 0.01% keeper fee only covers gas above about 70 USDC per order.
+

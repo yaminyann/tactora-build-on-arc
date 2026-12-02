@@ -1,0 +1,110 @@
+{
+  "label": "v3-rerun",
+  "chainId": 5042002,
+  "orders": "0xb7b2736a0a1720dff95fe0eaa35575955b71d084",
+  "trader": "0xca30bd3F40b5D12107105387fB80454DBa8a5f27",
+  "ranAt": "2026-12-02T00:14:46.508Z",
+  "passed": 3,
+  "total": 4,
+  "results": [
+    {
+      "name": "take-profit sells on a rise",
+      "ok": true,
+      "detail": "filled at 79.14675000000001",
+      "seconds": 8,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x916df8b549745a429db5f6be22bf0019b872d7c23d30220471761c12b6eee0d2"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x535b7a808049f1e2ce1a37d3df67d476e9379f2d3f369d47fae1652f4f5296ce"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x2eaf71d2f25b4b0dc7bb6f83d8e8bcff9a48abef5de4b1525125a17f2632b738"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "OrderExecuted",
+          "id": "11",
+          "txHash": "0x5bf63bd1c316053e4e1f89ed5af27fbc9f80d187adc9633a3867e0780dad05d9",
+          "block": "75139251"
+        }
+      ]
+    },
+    {
+      "name": "trailing stop records the peak then sells on reversal",
+      "ok": true,
+      "detail": "peak 99120, filled at 89020.8",
+      "seconds": 21,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x131f092c2c9731090b2cc28112bc182e40d438ec3203972e5d0418d853cb5e4b"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xbeaf38f6ebd343529bf4f6e9e80cda9617cb7a76647b5a8327324cffc4e85986"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xe929cc4dfe5b026c0913d7cb763b15ae6712d630e79a35d07c580590ccb8bfe8"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x7d7578ddf5334a56a773fd9d03b347e072fb9c3798dc5e6af35dc182c7fb908e"
+        }
+      ],
+      "contractEvents": []
+    },
+    {
+      "name": "OCO: take-profit leg fires once and the order cannot run again",
+      "ok": false,
+      "detail": "Request exceeds defined limit. |  | URL: https://rpc.testnet.arc.io",
+      "seconds": 4,
+      "txs": [],
+      "contractEvents": []
+    },
+    {
+      "name": "stop-limit: activation persists, no fill below the limit, fills after a rebound",
+      "ok": true,
+      "detail": "activated, held unfilled below limit, filled at 69.90075 after rebound",
+      "seconds": 47,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x10ca1d0004a3d44abe71c4a9da8f58fd8c596e3b994615a08c6bf5f5cac14f18"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xc46ff0bc5149e47ff1959282d92667321edce0fcdc40cb2d771a92aa686d57af"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x973954bd745a19101fdf5f9c17246beda1e5ad7cff4a793d81ccc6595b11379e"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x46ad98443c09064470e59e6a8872738a1c24343b1479830839c41bde1f56dc05"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "StopActivated",
+          "id": "13",
+          "txHash": "0xfb428e7f213cf39890d412a05938dca0ab34c90201ccd7d86c8770cabae18bcd",
+          "block": "75139331"
+        },
+        {
+          "event": "OrderExecuted",
+          "id": "13",
+          "txHash": "0xf14335177e73933d946306c7a4803fd73840f28ea73e8c1ada766cfdfaa73858",
+          "block": "75139383"
+        }
+      ]
+    }
+  ]
+}
