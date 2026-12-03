@@ -145,17 +145,17 @@ try {
   t = await text()
   check('dashboard opens with positions or orders', /Open orders|Positions|Portfolio/.test(t))
 
-  // 7. Platform revenue (the test wallet is a platform admin on this stack)
+  // 7. Statistics: revenue lines (the test wallet must be a platform admin on this API)
   await s.go('#/admin', 4000)
   if (/Admin sign-in/.test(await text())) {
     await s.click('Sign in with wallet')
     await wait(4000)
   }
-  await s.click('Platform')
+  await s.go('#/admin/stats', 4500)
   await wait(4500)
   t = await text()
   await shot('platform')
-  check('platform: protocol fee line is shown', /Protocol fee paid by the contract/.test(t))
+  check('platform: protocol fee line is shown', /Protocol fee from orders/.test(t))
   check('platform: the testnet swap fee is "not charged", not an invented earning', /Not charged on testnet/.test(t))
 } finally {
   await s.close()

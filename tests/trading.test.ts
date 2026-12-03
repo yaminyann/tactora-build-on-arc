@@ -77,6 +77,8 @@ describe('order math', () => {
     expect(buysForDuration(30, 86400)).toBe(30)
     expect(buysForDuration(30, 604800)).toBe(4)
     expect(buysForDuration(0.1, 86400)).toBe(1)
+    expect(buysForDuration(2 / 24, 1800)).toBe(4) // 2 hours in half-hour steps
+    expect(buysForDuration(1 / 3, 3600)).toBe(8) // 8 hours in hourly steps
     expect(averagePrice18(100_000_000n, 2_000_000n, 6, 6)).toBe(50n * WAD)
   })
 })

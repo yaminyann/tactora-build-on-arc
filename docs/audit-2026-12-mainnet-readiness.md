@@ -60,3 +60,25 @@ Two causes, both fixed.
 - `bun run typecheck`: clean.
 - Local Docker stack (`docker-compose.yml` plus `docker-compose.local.yml`): 6 services healthy, indexer on Postgres with zero lag, keeper leader running with the open orders loaded, second keeper replica took over within one lock lifetime when the first was stopped.
 - Browser checks of `/admin` (`scripts/verify-admin.ts`): a visitor with no wallet and a connected non-admin wallet are both sent away before any admin text is drawn; an admin wallet gets the sign-in card, signs once, sees System, Contract and Platform, restarts a worker, survives a reload, and signs out.
+
+## 6. Follow-up pass (2026-12-04)
+
+Checked again, with the current code and the live testnet stack:
+
+- `forge test` all green, `bun test` 501 pass, `tsc` clean, `oxlint` clean.
+- Every page (`/trade`, `/dashboard`, `/agent`, `/settings`, `/admin`) at 1440 and 390 px loads with **no console errors, warnings or uncaught exceptions** (`scripts/audit-console.ts`).
+- Real trade flows through the UI against Arc Testnet (`scripts/verify-v3.ts`): market swap, limit order, cancel with refund, DCA, and the Agent's answers all pass.
+- A seeded fuzz of the chat layer (`tests/agent-fuzz.test.ts`, 4,000 random mixes plus huge and hostile inputs): nothing throws, a look-up is always read-only, and every command the chat produces passes the strict parser.
+- Read again, no change needed: the keeper's send loop (explicit nonces re-read from the pending count every tick, a failed send stops the batch, claims are always released), `executeMany` (one bad item cannot block the batch), the swap fee order of operations in `_swap`, and the money math in `src/trading/math.ts`.
+
+Found and fixed:
+
+| # | Finding | Severity | Status |
+| --- | --- | --- | --- |
+| 16 | `buysForDuration` lost a buy for fractional durations (2 hours is 0.0833... days and 0.0833... x 86400 = 7199.99...), so a 2 hour plan in half-hour steps made 3 buys instead of 4 | Low | Fixed: it counts whole seconds. Test added |
+| 17 | `scripts/verify-v3.ts` still looked for the old Platform tab | Info | Fixed: it reads Statistics |
+
+Found, not a code defect:
+
+- A developer's local `.env` can still hold an older `VITE_ORDERS_ADDRESS_ARC_TESTNET` than `src/trading/testnet-harness.json` (on this machine it was the v2 address). The order form then shows the old contract's fee text and the keeper works on that contract. Keep `.env` in step with the harness file after a redeploy.
+- USDC can blocklist an address. An order whose owner is blocklisted can neither fill nor be cancelled (the refund transfer reverts); the keeper's backoff stops it from retrying every tick. This is a property of USDC, not of the contract.

@@ -4,7 +4,7 @@
  * Testnet and mainnet never share a keeper key, a worker, a lock, a heartbeat or a claim, so changing or breaking one
  * cannot touch the other. A new mainnet contract is a change to the mainnet values only.
  *
- *   VITE_ORDERS_ADDRESS_ARC_TESTNET / _ARC_MAINNET       the order contract on each network
+ *   VITE_ORDERS_ADDRESS_ARC_TESTNET / _ARC_MAINNET       the order contract on each network (mainnet also reads _ARC)
  *   VITE_ORDERS_DEPLOY_TX_ARC_TESTNET / _ARC_MAINNET     its deployment transaction (where the indexer starts)
  *   KEEPER_PRIVATE_KEY_ARC_TESTNET / KEEPER_PRIVATE_KEY_ARC   one keeper wallet per network (KEEPER_PRIVATE_KEY is the
  *                                                        fallback for a single-network setup)
@@ -43,13 +43,27 @@ type Env = Record<string, string | undefined>
 
 const hex = (v: string | undefined) => (v && /^0x[0-9a-fA-F]+$/.test(v.trim()) ? v.trim() : undefined)
 
+/**
+ * The environment names a per-network setting may use. Mainnet is documented, passed by docker-compose and read by the web app as
+ * `..._ARC_MAINNET`; the shorter `..._ARC` is what the keeper variables use. Both are accepted (the documented one wins), so a
+ * mainnet contract set the documented way is never silently ignored by the keeper and the indexer.
+ */
+export function envNamesFor(base: string, net: NetKey): string[] {
+  return net === 'arc' ? [`${base}_ARC_MAINNET`, `${base}_ARC`] : [`${base}_ARC_TESTNET`]
+}
+
+function firstSet(env: Env, names: string[]): string | undefined {
+  for (const n of names) if (env[n]) return env[n]
+  return undefined
+}
+
 export function ordersAddressFor(net: NetKey, env: Env = process.env): Address | undefined {
-  const v = hex(env[`VITE_ORDERS_ADDRESS_${NETS[net].suffix}`])
+  const v = hex(firstSet(env, envNamesFor('VITE_ORDERS_ADDRESS', net)))
   return v && /^0x[0-9a-fA-F]{40}$/.test(v) ? (v as Address) : undefined
 }
 
 export function deployTxFor(net: NetKey, env: Env = process.env): Hex | undefined {
-  const v = hex(env[`VITE_ORDERS_DEPLOY_TX_${NETS[net].suffix}`])
+  const v = hex(firstSet(env, envNamesFor('VITE_ORDERS_DEPLOY_TX', net)))
   return v && /^0x[0-9a-fA-F]{64}$/.test(v) ? (v as Hex) : undefined
 }
 
