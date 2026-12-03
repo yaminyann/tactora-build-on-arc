@@ -48,6 +48,13 @@ export class TtlCache<T> {
     return this.entries.size
   }
 
+  /** Forgets everything held in memory (the shared tier expires on its own within seconds). Returns how many entries went. */
+  clear(): number {
+    const n = this.entries.size
+    this.entries.clear()
+    return n
+  }
+
   private evict() {
     if (this.entries.size <= this.maxEntries) return
     const now = Date.now()

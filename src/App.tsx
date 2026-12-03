@@ -37,6 +37,18 @@ function Shell() {
 
   const showLanding = page === 'home' && !isConnected
 
+  // The admin is a full page of its own: no app header, footer or bottom bar, and its own scrolling.
+  if (page === 'admin') {
+    return (
+      <div className="app-bg text-ink">
+        <ErrorBoundary resetKey={page}>
+          <AdminGate network={network} />
+        </ErrorBoundary>
+        {toasts !== 'off' && <Toaster position={toastPosition} offset={16} duration={5000} theme={theme} />}
+      </div>
+    )
+  }
+
   return (
     <div className="app-bg text-ink">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-full focus:bg-accent focus:px-4 focus:py-2 focus:text-accent-ink">
@@ -51,7 +63,6 @@ function Shell() {
               {page === 'dashboard' && <Dashboard network={network} />}
               {page === 'agent' && <AgentStation network={network} />}
               {page === 'settings' && <SettingsPage network={network} />}
-              {page === 'admin' && <AdminGate network={network} />}
             </ErrorBoundary>
         </PageFade>
       </main>

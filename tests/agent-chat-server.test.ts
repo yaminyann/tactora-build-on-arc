@@ -49,7 +49,10 @@ describe('optional chat model: output', () => {
     expect(parseModelOutput('{"reply":"hi","command":null}')).toEqual({ reply: 'hi', command: null })
   })
   test('garbage gives nothing', () => {
-    expect(parseModelOutput('no json here')).toBeNull()
+    // A model that answered in plain words still gave an answer; broken JSON is never shown.
+    expect(parseModelOutput('no json here')).toEqual({ reply: 'no json here', command: null })
+    expect(parseModelOutput('```text\nHello there\n```')?.reply).toBe('Hello there')
+    expect(parseModelOutput('')).toBeNull()
     expect(parseModelOutput('{broken')).toBeNull()
     expect(parseModelOutput('{"reply":"","command":null}')).toBeNull()
     expect(parseModelOutput('{"reply":5,"command":7}')).toBeNull()
@@ -74,7 +77,7 @@ describe('optional chat model: the call', () => {
     expect((call.init.headers as Record<string, string>).authorization).toBe('Bearer k')
     const body = JSON.parse(call.init.body as string) as { temperature: number; max_tokens: number }
     expect(body.temperature).toBe(0)
-    expect(body.max_tokens).toBeLessThanOrEqual(512)
+    expect(body.max_tokens).toBe(1200)
   })
   test('a failing endpoint throws, so the caller can fall back to the built-in rules', async () => {
     await expect(askModel(cfg, { text: 'hi', tokens: [], quote: 'USDC' }, () => Promise.resolve(new Response('no', { status: 500 })))).rejects.toThrow('500')

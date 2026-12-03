@@ -40,7 +40,7 @@ export async function openDb(url: string = defaultDatabaseUrl()): Promise<Db> {
 }
 
 /** Bump when a migration step is added below. */
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 export async function migrate(db: Db, postgres = false): Promise<void> {
   if (postgres) {
@@ -102,6 +102,25 @@ async function applyMigrations(db: Db): Promise<void> {
   await db`create index if not exists events_owner_time on events (owner, block_time desc)`
   await db`create index if not exists events_name_time on events (name, block_time desc)`
   await db`create index if not exists swaps_owner_time on swaps (owner, block_time desc)`
+  // v5: what the Agent backend did (model calls, voice clips, admin actions), for the admin panel. No message text, ever. See agent-events.ts.
+  await db`create table if not exists agent_events (
+    id text primary key,
+    at bigint not null,
+    kind text not null,
+    wallet text,
+    ok integer not null,
+    ms integer,
+    provider text,
+    model text,
+    stream integer not null default 0,
+    lang text,
+    tokens_in integer,
+    tokens_out integer,
+    detail text
+  )`
+  await db`create index if not exists agent_events_at on agent_events (at desc)`
+  await db`create index if not exists agent_events_kind_at on agent_events (kind, at desc)`
+  await db`create index if not exists agent_events_wallet_at on agent_events (wallet, at desc)`
   await db`insert into meta (key, value) values ('schema_version', ${String(SCHEMA_VERSION)}) on conflict (key) do update set value = excluded.value`
 }
 

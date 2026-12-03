@@ -64,7 +64,9 @@ describe('streaming model call', () => {
   })
   test('a provider error throws and an unreadable answer gives null', async () => {
     await expect(askModelStream(cfg, input, () => {}, async () => new Response('no', { status: 429 }))).rejects.toThrow('429')
-    expect(await askModelStream(cfg, input, () => {}, async () => sse(['not json at all']))).toBeNull()
+    expect(await askModelStream(cfg, input, () => {}, async () => sse(['{"reply": not valid']))).toBeNull()
+    // Plain words from a model that ignored the JSON format are still an answer.
+    expect(await askModelStream(cfg, input, () => {}, async () => sse(['Plain words are fine.']))).toEqual({ reply: 'Plain words are fine.', command: null })
   })
   test('control characters in streamed text never reach the page', async () => {
     const pieces: string[] = []

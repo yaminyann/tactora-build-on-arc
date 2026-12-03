@@ -53,7 +53,7 @@ interface RawAnswer {
 
 /** The same checks for both calls: a command must pass the strict parser, a suggestion needs a label and a valid command. */
 function checkAnswer(data: RawAnswer): ModelAnswer {
-  const reply = typeof data.reply === 'string' ? data.reply.slice(0, 700) : ''
+  const reply = typeof data.reply === 'string' ? data.reply.slice(0, 900) : ''
   const command = typeof data.command === 'string' && parseCommand(data.command).ok ? data.command : null
   const suggestions: ModelAnswer['suggestions'] = []
   if (Array.isArray(data.suggestions)) {

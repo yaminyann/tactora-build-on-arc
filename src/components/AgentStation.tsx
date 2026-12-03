@@ -13,11 +13,11 @@ import { parseOnchainError } from '@/trading/tx'
 import { isReadOnly, parseCommand, type Intent } from '@/trading/agent/parser'
 import { describeIntent } from '@/trading/agent/summary'
 import { takeAgentPrefill } from '@/trading/agent/prefill'
-import { canonicalizeIntent, interpretChat, type ChatContext, type Suggestion } from '@/trading/agent/chat'
+import { canonicalizeIntent, didYouMean, interpretChat, startsWithCommandWord, type ChatContext, type Suggestion } from '@/trading/agent/chat'
 import { askAgentModelStream } from '@/trading/agent/llm'
 import { useAgentEngine, type Plan } from '@/trading/agent/engine'
 import { detectLanguage, readLookup, tr, type Lang } from '@/trading/agent/lang'
-import { chipsAfter, type After } from '@/trading/agent/chips'
+import { afterFor, chipsAfter, type After } from '@/trading/agent/chips'
 import { pct } from '@/trading/agent/fees'
 import type { Chip, Msg, TableData } from '@/trading/agent/messages'
 import { useChat } from '@/trading/agent/chatStore'
@@ -238,8 +238,8 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       { group: 'Swap', items: [`buy 10 USDC of ${sample}`, `sell 50% of ${sample}`] },
       { group: 'Orders', items: [`limit buy ${sample} 5 USDC at 70000`, `stop loss 0.001 ${sample} at 80000`, `take profit 0.001 ${sample} at 100000`, `trailing stop 0.001 ${sample} 5%`, `oco 0.001 ${sample} sl 80000 tp 100000`] },
       { group: 'DCA', items: [`dca 1 USDC into ${sample} daily for 7 days`] },
-      { group: 'Manage', items: ['cancel order 12', 'pause dca 3', 'resume dca 3', 'cancel dca 3'] },
-      { group: 'Look up', items: [`price ${sample}`, 'balance', 'orders', 'history', 'fees', 'help'] },
+      { group: 'Manage', items: ['cancel order 12', 'cancel all orders', 'pause dca 3', 'resume dca 3', 'cancel dca 3', 'cancel all dca'] },
+      { group: 'Look up', items: [`price ${sample}`, `holding ${sample}`, `estimate buy 100 USDC of ${sample}`, 'balance', 'orders', 'order 12', 'why order 12', 'dcas', 'tokens', 'status', 'history', 'fees', 'help'] },
       { group: 'Analytics', items: ['pnl', 'volume', 'allocation'] },
     ],
     [sample],
@@ -410,7 +410,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       setThinking(true)
       try {
         const a = await engine.answer(intent, lang)
-        const after: After = intent.kind === 'help' ? 'help' : intent.kind === 'history' ? 'history' : intent.kind === 'fees' ? 'fees' : intent.kind === 'balance' ? 'balance' : intent.kind === 'orders' ? 'orders' : intent.kind === 'price' ? 'price' : intent.kind === 'pnl' ? 'pnl' : intent.kind === 'volume' ? 'volume' : intent.kind === 'allocation' ? 'allocation' : 'idle'
+        const after: After = afterFor(intent)
         const table = a.table ? { head: a.table.head, rows: a.table.rows, page: a.table.page, pages: a.table.pages, total: a.table.total, kind: a.table.kind } : undefined
         const chips = chipsAfter(after, lang, { symbol: 'token' in intent ? intent.token : undefined, page: table?.page, pages: table?.pages })
         const spoken = a.spoken && !table ? a.spoken : table ? [tr(lang, 'spokenTable', { count: table.rows.length, total: table.total, page: table.page, pages: table.pages }), a.spoken].filter(Boolean).join(' ') : a.lines.length ? [a.text, ...a.lines.slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('. ') : undefined
@@ -442,6 +442,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       let intent: Intent | null = null
       let source = text
       let lead: string | undefined
+      let modelNote = ''
       const strict = parseCommand(text)
       if (strict.ok) intent = canonicalizeIntent(strict.intent, chatCtx.tokens)
       else {
@@ -462,10 +463,15 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
             }
           }
         }
+        if (!intent) {
+          // One known command word a letter or two off ("balnce") is answered at once, without the model.
+          const guess = didYouMean(text)
+          if (guess) return void say(tr(lang, 'missDidYouMean', { command: guess }), { chips: [{ label: guess, command: guess }, ...chipsAfter('error', lang)].slice(0, 4) })
+        }
         if (!intent && modelOn) {
           setThinking(true)
           try {
-            const out = await askAgentModelStream(shown, symbols, chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token() }, (piece) => setStreamText((t) => (t + piece).slice(0, 700)))
+            const out = await askAgentModelStream(shown, symbols, chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token() }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)))
             const p = out.command ? parseCommand(out.command) : null
             const chips: Chip[] = out.suggestions.length ? out.suggestions : chipsAfter('idle', lang)
             if (p?.ok && out.command) {
@@ -475,19 +481,28 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
               if (readOnly) lead = out.reply || undefined
               else say(`${out.reply ? out.reply + '\n' : ''}I read that as: ${out.command} (from the chat model, check the numbers below).`)
             } else {
-              say(out.reply || `I could not turn that into an order. ${strict.error}`, { tone: out.reply ? undefined : 'error', chips })
-              return
+              if (out.reply) {
+                say(out.reply, { chips })
+                return
+              }
             }
           } catch (e) {
-            say(`The chat model is not available right now (${e instanceof Error ? e.message : 'error'}). ${strict.error}`, { tone: 'error', chips: chipsAfter('error', lang) })
-            return
+            void e
+            modelNote = 'The language model did not answer just now, so I can only read the fixed commands and plain trading wording.'
           } finally {
             setStreamText('')
             setThinking(false)
           }
         }
         if (!intent) {
-          say(strict.error + (strict.example ? `\nExample: ${strict.example}` : '') + '\nYou can also write it in your own words, or ask "what should I do?".', { tone: 'error', chips: chipsAfter('error', lang) })
+          if (startsWithCommandWord(text)) {
+            // The user tried a command: its own error says exactly what is missing.
+            say([modelNote, strict.error + (strict.example ? `\nExample: ${strict.example}` : '') + '\nYou can also write it in your own words, or ask "what should I do?".'].filter(Boolean).join('\n'), { tone: 'error', chips: chipsAfter('error', lang) })
+            return
+          }
+          const guess = didYouMean(text)
+          const miss = [modelNote, tr(lang, 'missLead'), guess ? tr(lang, 'missDidYouMean', { command: guess }) : ''].filter(Boolean).join('\n')
+          say(miss, { chips: [...(guess ? [{ label: guess, command: guess }] : []), ...chipsAfter('error', lang)].slice(0, 4) })
           return
         }
       }

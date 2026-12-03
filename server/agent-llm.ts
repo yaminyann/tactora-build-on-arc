@@ -15,7 +15,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { askModel, askModelStream, type AgentChatConfig, type AgentChatInput, type AgentChatOutput } from './agent-chat'
+import { askModel, askModelStream, type AgentChatConfig, type AgentChatInput, type AgentChatOutput, type TokenUsage } from './agent-chat'
 import { BusyError, ConcurrencyLimit, intFrom } from './limiter'
 
 export type ProviderId = 'openrouter' | 'openai' | 'gemini' | 'custom'
@@ -163,7 +163,9 @@ export function slotToConfig(slot: Slot, env: Env = process.env, timeoutMs = 12_
   const def = providerDef(slot.provider)
   const apiKey = providerKey(slot.provider, env)
   if (!def.keyless && !apiKey) return null
-  return { baseUrl, apiKey, model: slot.model, dailyCalls: 0, timeoutMs, headers: def.headers }
+  // OpenRouter normalises a reasoning effort across models and ignores it for the ones that do not think; other providers may refuse an unknown field.
+  const extraBody = slot.provider === 'openrouter' ? { reasoning: { effort: 'low' } } : undefined
+  return { baseUrl, apiKey, model: slot.model, dailyCalls: 0, timeoutMs, headers: def.headers, extraBody }
 }
 
 /** The configuration used when nobody has chosen one yet: the older AGENT_LLM_URL and AGENT_LLM_MODEL pair, if set. */
@@ -219,6 +221,8 @@ export interface ChainResult {
   out: AgentChatOutput | null
   used: Slot | null
   attempts: Attempt[]
+  /** Token counts of the answering call, when the provider reported them. */
+  usage?: TokenUsage
 }
 
 export interface UsageRow {
@@ -227,6 +231,11 @@ export interface UsageRow {
   calls: number
   failures: number
   lastError: string | null
+  /** Sum of the time of every call, for the average. */
+  totalMs: number
+  tokensIn: number
+  tokensOut: number
+  lastAt: number
 }
 
 /** Calls per provider and model today, so the admin can see what is being used and what fails. */
@@ -243,11 +252,15 @@ export class UsageTracker {
     }
   }
 
-  record(slot: Slot, ok: boolean, error?: string) {
+  record(slot: Slot, ok: boolean, error?: string, extra: { ms?: number; usage?: TokenUsage } = {}) {
     this.roll()
     const key = `${slot.provider}:${slot.model}`
-    const row = this.rows.get(key) ?? { provider: slot.provider, model: slot.model, calls: 0, failures: 0, lastError: null }
+    const row = this.rows.get(key) ?? { provider: slot.provider, model: slot.model, calls: 0, failures: 0, lastError: null, totalMs: 0, tokensIn: 0, tokensOut: 0, lastAt: 0 }
     row.calls += 1
+    row.totalMs += extra.ms ?? 0
+    row.tokensIn += extra.usage?.tokensIn ?? 0
+    row.tokensOut += extra.usage?.tokensOut ?? 0
+    row.lastAt = this.now()
     if (!ok) {
       row.failures += 1
       row.lastError = error ?? 'failed'
@@ -285,6 +298,7 @@ export async function runChain(cfg: LlmConfig, input: AgentChatInput, opts: { en
   const gate = opts.gate ?? llmGate
   if (!cfg.enabled || !cfg.primary) return result
   let streamed = false
+  let used: TokenUsage | undefined
   const slots: { slot: Slot; role: Attempt['role'] }[] = [{ slot: cfg.primary, role: 'primary' }, ...(cfg.fallback ? [{ slot: cfg.fallback, role: 'fallback' as const }] : [])]
   for (const { slot, role } of slots) {
     const callCfg = slotToConfig(slot, env, opts.timeoutMs)
@@ -308,19 +322,21 @@ export async function runChain(cfg: LlmConfig, input: AgentChatInput, opts: { en
               },
               opts.fetchImpl,
               opts.signal,
+              (u) => (used = u),
             )
-          : askModel(callCfg, input, opts.fetchImpl),
+          : askModel(callCfg, input, opts.fetchImpl, (u) => (used = u)),
       )
       if (out) {
         result.attempts.push({ slot, role, ok: true, ms: Date.now() - started })
-        opts.usage?.record(slot, true)
+        opts.usage?.record(slot, true, undefined, { ms: Date.now() - started, usage: used })
         result.out = out
         result.used = slot
+        if (used) result.usage = used
         return result
       }
       const error = 'the model answer could not be read'
       result.attempts.push({ slot, role, ok: false, ms: Date.now() - started, error })
-      opts.usage?.record(slot, false, error)
+      opts.usage?.record(slot, false, error, { ms: Date.now() - started, usage: used })
     } catch (e) {
       if (e instanceof BusyError) {
         // The gate is shared by every slot, so the fallback would be refused too: report busy rather than trying it.
@@ -329,7 +345,7 @@ export async function runChain(cfg: LlmConfig, input: AgentChatInput, opts: { en
       }
       const error = errorText(e)
       result.attempts.push({ slot, role, ok: false, ms: Date.now() - started, error })
-      opts.usage?.record(slot, false, error)
+      opts.usage?.record(slot, false, error, { ms: Date.now() - started })
       // Words already reached the visitor from this model: a second model answering over them would read as two voices.
       if (streamed) return result
     }
