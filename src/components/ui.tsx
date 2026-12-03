@@ -178,7 +178,11 @@ export function Switch({ checked, onChange, label, hint, disabled, compact }: { 
 }
 
 /** Dialog. Escape and the close button end it, focus moves in and returns, and the page behind stays put. */
-export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
+/**
+ * A dialog. `plain` is the quiet variant for account and wallet screens: a white sheet with a 1px border, a small radius,
+ * a hairline under a compact header and no frosted or oversized shapes. The default keeps the app's rounded look.
+ */
+export function Modal({ open, onClose, title, children, wide, plain }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean; plain?: boolean }) {
   const shell = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
@@ -192,6 +196,29 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
     }
   }, [open, onClose])
   if (!open) return null
+  if (plain) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" onMouseDown={onClose}>
+        <div
+          ref={shell}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          onMouseDown={(e) => e.stopPropagation()}
+          className={clsx('max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-line bg-panel shadow-[0_12px_40px_rgb(0_0_0/0.14)] outline-none sm:rounded-2xl', wide ? 'sm:max-w-[460px]' : 'sm:max-w-[400px]')}
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+            <h2 className="text-sm font-semibold">{title}</h2>
+            <button aria-label="Close" onClick={onClose} className="press grid h-8 w-8 place-items-center rounded-lg text-mute hover:bg-raised hover:text-ink">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="px-5 py-4">{children}</div>
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-sm sm:items-center sm:p-4" onMouseDown={onClose}>
       <div

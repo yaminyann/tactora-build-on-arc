@@ -23,7 +23,6 @@ export default defineConfig({
       'wagmi/connectors',
       'viem',
       'viem/chains',
-      'connectkit',
       'framer-motion',
       'lucide-react',
       'sonner',
@@ -45,7 +44,7 @@ export default defineConfig({
           if (!id.includes('node_modules')) return undefined
           if (id.includes('lightweight-charts')) return 'charts'
           if (id.includes('@circle-fin')) return 'circle'
-          if (/node_modules[\/](wagmi|@wagmi|connectkit|@tanstack)[\/]/.test(id)) return 'wallet-ui'
+          if (/node_modules[\/](wagmi|@wagmi|@tanstack)[\/]/.test(id)) return 'wallet-ui'
           if (/node_modules[\/](viem|abitype|ox|@noble|@scure)[\/]/.test(id)) return 'viem'
           if (/node_modules[\/](react|react-dom|scheduler|framer-motion)[\/]/.test(id)) return 'react'
           return undefined
