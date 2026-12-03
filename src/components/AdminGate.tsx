@@ -1,15 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useAccount, useSignMessage } from 'wagmi'
 import { useQuery } from '@tanstack/react-query'
-import { LogOut } from 'lucide-react'
 import type { NetworkConfig } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
 import { adminCall, useAdminCredential, usePlatformAdmin } from '@/trading/platform'
 import { shortAddr } from '@/trading/format'
-import { Admin } from './Admin'
-import { SystemSection } from './AdminSystem'
-import { PlatformDashboard } from './Platform'
-import { Button, Panel, Segmented, Skeleton } from './ui'
+import { AdminDashboard } from './admin/Shell'
+import { Button, Panel, Skeleton } from './ui'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.')
 
@@ -63,38 +60,6 @@ function SignInCard() {
   )
 }
 
-type Tab = 'system' | 'contract' | 'platform'
-
-function Shell({ network, token, address, onSignOut }: { network: NetworkConfig; token: string; address: string; onSignOut: () => void }) {
-  const [tab, setTab] = useState<Tab>('system')
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-semibold">Admin</h1>
-          <p className="mt-1 text-xs text-mute">Signed in as {shortAddr(address)}. Every change to the contract is a transaction your wallet signs.</p>
-        </div>
-        <Button variant="ghost" onClick={onSignOut}>
-          <LogOut className="h-4 w-4" aria-hidden="true" /> Sign out
-        </Button>
-      </div>
-      <Segmented
-        className="w-full sm:w-auto"
-        value={tab}
-        onChange={setTab}
-        options={[
-          { id: 'system', label: 'System' },
-          { id: 'contract', label: 'Contract' },
-          { id: 'platform', label: 'Platform' },
-        ]}
-      />
-      {tab === 'system' && <SystemSection network={network} token={token} />}
-      {tab === 'contract' && <Admin network={network} />}
-      {tab === 'platform' && <PlatformDashboard token={token} onSignOut={onSignOut} network={network.key} />}
-    </div>
-  )
-}
-
 /**
  * The only way into the admin. A visitor who is not a connected platform admin is sent to the home page before any
  * admin screen is drawn (the server decides who is an admin; nothing here grants access). An admin who has not signed
@@ -131,7 +96,7 @@ export function AdminGate({ network }: { network: NetworkConfig }) {
   if (!token) return <SignInCard />
   if (session.isLoading || !session.data || wrongWallet) return <Waiting />
   return (
-    <Shell
+    <AdminDashboard
       network={network}
       token={token}
       address={address ?? ''}

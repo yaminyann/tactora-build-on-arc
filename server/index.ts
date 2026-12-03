@@ -65,8 +65,16 @@ import { DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
 import { parsePlatformFee } from './gateway/fee'
 import { cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
 import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './agent-voice'
+import { captureConsole } from './admin-log'
+import { createAdminApi, type VoiceState } from './admin-api'
+import { SettingsStore } from './admin-settings'
+import { parseCatalog, type CatalogModel } from './openrouter-catalog'
+import { pruneEvents, recordEvent, type NewAgentEvent } from './agent-events'
 import { candidateTokens, feeWalletTokens, type FeeToken } from './fee-wallet'
-import { LlmConfigStore, PROVIDERS, UsageTracker, pickCheapModels, providerOverview, runChain, sanitizeLlmConfig, type ProviderId } from './agent-llm'
+import { LlmConfigStore, PROVIDERS, UsageTracker, llmGate, pickCheapModels, providerOverview, runChain, sanitizeLlmConfig, type ProviderId } from './agent-llm'
+
+// Everything this process prints is also kept (the last 2,000 lines, secrets scrubbed) for the admin panel's log view.
+captureConsole()
 
 const role = process.env.ROLE ?? 'all'
 if (role !== 'all' && role !== 'api') {
@@ -146,6 +154,34 @@ const llmUsage = new UsageTracker()
 const voiceBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_STT_DAILY_CALLS ?? 500)) || 500))
 const chatBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_LLM_DAILY_CALLS ?? 2000)) || 2000))
 let openRouterModels: { at: number; models: ReturnType<typeof pickCheapModels> } | null = null
+let catalogCache: { at: number; models: CatalogModel[] } | null = null
+/** OpenRouter's whole public model list, parsed and kept for an hour. A failed refresh keeps serving the old list. */
+async function loadCatalog(): Promise<CatalogModel[]> {
+  if (catalogCache && Date.now() - catalogCache.at < 3_600_000) return catalogCache.models
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/models', { signal: AbortSignal.timeout(10_000) })
+    if (!res.ok) throw new Error('model list unavailable')
+    catalogCache = { at: Date.now(), models: parseCatalog(await res.json()) }
+  } catch (e) {
+    if (!catalogCache) throw e
+  }
+  return catalogCache.models
+}
+
+const adminSettings = new SettingsStore(`${process.env.DATA_DIR ?? './data'}/admin-settings.json`)
+/** Voice needs a key on the server (that is what makes it possible) and the operator switch on (which can only turn a working setup off). */
+function voiceState(): VoiceState {
+  const raw = loadVoiceConfig()
+  const switchedOn = adminSettings.get().voiceEnabled
+  return { config: raw !== null && switchedOn ? raw : null, keyPresent: raw !== null, switchedOn }
+}
+const currentVoice = () => voiceState().config
+let activeStreams = 0
+
+/** Saves one line of the admin event log (model call, voice clip, admin action). Never waits, never fails the request, never holds text anyone wrote. */
+function logEvent(e: NewAgentEvent): void {
+  void chatDb().then((db) => recordEvent(db, e)).catch(() => undefined)
+}
 
 // Platform admins sign in with their wallet. ADMIN_TOKEN stays as the break-glass key.
 const adminList = parseAdminAddresses(process.env.PLATFORM_ADMIN_ADDRESSES)
@@ -164,7 +200,7 @@ console.log(`[api] platform admins: ${adminList.addresses.length}`)
 // Keys saved from the dashboard (encrypted). A saved key is copied into process.env, so existing code picks it up.
 const secretStore = new SecretStore(`${process.env.DATA_DIR ?? './data'}/secrets.json`, process.env.SECRETS_ENCRYPTION_KEY || undefined)
 if (secretStore.problem) console.warn(`[api] ${secretStore.problem}`)
-let statsCache: { key: string; at: number; body: unknown } | null = null
+const statsCache = new Map<string, { at: number; body: unknown }>()
 
 const tokenList = createTokenList()
 const dexData = new DexData({ geckoPerMinute: Math.max(1, Math.floor(Number(process.env.GECKO_CALLS_PER_MIN ?? 24)) || 24) })
@@ -324,6 +360,52 @@ async function decodeAll(idx: { db: Db; chainId: number; contract?: string }, ow
   return decodeActivity(raw, creations, feeEvents, getUsdc(idx.chainId)?.address ?? '')
 }
 
+interface PlatformBody {
+  stats: { topUsers: { address: string }[]; users: { total: number } }
+}
+/** One page of the platform's users (most volume first), cut on the server so the browser never holds the whole list. */
+function pageUsers(body: PlatformBody, url: URL) {
+  const q = (url.searchParams.get('q') ?? '').toLowerCase().replace(/[^0-9a-fx]/g, '')
+  const asked = (url.searchParams.get('q') ?? '').trim() !== ''
+  const all = body.stats.topUsers.filter((u) => (!q && !asked) || (q !== '' && u.address.toLowerCase().includes(q)))
+  const limit = Math.min(100, Math.max(1, Math.floor(Number(url.searchParams.get('limit'))) || 20))
+  const pages = Math.max(1, Math.ceil(all.length / limit))
+  const page = Math.min(pages, Math.max(1, Math.floor(Number(url.searchParams.get('page'))) || 1))
+  return { rows: all.slice((page - 1) * limit, page * limit), page, limit, total: all.length, pages, usersTotal: body.stats.users.total }
+}
+
+const actorOf = (address: string | null | undefined) => (address ? `${address.slice(0, 6)}..${address.slice(-4)}` : 'operator token')
+
+const adminApi = createAdminApi({
+  chatDb,
+  llmStore,
+  llmUsage,
+  gate: llmGate,
+  gateMax: llmGate.capacity,
+  budgets: { chat: () => chatBudget.remaining, voice: () => voiceBudget.remaining },
+  voice: voiceState,
+  settings: adminSettings,
+  systemView,
+  activeStreams: () => activeStreams,
+  clearCaches: () => {
+    const n = priceCache.clear() + allowanceCache.clear() + activityCache.clear() + pnlCache.clear() + statsCache.size
+    statsCache.clear()
+    return n
+  },
+  rpcStats: rpcPoolStats,
+  http: () => ({ ...metrics.http }),
+  startedAt: metrics.startedAt,
+  blockNumber: (chainId) => publicClientFor(chainId).getBlockNumber(),
+  catalog: loadCatalog,
+  catalogIfCached: () => catalogCache?.models ?? null,
+  catalogFetchedAt: () => catalogCache?.at ?? null,
+})
+
+// The event log keeps 30 days: old rows are removed at start and every six hours.
+const pruneOld = () => void chatDb().then((db) => (db ? pruneEvents(db) : 0)).catch(() => 0)
+setTimeout(pruneOld, 30_000).unref?.()
+setInterval(pruneOld, 6 * 3_600_000).unref?.()
+
 const gasLookups = new Map<number, GasLookup>()
 /** Receipts for the gas column, one cache per chain. */
 function gasLookupFor(chainId: number): GasLookup {
@@ -401,7 +483,7 @@ const server = Bun.serve({
         defaultNetwork: defaultNet,
         networks,
         agentChat: { enabled: llmStore.get().enabled, mode: llmStore.get().fallback ? 'fallback' : 'single' },
-        agentVoice: { enabled: loadVoiceConfig() !== null, maxSeconds: loadVoiceConfig()?.maxSeconds ?? 0 },
+        agentVoice: { enabled: currentVoice() !== null, maxSeconds: currentVoice()?.maxSeconds ?? 0 },
         platformFee: platform.fee ? { bps: platform.fee.bps, ...(operator ? { recipient: platform.fee.recipient } : {}) } : null,
         ...(operator && platform.problem ? { platformFeeProblem: platform.problem } : {}),
       })
@@ -428,7 +510,7 @@ const server = Bun.serve({
       if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
         return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the voice service.' } }, 403)
       }
-      const voice = loadVoiceConfig()
+      const voice = currentVoice()
       if (!voice) return json({ error: { code: 'AGENT_VOICE_DISABLED', message: 'Voice input is not switched on for this backend.' } }, 503)
       if (Number(req.headers.get('content-length') ?? 0) > voice.maxBytes) return json({ error: { code: 'AUDIO_TOO_LARGE', message: `Keep it under ${voice.maxSeconds} seconds.` } }, 413)
       const type = req.headers.get('content-type')
@@ -444,10 +526,13 @@ const server = Bun.serve({
         if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many voice clips from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
       }
       const symbols = (url.searchParams.get('symbols') ?? '').split(',').slice(0, 20)
+      const heard = Date.now()
       try {
         const out = await transcribe(voice, audio, type as string, { symbols, language: cleanLanguage(url.searchParams.get('language')) })
+        logEvent({ kind: 'voice', ok: true, ms: Date.now() - heard, provider: voice.provider, model: voice.model, wallet: speaker?.address, lang: out.language, detail: out.text ? null : 'no speech heard' })
         return json({ text: out.text, language: out.language }, 200, { 'cache-control': 'no-store' })
       } catch {
+        logEvent({ kind: 'voice', ok: false, ms: Date.now() - heard, provider: voice.provider, model: voice.model, wallet: speaker?.address, detail: 'the speech service did not answer' })
         metrics.http.upstreamErrors += 1
         return json({ error: { code: 'AGENT_VOICE_UNAVAILABLE', message: 'The speech service did not answer. Typing still works.' } }, 502)
       }
@@ -495,12 +580,14 @@ const server = Bun.serve({
       }
       if (!chatBudget.take()) return json({ error: { code: 'AGENT_CHAT_BUDGET', message: 'The chat model has reached its daily limit. The built-in rules still work.' } }, 429)
 
+      const asked = Date.now()
       // Streaming (Accept: text/event-stream): the reply text is sent word by word as the model writes it, then one "done" event with
       // the checked answer. Everything is async, so any number of streams run side by side without one holding up another.
       if ((req.headers.get('accept') ?? '').includes('text/event-stream')) {
         const enc = new TextEncoder()
         const stream = new ReadableStream<Uint8Array>({
           async start(controller) {
+            activeStreams += 1
             const send = (event: string, data: unknown) => {
               try {
                 controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
@@ -519,6 +606,7 @@ const server = Bun.serve({
             }, 8_000)
             try {
               const chain = await runChain(llmStore.get(), input, { usage: llmUsage, onDelta: (text) => send('delta', { text }), signal: req.signal })
+              logEvent({ kind: 'chat', ok: Boolean(chain.out), ms: Date.now() - asked, provider: chain.used?.provider, model: chain.used?.model ?? llmStore.get().primary?.model, stream: true, lang: input.language, wallet: who?.address, tokensIn: chain.usage?.tokensIn, tokensOut: chain.usage?.tokensOut, detail: chain.busy ? 'model queue full' : chain.out ? (chain.attempts.length > 1 ? 'answered by the fallback' : null) : (chain.attempts[chain.attempts.length - 1]?.error ?? 'no answer') })
               if (chain.busy) send('error', { code: 'AGENT_CHAT_BUSY', message: 'The chat model is busy. Try again in a moment; the built-in rules still work.' })
               else if (!chain.out) {
                 metrics.http.upstreamErrors += 1
@@ -527,6 +615,7 @@ const server = Bun.serve({
             } catch {
               send('error', { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' })
             } finally {
+              activeStreams -= 1
               clearInterval(beat)
               try {
                 controller.close()
@@ -540,6 +629,7 @@ const server = Bun.serve({
       }
 
       const chain = await runChain(llmStore.get(), input, { usage: llmUsage })
+      logEvent({ kind: 'chat', ok: Boolean(chain.out), ms: Date.now() - asked, provider: chain.used?.provider, model: chain.used?.model ?? llmStore.get().primary?.model, stream: false, lang: input.language, wallet: who?.address, tokensIn: chain.usage?.tokensIn, tokensOut: chain.usage?.tokensOut, detail: chain.busy ? 'model queue full' : chain.out ? (chain.attempts.length > 1 ? 'answered by the fallback' : null) : (chain.attempts[chain.attempts.length - 1]?.error ?? 'no answer') })
       if (chain.busy) return json({ error: { code: 'AGENT_CHAT_BUSY', message: 'The chat model is busy. Try again in a moment; the built-in rules still work.' } }, 503, { 'retry-after': '3' })
       if (!chain.out) {
         metrics.http.upstreamErrors += 1
@@ -578,25 +668,31 @@ const server = Bun.serve({
     if (isAdminPath && !isLlmAdmin) {
       if (!operator) return json({ error: { code: 'FORBIDDEN', message: 'Admin access required.' } }, 403)
       if (url.pathname === '/admin/session') return json({ kind: session ? 'wallet' : 'token', address: session?.address ?? null, expiresAt: session?.expiresAt ?? null })
+      const handled = await adminApi(req, url, actorOf(session?.address))
+      if (handled) return handled
 
       if (url.pathname === '/admin/system' && req.method === 'GET') return json(await systemView())
       const control = /^\/admin\/system\/(arc|arc-testnet)\/(keeper|indexer)\/(restart|pause|resume)$/.exec(url.pathname)
       if (control && req.method === 'POST') {
         if (!apiNets.includes(control[1] as NetKey)) return badNetwork()
         const outcome = await controlComponent(control[1] as NetKey, control[2] as Component, control[3] as 'restart' | 'pause' | 'resume')
+        logEvent({ kind: 'admin', ok: outcome.ok, detail: `${actorOf(session?.address)}: ${control[1]} ${control[2]} ${control[3]}${outcome.ok ? '' : ` refused: ${outcome.message.slice(0, 120)}`}` })
         if (!outcome.ok) return json({ error: { code: 'CONTROL_UNAVAILABLE', message: outcome.message } }, 409)
         return json({ ok: true, message: outcome.message })
       }
 
-      if (url.pathname === '/admin/platform/stats') {
+      if (url.pathname === '/admin/platform/stats' || url.pathname === '/admin/platform/users') {
+        const asUsers = url.pathname === '/admin/platform/users'
+        const reply = (b: unknown) => (asUsers ? json(pageUsers(b as PlatformBody, url)) : json(b))
         const net = netOf(url)
         if (!net) return badNetwork()
         const idx = indexerDb(NETS[net].chainId)
         if (!idx) return json({ error: { code: 'INDEXER_DISABLED', message: `No history for ${NETS[net].label} yet. Set INDEXER_ENABLED=true and the order contract address for that network.` } }, 503)
         const days = Math.min(90, Math.max(7, Math.floor(Number(url.searchParams.get('days'))) || 30))
-        const topUsers = Math.min(1000, Math.max(10, Math.floor(Number(url.searchParams.get('users'))) || 100))
+        const topUsers = asUsers ? 1000 : Math.min(1000, Math.max(10, Math.floor(Number(url.searchParams.get('users'))) || 100))
         const cacheKey = `${net}:${days}:${topUsers}`
-        if (statsCache && statsCache.key === cacheKey && Date.now() - statsCache.at < 20_000) return json(statsCache.body)
+        const hit = statsCache.get(cacheKey)
+        if (hit && Date.now() - hit.at < 20_000) return reply(hit.body)
         const usdc = getUsdc(idx.chainId)?.address
         if (!usdc) return json({ error: { code: 'NO_USDC', message: 'No USDC is known for the indexed chain.' } }, 500)
         const rows = await platformRows(idx.db, idx.chainId, undefined, idx.contract)
@@ -636,8 +732,9 @@ const server = Bun.serve({
           fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits, tokens, appliesOnThisChain: feeApplies },
           indexer: await indexerView(net),
         }
-        statsCache = { key: cacheKey, at: Date.now(), body }
-        return json(body)
+        statsCache.set(cacheKey, { at: Date.now(), body })
+        if (statsCache.size > 12) statsCache.delete(statsCache.keys().next().value as string)
+        return reply(body)
       }
 
       if (url.pathname === '/admin/secrets' && req.method === 'GET') return json(secretStore.status())
@@ -654,10 +751,12 @@ const server = Bun.serve({
           }
           if (!validSecretValue(body.value)) return json({ error: { code: 'INPUT_INVALID', message: 'A key is 8 to 512 characters with no spaces.' } }, 400)
           secretStore.set(name, body.value)
+          logEvent({ kind: 'admin', ok: true, detail: `${actorOf(session?.address)}: key ${name} saved` })
           return json(secretStore.status())
         }
         if (req.method === 'DELETE') {
           secretStore.remove(name)
+          logEvent({ kind: 'admin', ok: true, detail: `${actorOf(session?.address)}: key ${name} removed` })
           return json(secretStore.status())
         }
       }
@@ -666,6 +765,8 @@ const server = Bun.serve({
 
     if (isLlmAdmin) {
       if (!operator) return json({ error: { code: 'FORBIDDEN', message: 'Operator access required.' } }, 403)
+      const handledLlm = await adminApi(req, url, actorOf(session?.address))
+      if (handledLlm) return handledLlm
       if (url.pathname === '/admin/agent-llm' && req.method === 'GET') {
         return json({ config: llmStore.get(), providers: providerOverview(), usage: llmUsage.snapshot(), dailyBudgetLeft: chatBudget.remaining })
       }
@@ -679,7 +780,9 @@ const server = Bun.serve({
         const next = sanitizeLlmConfig(body)
         const asked = (body as { enabled?: unknown })?.enabled === true
         if (asked && !next.enabled) return json({ error: { code: 'INPUT_INVALID', message: 'Choose a valid provider and model for the first slot before switching the chat model on.' } }, 400)
-        return json({ config: llmStore.set(next) })
+        const saved = llmStore.set(next)
+        logEvent({ kind: 'admin', ok: true, provider: saved.primary?.provider, model: saved.primary?.model, detail: `${actorOf(session?.address)}: chat model ${saved.enabled ? 'on' : 'off'}, first ${saved.primary ? `${saved.primary.provider}/${saved.primary.model}` : 'none'}, fallback ${saved.fallback ? `${saved.fallback.provider}/${saved.fallback.model}` : 'none'}` })
+        return json({ config: saved })
       }
       if (url.pathname === '/admin/agent-llm/test' && req.method === 'POST') {
         let body: { provider?: unknown; model?: unknown } = {}

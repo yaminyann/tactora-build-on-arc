@@ -208,7 +208,21 @@ export function parseModelOutput(raw: string): AgentChatOutput | null {
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>
 
-export async function askModel(cfg: AgentChatConfig, input: AgentChatInput, fetchImpl: Fetch = fetch): Promise<AgentChatOutput | null> {
+export interface TokenUsage {
+  tokensIn: number
+  tokensOut: number
+}
+
+/** The token counts a provider reports (OpenAI-style `usage`), or null when it reports none. */
+export function readUsage(u: unknown): TokenUsage | null {
+  if (typeof u !== 'object' || u === null) return null
+  const x = u as { prompt_tokens?: unknown; completion_tokens?: unknown }
+  const a = Number(x.prompt_tokens)
+  const b = Number(x.completion_tokens)
+  return Number.isFinite(a) && Number.isFinite(b) && a >= 0 && b >= 0 ? { tokensIn: Math.floor(a), tokensOut: Math.floor(b) } : null
+}
+
+export async function askModel(cfg: AgentChatConfig, input: AgentChatInput, fetchImpl: Fetch = fetch, onUsage?: (u: TokenUsage) => void): Promise<AgentChatOutput | null> {
   const res = await fetchImpl(`${cfg.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(cfg.headers ?? {}), ...(cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {}) },
@@ -216,7 +230,9 @@ export async function askModel(cfg: AgentChatConfig, input: AgentChatInput, fetc
     signal: AbortSignal.timeout(cfg.timeoutMs),
   })
   if (!res.ok) throw new Error(`model endpoint answered ${res.status}`)
-  const data = (await res.json()) as { choices?: { message?: { content?: unknown } }[] }
+  const data = (await res.json()) as { choices?: { message?: { content?: unknown } }[]; usage?: unknown }
+  const used = readUsage(data.usage)
+  if (used) onUsage?.(used)
   const content = data.choices?.[0]?.message?.content
   if (typeof content !== 'string') return null
   return parseModelOutput(content)
@@ -261,7 +277,7 @@ export function extractReplyText(partial: string): string {
  * checked exactly as before (strict command parser, one line, length caps): streaming changes when the words appear, not what is allowed.
  * Returns null when the finished answer cannot be read. Throws when the endpoint fails or the stream breaks.
  */
-export async function askModelStream(cfg: AgentChatConfig, input: AgentChatInput, onDelta: (text: string) => void, fetchImpl: Fetch = fetch, signal?: AbortSignal): Promise<AgentChatOutput | null> {
+export async function askModelStream(cfg: AgentChatConfig, input: AgentChatInput, onDelta: (text: string) => void, fetchImpl: Fetch = fetch, signal?: AbortSignal, onUsage?: (u: TokenUsage) => void): Promise<AgentChatOutput | null> {
   const timeout = AbortSignal.timeout(cfg.timeoutMs * 2)
   const res = await fetchImpl(`${cfg.baseUrl}/chat/completions`, {
     method: 'POST',
@@ -280,12 +296,15 @@ export async function askModelStream(cfg: AgentChatConfig, input: AgentChatInput
     if (!line.startsWith('data:')) return
     const data = line.slice(5).trim()
     if (!data || data === '[DONE]') return
-    let chunk: { choices?: { delta?: { content?: unknown }; message?: { content?: unknown } }[] }
+    let chunk: { choices?: { delta?: { content?: unknown }; message?: { content?: unknown } }[]; usage?: unknown }
     try {
       chunk = JSON.parse(data) as typeof chunk
     } catch {
       return
     }
+    // OpenRouter ends the stream with a chunk that carries the token counts.
+    const used = readUsage(chunk.usage)
+    if (used) onUsage?.(used)
     const piece = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content
     if (typeof piece !== 'string' || !piece) return
     content += piece

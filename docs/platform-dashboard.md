@@ -1,5 +1,7 @@
 # Platform dashboard
 
+> The admin is now a full management dashboard with Overview, Logs, Agent, Models, Voice, Workers, Platform, API keys and Contract tabs. See [admin-panel.md](admin-panel.md). This page describes the Platform tab (statistics, users, revenue) and the API keys.
+
 The **Platform** page is for whoever runs the service: statistics, users, revenue and API keys in one place. It is a different role from the contract owner (the **Admin** page, which controls the contract itself). One person can hold both roles, but the two are checked separately.
 
 ## Who can open it

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { clsx } from 'clsx'
 import { formatUnits } from 'viem'
@@ -6,8 +6,9 @@ import { ExternalLink, LogOut } from 'lucide-react'
 import { buildAddressExplorerUrl, buildTxExplorerUrl } from '@/onchain-facts'
 import { fmtDateTime, fmtNum, fmtUsd, shortAddr } from '@/trading/format'
 import type { NetworkKey } from '@/trading/networks'
-import { adminCall, unitsToNumber, type PlatformResponse, type SecretsResponse, type UserStat } from '@/trading/platform'
-import { AdminLlmSection } from './AdminLlm'
+import { adminCall, unitsToNumber, type PlatformResponse, type SecretsResponse } from '@/trading/platform'
+import { useAdminGet, type UsersPageDto } from '@/trading/adminApi'
+import { PagedTable, SearchBox, type Column } from './admin/ui'
 import { Badge, Button, Empty, Notice, Panel, Segmented, Skeleton } from './ui'
 
 const usd = (units: string) => fmtUsd(unitsToNumber(units), 2)
@@ -143,91 +144,42 @@ function Revenue({ data }: { data: PlatformResponse }) {
   )
 }
 
-const PAGE = 12
-
-function UsersTable({ users, total, chainId }: { users: UserStat[]; total: number; chainId: number }) {
+/** Wallets that have used the platform, most volume first, one page at a time from the server (20 rows a page, searchable by address). */
+function UsersTable({ token, network, chainId }: { token: string; network: NetworkKey; chainId: number }) {
   const [q, setQ] = useState('')
-  const [page, setPage] = useState(0)
-  const list = useMemo(() => {
-    const needle = q.trim().toLowerCase()
-    return needle ? users.filter((u) => u.address.includes(needle)) : users
-  }, [users, q])
-  const pages = Math.max(1, Math.ceil(list.length / PAGE))
-  const cur = Math.min(page, pages - 1)
-  const rows = list.slice(cur * PAGE, cur * PAGE + PAGE)
+  const [page, setPage] = useState(1)
+  const res = useAdminGet<UsersPageDto>(token, `/admin/platform/users?network=${network}&page=${page}&limit=20&q=${encodeURIComponent(q)}`, { refetchMs: 30_000 })
+  const columns: Column<UsersPageDto['rows'][number]>[] = [
+    { head: 'Wallet', cell: (u) => <AddressLink chainId={chainId} address={u.address} /> },
+    { head: 'Orders (filled)', num: true, cell: (u) => `${u.orders} (${u.filled})` },
+    { head: 'DCA runs', num: true, cell: (u) => u.dcaRuns },
+    { head: 'Swaps', num: true, cell: (u) => u.swaps },
+    { head: 'Volume', num: true, cell: (u) => <span className="font-semibold">{usd(u.volumeUnits)}</span> },
+    { head: 'First seen', cell: (u) => <span className="text-mute">{fmtDateTime(u.firstSeen)}</span> },
+    { head: 'Last active', cell: (u) => <span className="text-mute">{fmtDateTime(u.lastSeen)}</span> },
+  ]
   return (
-    <Panel>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-3 sm:p-4">
+    <Panel className="p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg">Users</h2>
-          <p className="text-xs text-mute">
-            {fmtNum(total, 0)} wallets have used the platform. {total > users.length ? `Showing the top ${fmtNum(users.length, 0)} by volume.` : 'Sorted by volume.'}
-          </p>
+          <p className="text-xs text-mute">{res.data ? `${fmtNum(res.data.usersTotal, 0)} wallets have used the platform. Sorted by volume.` : 'Loading...'}</p>
         </div>
-        <label>
-          <span className="sr-only">Search by address</span>
-          <input
-            value={q}
-            onChange={(e) => {
-              setQ(e.target.value)
-              setPage(0)
-            }}
-            placeholder="Search address"
-            className="num min-h-[44px] w-full border border-line bg-panel px-3 text-sm sm:w-64 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-          />
-        </label>
+        <SearchBox label="Search by address" placeholder="Search address" value={q} onChange={(v) => { setQ(v); setPage(1) }} />
       </div>
-      {rows.length === 0 ? (
-        <div className="p-4">
-          <Empty title={users.length === 0 ? 'No users yet' : 'No wallet matches'}>{users.length === 0 ? 'Wallets appear here after their first order, DCA plan or reported swap.' : 'Check the address and try again.'}</Empty>
-        </div>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-sm">
-            <thead className="border-b border-line bg-raised text-xs text-mute">
-              <tr>
-                <th className="p-3 font-semibold">Wallet</th>
-                <th className="p-3 text-right font-semibold">Orders (filled)</th>
-                <th className="p-3 text-right font-semibold">DCA runs</th>
-                <th className="p-3 text-right font-semibold">Swaps</th>
-                <th className="p-3 text-right font-semibold">Volume</th>
-                <th className="p-3 font-semibold">First seen</th>
-                <th className="p-3 font-semibold">Last active</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((u) => (
-                <tr key={u.address} className="border-b border-line last:border-0">
-                  <td className="p-3">
-                    <AddressLink chainId={chainId} address={u.address} />
-                  </td>
-                  <td className="num p-3 text-right">
-                    {u.orders} ({u.filled})
-                  </td>
-                  <td className="num p-3 text-right">{u.dcaRuns}</td>
-                  <td className="num p-3 text-right">{u.swaps}</td>
-                  <td className="num p-3 text-right font-semibold">{usd(u.volumeUnits)}</td>
-                  <td className="p-3 text-xs text-mute">{fmtDateTime(u.firstSeen)}</td>
-                  <td className="p-3 text-xs text-mute">{fmtDateTime(u.lastSeen)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {pages > 1 && (
-        <div className="flex items-center justify-between gap-2 border-t border-line p-3 text-xs">
-          <Button onClick={() => setPage(Math.max(0, cur - 1))} disabled={cur === 0}>
-            Previous
-          </Button>
-          <span className="num">
-            Page {cur + 1} of {pages}
-          </span>
-          <Button onClick={() => setPage(Math.min(pages - 1, cur + 1))} disabled={cur >= pages - 1}>
-            Next
-          </Button>
-        </div>
-      )}
+      <PagedTable
+        columns={columns}
+        rows={res.data?.rows}
+        page={res.data?.page ?? page}
+        pages={res.data?.pages ?? 1}
+        total={res.data?.total ?? 0}
+        onPage={setPage}
+        loading={res.isLoading}
+        busy={res.isFetching}
+        error={res.isError ? errText(res.error) : null}
+        empty={q ? 'No wallet matches.' : 'Wallets appear here after their first order, DCA plan or reported swap.'}
+        rowKey={(u) => u.address}
+      />
     </Panel>
   )
 }
@@ -265,7 +217,7 @@ function Activity({ items, chainId }: { items: PlatformResponse['stats']['recent
   )
 }
 
-function Keys({ token }: { token: string }) {
+export function ApiKeys({ token }: { token: string }) {
   const qc = useQueryClient()
   const q = useQuery({ queryKey: ['admin-secrets', token], queryFn: () => adminCall<SecretsResponse>(token, '/admin/secrets'), retry: false })
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -372,7 +324,7 @@ function Keys({ token }: { token: string }) {
   )
 }
 
-export function PlatformDashboard({ token, onSignOut, network }: { token: string; onSignOut: () => void; network: NetworkKey }) {
+export function PlatformDashboard({ token, onSignOut, network, embedded }: { token: string; onSignOut?: () => void; network: NetworkKey; embedded?: boolean }) {
   const [days, setDays] = useState<7 | 30 | 90>(30)
   const q = useQuery({
     queryKey: ['platform-stats', token, days, network],
@@ -385,7 +337,7 @@ export function PlatformDashboard({ token, onSignOut, network }: { token: string
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-3xl">Platform</h1>
+        {!embedded && <h1 className="text-3xl">Platform</h1>}
         {d && <Badge tone={d.indexer.running && !d.indexer.lastError ? 'up' : 'warn'}>{d.chainId === 5042 ? 'Arc mainnet' : 'Arc testnet'}</Badge>}
         {d && d.indexer.lagBlocks !== null && <span className="text-xs text-mute">Indexer {d.indexer.lagBlocks} blocks behind</span>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -398,9 +350,11 @@ export function PlatformDashboard({ token, onSignOut, network }: { token: string
               { id: 90, label: '90 days' },
             ]}
           />
-          <Button onClick={onSignOut}>
-            <LogOut className="h-4 w-4" aria-hidden="true" /> Sign out
-          </Button>
+          {onSignOut && (
+            <Button onClick={onSignOut}>
+              <LogOut className="h-4 w-4" aria-hidden="true" /> Sign out
+            </Button>
+          )}
         </div>
       </div>
 
@@ -432,7 +386,7 @@ export function PlatformDashboard({ token, onSignOut, network }: { token: string
             <Revenue data={d} />
           </div>
 
-          <UsersTable users={s.topUsers} total={s.users.total} chainId={d.chainId} />
+          <UsersTable token={token} network={network} chainId={d.chainId} />
 
           <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
             <Activity items={s.recent} chainId={d.chainId} />
@@ -460,8 +414,6 @@ export function PlatformDashboard({ token, onSignOut, network }: { token: string
         </>
       )}
 
-      <Keys token={token} />
-      <AdminLlmSection token={token} />
     </div>
   )
 }

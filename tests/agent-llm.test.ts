@@ -95,7 +95,7 @@ describe('fallback chain', () => {
     expect(r.used?.provider).toBe('openrouter')
     expect(r.out?.command).toBe('buy 10 USDC of tBTC')
     expect(calls).toEqual(['https://openrouter.ai/api/v1/chat/completions'])
-    expect(usage.snapshot().rows).toEqual([{ provider: 'openrouter', model: 'google/gemma-4-31b-it:free', calls: 1, failures: 0, lastError: null }])
+    expect(usage.snapshot().rows).toMatchObject([{ provider: 'openrouter', model: 'google/gemma-4-31b-it:free', calls: 1, failures: 0, lastError: null }])
   })
 
   test('an error or a timeout moves on to the fallback', async () => {

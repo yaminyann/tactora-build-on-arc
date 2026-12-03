@@ -160,9 +160,9 @@ export function Badge({ children, tone = 'mute' }: { children: ReactNode; tone?:
 }
 
 /** On/off switch with a label and optional hint. */
-export function Switch({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+export function Switch({ checked, onChange, label, hint, disabled, compact }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string; disabled?: boolean; compact?: boolean }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className="flex min-h-[44px] w-full items-center justify-between gap-3 py-1.5 text-left">
+    <button type="button" role="switch" aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)} className={clsx('flex min-h-[44px] items-center justify-between gap-3 py-1.5 text-left disabled:cursor-not-allowed disabled:opacity-50', compact ? '' : 'w-full')}>
       <span>
         <span className="block text-sm font-semibold">{label}</span>
         {hint && <span className="block text-xs text-mute">{hint}</span>}

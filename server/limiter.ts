@@ -23,6 +23,10 @@ export class ConcurrencyLimit {
     private readonly waitMs: number,
   ) {}
 
+  /** The most calls that may run at once. */
+  get capacity(): number {
+    return this.max
+  }
   get running(): number {
     return this.active
   }
