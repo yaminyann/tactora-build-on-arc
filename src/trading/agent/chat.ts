@@ -12,7 +12,7 @@
  * held to the same rule: it may only produce text that the strict parser accepts.
  */
 import { parseCommand, type Intent } from './parser'
-import { normalizeForRules } from './lang'
+import { detectLanguage, normalizeForRules, tr } from './lang'
 
 export interface ChatToken {
   symbol: string
@@ -181,7 +181,43 @@ interface Topic {
 
 const TOPICS: Topic[] = [
   {
-    match: /(not|never|didnt|doesnt|isnt|wont)\s+(\w+\s+)?(execut|fill|trigger|run)|\b(stuck|pending)\b|ready to execute|waiting for trigger|(execute|fill|trigger)\w*\s+(hoy|hocche|hoyni|hoinai|hobe)|hoy\s*nai|hoyni|hocche na|hoche na|\bkeno\b.*\b(order|execute|fill)/,
+    match: /(lose|loss|lost).*(more than|extra|beyond)|more than (i|you|my) (put|invest|deposit)|negative balance|\bowe\b|go below zero/,
+    title: 'Losing more than you put in',
+    text: 'No. There is no leverage or borrowing, and an order only holds what you escrowed, so you can never owe more than you put in. A stop-loss is not a guaranteed price though: in a fast fall it can fill below your stop, up to the slippage limit you set, or not fill if the market is past it.',
+    example: 'orders',
+  },
+  {
+    match: /(cancel|cancelling|canceling).*(fee|cost|charge|pay)|(fee|cost|charge).*(cancel)/,
+    title: 'Cancel fee',
+    text: 'The platform and keeper fees are taken when an order fills, not when you cancel. Cancelling returns the escrow in full and costs only the network gas, which on Arc is paid in USDC.',
+    example: 'orders',
+  },
+  {
+    match: /stop[\s-]*limit/,
+    title: 'Stop-limit',
+    text: 'A stop-limit has two prices. When the oracle price reaches the stop price the order activates, and it then sells only at your limit price or better. That avoids a bad fill in a sudden drop, but if the market is already below your limit it may not fill at all.',
+    example: 'stop limit 0.001 tBTC stop 80000 limit 79000',
+  },
+  {
+    match: /(which|what) (network|chain)s?\b|arc (testnet|mainnet) (or|vs)|testnet (or|vs) mainnet/,
+    title: 'Networks',
+    text: 'Tactora runs on Arc. Arc Testnet uses test tokens with no value, and Arc Mainnet uses real funds. Use the network switch in the app to change between them. Orders and DCA need the order contract on that network.',
+    example: 'status',
+  },
+  {
+    match: /deposit|withdraw|top up|add funds|fund my|move (my )?(funds|money)/,
+    title: 'Deposit and withdraw',
+    text: 'There is no deposit. Your funds stay in your own wallet, and Tactora only holds the escrow of an open order or DCA plan, which you can cancel to get back at any time. To add funds, send USDC to your wallet address on Arc; to move funds out, send them from your wallet as usual.',
+    example: 'balance',
+  },
+  {
+    match: /contact|customer support|discord|telegram|twitter|where (is|are) (the )?(community|socials|links)/,
+    title: 'Official links',
+    text: 'The official links, when the operator has set them, are on the Home page. I will not guess a handle or an address from memory, so check the site itself before you trust a link.',
+    example: 'help',
+  },
+  {
+    match: /(not|never|didnt|doesnt|isnt|wont)\s+(\w+\s+)?(execut|fill|trigger|run)|\b(stuck|pending)\b|ready to execute|waiting for trigger|(execute|fill|trigger)\w*\s+(hoy|hocche|hoyni|hoinai|hobe)|hoy\s*nai|hoyni|hocche na|hoche na|\bkeno\b.*\b(order|execute|fill)|when (will|does|is) (my |the |it )?.*(execut|fill|trigger)|\bkokhon\b.*(execut|fill|trigger)/,
     title: 'Why an order is waiting',
     text: 'Waiting for trigger means the oracle price has not reached your level. Ready to execute means it has, and a keeper has not filled it yet, or the market is worse than your limit or minimum output. The trigger uses the contract oracle, not the chart, so the two can differ (on testnet the oracle is a test price you can move in Testnet tools). You can cancel any open order and get the escrow back.',
     example: 'orders',
@@ -548,12 +584,86 @@ function composeAction(s: Slots, ctx: ChatContext, price: (sym: string) => numbe
   return null
 }
 
+const KIND_TEXT: Record<string, string> = {
+  market: 'A market swap trades right now at the best quote, within your slippage limit. Nothing waits and nothing is escrowed.',
+  limit: 'A limit order waits for your price: a buy spends USDC only at or below it, a sell sells only at or above it. It is escrowed until a keeper fills it.',
+  dca: 'DCA buys a fixed amount on a schedule (hourly to monthly) so you do not depend on one price. The whole budget is escrowed and each buy runs when it is due.',
+  stoploss: 'A stop-loss sells when the price falls to your level, to limit a loss.',
+  takeprofit: 'A take-profit sells when the price rises to your target, to lock in a gain.',
+  trailing: 'A trailing stop follows the highest price by a percentage and sells if the price falls that far from the high.',
+  oco: 'An OCO is one escrow with a stop-loss below and a take-profit above. Whichever price is hit first runs and the other can never run.',
+  stoplimit: 'A stop-limit activates at a stop price and then sells only at your limit price or better, so it can avoid a bad fill but may not fill at all.',
+}
+const KIND_NAME: Record<string, string> = { market: 'Market swap', limit: 'Limit order', dca: 'DCA', stoploss: 'Stop-loss', takeprofit: 'Take-profit', trailing: 'Trailing stop', oco: 'OCO', stoplimit: 'Stop-limit' }
+const COMPARE_WORD = /\b(difference|differences|differ|versus|vs|compare|comparison|better|moddhe|parthokko|fark|antar)\b/
+
+/** "difference between dca and limit": both explanations side by side, from fixed text. Null unless two different order types are named. */
+function compareKinds(lower: string): string[] {
+  if (!COMPARE_WORD.test(lower)) return []
+  let t = ` ${lower.replace(/stop[\s_-]*limit/g, ' stoplimit ').replace(/stop[\s_-]*loss/g, ' stoploss ').replace(/take[\s_-]*profit/g, ' takeprofit ')} `
+  const found: string[] = []
+  const check = (kind: string, re: RegExp) => {
+    if (re.test(t) && !found.includes(kind)) {
+      found.push(kind)
+      t = t.replace(new RegExp(re.source, 'g'), ' ')
+    }
+  }
+  check('stoplimit', /\bstoplimit\b/)
+  check('stoploss', /\bstoploss\b|\bstop\b/)
+  check('takeprofit', /\btakeprofit\b/)
+  check('trailing', /\btrailing\b/)
+  check('oco', /\boco\b/)
+  check('dca', /\bdca\b|\brecurring\b|\bdollar cost\b/)
+  check('limit', /\blimit\b/)
+  check('market', /\bmarket\b|\bswap\b|\binstant\b|\bnormal buy\b/)
+  return found.slice(0, 2)
+}
+
+const KNOWN_VERBS = ['help', 'balance', 'orders', 'order', 'history', 'fees', 'pnl', 'volume', 'allocation', 'price', 'buy', 'sell', 'limit', 'stop', 'trailing', 'oco', 'dca', 'dcas', 'cancel', 'pause', 'resume', 'why', 'tokens', 'status', 'holding', 'estimate', 'portfolio', 'quote']
+
+function editDistance(a: string, b: string): number {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array<number>(b.length).fill(0)] as number[])
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+  return dp[a.length][b.length]
+}
+
+/** The typed verb when it is a known command word. A command that failed for another reason (a missing amount) keeps its own error message. */
+export function startsWithCommandWord(text: string): boolean {
+  const first = text.trim().toLowerCase().split(/\s+/)[0] ?? ''
+  return KNOWN_VERBS.includes(first)
+}
+
+/** "balnce" to "balance": the command the user probably meant when the first word is one or two typos away from a known one, and the result parses. */
+export function didYouMean(text: string): string | null {
+  const words = text.trim().split(/\s+/)
+  const first = (words[0] ?? '').toLowerCase()
+  if (first.length < 3 || KNOWN_VERBS.includes(first)) return null
+  let best: string | null = null
+  let bestD = first.length >= 6 ? 2 : 1
+  for (const v of KNOWN_VERBS) {
+    const d = editDistance(first, v)
+    if (d <= bestD && (d < bestD || best === null)) {
+      best = v
+      bestD = d
+    }
+  }
+  if (!best) return null
+  const candidate = [best, ...words.slice(1)].join(' ')
+  return parseCommand(candidate).ok ? candidate : null
+}
+
 const QUESTION_START = /^(what|how|why|when|which|who|explain|tell me|define|difference|is |are |does |do |can i|should i|meaning)/
 /** Bangla written in Latin letters: "keno execute hocche na", "kivabe cancel korbo", "fee koto". */
 const BANGLISH_QUESTION = /\b(keno|kenno|kivabe|kibhabe|kemne|kemon kore|koto|kothay|kon ta|ki kore|ki hoy|kokhon|kno)\b/
 const SUGGEST =/\b(suggest|suggestion|suggestions|idea|ideas|recommend|recommendation|advice|advise|what should i|what can i do|what to do|help me trade|any trade|good trade|opportunit)/
-const GREETING = /^(hi|hello|hey|hola|yo|salam|assalamu alaikum|assalamualaikum|good (morning|evening|afternoon)|namaste|kemon acho|ki khobor)\b/
-const THANKS = /^(thanks|thank you|thx|ty|dhonnobad|shukriya)\b/
+const GREETING = /^(hi|hello|hey|hola|yo|salam|assalamu alaikum|assalamualaikum|good (morning|evening|afternoon)|namaste|kemon acho|kemon achen|ki khobor|kya haal|kaise ho|how are you|how r u|what'?s up|sup)\b/
+const GREETING_SCRIPT = /^(হ্যালো|হাই|আসসালামু আলাইকুম|সালাম|নমস্কার|নমস্তে|কেমন আছ|नमस्ते|हैलो|हेलो|हाय|सलाम|कैसे हो)/
+const THANKS = /^(thanks|thank you|thank u|thx|ty|dhonnobad|dhanyabad|shukriya|shukria|thanks a lot)\b/
+const THANKS_SCRIPT = /^(ধন্যবাদ|শুকরিয়া|धन्यवाद|शुक्रिया)/
+const JOKE = /\b(joke|jokes|funny|hasao|tell me something fun|sing a song)\b/
+const BYE = /^(bye|goodbye|see you|cya|good night|allah hafez|khoda hafez|alvida)\b/
+const ACK = /^(ok|okay|cool|nice|great|got it|alright|fine|thik ache|accha|theek hai)\b/
 
 /** Understands one chat message. Returns `none` when the rules cannot read it. */
 export function interpretChat(text: string, ctx: ChatContext): ChatResult {
@@ -563,8 +673,17 @@ export function interpretChat(text: string, ctx: ChatContext): ChatResult {
   const lower = raw.toLowerCase().replace(/\s+/g, ' ')
   const price = (sym: string) => ctx.prices[sym] ?? null
 
-  if (GREETING.test(lower) && lower.split(' ').length <= 4) return { kind: 'reply', text: `Hello. ${CAPABILITIES}`, suggestions: [] }
-  if (THANKS.test(lower)) return { kind: 'reply', text: 'Anytime. Ask for another setup, or type help for the full list.' }
+  const lang = detectLanguage(text)
+  if ((GREETING.test(lower) || GREETING_SCRIPT.test(text.trim())) && lower.split(' ').length <= 4) return { kind: 'reply', text: tr(lang, 'greet'), suggestions: [] }
+  if (THANKS.test(lower) || THANKS_SCRIPT.test(text.trim())) return { kind: 'reply', text: tr(lang, 'thanks') }
+  if (JOKE.test(lower)) return { kind: 'reply', text: 'I do not do jokes, but I am good with numbers. Try "price tBTC", or ask me what a stop-loss is.' }
+  if (BYE.test(lower)) return { kind: 'reply', text: 'See you. Open orders keep working while you are away: a keeper fills each one when its price is reached, and you can cancel any time.' }
+  if (ACK.test(lower) && lower.split(' ').length <= 3 && !/[0-9]/.test(lower)) return { kind: 'reply', text: 'Got it. Type help to see everything I can do.' }
+
+  const pair = compareKinds(lower)
+  if (pair.length === 2) {
+    return { kind: 'reply', text: `${KIND_NAME[pair[0]]}: ${KIND_TEXT[pair[0]]}\n\n${KIND_NAME[pair[1]]}: ${KIND_TEXT[pair[1]]}` }
+  }
   if (/^(what can you do|who are you|what are you|what do you do|capabilities)\b/.test(lower)) return { kind: 'reply', text: CAPABILITIES }
 
   if (SUGGEST.test(lower) && !/[0-9]/.test(lower)) {
@@ -577,7 +696,7 @@ export function interpretChat(text: string, ctx: ChatContext): ChatResult {
   }
 
   const prepped = prep(raw)
-  if (QUESTION_START.test(lower) || BANGLISH_QUESTION.test(lower) || lower.endsWith('?')) {
+  if (QUESTION_START.test(lower) || BANGLISH_QUESTION.test(lower) || COMPARE_WORD.test(lower) || lower.endsWith('?')) {
     const topic = TOPICS.find((t) => t.match.test(prepped) || t.match.test(lower))
     // "can you buy 10 usdc of btc" is a request, not a question about buying.
     const slots = readSlots(raw, ctx.tokens)

@@ -22,6 +22,12 @@ A plan older than **one minute** is rebuilt and asked about again, because price
 
 ## Chat
 
+**Plain wording reaches the look-ups too**, in all five languages: "why is my order 12 not executed", "mera order kyun nahi bhara", "amar order execute hoy ni", "which tokens can i trade", "how much tbtc do i have", "is everything working", "my dca plans", "what is the status of order 12". A request with an action word (buy, sell, cancel...) is never turned into a look-up.
+
+**More questions have fixed answers**: the difference between any two order types ("dca vs limit", "DCA ar limit order er moddhe difference ki" gives both explanations side by side), whether you can lose more than you put in, the cancel fee, what a stop-limit is, networks, deposits and withdrawals, official links (no handle is ever guessed). Greetings, thanks, goodbyes and a joke get a short in-scope reply, in the user's language where there is a translation.
+
+**A miss is never a red wall.** A command word a letter or two off ("balnce", "ordres", "prise tBTC") is offered back as a button, without calling the model. Anything else gets one friendly line, the three most useful buttons, and (when the operator's model is on) a real answer from it. A command the user did type (`buy tBTC` with no amount) still gets its own precise error with an example.
+
 Examples the built-in rules understand:
 
 | You write | It reads |
@@ -135,7 +141,12 @@ What it is allowed to do:
 | OCO | `oco 0.001 tBTC sl 80000 tp 100000` |
 | DCA | `dca 1 USDC into tBTC daily for 7 days` · add `cap 90000` · frequencies hourly, daily, weekly, monthly |
 | Manage | `cancel order 12` · `pause dca 3` · `resume dca 3` · `cancel dca 3` |
+| Cancel everything | `cancel all orders` · `cancel all dca` · `cancel all` (an action: one card, then **one wallet confirmation per item**, at most 25; if you reject one the rest stop) |
 | Look up | `help` · `balance` · `orders` · `price tBTC` |
+| One order | `order 12` (type, status, escrow, trigger, oracle price now, slippage, dates) · `why order 12` or `why` (the contract's own reason for each open order and DCA: waiting for trigger, ready to execute, oracle unavailable, expired) |
+| Lists | `dcas` · `tokens` (what can be traded on this network) · `holding tBTC` (available, in orders, value at the oracle price) |
+| Check before you trade | `estimate buy 100 USDC of tBTC` · `estimate sell 50% of tBTC` (a live quote, labelled an estimate: nothing is sent) |
+| System | `status` (backend, keeper, quotes, history service, order contract: from the backend's own health, no personal data) |
 
 Tokens are matched by symbol from the network's tradable list, or by contract address. If two tokens share a symbol the agent lists their addresses and asks you to use one. A market **buy** needs the USDC to spend so the result is exact; sells take an amount, a percentage or `all`.
 

@@ -77,6 +77,10 @@ const FEES = ['fees', 'fee', 'charges', 'charge', 'platform fee', 'kharoch', 'kh
 const PNL = ['pnl', 'profit', 'loss', 'win rate', 'performance', 'how am i doing', 'labh', 'lav ', 'loksan', 'munafa', 'nuksan', 'লাভ', 'ক্ষতি', 'মুনাফা', 'লস', 'मुनाफ़ा', 'मुनाफा', 'नफा', 'नुकसान', 'फायदा']
 const VOLUME = ['volume', 'turnover', 'ভলিউম', 'वॉल्यूम']
 const ALLOCATION = ['allocation', 'portfolio split', 'my portfolio', 'অ্যালোকেশন', 'अलोकेशन', 'एलोकेशन', 'portfolio']
+const DCAS = ['dca plans', 'my dca', 'dca list', 'dcas', 'dca status', 'dca plan', 'ডিসিএ', 'डीसीए']
+const STATUS = ['system status', 'is it working', 'is everything ok', 'is the keeper', 'keeper status', 'backend status', 'server status', 'everything working', 'health check', 'status', 'সিস্টেম', 'সব ঠিক', 'सिस्टम', 'सब ठीक']
+const TOKENS = ['which tokens', 'what tokens', 'what coins', 'which coins', 'tradable tokens', 'token list', 'list tokens', 'supported tokens', 'what can i trade', 'which tokens can i', 'কোন টোকেন', 'কোন কয়েন', 'কী কী ট্রেড', 'कौन से टोकन', 'कौन सा टोकन', 'कौन से कॉइन', 'koto token', 'kon token', 'kon coin', 'kaun se token', 'kaun sa token', 'kaun se coin']
+const WHY = ['why is my order', 'why did my order', 'why has my order', 'why has not', 'why hasnt', 'why have not', 'why isnt', 'why is it not', 'why not executed', 'why not filled', 'not executed', 'not filled', 'keno execute', 'keno fill', 'execute hoy ni', 'execute hoyni', 'fill hoy ni', 'hocche na', 'hoche na', 'hoy nai', 'hoyni', 'kyun nahi', 'kyu nahi', 'nahi bhara', 'nahi hua', 'execute nahi', 'কেন এক্সিকিউট', 'কেন হচ্ছে না', 'কেন হয়নি', 'क्यों नहीं', 'क्यूँ नहीं', 'नहीं भरा', 'नहीं हुआ']
 const PRICE_WORDS = ['price', 'dam ', 'daam', 'kimat', 'bhav', 'দাম', 'মূল্য', 'কত দাম', 'कीमत', 'भाव', 'दाम', 'क़ीमत']
 const SHOW = ['show', 'see', 'list', 'how much', 'dekhao', 'dekhau', 'dekhan', 'dekhi', 'dikhao', 'dikhaiye', 'dikha', 'batao', 'bataiye', 'koto', 'kitna', 'kitne', 'দেখাও', 'দেখান', 'দেখি', 'কত', 'दिखाओ', 'दिखाइए', 'बताओ', 'बताइए', 'कितना', 'কি কি', 'my ', 'amar', 'amader', 'mera', 'meri', 'আমার', 'मेरा', 'मेरी', 'मेरे']
 
@@ -89,13 +93,24 @@ export function readLookup(raw: string, tokens: string[]): Intent | null {
   const t = ` ${normalizeForRules(raw).toLowerCase()} `
   if (t.length > 160) return null
   // An action word means the user wants to do something, not look something up.
-  if (/\b(buy|sell|limit|stop|take profit|dca|oco|trailing|cancel|pause|resume)\b/.test(t)) return null
+  if (/\b(buy|sell|limit|stop|take profit|dca|oco|trailing|cancel|pause|resume)\b/.test(t.replace(/\b(my dca|dca plans?|dca list|dca status|dcas)\b/g, ' '))) return null
   const asks = has(t, SHOW) || t.trim().split(/\s+/).length <= 3
   if (has(t, HISTORY)) return { kind: 'history', page: pageOf(t) }
   if (has(t, FEES)) return { kind: 'fees', page: pageOf(t) }
   if (has(t, PNL)) return { kind: 'pnl' }
   if (has(t, VOLUME)) return { kind: 'volume' }
   if (has(t, ALLOCATION)) return { kind: 'allocation' }
+  if (has(t, WHY)) {
+    const id = /(?:order|অর্ডার|ऑर्डर)\s*#?\s*(\d{1,9})/.exec(t) ?? /#\s*(\d{1,9})/.exec(t)
+    return { kind: 'why', id: id ? Number(id[1]) : undefined }
+  }
+  if (has(t, DCAS)) return { kind: 'dcas' }
+  const orderRef = /(?:\border|অর্ডার|ऑर्डर)\s*(?:number|no\.?|নম্বর|नंबर)?\s*#?\s*(\d{1,9})\b/.exec(t)
+  if (orderRef && (asks || /\b(details?|info|status|state|bolo|batao|kemon|kya)\b/.test(t))) return { kind: 'order_info', id: Number(orderRef[1]) }
+  if (has(t, TOKENS)) return { kind: 'tokens' }
+  if (has(t, STATUS)) return { kind: 'status' }
+  const held = /\b(?:how much|do i have|i have|holding|hold|koto|kitna|kitne)\s+(?:of\s+)?([a-z][a-z0-9]{1,15})\b/.exec(t)
+  if (held && tokens.some((x) => x.toLowerCase() === held[1])) return { kind: 'holding', token: held[1] }
   if (has(t, PRICE_WORDS)) {
     const sym = tokens.find((s) => new RegExp(`(^|[^a-z0-9])${s.toLowerCase()}([^a-z0-9]|$)`).test(t))
     if (sym) return { kind: 'price', token: sym }
@@ -194,6 +209,32 @@ const P = {
   chipPrice: { en: 'Price of {symbol}', bn: '{symbol} এর দাম', banglish: '{symbol} er dam', hi: '{symbol} की कीमत', hinglish: '{symbol} ki price' },
   chipNextPage: { en: 'Next page', bn: 'পরের পেজ', banglish: 'Porer page', hi: 'अगला पेज', hinglish: 'Agla page' },
   chipHelp: { en: 'What can you do?', bn: 'তুমি কী কী করতে পারো?', banglish: 'Tumi ki ki korte paro?', hi: 'तुम क्या-क्या कर सकते हो?', hinglish: 'Tum kya kya kar sakte ho?' },
+  // Skills: one order, why it waits, tokens, status, holding, DCA list, estimate
+  orderNotFound: { en: 'You have no order #{id}. Type "orders" to list yours.', bn: 'আপনার #{id} নম্বর কোনো অর্ডার নেই। নিজের অর্ডার দেখতে "orders" লিখুন।', banglish: 'Apnar #{id} number kono order nei. Nijer order dekhte "orders" likhun.', hi: 'आपका #{id} नंबर का कोई ऑर्डर नहीं है। अपने ऑर्डर देखने के लिए "orders" लिखें।', hinglish: 'Aapka #{id} number ka koi order nahi hai. Apne orders dekhne ke liye "orders" likhein.' },
+  whyTitle: { en: 'Why your orders are where they are', bn: 'আপনার অর্ডারগুলো এখন কোন অবস্থায় আর কেন', banglish: 'Apnar order gulo ekhon kon obosthay ar keno', hi: 'आपके ऑर्डर अभी इस हालत में क्यों हैं', hinglish: 'Aapke orders abhi is haalat mein kyun hain' },
+  whyNote: { en: 'Waiting for trigger means the oracle price has not reached your level. Ready to execute means a keeper has not filled it yet, or the market is worse than your limit. The trigger follows the oracle, not the chart.', bn: 'Waiting for trigger মানে অরাকল দাম এখনো আপনার লেভেলে পৌঁছায়নি। Ready to execute মানে কিপার এখনো ফিল করেনি, বা বাজার আপনার লিমিটের চেয়ে খারাপ। ট্রিগার অরাকল ধরে চলে, চার্ট ধরে নয়।', banglish: 'Waiting for trigger mane oracle dam ekhono apnar level-e pouchayni. Ready to execute mane keeper ekhono fill koreni, ba bazar apnar limit-er cheye kharap. Trigger oracle dhore chole, chart dhore noy.', hi: 'Waiting for trigger का मतलब है कि ऑरेकल कीमत अभी आपके लेवल तक नहीं पहुँची। Ready to execute का मतलब है कि कीपर ने अभी फ़िल नहीं किया, या बाज़ार आपकी लिमिट से खराब है। ट्रिगार ऑरेकल से चलता है, चार्ट से नहीं।', hinglish: 'Waiting for trigger ka matlab hai oracle price abhi aapke level tak nahi pahunchi. Ready to execute ka matlab hai keeper ne abhi fill nahi kiya, ya market aapki limit se kharab hai. Trigger oracle se chalta hai, chart se nahi.' },
+  tokensTitle: { en: '{n} tokens you can trade on {network}', bn: '{network}-এ আপনি {n}টি টোকেন ট্রেড করতে পারেন', banglish: '{network}-e apni {n} ta token trade korte paren', hi: '{network} पर आप {n} टोकन ट्रेड कर सकते हैं', hinglish: '{network} par aap {n} tokens trade kar sakte hain' },
+  tokensMore: { en: '{n} more are in the token picker on the Trade page.', bn: 'আরও {n}টি Trade পেজের টোকেন পিকারে আছে।', banglish: 'Aro {n} ta Trade page-er token picker-e ache.', hi: 'और {n} Trade पेज के टोकन पिकर में हैं।', hinglish: 'Aur {n} Trade page ke token picker mein hain.' },
+  tokensNone: { en: 'No tradable tokens are listed on this network right now.', bn: 'এই নেটওয়ার্কে এখন ট্রেডযোগ্য কোনো টোকেন নেই।', banglish: 'Ei network-e ekhon trade-joggo kono token nei.', hi: 'इस नेटवर्क पर अभी कोई ट्रेड योग्य टोकन नहीं है।', hinglish: 'Is network par abhi koi tradable token nahi hai.' },
+  statusTitle: { en: 'System status', bn: 'সিস্টেমের অবস্থা', banglish: 'System-er obostha', hi: 'सिस्टम की स्थिति', hinglish: 'System ki sthiti' },
+  statusDown: { en: 'I cannot reach the backend right now, so I cannot report its status. Try again in a moment.', bn: 'এই মুহূর্তে ব্যাকএন্ডে পৌঁছাতে পারছি না, তাই অবস্থা জানাতে পারছি না। একটু পরে আবার চেষ্টা করুন।', banglish: 'Ekhon backend-e pouchate parchi na, tai obostha janate parchi na. Ektu pore abar chesta korun.', hi: 'अभी बैकएंड तक नहीं पहुँच पा रहा, इसलिए स्थिति नहीं बता सकता। थोड़ी देर बाद फिर कोशिश करें।', hinglish: 'Abhi backend tak nahi pahunch pa raha, isliye status nahi bata sakta. Thodi der baad phir try karein.' },
+  statusSpokenOk: { en: 'The system is running. The details are on screen.', bn: 'সিস্টেম চলছে। বিস্তারিত স্ক্রিনে আছে।', banglish: 'System cholche. Bistarito screen-e ache.', hi: 'सिस्टम चल रहा है। ब्योरा स्क्रीन पर है।', hinglish: 'System chal raha hai. Details screen par hain.' },
+  statusSpokenBad: { en: 'The backend reports a problem. The details are on screen.', bn: 'ব্যাকএন্ড একটি সমস্যা জানাচ্ছে। বিস্তারিত স্ক্রিনে আছে।', banglish: 'Backend ekta somossa janacche. Bistarito screen-e ache.', hi: 'बैकएंड कोई समस्या बता रहा है। ब्योरा स्क्रीन पर है।', hinglish: 'Backend koi problem bata raha hai. Details screen par hain.' },
+  holdingNone: { en: 'You hold no {symbol} right now.', bn: 'এই মুহূর্তে আপনার কাছে কোনো {symbol} নেই।', banglish: 'Ekhon apnar kache kono {symbol} nei.', hi: 'अभी आपके पास कोई {symbol} नहीं है।', hinglish: 'Abhi aapke paas koi {symbol} nahi hai.' },
+  dcasNone: { en: 'You have no active or paused DCA plans.', bn: 'আপনার কোনো সক্রিয় বা বিরতি দেওয়া DCA প্ল্যান নেই।', banglish: 'Apnar kono active ba pause kora DCA plan nei.', hi: 'आपका कोई सक्रिय या रुका हुआ DCA प्लान नहीं है।', hinglish: 'Aapka koi active ya paused DCA plan nahi hai.' },
+  estimateNote: { en: 'Estimate only. Nothing is sent, and the real quote is read back before you sign.', bn: 'শুধু অনুমান। কিছুই পাঠানো হয়নি, আর সাইন করার আগে আসল কোট আবার দেখানো হবে।', banglish: 'Shudhu onuman. Kichu pathano hoyni, ar sign korar age asol quote abar dekhano hobe.', hi: 'सिर्फ़ अनुमान। कुछ भेजा नहीं गया, और साइन करने से पहले असली कोट फिर दिखाया जाएगा।', hinglish: 'Sirf andaza. Kuch bheja nahi gaya, aur sign karne se pehle asli quote phir dikhaya jayega.' },
+  estimateDown: { en: 'I could not get a quote for that right now, so I will not guess a number. Try again in a moment.', bn: 'এই মুহূর্তে এর কোট পাইনি, তাই সংখ্যা আন্দাজ করব না। একটু পরে আবার চেষ্টা করুন।', banglish: 'Ekhon er quote pai ni, tai songkha andaj korbo na. Ektu pore abar chesta korun.', hi: 'अभी इसका कोट नहीं मिला, इसलिए संख्या का अंदाज़ा नहीं लगाऊँगा। थोड़ी देर बाद फिर कोशिश करें।', hinglish: 'Abhi iska quote nahi mila, isliye number ka andaza nahi lagaunga. Thodi der baad phir try karein.' },
+  estimateBad: { en: 'I could not read that amount. For example: estimate buy 100 USDC of tBTC', bn: 'ওই পরিমাণ পড়তে পারিনি। যেমন: estimate buy 100 USDC of tBTC', banglish: 'Oi poriman porte pari ni. Jemon: estimate buy 100 USDC of tBTC', hi: 'वह मात्रा पढ़ नहीं पाया। जैसे: estimate buy 100 USDC of tBTC', hinglish: 'Woh amount padh nahi paya. Jaise: estimate buy 100 USDC of tBTC' },
+  // Friendly fallback
+  missLead: { en: 'I did not quite get that, but here is what I can do right now.', bn: 'এটা ঠিক বুঝতে পারিনি, তবে এখন যা যা করতে পারি তা বলছি।', banglish: 'Eta thik bujhte pari ni, tobe ekhon ja ja korte pari ta bolchi.', hi: 'यह ठीक से समझ नहीं आया, पर अभी जो कर सकता हूँ वह बताता हूँ।', hinglish: 'Yeh theek se samajh nahi aaya, par abhi jo kar sakta hoon woh batata hoon.' },
+  missDidYouMean: { en: 'Did you mean "{command}"?', bn: 'আপনি কি "{command}" বোঝাতে চেয়েছেন?', banglish: 'Apni ki "{command}" bojhate cheyechen?', hi: 'क्या आपका मतलब "{command}" था?', hinglish: 'Kya aapka matlab "{command}" tha?' },
+  greet: { en: 'Hi! I am the Tactora agent. I can show your balance, orders and prices, explain order types, and set up trades that you confirm and your wallet signs.', bn: 'হ্যালো! আমি Tactora এজেন্ট। আমি আপনার ব্যালেন্স, অর্ডার আর দাম দেখাতে পারি, অর্ডারের ধরন বোঝাতে পারি, আর এমন ট্রেড সাজাতে পারি যা আপনি নিশ্চিত করেন আর আপনার ওয়ালেট সাইন করে।', banglish: 'Hello! Ami Tactora agent. Ami apnar balance, order ar dam dekhate pari, order-er dhoron bujhate pari, ar emon trade sajate pari ja apni confirm koren ar apnar wallet sign kore.', hi: 'नमस्ते! मैं Tactora एजेंट हूँ। मैं आपका बैलेंस, ऑर्डर और कीमतें दिखा सकता हूँ, ऑर्डर के प्रकार समझा सकता हूँ, और ऐसे ट्रेड तैयार कर सकता हूँ जिन्हें आप कन्फ़र्म करते हैं और आपका वॉलेट साइन करता है।', hinglish: 'Namaste! Main Tactora agent hoon. Main aapka balance, orders aur prices dikha sakta hoon, order types samjha sakta hoon, aur aise trades taiyaar kar sakta hoon jinhe aap confirm karte hain aur aapka wallet sign karta hai.' },
+  thanks: { en: 'You are welcome. Ask me anything else about your trades.', bn: 'স্বাগতম। আপনার ট্রেড নিয়ে আর কিছু জানতে চাইলে বলুন।', banglish: 'Shagotom. Apnar trade niye ar kichu jante chaile bolun.', hi: 'आपका स्वागत है। अपने ट्रेड के बारे में कुछ और पूछना हो तो बताइए।', hinglish: 'Aapka swagat hai. Apne trades ke baare mein kuch aur poochna ho to bataiye.' },
+  chipDcas: { en: 'My DCA plans', bn: 'আমার DCA প্ল্যান', banglish: 'Amar DCA plan', hi: 'मेरे DCA प्लान', hinglish: 'Mere DCA plans' },
+  chipStatus: { en: 'System status', bn: 'সিস্টেমের অবস্থা', banglish: 'System-er obostha', hi: 'सिस्टम की स्थिति', hinglish: 'System ki sthiti' },
+  chipTokens: { en: 'Tradable tokens', bn: 'ট্রেডযোগ্য টোকেন', banglish: 'Trade-joggo token', hi: 'ट्रेड योग्य टोकन', hinglish: 'Tradable tokens' },
+  chipWhy: { en: 'Why is my order waiting?', bn: 'আমার অর্ডার কেন অপেক্ষায়?', banglish: 'Amar order keno opekkhay?', hi: 'मेरा ऑर्डर क्यों रुका है?', hinglish: 'Mera order kyun ruka hai?' },
+  chipPnlShort: { en: 'Profit and loss', bn: 'লাভ-ক্ষতি', banglish: 'Labh-khoti', hi: 'मुनाफ़ा-नुकसान', hinglish: 'Munafa-nuksan' },
 } satisfies Record<string, Entry>
 
 export type PhraseKey = keyof typeof P

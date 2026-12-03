@@ -119,6 +119,12 @@ describe('access', () => {
       expect((await get(p, { authorization: 'Bearer wrong' })).status, p).toBe(403)
       expect((await get(p)).status, p).toBe(200)
     }
+    // One wallet's page and the user list: admin only, input checked, and a clear answer when there is no indexer.
+    const who = alice.address
+    expect((await get(`/admin/user?address=${who}`, {})).status).toBe(403)
+    expect((await get('/admin/user?address=nope')).status).toBe(400)
+    expect((await get(`/admin/user?address=${who}`)).status).toBe(503)
+    expect((await get('/admin/platform/users', {})).status).toBe(403)
     expect((await fetch(`${BASE}/admin/selftest`, { method: 'POST' })).status).toBe(403)
     expect((await fetch(`${BASE}/admin/cache/clear`, { method: 'POST' })).status).toBe(403)
   })

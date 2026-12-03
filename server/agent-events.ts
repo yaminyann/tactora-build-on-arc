@@ -157,3 +157,27 @@ export async function pruneEvents(db: Db, now = Date.now()): Promise<number> {
   const res = (await db`delete from agent_events where at < ${now - RETENTION_MS}`) as { count?: number; affectedRows?: number }
   return Number(res?.count ?? res?.affectedRows ?? 0)
 }
+
+/** What the agent log holds about one wallet since `sinceMs`: counts per kind, failures, average time and the last time. No text, no audio. */
+export async function walletEventStats(db: Db, wallet: string, sinceMs: number): Promise<{ total: number; failed: number; byKind: Record<string, number>; avgMs: number | null; lastAt: number | null }> {
+  const w = wallet.toLowerCase()
+  if (!WALLET.test(w)) throw new Error('invalid wallet address')
+  const kinds = (await db`select kind, count(*) as n, sum(case when ok = 1 then 0 else 1 end) as failed, avg(ms) as avg_ms, max(at) as last_at from agent_events where wallet = ${w} and at >= ${sinceMs} group by kind`) as { kind: string; n: number | string; failed: number | string | null; avg_ms: number | string | null; last_at: number | string | null }[]
+  let total = 0
+  let failed = 0
+  let weighted = 0
+  let timed = 0
+  let lastAt: number | null = null
+  for (const k of kinds) {
+    const n = Number(k.n)
+    total += n
+    failed += Number(k.failed ?? 0)
+    if (k.avg_ms !== null) {
+      weighted += Number(k.avg_ms) * n
+      timed += n
+    }
+    const at = k.last_at === null ? null : Number(k.last_at)
+    if (at !== null && (lastAt === null || at > lastAt)) lastAt = at
+  }
+  return { total, failed, byKind: Object.fromEntries(kinds.map((k) => [k.kind, Number(k.n)])), avgMs: timed > 0 ? Math.round(weighted / timed) : null, lastAt }
+}

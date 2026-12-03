@@ -17,6 +17,13 @@ export type Intent =
   | { kind: 'pnl' }
   | { kind: 'volume' }
   | { kind: 'allocation' }
+  | { kind: 'order_info'; id: number }
+  | { kind: 'why'; id?: number }
+  | { kind: 'tokens' }
+  | { kind: 'status' }
+  | { kind: 'holding'; token: string }
+  | { kind: 'dcas' }
+  | { kind: 'estimate'; side: Side; token: string; amount: Amount }
   | { kind: 'swap'; side: Side; token: string; amount: Amount }
   | { kind: 'limit'; side: Side; token: string; amount: Amount; price: string }
   | { kind: 'stop_loss'; token: string; amount: Amount; price: string }
@@ -27,11 +34,12 @@ export type Intent =
   | { kind: 'dca'; token: string; perBuy: string; frequency: Frequency; days: number; cap?: string }
   | { kind: 'cancel_order'; id: number }
   | { kind: 'manage_dca'; action: 'pause' | 'resume' | 'cancel'; id: number }
+  | { kind: 'cancel_all'; scope: 'orders' | 'dca' | 'all' }
 
 export type ParseResult = { ok: true; intent: Intent } | { ok: false; error: string; example?: string }
 
 /** Commands that only read: answered at once from live data, nothing to confirm and nothing to sign. */
-export const READ_ONLY_KINDS: readonly Intent['kind'][] = ['help', 'balance', 'orders', 'price', 'history', 'fees', 'pnl', 'volume', 'allocation']
+export const READ_ONLY_KINDS: readonly Intent['kind'][] = ['help', 'balance', 'orders', 'price', 'history', 'fees', 'pnl', 'volume', 'allocation', 'order_info', 'why', 'tokens', 'status', 'holding', 'dcas', 'estimate']
 export const isReadOnly = (i: Intent) => READ_ONLY_KINDS.includes(i.kind)
 
 export const EXAMPLES = {
@@ -46,6 +54,11 @@ export const EXAMPLES = {
   dca: 'dca 1 USDC into tBTC daily for 7 days',
   cancel: 'cancel order 12',
   dcaManage: 'pause dca 3',
+  orderInfo: 'order 12',
+  why: 'why order 12',
+  holding: 'holding tBTC',
+  estimate: 'estimate buy 100 USDC of tBTC',
+  cancelAll: 'cancel all orders',
 } as const
 
 const FILLERS = new Set(['of', 'with', 'into', 'in', 'using', 'to', 'the', 'a', 'an', 'my', 'worth', 'on', 'per', 'each', 'please', 'now', 'market', 'token', 'tokens', 'coin', 'coins', 'some', 'just', 'me', 'i', 'want', 'wanna', 'would', 'like', 'can', 'you', 'could', 'kindly', 'and', 'then'])
@@ -57,7 +70,7 @@ const FREQ: Record<string, Frequency> = { hourly: 'hourly', hour: 'hourly', dail
 const PRICE_MARKERS = new Set(['at', 'stop', 'limit', 'sl', 'tp', 'stoploss', 'takeprofit', 'target', 'cap', 'max', 'below', 'under', 'trail', 'by', 'distance'])
 const RESERVED = new Set([
   ...PRICE_MARKERS,
-  'for', 'every', 'days', 'weeks', 'months', 'buy', 'sell', 'dca', 'all', 'half', 'order', 'price', 'orders', 'plan', 'id',
+  'for', 'every', 'days', 'weeks', 'months', 'buy', 'sell', 'dca', 'all', 'half', 'order', 'price', 'orders', 'plan', 'id', 'why', 'status', 'tokens', 'estimate', 'holding', 'dcas', 'list', 'plans', 'details', 'info',
   ...Object.keys(FREQ),
   ...QUOTE_WORDS,
 ])
@@ -73,6 +86,7 @@ export function normalize(text: string): string[] {
     // 95,000 is one number; $10 means 10 USDC.
     .replace(/(\d),(?=\d{3})/g, '$1')
     .replace(/\$\s*(\d+(?:\.\d+)?)/g, '$1 usdc ')
+    .replace(/#(?=\d)/g, ' ')
     .replace(/[,$]/g, ' ')
     .replace(/@/g, ' at ')
     .replace(/stop[\s_-]*limit/g, 'stoplimit')
@@ -169,7 +183,11 @@ function pageArg(rest: string[]): number {
   return 1
 }
 
+const TOKEN_LIST = /^\s*(tokens?|coins?|markets?|pairs|token list|list tokens|list coins)\s*[?!.]*\s*$/i
+
 export function parseCommand(text: string): ParseResult {
+  // "token" and "coins" are filler words in a trade ("buy 5 USDC of token tBTC"), so the bare word is read before they are dropped.
+  if (TOKEN_LIST.test(text)) return { ok: true, intent: { kind: 'tokens' } }
   const words = normalize(text)
   if (words.length === 0) return fail('Type a command, for example: ' + EXAMPLES.buy)
   const verb = words[0]
@@ -188,6 +206,52 @@ export function parseCommand(text: string): ParseResult {
     case 'orders':
     case 'positions':
       return { ok: true, intent: { kind: 'orders' } }
+    case 'order':
+    case 'details':
+    case 'detail':
+    case 'info': {
+      const id = rest.find((w) => /^\d{1,9}$/.test(w))
+      if (!id) return verb === 'order' && rest.length === 0 ? { ok: true, intent: { kind: 'orders' } } : fail('Which order? For example: ' + EXAMPLES.orderInfo, EXAMPLES.orderInfo)
+      return { ok: true, intent: { kind: 'order_info', id: Number(id) } }
+    }
+    case 'why':
+    case 'explain': {
+      const id = rest.find((w) => /^\d{1,9}$/.test(w))
+      return { ok: true, intent: { kind: 'why', id: id ? Number(id) : undefined } }
+    }
+    case 'tokens':
+    case 'coins':
+    case 'markets':
+    case 'pairs':
+      return { ok: true, intent: { kind: 'tokens' } }
+    case 'status':
+    case 'health':
+    case 'system':
+      return { ok: true, intent: { kind: 'status' } }
+    case 'holdings':
+      return { ok: true, intent: { kind: 'balance' } }
+    case 'holding':
+    case 'have': {
+      const token = rest.find((w) => SYMBOL.test(w) && !RESERVED.has(w))
+      return token ? { ok: true, intent: { kind: 'holding', token } } : fail('Which token? For example: ' + EXAMPLES.holding, EXAMPLES.holding)
+    }
+    case 'dcas':
+      return { ok: true, intent: { kind: 'dcas' } }
+    case 'estimate':
+    case 'simulate':
+    case 'preview': {
+      const side: Side = rest[0] === 'sell' ? 'sell' : 'buy'
+      const body = rest[0] === 'buy' || rest[0] === 'sell' ? rest.slice(1) : rest
+      const f = findAmountAndToken(body, readSlots(body), side === 'buy' ? 'usdc' : 'token')
+      if (f.conflict) return fail(f.conflict, EXAMPLES.estimate)
+      if (!f.token) return fail('Which token?', EXAMPLES.estimate)
+      const err = amountError(f.amount, EXAMPLES.estimate)
+      if (err) return err
+      const amount = f.amount!
+      if (side === 'buy' && amount.kind !== 'usdc') return fail('An estimate for a buy needs the USDC to spend.', EXAMPLES.estimate)
+      if (side === 'sell' && amount.kind === 'usdc') return fail('An estimate for a sell needs an amount of the token, a percentage, or "all".', 'estimate sell 0.001 tBTC')
+      return { ok: true, intent: { kind: 'estimate', side, token: f.token, amount } }
+    }
     case 'history':
     case 'trades':
     case 'activity':
@@ -302,6 +366,7 @@ export function parseCommand(text: string): ParseResult {
     }
 
     case 'dca': {
+      if (rest.length === 0 || rest.every((w) => w === 'list' || w === 'plans' || w === 'status' || w === 'all')) return { ok: true, intent: { kind: 'dcas' } }
       const f = findAmountAndToken(rest, slots, 'usdc')
       if (f.conflict) return fail(f.conflict, EXAMPLES.dca)
       if (!f.token) return fail('Which token?', EXAMPLES.dca)
@@ -325,6 +390,10 @@ export function parseCommand(text: string): ParseResult {
     case 'cancel':
     case 'pause':
     case 'resume': {
+      if (verb === 'cancel' && rest.includes('all') && !rest.some((w) => /^\d+$/.test(w))) {
+        const scope = rest.includes('dca') || rest.includes('plan') ? 'dca' : rest.includes('order') || rest.includes('orders') ? 'orders' : 'all'
+        return { ok: true, intent: { kind: 'cancel_all', scope } }
+      }
       const target = rest.find((w) => w === 'order' || w === 'dca' || w === 'plan')
       const id = rest.find((w) => /^\d+$/.test(w))
       if (!id) return fail(`Which one? For example: ${verb === 'cancel' ? EXAMPLES.cancel : EXAMPLES.dcaManage}`)
@@ -352,7 +421,10 @@ export const HELP_LINES: [string, string][] = [
   ['DCA', EXAMPLES.dca + '  (optional: cap 90000)'],
   ['Cancel an order', EXAMPLES.cancel],
   ['Pause, resume or cancel a DCA', EXAMPLES.dcaManage],
-  ['Look things up', 'price tBTC · balance · orders'],
+  ['Look things up', 'price tBTC · balance · orders · dcas · tokens · status'],
+  ['One order, and why it waits', 'order 12 · why order 12 · holding tBTC'],
+  ['Estimate a swap', 'estimate buy 100 USDC of tBTC'],
+  ['Cancel everything', 'cancel all orders · cancel all dca'],
   ['Trade history and fees', 'history · fees · history page 2'],
   ['Profit, volume and allocation', 'pnl · volume · allocation'],
 ]

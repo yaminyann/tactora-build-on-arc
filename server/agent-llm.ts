@@ -163,7 +163,9 @@ export function slotToConfig(slot: Slot, env: Env = process.env, timeoutMs = 12_
   const def = providerDef(slot.provider)
   const apiKey = providerKey(slot.provider, env)
   if (!def.keyless && !apiKey) return null
-  return { baseUrl, apiKey, model: slot.model, dailyCalls: 0, timeoutMs, headers: def.headers }
+  // OpenRouter normalises a reasoning effort across models and ignores it for the ones that do not think; other providers may refuse an unknown field.
+  const extraBody = slot.provider === 'openrouter' ? { reasoning: { effort: 'low' } } : undefined
+  return { baseUrl, apiKey, model: slot.model, dailyCalls: 0, timeoutMs, headers: def.headers, extraBody }
 }
 
 /** The configuration used when nobody has chosen one yet: the older AGENT_LLM_URL and AGENT_LLM_MODEL pair, if set. */

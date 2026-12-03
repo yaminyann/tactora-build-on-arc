@@ -42,7 +42,7 @@ import { metrics, RateLimiter, TtlCache } from './scale'
 import { isOperator, originAllowed, parseList, resolveClientIp } from './security'
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
 import { SecretStore, isSecretName, validSecretValue } from './secrets'
-import { computePlatformStats } from './platform-stats'
+import { computePlatformStats, computeUserStats, pageUserList, type UserStat } from './platform-stats'
 import { erc20Abi, type Address, type Hex } from 'viem'
 import { getChain, getUsdc } from '../src/onchain-facts'
 import harness from '../src/trading/testnet-harness.json'
@@ -53,11 +53,11 @@ import { isPaused, pushCommand, readHeartbeat, redisConfigured, redisHealthy, re
 import { openDb, type Db } from './indexer/db'
 import { redisSessionStore, redisUserSessionStore } from './session-store'
 import { defaultVerify, UserSessions } from './user-auth'
-import { appendMessages, DEFAULT_PAGE, latestMessages, MAX_PAGE, parseNewMessages, recentContext } from './chat-store'
+import { appendMessages, chatStatsFor, DEFAULT_PAGE, latestMessages, MAX_PAGE, parseNewMessages, recentContext } from './chat-store'
 import { activityAll, activityPage, clampPage, feeEventsFor, historyPage, orderCreations, PAGE_DEFAULT, PAGE_MAX, swapsPage } from './indexer/paged'
 import { decodeActivity, GasLookup, type ActivityRow } from './activity'
 import { computePnl } from './pnl'
-import { adminEventsFor, clampLimit, eventCounts, historyFor, platformRows, swapCount, swapsFor, validOwner } from './indexer/queries'
+import { adminEventsFor, clampLimit, eventCounts, historyFor, platformRows, swapCount, swapsFor, userRows, validOwner } from './indexer/queries'
 import { recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
 import { createTokenList } from './gateway/tokens'
@@ -69,7 +69,7 @@ import { captureConsole } from './admin-log'
 import { createAdminApi, type VoiceState } from './admin-api'
 import { SettingsStore } from './admin-settings'
 import { parseCatalog, type CatalogModel } from './openrouter-catalog'
-import { pruneEvents, recordEvent, type NewAgentEvent } from './agent-events'
+import { pruneEvents, recordEvent, walletEventStats, type NewAgentEvent } from './agent-events'
 import { candidateTokens, feeWalletTokens, type FeeToken } from './fee-wallet'
 import { LlmConfigStore, PROVIDERS, UsageTracker, llmGate, pickCheapModels, providerOverview, runChain, sanitizeLlmConfig, type ProviderId } from './agent-llm'
 
@@ -361,17 +361,11 @@ async function decodeAll(idx: { db: Db; chainId: number; contract?: string }, ow
 }
 
 interface PlatformBody {
-  stats: { topUsers: { address: string }[]; users: { total: number } }
+  stats: { topUsers: UserStat[]; users: { total: number; active7d: number; new7d: number } }
 }
-/** One page of the platform's users (most volume first), cut on the server so the browser never holds the whole list. */
+/** One page of the platform's users, filtered, sorted and cut on the server so the browser never holds the whole list. */
 function pageUsers(body: PlatformBody, url: URL) {
-  const q = (url.searchParams.get('q') ?? '').toLowerCase().replace(/[^0-9a-fx]/g, '')
-  const asked = (url.searchParams.get('q') ?? '').trim() !== ''
-  const all = body.stats.topUsers.filter((u) => (!q && !asked) || (q !== '' && u.address.toLowerCase().includes(q)))
-  const limit = Math.min(100, Math.max(1, Math.floor(Number(url.searchParams.get('limit'))) || 20))
-  const pages = Math.max(1, Math.ceil(all.length / limit))
-  const page = Math.min(pages, Math.max(1, Math.floor(Number(url.searchParams.get('page'))) || 1))
-  return { rows: all.slice((page - 1) * limit, page * limit), page, limit, total: all.length, pages, usersTotal: body.stats.users.total }
+  return pageUserList(body.stats.topUsers, body.stats.users, { q: url.searchParams.get('q'), sort: url.searchParams.get('sort'), page: url.searchParams.get('page'), limit: url.searchParams.get('limit') })
 }
 
 const actorOf = (address: string | null | undefined) => (address ? `${address.slice(0, 6)}..${address.slice(-4)}` : 'operator token')
@@ -679,6 +673,23 @@ const server = Bun.serve({
         logEvent({ kind: 'admin', ok: outcome.ok, detail: `${actorOf(session?.address)}: ${control[1]} ${control[2]} ${control[3]}${outcome.ok ? '' : ` refused: ${outcome.message.slice(0, 120)}`}` })
         if (!outcome.ok) return json({ error: { code: 'CONTROL_UNAVAILABLE', message: outcome.message } }, 409)
         return json({ ok: true, message: outcome.message })
+      }
+
+      if (url.pathname === '/admin/user') {
+        // One wallet seen from the admin side: its counts and volume from the indexer, and how much it used the agent. Counts and times only, never what it wrote.
+        const net = netOf(url)
+        if (!net) return badNetwork()
+        const wallet = url.searchParams.get('address')
+        if (!validOwner(wallet)) return json({ error: { code: 'INPUT_INVALID', message: 'address must be a 0x wallet address.' } }, 400)
+        const idx = indexerDb(NETS[net].chainId)
+        if (!idx) return json({ error: { code: 'INDEXER_DISABLED', message: `No history for ${NETS[net].label} yet. Set INDEXER_ENABLED=true and the order contract address for that network.` } }, 503)
+        const usdc = getUsdc(idx.chainId)?.address
+        if (!usdc) return json({ error: { code: 'NO_USDC', message: 'No USDC is known for the indexed chain.' } }, 500)
+        const rows = await userRows(idx.db, idx.chainId, wallet, idx.contract)
+        const detail = computeUserStats(rows.events, rows.swaps, wallet, { usdc, nowSec: Math.floor(Date.now() / 1000), days: 30 })
+        const cdb = await chatDb()
+        const [chat, agent] = cdb ? await Promise.all([chatStatsFor(cdb, wallet).catch(() => null), walletEventStats(cdb, wallet, Date.now() - 30 * 24 * 3_600_000).catch(() => null)]) : [null, null]
+        return json({ address: wallet.toLowerCase(), chainId: idx.chainId, profile: detail.profile, stats: detail.stats, chat, agent })
       }
 
       if (url.pathname === '/admin/platform/stats' || url.pathname === '/admin/platform/users') {

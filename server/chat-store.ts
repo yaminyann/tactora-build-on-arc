@@ -149,3 +149,12 @@ export async function recentContext(db: Db, wallet: string, count = 12): Promise
   const { messages } = await latestMessages(db, wallet, Math.min(MAX_PAGE, Math.max(1, count)))
   return messages
 }
+
+/** Counts and times for one wallet's conversation, never what was said. */
+export async function chatStatsFor(db: Db, wallet: string): Promise<{ messages: number; voice: number; firstAt: number | null; lastAt: number | null }> {
+  const w = normalizeWallet(wallet)
+  if (!w) throw new Error('invalid wallet address')
+  const rows = (await db`select count(*) as n, min(created_at) as first_at, max(created_at) as last_at, sum(case when metadata_json like ${'%"voice":true%'} then 1 else 0 end) as voice from chat_messages where wallet_address = ${w}`) as { n: number | string; first_at: number | string | null; last_at: number | string | null; voice: number | string | null }[]
+  const r = rows[0]
+  return { messages: Number(r?.n ?? 0), voice: Number(r?.voice ?? 0), firstAt: r?.first_at == null ? null : Number(r.first_at), lastAt: r?.last_at == null ? null : Number(r.last_at) }
+}

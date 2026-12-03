@@ -7,11 +7,11 @@ import { Pager } from '../Pager'
 /** A white card with a title row. `actions` sit at the right of the title. */
 export function Card({ title, hint, actions, children, className }: { title?: string; hint?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={clsx('rounded-[22px] bg-panel p-4 shadow-card sm:p-5', className)}>
+    <section className={clsx('rounded-2xl bg-panel p-3.5 shadow-card sm:p-4', className)}>
       {(title || actions) && (
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div className="mb-2.5 flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
-            {title && <h2 className="text-base font-semibold sm:text-lg">{title}</h2>}
+            {title && <h2 className="text-sm font-semibold sm:text-base">{title}</h2>}
             {hint && <p className="mt-0.5 text-xs text-mute">{hint}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -25,9 +25,9 @@ export function Card({ title, hint, actions, children, className }: { title?: st
 /** One number with a label: the tile of every KPI row. */
 export function Stat({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: 'up' | 'down' | 'warn' }) {
   return (
-    <div className="min-w-0 rounded-2xl bg-raised px-3.5 py-3">
+    <div className="min-w-0 rounded-xl bg-raised px-3 py-2.5">
       <div className="truncate text-[11px] font-semibold uppercase tracking-wide text-mute">{label}</div>
-      <div className={clsx('num mt-1 truncate text-xl font-semibold sm:text-2xl', tone === 'up' && 'text-up', tone === 'down' && 'text-down', tone === 'warn' && 'text-warn')}>{value}</div>
+      <div className={clsx('num mt-0.5 truncate text-lg font-semibold sm:text-xl', tone === 'up' && 'text-up', tone === 'down' && 'text-down', tone === 'warn' && 'text-warn')}>{value}</div>
       {sub && <div className="mt-0.5 truncate text-[11px] text-mute">{sub}</div>}
     </div>
   )
@@ -35,13 +35,13 @@ export function Stat({ label, value, sub, tone }: { label: string; value: ReactN
 
 export function StatGrid({ children, cols = 4 }: { children: ReactNode; cols?: 2 | 3 | 4 | 5 | 6 }) {
   const c = { 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-2 lg:grid-cols-4', 5: 'sm:grid-cols-3 lg:grid-cols-5', 6: 'sm:grid-cols-3 lg:grid-cols-6' }[cols]
-  return <div className={clsx('grid grid-cols-2 gap-2.5', c)}>{children}</div>
+  return <div className={clsx('grid grid-cols-2 gap-2', c)}>{children}</div>
 }
 
 /** A label and a value on one line, for the small fact lists inside cards. */
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 border-b border-line/60 py-2 text-sm last:border-b-0">
+    <div className="flex items-center justify-between gap-3 border-b border-line/60 py-1.5 text-sm last:border-b-0">
       <span className="text-mute">{label}</span>
       <span className="num min-w-0 truncate text-right font-semibold">{children}</span>
     </div>

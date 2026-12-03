@@ -116,8 +116,8 @@ describe('fallback chain', () => {
     expect(timedOut.used?.provider).toBe('openai')
   })
 
-  test('an unreadable answer also falls back, but a plain reply with no command is a success', async () => {
-    const garbage = await runChain(both, input, { env: ENV, fetchImpl: (url) => (url.includes('openrouter') ? Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: 'sorry I cannot' } }] }))) : Promise.resolve(new Response(answer('fine', null)))) })
+  test('broken JSON also falls back, but a plain reply with no command is a success', async () => {
+    const garbage = await runChain(both, input, { env: ENV, fetchImpl: (url) => (url.includes('openrouter') ? Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: '{"reply": broken json' } }] }))) : Promise.resolve(new Response(answer('fine', null)))) })
     expect(garbage.used?.provider).toBe('openai')
     const reply = await runChain(both, input, { env: ENV, fetchImpl: () => Promise.resolve(new Response(answer('Which token?', null))) })
     expect(reply.used?.provider).toBe('openrouter')

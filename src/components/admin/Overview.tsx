@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, CircleSlash, Play } from 'lucide-react'
 import { clsx } from 'clsx'
-import { adminCall } from '@/trading/platform'
+import { adminCall, unitsToNumber, type PlatformResponse } from '@/trading/platform'
+import { fmtNum, fmtUsd } from '@/trading/format'
+import type { NetworkKey } from '@/trading/networks'
 import { ago, fmtDuration, fmtMs, useAdminGet, type OverviewDto, type SelfTestDto, type WorkerLike } from '@/trading/adminApi'
 import { Button, Notice, Skeleton } from '../ui'
 import { Card, errText, Fact, Pill, Stat, StatGrid, type Tone } from './ui'
@@ -18,7 +20,33 @@ function workerState(w: WorkerLike | undefined, distributed: boolean): { label: 
 }
 
 /** The first thing an operator sees: is it working, what is wrong, and a button that proves it. */
-export function OverviewTab({ token, go }: { token: string; go: (tab: string) => void }) {
+/** The business in six numbers, each one a link to the screen that explains it. */
+function BusinessRow({ token, network, go }: { token: string; network: NetworkKey; go: (tab: string) => void }) {
+  const q = useAdminGet<PlatformResponse>(token, `/admin/platform/stats?days=7&users=1&network=${network}`, { refetchMs: 30_000 })
+  const d = q.data
+  const s = d?.stats
+  const usd = (u: string) => fmtUsd(unitsToNumber(u), 2)
+  const tile = (tab: string, node: ReactNode) => (
+    <button type="button" onClick={() => go(tab)} className="press min-w-0 rounded-2xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--ring))]">
+      {node}
+    </button>
+  )
+  if (q.isError) return <Card title="Business"><p className="text-xs text-mute">The business numbers need the indexer: {errText(q.error)}</p></Card>
+  return (
+    <Card title="Business" hint="Users and money on the selected network. Open a tile for the detail." className="p-3 sm:p-4">
+      <StatGrid cols={6}>
+        {tile('users', <Stat label="Users" value={s ? fmtNum(s.users.total, 0) : '-'} sub={s ? `${s.users.active7d} active, ${s.users.new7d} new this week` : 'loading'} />)}
+        {tile('stats', <Stat label="Volume" value={s ? usd(s.volumeUnits.total) : '-'} sub="USDC leg of all trades" />)}
+        {tile('stats', <Stat label="Orders open" value={s ? fmtNum(s.orders.open, 0) : '-'} sub={s ? `${s.orders.filled} filled` : 'loading'} />)}
+        {tile('stats', <Stat label="DCA active" value={s ? fmtNum(s.dca.active, 0) : '-'} sub={s ? `${s.dca.runs} buys so far` : 'loading'} />)}
+        {tile('stats', <Stat label="Swaps" value={s ? fmtNum(s.swaps.count, 0) : '-'} sub={s ? `${usd(s.volumeUnits.swaps)} valued` : 'loading'} />)}
+        {tile('stats', <Stat label="Fee wallet" value={d ? (d.fee.balanceUnits === null ? 'n/a' : usd(d.fee.balanceUnits)) : '-'} tone="up" sub="USDC, live" />)}
+      </StatGrid>
+    </Card>
+  )
+}
+
+export function OverviewTab({ token, network, go }: { token: string; network: NetworkKey; go: (tab: string) => void }) {
   const q = useAdminGet<OverviewDto>(token, '/admin/overview', { refetchMs: 8_000 })
   const [result, setResult] = useState<SelfTestDto | null>(null)
   const test = useMutation({ mutationFn: () => adminCall<SelfTestDto>(token, '/admin/selftest', { method: 'POST' }), onSuccess: setResult })
@@ -35,7 +63,7 @@ export function OverviewTab({ token, go }: { token: string; go: (tab: string) =>
 
   return (
     <div className="space-y-4">
-      <section className={clsx('flex flex-wrap items-center justify-between gap-3 rounded-[22px] p-4 shadow-card sm:p-5', o.health.ok && o.health.problems.length === 0 ? 'bg-panel' : errors.length ? 'bg-panel ring-2 ring-down/60' : 'bg-panel ring-2 ring-warn/60')}>
+      <section className={clsx('flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5 shadow-card sm:p-4', o.health.ok && o.health.problems.length === 0 ? 'bg-panel' : errors.length ? 'bg-panel ring-2 ring-down/60' : 'bg-panel ring-2 ring-warn/60')}>
         <div className="flex min-w-0 items-start gap-3">
           {o.health.problems.length === 0 ? <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-up" aria-hidden="true" /> : <AlertTriangle className={clsx('mt-0.5 h-6 w-6 shrink-0', errors.length ? 'text-down' : 'text-warn')} aria-hidden="true" />}
           <div className="min-w-0">
@@ -62,6 +90,7 @@ export function OverviewTab({ token, go }: { token: string; go: (tab: string) =>
           </Button>
         </div>
       </section>
+      <BusinessRow token={token} network={network} go={go} />
       {clear.isSuccess && <p className="text-xs font-semibold text-up">Caches cleared ({clear.data.cleared} entries). The next request reads fresh data.</p>}
       {test.isError && <Notice tone="error" title="The self-test could not run">{errText(test.error)}</Notice>}
 

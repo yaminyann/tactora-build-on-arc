@@ -38,7 +38,7 @@ const text = async () => (await s.text()).replace(/\s+/g, ' ')
 const count = (sel: string) => s.c.eval(`document.querySelectorAll(${JSON.stringify(sel)}).length`) as Promise<number>
 const clickText = (label: string, root = 'document') => s.c.eval(`(() => { const b = [...${root}.querySelectorAll('button,a,[role=tab]')].find((x) => x.textContent.trim() === ${JSON.stringify(label)} && !x.disabled); if (b) { b.click(); return true } return false })()`) as Promise<boolean>
 const nav = async (label: string) => {
-  const ok = await s.c.eval(`(() => { const b = [...document.querySelectorAll('nav[aria-label="Admin sections"] button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)}); if (b) { b.click(); return true } return false })()`)
+  const ok = await s.c.eval(`(() => { const b = [...document.querySelectorAll('nav[aria-label="Admin sections"] a')].find((x) => x.textContent.trim() === ${JSON.stringify(label)}); if (b) { b.click(); return true } return false })()`)
   await wait(900)
   return ok as boolean
 }
@@ -53,9 +53,15 @@ try {
   await s.go('#/admin', 4000)
   check('the admin gate shows the sign-in card', await until(async () => /Sign in with wallet/.test(await text()), 20_000))
   await clickText('Sign in with wallet')
-  check('after one signature the dashboard opens with its navigation', await until(async () => (await count('nav[aria-label="Admin sections"] button')) >= 8, 20_000))
+  check('after one signature the dashboard opens with its navigation', await until(async () => (await count('nav[aria-label="Admin sections"] a')) >= 8, 20_000))
   const navText = await text()
-  for (const label of ['Overview', 'Logs and audit', 'Agent and chat', 'Models', 'Voice', 'Workers', 'Platform', 'API keys', 'Contract']) check(`navigation has ${label}`, new RegExp(label).test(navText))
+  for (const label of ['Overview', 'Logs and audit', 'Users', 'Statistics', 'Agent and chat', 'Models', 'Voice', 'Workers', 'API keys', 'Contract']) check(`navigation has ${label}`, new RegExp(label).test(navText))
+
+  // ---- A full page of its own, with its own address
+  check('the admin is a full page: one top bar, no footer or bottom bar', (await count('header')) === 1 && (await count('footer')) === 0)
+  check('the page itself does not scroll (the screen scrolls inside it)', (await s.c.eval('document.documentElement.scrollHeight <= window.innerHeight + 2')) as boolean)
+  check('the address names the screen', await until(async () => /#\/admin\/overview$/.test((await s.c.eval('location.hash')) as string), 5_000))
+  check('the overview carries the business numbers too', await until(async () => /Business/.test(await text()) && /Users/.test(await text()), 20_000))
 
   // ---- Overview and the self-test
   check('overview shows a health line and the key numbers', await until(async () => /requests/i.test(await text()) && /memory/i.test(await text()) && /(All systems working|problem)/i.test(await text())))
@@ -123,9 +129,18 @@ try {
   // ---- Workers, Platform, Keys, Contract
   await nav('Workers')
   check('workers: keeper and indexer status with restart and pause', await until(async () => /Keeper/.test(await text()) && /Indexer/.test(await text()) && /Restart/.test(await text()), 20_000))
-  await nav('Platform')
-  check('platform: statistics load', await until(async () => /Total volume|No history|Could not load/.test(await text()), 30_000))
-  check('platform: the users list is paged by the server', await until(async () => /Users/.test(await text()) && /(Page \d+ of \d+|\d+ rows?|Wallets appear here)/.test(await text()), 30_000))
+  await nav('Statistics')
+  check('statistics: the numbers load', await until(async () => /Total volume|No history|Could not load/i.test(await text()), 30_000))
+  check('statistics: the screen has its own address', /#\/admin\/stats$/.test((await s.c.eval('location.hash')) as string))
+  await nav('Users')
+  check('users: the list is paged by the server, with totals and a sort', await until(async () => /All users/.test(await text()) && /(Page \d+ of \d+|\d+ rows?|Wallets appear here|Could not load|No history)/.test(await text()), 30_000))
+  check('users: the screen has its own address', /#\/admin\/users$/.test((await s.c.eval('location.hash')) as string))
+  const ownAddress = trader.address.toLowerCase()
+  await s.go('#/admin/users/' + ownAddress, 3000)
+  check('a wallet page opens straight from its address', await until(async () => /All users/.test(await text()) && (await text()).toLowerCase().includes(ownAddress.slice(0, 10)), 30_000))
+  check('the wallet page shows its numbers or an honest error', await until(async () => /(Realized PnL|Could not load this wallet)/i.test(await text()), 30_000))
+  check('the wallet page keeps agent use to counts', !/amar balance|my profit|filler \d+/.test(await text()))
+  await shot('user')
   await nav('API keys')
   check('keys: the key list shows the model and speech keys without values', await until(async () => /OpenRouter/.test(await text()) && /Groq/.test(await text()), 20_000))
   check('keys: no key value is on the page', !/sk-or-v1|gsk_[A-Za-z0-9]{10}|AIza[A-Za-z0-9_-]{10}/.test(await text()))

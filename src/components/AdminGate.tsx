@@ -12,7 +12,11 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something wen
 
 /** Shown while the wallet reconnects or the server answers. It reveals nothing about the admin area. */
 function Waiting() {
-  return <Skeleton className="mx-auto mt-6 h-64 max-w-3xl" />
+  return (
+    <div className="mx-auto min-h-dvh max-w-3xl px-3 pt-10">
+      <Skeleton className="h-64" />
+    </div>
+  )
 }
 
 /** One wallet signature (no transaction, no gas) turns an admin wallet into an 8 hour session. */
@@ -41,7 +45,7 @@ function SignInCard() {
   }
 
   return (
-    <div className="mx-auto max-w-md py-10">
+    <div className="mx-auto min-h-dvh max-w-md px-3 pt-16">
       <Panel glass className="space-y-4 p-6">
         <h1 className="text-2xl font-semibold">Admin sign-in</h1>
         <p className="text-sm text-mute">

@@ -18,12 +18,12 @@ import { buildAllocationReport, buildFeeReport, buildPnlReport, buildVolumeRepor
 import { feeBreakdown, type PlanFees } from './fees'
 import { tr, type Lang } from './lang'
 import { AggregatorError, getAggregator } from '../aggregator'
-import { readOracle } from '../hooks'
+import { readOracle, useBackendHealth } from '../hooks'
 import { ordersAbi } from '../ordersAbi'
 import { reportSwap } from '../history'
 import { addLocalTrade } from '../localTrades'
 import { applySlippage, baseForQuote, buysForDuration, formatPrice18, formatToken, parsePrice18, parseTokenAmount, quoteForBase } from '../math'
-import { DcaStatus, FREQUENCIES, ORDER_TYPE_LABEL, OrderType, Side, Status } from '../types'
+import { DCA_REASON, DCA_STATUS_LABEL, DcaStatus, FREQUENCIES, ORDER_REASON, ORDER_TYPE_LABEL, OrderType, Side, STATUS_LABEL, Status } from '../types'
 import type { AgentScope } from '../agent-permission'
 import type { Amount, Intent } from './parser'
 import { HELP_LINES } from './parser'
@@ -70,6 +70,7 @@ export function useAgentEngine(network: NetworkConfig) {
   const tokens = useTokenList(network).tokens
   const account = useAccountSummary(network)
   const protocol = useProtocolConfig(network)
+  const health = useBackendHealth()
   const { data: protocolData, refetch: refetchProtocol } = protocol
   /**
    * The contract's fee settings, read now if they have not arrived yet. null means this contract cannot say (an older version
@@ -488,6 +489,54 @@ export function useAgentEngine(network: NetworkConfig) {
     [address, network.ordersAddress, network.label, tokens, account.orders, account.dcas, q, tx],
   )
 
+  /** Cancels every open order and/or live DCA plan, one wallet confirmation per item. The escrow of each returns to the wallet. */
+  const planCancelAll = useCallback(
+    (intent: Extract<Intent, { kind: 'cancel_all' }>): PlanResult => {
+      if (!address) return fail('Connect your wallet first.')
+      if (!network.ordersAddress) return fail(`There is no order contract on ${network.label}.`)
+      const orders = network.ordersAddress
+      const openOrders = intent.scope === 'dca' ? [] : account.orders.filter((o) => o.status === Status.OPEN)
+      const livePlans = intent.scope === 'orders' ? [] : account.dcas.filter((d) => d.status === DcaStatus.ACTIVE || d.status === DcaStatus.PAUSED)
+      const count = openOrders.length + livePlans.length
+      if (count === 0) return fail('You have nothing open to cancel.')
+      if (count > 25) return fail(`That is ${count} items, and each needs its own wallet confirmation. Cancel them in smaller groups, for example "cancel order 12".`)
+      const refund = livePlans.reduce((a, d) => a + d.budgetRemaining, 0n)
+      const symbolOf = (a: string) => tokens.find((x) => x.address.toLowerCase() === a.toLowerCase())?.symbol ?? 'token'
+      return {
+        ok: true,
+        plan: {
+          scope: 'manage',
+          title: 'Cancel everything open',
+          lines: [
+            ['Action', `Cancel ${openOrders.length} order${openOrders.length === 1 ? '' : 's'} and ${livePlans.length} DCA plan${livePlans.length === 1 ? '' : 's'}`],
+            ...openOrders.slice(0, 8).map((o): [string, string] => [`Order #${o.id}`, `${ORDER_TYPE_LABEL[o.orderType]} ${o.side === Side.BUY ? 'buy' : 'sell'} ${symbolOf(o.base)}`]),
+            ...livePlans.slice(0, 8).map((d): [string, string] => [`DCA #${d.id}`, `${symbolOf(d.base)}, ${formatToken(d.budgetRemaining, q.decimals, 4)} ${q.symbol} left`]),
+            ...(refund > 0n ? ([['DCA budget returned', `${formatToken(refund, q.decimals, 6)} ${q.symbol}`]] as [string, string][]) : []),
+          ],
+          warnings: [`Your wallet will ask you to confirm ${count} separate transaction${count === 1 ? '' : 's'}. If you reject one, the rest stop and what was already cancelled stays cancelled.`],
+          valueUsdc: 0,
+          builtAt: Date.now(),
+          run: async (progress) => {
+            const hashes: Hex[] = []
+            let n = 0
+            for (const o of openOrders) {
+              progress(`Confirm cancel ${++n} of ${count} in your wallet…`)
+              const r = await tx.write('Cancel order', { address: orders, abi: ordersAbi, functionName: 'cancelOrder', args: [o.id] })
+              hashes.push(r.transactionHash)
+            }
+            for (const d of livePlans) {
+              progress(`Confirm cancel ${++n} of ${count} in your wallet…`)
+              const r = await tx.write('Cancel DCA', { address: orders, abi: ordersAbi, functionName: 'cancelDca', args: [d.id] })
+              hashes.push(r.transactionHash)
+            }
+            return { summary: `Cancelled ${count} item${count === 1 ? '' : 's'} and refunded the escrow.`, hashes }
+          },
+        },
+      }
+    },
+    [address, network.ordersAddress, network.label, account.orders, account.dcas, tokens, q, tx],
+  )
+
   const buildPlan = useCallback(
     async (intent: Intent): Promise<PlanResult> => {
       switch (intent.kind) {
@@ -505,11 +554,13 @@ export function useAgentEngine(network: NetworkConfig) {
         case 'cancel_order':
         case 'manage_dca':
           return planManage(intent)
+        case 'cancel_all':
+          return planCancelAll(intent)
         default:
           return fail('That is not an action.')
       }
     },
-    [planSwap, planOrder, planDca, planManage],
+    [planSwap, planOrder, planDca, planManage, planCancelAll],
   )
 
   /** Read-only commands: answered at once, nothing to confirm. */
@@ -555,6 +606,113 @@ export function useAgentEngine(network: NetworkConfig) {
           }
         }
         return lines.length ? { lines, text: `${r.token.symbol} / ${q.symbol}` } : { lines: [], text: tr(lang, 'noPrice', { symbol: r.token.symbol }) }
+      }
+      const sym = (a: string) => tokens.find((t) => t.address.toLowerCase() === a.toLowerCase())?.symbol ?? '?'
+      const when = (unix: number) => (unix > 0 ? new Date(unix * 1000).toLocaleString() : 'none')
+      if (intent.kind === 'order_info') {
+        if (!address) return { lines: [], text: tr(lang, 'connectOrders') }
+        const o = account.orders.find((x) => x.id === BigInt(intent.id))
+        if (!o) return { lines: [], text: tr(lang, 'orderNotFound', { id: intent.id }) }
+        const t = tokens.find((x) => x.address.toLowerCase() === o.base.toLowerCase())
+        const spendDecimals = o.side === Side.BUY ? q.decimals : (t?.decimals ?? 18)
+        const trigger = o.orderType === OrderType.OCO ? `stop ${formatPrice18(o.triggerPrice)} / take ${formatPrice18(o.limitPrice)}` : o.orderType === OrderType.TRAILING_STOP ? `trail ${o.trailBps / 100}%` : `${formatPrice18(o.triggerPrice)} ${q.symbol}`
+        const lines: [string, string][] = [
+          ['Type', `${ORDER_TYPE_LABEL[o.orderType]} ${o.side === Side.BUY ? 'buy' : 'sell'} ${t?.symbol ?? '?'}`],
+          ['Status', STATUS_LABEL[o.status] ?? String(o.status)],
+          ['Escrowed', `${formatToken(o.amountIn, spendDecimals, 8)} ${o.side === Side.BUY ? q.symbol : (t?.symbol ?? '')}`],
+          ['Trigger', trigger],
+        ]
+        if (o.orderType === OrderType.STOP_LIMIT) lines.push(['Limit price', `${formatPrice18(o.limitPrice)} ${q.symbol}`])
+        if (o.livePrice && o.livePrice > 0n) lines.push(['Oracle price now', `${formatPrice18(o.livePrice)} ${q.symbol}`])
+        if (o.status === Status.OPEN && o.reasonCode !== undefined) lines.push(['Right now', ORDER_REASON[o.reasonCode] ?? 'Unknown'])
+        lines.push(['Max slippage', `${(o.maxSlippageBps / 100).toFixed(2)}%`], ['Created', when(o.createdAt)], ['Expires', when(o.expiry)])
+        if (o.status === Status.EXECUTED) lines.push(['Filled at', `${formatPrice18(o.executionPrice)} ${q.symbol}`], ['Filled on', when(o.executedAt)])
+        return { lines, text: `Order #${o.id}`, spoken: `Order ${o.id} is ${(STATUS_LABEL[o.status] ?? '').toLowerCase()}.` }
+      }
+      if (intent.kind === 'why') {
+        if (!address) return { lines: [], text: tr(lang, 'connectOrders') }
+        const open = account.orders.filter((o) => o.status === Status.OPEN && (intent.id === undefined || o.id === BigInt(intent.id)))
+        const plans = account.dcas.filter((d) => d.status === DcaStatus.ACTIVE && (intent.id === undefined || (!open.length && d.id === BigInt(intent.id))))
+        if (intent.id !== undefined && !open.length && !plans.length) return { lines: [], text: tr(lang, 'orderNotFound', { id: intent.id }) }
+        if (!open.length && !plans.length) return { lines: [], text: tr(lang, 'noOrders') }
+        const lines: [string, string][] = [
+          ...open.map((o): [string, string] => [`Order #${o.id} ${sym(o.base)}`, o.reasonCode === undefined ? 'Reading its state…' : `${ORDER_REASON[o.reasonCode] ?? 'Unknown'}${o.livePrice && o.livePrice > 0n ? `, oracle ${formatPrice18(o.livePrice)} vs trigger ${formatPrice18(o.triggerPrice)}` : ''}`]),
+          ...plans.map((d): [string, string] => [`DCA #${d.id} ${sym(d.base)}`, d.reasonCode === undefined ? `Next buy ${when(d.nextExecution)}` : (DCA_REASON[d.reasonCode] ?? 'Unknown')]),
+        ]
+        return { lines, text: tr(lang, 'whyTitle'), note: tr(lang, 'whyNote') }
+      }
+      if (intent.kind === 'tokens') {
+        const lines: [string, string][] = tokens.slice(0, 40).map((t): [string, string] => {
+          const o = account.prices[t.address.toLowerCase()]
+          return [t.symbol, o?.status === 'ok' ? `${t.name}, oracle ${formatPrice18(o.price18)} ${q.symbol}` : t.name]
+        })
+        return lines.length ? { lines, text: tr(lang, 'tokensTitle', { n: tokens.length, network: network.label }), note: tokens.length > 40 ? tr(lang, 'tokensMore', { n: tokens.length - 40 }) : undefined } : { lines: [], text: tr(lang, 'tokensNone') }
+      }
+      if (intent.kind === 'status') {
+        const h = health.data
+        if (!h) return { lines: [], text: tr(lang, 'statusDown') }
+        const ago = (ms: number | null) => (ms ? `${Math.max(0, Math.round((Date.now() - ms) / 1000))} s ago` : 'not yet')
+        const lines: [string, string][] = [
+          ['Network', network.label],
+          ['Backend', h.ok ? 'Running' : 'Problem'],
+          ['Keeper', h.keeper.enabled ? (h.keeper.running ? `Running, last check ${ago(h.keeper.lastTick)}` : 'Not running') : 'Off'],
+          ['Quotes', (h.gateway ? h.gateway.configured : h.zeroEx.configured) ? 'Available' : 'Not available'],
+        ]
+        if (h.indexer) lines.push(['History', h.indexer.enabled ? (h.indexer.running ? (h.indexer.lagBlocks === null ? 'Running' : `Running, ${h.indexer.lagBlocks} blocks behind`) : 'Not running') : 'Off'])
+        lines.push(['Order contract', network.ordersAddress ? 'Deployed' : 'None on this network'])
+        if (h.keeper.lastError) lines.push(['Last keeper error', h.keeper.lastError.slice(0, 120)])
+        return { lines, text: tr(lang, 'statusTitle'), spoken: tr(lang, h.ok ? 'statusSpokenOk' : 'statusSpokenBad') }
+      }
+      if (intent.kind === 'holding') {
+        if (!address) return { lines: [], text: tr(lang, 'connectBalance') }
+        const r = resolveToken(intent.token)
+        if ('error' in r) return { lines: [], text: r.error }
+        const row = account.rows.find((x) => x.token.address.toLowerCase() === r.token.address.toLowerCase())
+        const total = (row?.available ?? 0n) + (row?.locked ?? 0n)
+        if (!row || total === 0n) return { lines: [], text: tr(lang, 'holdingNone', { symbol: r.token.symbol }) }
+        const lines: [string, string][] = [[tr(lang, 'available'), `${formatToken(row.available, r.token.decimals, 8)} ${r.token.symbol}`], [tr(lang, 'inOrders'), `${formatToken(row.locked, r.token.decimals, 8)} ${r.token.symbol}`]]
+        const o = account.prices[r.token.address.toLowerCase()]
+        if (o?.status === 'ok') lines.push(['Value at oracle price', `${formatToken(quoteForBase(total, o.price18, r.token.decimals, q.decimals), q.decimals, 2)} ${q.symbol}`])
+        return { lines, text: r.token.symbol }
+      }
+      if (intent.kind === 'dcas') {
+        if (!address) return { lines: [], text: tr(lang, 'connectOrders') }
+        const plans = account.dcas.filter((d) => d.status === DcaStatus.ACTIVE || d.status === DcaStatus.PAUSED)
+        if (!plans.length) return { lines: [], text: tr(lang, 'dcasNone') }
+        const lines: [string, string][] = plans.map((d): [string, string] => [`DCA #${d.id} ${sym(d.base)}`, `${DCA_STATUS_LABEL[d.status]}, ${formatToken(d.amountPerBuy, q.decimals, 4)} ${q.symbol} each, ${d.executions} done, ${formatToken(d.budgetRemaining, q.decimals, 4)} left, next ${d.status === DcaStatus.PAUSED ? 'paused' : when(d.nextExecution)}`])
+        return { lines }
+      }
+      if (intent.kind === 'estimate') {
+        if (!address) return { lines: [], text: tr(lang, 'connectBalance') }
+        const r = resolveToken(intent.token)
+        if ('error' in r) return { lines: [], text: r.error }
+        const agg = getAggregator(network)
+        if (agg.unavailableReason()) return { lines: [], text: tr(lang, 'estimateDown') }
+        let spend: bigint
+        if (intent.side === 'buy') {
+          const v = parseTokenAmount(intent.amount.kind === 'usdc' ? intent.amount.value : '0', q.decimals)
+          if (!v) return { lines: [], text: tr(lang, 'estimateBad') }
+          spend = v
+        } else {
+          const a = await resolveAmount(intent.amount, r.token)
+          if ('error' in a) return { lines: [], text: a.error }
+          spend = a.value
+        }
+        try {
+          const spendT = intent.side === 'buy' ? q : r.token
+          const getT = intent.side === 'buy' ? r.token : q
+          const quote = await agg.price({ chainId: network.chainId, sellToken: spendT.address, buyToken: getT.address, sellAmount: spend, taker: address, slippageBps })
+          if (!quote || quote.buyAmount <= 0n) return { lines: [], text: tr(lang, 'estimateDown') }
+          const min = applySlippage(quote.buyAmount, slippageBps)
+          const lines: [string, string][] = [
+            ['You spend', `${formatToken(quote.sellAmount, spendT.decimals, 8)} ${spendT.symbol}`],
+            ['You get about', `${formatToken(quote.buyAmount, getT.decimals, 8)} ${getT.symbol}`],
+            [`At least (slippage ${(slippageBps / 100).toFixed(2)}%)`, `${formatToken(min, getT.decimals, 8)} ${getT.symbol}`],
+          ]
+          return { lines, text: `${intent.side === 'buy' ? 'Buy' : 'Sell'} ${r.token.symbol}`, note: tr(lang, 'estimateNote') }
+        } catch {
+          return { lines: [], text: tr(lang, 'estimateDown') }
+        }
       }
       if (intent.kind === 'pnl' || intent.kind === 'volume' || intent.kind === 'allocation') {
         if (!address) return { lines: [], text: tr(lang, 'connectHistory') }
@@ -605,7 +763,7 @@ export function useAgentEngine(network: NetworkConfig) {
       }
       return { lines: [] }
     },
-    [address, account, q, network, tokens, client, resolveToken, slippageBps],
+    [address, account, q, network, tokens, client, resolveToken, resolveAmount, slippageBps, health.data],
   )
 
   return { buildPlan, answer, connected: Boolean(address), busy: tx.busy }

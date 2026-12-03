@@ -303,3 +303,43 @@ export function computePlatformStats(
     recent: recent.sort((a, b) => b.time - a.time).slice(0, 25),
   }
 }
+
+export type UserSort = 'volume' | 'recent' | 'newest' | 'orders' | 'swaps'
+export const USER_SORTS: readonly UserSort[] = ['volume', 'recent', 'newest', 'orders', 'swaps']
+
+const SORTERS: Record<UserSort, (a: UserStat, b: UserStat) => number> = {
+  volume: (a, b) => (big(a.volumeUnits) === big(b.volumeUnits) ? b.lastSeen - a.lastSeen : big(a.volumeUnits) < big(b.volumeUnits) ? 1 : -1),
+  recent: (a, b) => b.lastSeen - a.lastSeen,
+  newest: (a, b) => b.firstSeen - a.firstSeen,
+  orders: (a, b) => b.orders + b.dcaPlans - (a.orders + a.dcaPlans) || b.lastSeen - a.lastSeen,
+  swaps: (a, b) => b.swaps - a.swaps || b.lastSeen - a.lastSeen,
+}
+
+/**
+ * One page of the user list: filtered by part of an address, sorted, and cut on the server so the browser never holds the whole list.
+ * A search made only of characters an address cannot contain finds nothing (it must not quietly mean "everyone").
+ */
+export function pageUserList(
+  users: readonly UserStat[],
+  counts: { total: number; active7d: number; new7d: number },
+  query: { q?: string | null; sort?: string | null; page?: unknown; limit?: unknown },
+) {
+  const typed = (query.q ?? '').trim()
+  const q = typed.toLowerCase().replace(/[^0-9a-fx]/g, '')
+  const sort: UserSort = USER_SORTS.includes(query.sort as UserSort) ? (query.sort as UserSort) : 'volume'
+  const filtered = typed === '' ? [...users] : q === '' ? [] : users.filter((u) => u.address.toLowerCase().includes(q))
+  filtered.sort(SORTERS[sort])
+  const limit = Math.min(100, Math.max(1, Math.floor(Number(query.limit)) || 20))
+  const pages = Math.max(1, Math.ceil(filtered.length / limit))
+  const page = Math.min(pages, Math.max(1, Math.floor(Number(query.page)) || 1))
+  return { rows: filtered.slice((page - 1) * limit, page * limit), page, limit, total: filtered.length, pages, sort, usersTotal: counts.total, active7d: counts.active7d, new7d: counts.new7d }
+}
+
+/** The numbers of one wallet, worked out from only its own events and swaps with the same rules as the platform totals. */
+export function computeUserStats(events: readonly EventLite[], swaps: readonly SwapLite[], owner: string, opts: { usdc: string; nowSec: number; days: number }) {
+  const o = owner.toLowerCase()
+  const mine = events.filter((e) => e.owner?.toLowerCase() === o)
+  const theirs = swaps.filter((s) => s.owner.toLowerCase() === o)
+  const stats = computePlatformStats(mine, theirs, { usdc: opts.usdc, feeBps: null, nowSec: opts.nowSec, days: opts.days, topUsers: 1 })
+  return { profile: stats.topUsers[0] ?? null, stats }
+}

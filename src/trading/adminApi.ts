@@ -199,8 +199,40 @@ export interface ModelTestDto {
   tokensOut: number | null
 }
 
-export interface UsersPageDto extends Paged<{ address: string; orders: number; filled: number; dcaPlans: number; dcaRuns: number; swaps: number; volumeUnits: string; firstSeen: number; lastSeen: number }> {
+export interface UserRowDto {
+  address: string
+  orders: number
+  filled: number
+  dcaPlans: number
+  dcaRuns: number
+  swaps: number
+  volumeUnits: string
+  firstSeen: number
+  lastSeen: number
+}
+
+export interface UsersPageDto extends Paged<UserRowDto> {
   usersTotal: number
+  active7d: number
+  new7d: number
+  sort: string
+}
+
+/** GET /admin/user: one wallet as the indexer and the agent logs know it. The agent part is counts and times only. */
+export interface UserDetailDto {
+  address: string
+  chainId: number
+  profile: UserRowDto | null
+  stats: {
+    orders: { created: number; filled: number; cancelled: number; expired: number; open: number; byType: Record<string, number> }
+    dca: { plans: number; runs: number; active: number }
+    swaps: { count: number; valued: number }
+    volumeUnits: { total: string; orders: string; dca: string; swaps: string }
+    days: { date: string; orderUnits: string; dcaUnits: string; swapUnits: string; totalUnits: string; trades: number }[]
+    recent: { kind: 'order_created' | 'order_filled' | 'dca_created' | 'dca_run' | 'swap'; owner: string | null; txHash: string; time: number; usdcUnits: string | null }[]
+  }
+  chat: { messages: number; voice: number; firstAt: number | null; lastAt: number | null } | null
+  agent: { total: number; failed: number; byKind: Record<string, number>; avgMs: number | null; lastAt: number | null } | null
 }
 
 /** "12s ago", "5m ago", "3h ago", "2d ago". */
