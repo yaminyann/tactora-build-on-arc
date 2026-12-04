@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { clsx } from 'clsx'
-import type { TokenInfo } from '@/trading/networks'
+import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import { fetchCandles, fetchStats, priceDecimals } from '@/trading/market'
 import { fmtPct } from '@/trading/format'
 import { TokenBase } from './TokenIcon'
@@ -30,28 +30,48 @@ function Spark({ points, up }: { points: number[]; up: boolean }) {
   )
 }
 
-/** One market. A listed token selects it for trading; any other market shows its reference chart (and says so on the chart). */
+/** The numbers of a token's deepest pool on Arc, as the backend serves them (DexScreener). */
+interface PoolNumbers {
+  priceUsd: number
+  change24hPct: number | null
+}
+
+/** One market. Testnet: a test token that follows a Coinbase price (product). Mainnet: a token with a real pool on Arc (pool). */
 export interface TileModel {
   symbol: string
   name: string
-  product: string
-  /** The token to select on click. Absent for markets that only have a reference price on this network. */
-  token?: TokenInfo
+  token: TokenInfo
+  product?: string
+  pool?: PoolNumbers
 }
 
-function Tile({ m, active, onPick }: { m: TileModel; active: boolean; onPick: () => void }) {
-  const stats = useQuery({ queryKey: ['strip-stats', m.product], queryFn: () => fetchStats(m.product), refetchInterval: 30_000, staleTime: 20_000, retry: 1 })
-  const candles = useQuery({ queryKey: ['strip-candles', m.product], queryFn: () => fetchCandles(m.product, '1h', 1), refetchInterval: 120_000, staleTime: 60_000, retry: 1 })
-  const points = useMemo(() => (candles.data ?? []).slice(-48).map((c) => c.close), [candles.data])
-  const s = stats.data
+function Tile({ m, chainId, active, onPick }: { m: TileModel; chainId: number; active: boolean; onPick: () => void }) {
+  const product = m.product
+  const stats = useQuery({ queryKey: ['strip-stats', product], enabled: Boolean(product), queryFn: () => fetchStats(product as string), refetchInterval: 30_000, staleTime: 20_000, retry: 1 })
+  const candles = useQuery({
+    queryKey: ['strip-candles', product ?? `${chainId}:${m.token.address.toLowerCase()}`],
+    refetchInterval: 180_000,
+    staleTime: 90_000,
+    retry: 1,
+    queryFn: async (): Promise<number[]> => {
+      if (product) return (await fetchCandles(product, '1h', 1)).slice(-48).map((c) => c.close)
+      // A pool token: the same candles as its chart, from the pool, through the backend. A failure only means no line on the card.
+      const res = await fetch(`/api/market/candles?chainId=${chainId}&token=${m.token.address}&tf=1h`)
+      if (!res.ok) return []
+      const b = (await res.json()) as { candles?: { close: number }[] }
+      return (b.candles ?? []).slice(-48).map((c) => c.close)
+    },
+  })
+  const points = useMemo(() => candles.data ?? [], [candles.data])
+  const s: { last: number; changePct: number } | undefined = m.pool ? { last: m.pool.priceUsd, changePct: (m.pool.change24hPct ?? 0) / 100 } : stats.data
   const up = (s?.changePct ?? 0) >= 0
   return (
     <button
       type="button"
       onClick={onPick}
       aria-pressed={active}
-      aria-label={`${m.name}${s ? `, ${s.last.toLocaleString(undefined, { maximumFractionDigits: priceDecimals(s.last) })} US dollars, ${fmtPct(s.changePct)}` : ''}. ${m.token ? 'Trade this market' : 'Show its reference chart'}`}
-      title={m.token ? `${m.name}: trade this market` : `${m.name}: reference price from Coinbase. It is not listed on this network, so the chart is for reference only.`}
+      aria-label={`${m.name}${s ? `, ${s.last.toLocaleString(undefined, { maximumFractionDigits: priceDecimals(s.last) })} US dollars, ${fmtPct(s.changePct)}` : ''}. Trade this market`}
+      title={m.pool ? `${m.name}: price from its deepest pool on Arc` : `${m.name}: trade this market`}
       className={clsx('press flex h-[58px] w-full min-w-0 items-center gap-2 rounded-2xl bg-panel px-2.5 text-left shadow-card hover:shadow-hard', active && 'ring-2 ring-ink')}
     >
       <TokenBase token={{ symbol: m.symbol }} size={24} />
@@ -71,41 +91,64 @@ function Tile({ m, active, onPick }: { m: TileModel; active: boolean; onPick: ()
   )
 }
 
-/** Popular markets that fill the row when the network lists fewer than eight. Display only unless the token picker has them. */
-const FILLERS: { symbol: string; name: string; product: string }[] = [
-  { symbol: 'BTC', name: 'Bitcoin', product: 'BTC-USD' },
-  { symbol: 'ETH', name: 'Ether', product: 'ETH-USD' },
-  { symbol: 'SOL', name: 'Solana', product: 'SOL-USD' },
-  { symbol: 'LINK', name: 'Chainlink', product: 'LINK-USD' },
-  { symbol: 'AVAX', name: 'Avalanche', product: 'AVAX-USD' },
-  { symbol: 'XRP', name: 'XRP', product: 'XRP-USD' },
-  { symbol: 'DOGE', name: 'Dogecoin', product: 'DOGE-USD' },
-  { symbol: 'ADA', name: 'Cardano', product: 'ADA-USD' },
-  { symbol: 'LTC', name: 'Litecoin', product: 'LTC-USD' },
-  { symbol: 'DOT', name: 'Polkadot', product: 'DOT-USD' },
-]
+type TopMarket = PoolNumbers & { token: string; symbol: string; name: string }
+
+/** Markets with a real pool on Arc, the busiest first (24h volume), from the backend. Stablecoins and thin pools are left out there. */
+function useArcMarkets(chainId: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ['arc-top-markets', chainId],
+    enabled,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    retry: 1,
+    queryFn: async (): Promise<TopMarket[]> => {
+      const res = await fetch(`/api/market/top?chainId=${chainId}`)
+      if (!res.ok) throw new Error('markets unavailable')
+      const b = (await res.json()) as { markets?: TopMarket[] }
+      return b.markets ?? []
+    },
+  })
+}
 
 const COUNT = 8
+/** Two across on a phone, four on a tablet, two beside the order panel on a small laptop, four on a wide screen; a short last row stretches. */
+const CELL = 'min-w-0 grow basis-[calc(50%-4px)] md:basis-[calc(25%-6px)] lg:basis-[calc(50%-4px)] xl:basis-[calc(25%-6px)]'
 
 /**
- * The eight markets the app has a reference feed for, as a grid of small cards that fills its row exactly (four across on a wide screen,
- * two on a phone, no scrolling). A listed token switches the chart and the order form; any other market opens its reference chart.
+ * The market cards under the chart: small buttons that fill their row exactly (the last row stretches, so there is never a gap) and
+ * never scroll. Mainnet shows only the tokens that have a pool on Arc, busiest first, and a token with no pool is simply not shown;
+ * testnet shows its test tokens. Choosing a card switches the chart and the order form to that token.
  */
-export function MarketStrip({ bases, selected, view, onSelect, onView }: { bases: TokenInfo[]; selected: TokenInfo | undefined; view: TileModel | null; onSelect: (t: TokenInfo) => void; onView: (m: TileModel) => void }) {
-  const own: TileModel[] = bases.filter((t) => t.referenceProduct).map((t) => ({ symbol: t.symbol, name: t.name, product: t.referenceProduct as string, token: t }))
-  const used = new Set(own.map((t) => t.product))
-  const fill: TileModel[] = []
-  for (const f of FILLERS) {
-    if (own.length + fill.length >= COUNT) break
-    if (used.has(f.product)) continue
-    fill.push({ ...f, token: bases.find((t) => t.symbol === f.symbol) })
+export function MarketStrip({ network, bases, selected, onSelect }: { network: NetworkConfig; bases: TokenInfo[]; selected: TokenInfo | undefined; onSelect: (t: TokenInfo) => void }) {
+  const top = useArcMarkets(network.chainId, !network.isTestnet)
+  let tiles: TileModel[] = []
+  if (network.isTestnet) {
+    tiles = bases.filter((t) => t.referenceProduct).map((t) => ({ symbol: t.symbol, name: t.name, token: t, product: t.referenceProduct }))
+  } else {
+    for (const p of top.data ?? []) {
+      const token = bases.find((t) => t.address.toLowerCase() === p.token.toLowerCase())
+      if (token) tiles.push({ symbol: p.symbol, name: p.name, token, pool: p })
+    }
   }
-  const tiles = [...own, ...fill].slice(0, COUNT)
+  tiles = tiles.slice(0, COUNT)
+  const pending = !network.isTestnet && (top.isLoading || (bases.length === 0 && !top.isError))
+  if (pending) {
+    return (
+      <ul className="flex flex-wrap gap-2" aria-label="Markets" aria-busy="true">
+        {Array.from({ length: COUNT }, (_, i) => (
+          <li key={i} className={clsx(CELL, 'h-[58px] animate-pulse rounded-2xl bg-panel/70')} />
+        ))}
+      </ul>
+    )
+  }
+  if (tiles.length === 0) {
+    return !network.isTestnet ? <p className="px-1 text-xs text-mute">{top.isError ? 'Pool data is unavailable right now.' : 'No token has a pool with liquidity on Arc yet.'}</p> : null
+  }
   return (
-    <ul className="grid grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4" aria-label="Markets">
+    <ul className="flex flex-wrap gap-2" aria-label="Markets">
       {tiles.map((t) => (
-        <li key={t.product + t.symbol} className="min-w-0">
-          <Tile m={t} active={view ? view.product === t.product && !t.token : Boolean(t.token) && selected?.address === t.token?.address} onPick={() => (t.token ? onSelect(t.token) : onView(t))} />
+        <li key={t.token.address} className={CELL}>
+          <Tile m={t} chainId={network.chainId} active={selected?.address === t.token.address} onPick={() => onSelect(t.token)} />
         </li>
       ))}
     </ul>

@@ -891,6 +891,21 @@ const server = Bun.serve({
       return json({ error: { code: 'NOT_FOUND', message: 'Unknown route' } }, 404)
     }
 
+    if (url.pathname === '/market/top') {
+      // The busiest markets among the tradable tokens that have a pool on Arc: what the Trade page's cards show. A token without a pool is not in it.
+      const chainId = Number(url.searchParams.get('chainId'))
+      if (!Number.isInteger(chainId) || !dexData.supports(chainId) || !tokenList.supports(chainId)) return json({ markets: [] })
+      try {
+        const listed = await tokenList.get(chainId)
+        const names = new Map(listed.map((t) => [t.address.toLowerCase(), t.name]))
+        const pools = await dexData.topMarkets(chainId, listed, { limit: 8 })
+        return json({ markets: pools.map((p) => ({ ...p, name: names.get(p.token) ?? p.symbol })) }, 200, { 'cache-control': 'public, max-age=30' })
+      } catch {
+        metrics.http.upstreamErrors += 1
+        return json({ error: { code: 'MARKET_DATA_UNAVAILABLE', message: 'Market data is temporarily unavailable.' } }, 502)
+      }
+    }
+
     if (url.pathname === '/market/token' || url.pathname === '/market/candles') {
       const chainId = Number(url.searchParams.get('chainId'))
       const token = url.searchParams.get('token') ?? ''

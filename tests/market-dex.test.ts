@@ -136,3 +136,49 @@ describe('DexData', () => {
     expect(out?.candles).toHaveLength(2)
   })
 })
+
+describe('the busiest markets on the chain', () => {
+  const A = '0x1111111111111111111111111111111111111111'
+  const B = '0x2222222222222222222222222222222222222222'
+  const C = '0x3333333333333333333333333333333333333333'
+  const E = '0x4444444444444444444444444444444444444444'
+  const POOL = (n: number) => `0x${String(n).repeat(40)}`
+  const mk = (token: string, symbol: string, n: number, volume: number, liquidity: number) =>
+    pair({ pairAddress: POOL(n), baseToken: { address: token, symbol }, volume: { h24: volume }, liquidity: { usd: liquidity }, url: `https://dexscreener.com/arc/${POOL(n)}` })
+  const serve = (pairs: unknown[]) => {
+    const calls: string[] = []
+    return { calls, fn: ((u: string) => (calls.push(u), Promise.resolve(new Response(JSON.stringify(pairs), { status: 200 })))) as unknown as typeof fetch }
+  }
+  const tokens = [{ address: A, symbol: 'AAA' }, { address: B, symbol: 'BBB' }, { address: C, symbol: 'CCC' }, { address: E, symbol: 'DDD' }, { address: USDC, symbol: 'USDC' }]
+
+  test('only tokens with a pool are shown, the busiest first, and stablecoins and thin pools are left out', async () => {
+    const f = serve([mk(A, 'AAA', 1, 500, 90_000), mk(B, 'BBB', 2, 9_000, 50_000), mk(C, 'CCC', 3, 99_999, 200)]) // CCC has $200 of liquidity; DDD has no pool at all
+    const d = new DexData({ fetchFn: f.fn })
+    const top = await d.topMarkets(5042, tokens, { limit: 8 })
+    expect(top.map((p) => p.symbol)).toEqual(['BBB', 'AAA'])
+    expect(f.calls).toHaveLength(1) // one call covers every token
+    expect(f.calls[0]).toContain(`/tokens/v1/arc/`)
+  })
+
+  test('the limit is honoured and an answer is cached, then served stale if the source fails', async () => {
+    let fail = false
+    const f = serve([mk(A, 'AAA', 1, 10, 5_000), mk(B, 'BBB', 2, 20, 5_000), mk(C, 'CCC', 3, 30, 5_000)])
+    let now = 1_000_000
+    const d = new DexData({ fetchFn: ((u: string) => (fail ? Promise.resolve(new Response('no', { status: 500 })) : f.fn(u))) as unknown as typeof fetch, now: () => now })
+    expect((await d.topMarkets(5042, tokens, { limit: 2 })).map((p) => p.symbol)).toEqual(['CCC', 'BBB'])
+    await d.topMarkets(5042, tokens, { limit: 2 })
+    expect(f.calls).toHaveLength(1)
+    fail = true
+    now += 200_000
+    expect((await d.topMarkets(5042, tokens, { limit: 2 })).map((p) => p.symbol)).toEqual(['CCC', 'BBB'])
+  })
+
+  test('more than thirty tokens are asked for in batches, and an unsupported chain has no markets', async () => {
+    const many = Array.from({ length: 65 }, (_, i) => ({ address: `0x${(i + 1).toString(16).padStart(40, '0')}`, symbol: `T${i}` }))
+    const f = serve([])
+    const d = new DexData({ fetchFn: f.fn })
+    expect(await d.topMarkets(5042, many)).toEqual([])
+    expect(f.calls).toHaveLength(3)
+    expect(await d.topMarkets(1, many)).toEqual([])
+  })
+})
