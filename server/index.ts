@@ -41,6 +41,7 @@ import { listProviders } from './automation/providers'
 import { metrics, RateLimiter, TtlCache } from './scale'
 import { isOperator, originAllowed, parseList, resolveClientIp } from './security'
 import { Relayer, bridgeReceiverFor } from './relay'
+import { bridgeStatsFor } from './bridge-stats'
 import { CCTP_ROUTES, IRIS_HOST, parseIris, ARC_DOMAIN, type CctpEnv } from '../src/trading/cctp'
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
 import { SecretStore, isSecretName, validSecretValue } from './secrets'
@@ -739,6 +740,17 @@ const server = Bun.serve({
         logEvent({ kind: 'admin', ok: outcome.ok, detail: `${actorOf(session?.address)}: ${control[1]} ${control[2]} ${control[3]}${outcome.ok ? '' : ` refused: ${outcome.message.slice(0, 120)}`}` })
         if (!outcome.ok) return json({ error: { code: 'CONTROL_UNAVAILABLE', message: outcome.message } }, 409)
         return json({ ok: true, message: outcome.message })
+      }
+
+      if (url.pathname === '/admin/bridge' && req.method === 'GET') {
+        // The bridge receiver's ledger (every finished deposit and the fee it took, read from the chain), its settings, Circle's current
+        // rates and the relayer that mints for travellers. Nothing here is estimated.
+        const net = netOf(url)
+        if (!net) return badNetwork()
+        const days = Math.min(90, Math.max(7, Math.floor(Number(url.searchParams.get('days'))) || 30))
+        const relayer = relayers.get(net) ?? relayers.set(net, new Relayer(net)).get(net)!
+        const [view, st] = await Promise.all([bridgeStatsFor(net).view(days), relayer.status()])
+        return json({ ...view, relayer: { mintEnabled: st.mint.enabled, mintReason: st.mint.reason, address: st.relayer, balanceUsdc: st.balanceUsdc, usedToday: st.usedToday, dailyCap: st.dailyCap } })
       }
 
       if (url.pathname === '/admin/user') {

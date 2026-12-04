@@ -42,6 +42,9 @@ x-backend-env: &backend-env
   # The bridge receiver that takes the platform fee on CCTP deposits (public; the owner changes the fee on chain, no redeploy).
   VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET: ${VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET:-}
   VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET: ${VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET:-}
+  # Where the admin Bridge ledger starts reading the receiver's events.
+  VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET: ${VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET:-}
+  VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET: ${VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET:-}
   ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
   # Quote providers (the keeper uses them too)
   GATEWAY_PROVIDERS: ${GATEWAY_PROVIDERS:-0x,kyber,test-router,test-router-b}

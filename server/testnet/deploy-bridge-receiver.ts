@@ -43,5 +43,15 @@ const done = await publicClient.waitForTransactionReceipt({ hash })
 if (!done.contractAddress) throw new Error('deploy failed')
 console.log(`ArcBridgeReceiver -> ${done.contractAddress} (tx ${hash}), owner ${account.address}, treasury ${treasury}, fee ${feeBps / 100}%`)
 
-await writeFile('src/trading/testnet-harness.json', JSON.stringify({ ...h, bridgeReceiver: done.contractAddress, bridgeReceiverDeployTx: hash }, null, 2) + '\n')
-console.log('recorded in src/trading/testnet-harness.json. Set VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET to switch the app to it.')
+// The deployment block is where the admin ledger starts reading the receiver's events. A replaced receiver stays in the record.
+const next = {
+  ...h,
+  ...(h.bridgeReceiver ? { bridgeReceiverPrevious: h.bridgeReceiver, bridgeReceiverPreviousDeployTx: (h as { bridgeReceiverDeployTx?: Hex }).bridgeReceiverDeployTx } : {}),
+  bridgeReceiver: done.contractAddress,
+  bridgeReceiverDeployTx: hash,
+  bridgeReceiverDeployBlock: Number(done.blockNumber),
+}
+await writeFile('src/trading/testnet-harness.json', JSON.stringify(next, null, 2) + '\n')
+console.log(`recorded in src/trading/testnet-harness.json (block ${done.blockNumber}). To switch the app and the admin ledger to it, set:`)
+console.log(`  VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET=${done.contractAddress}`)
+console.log(`  VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET=${hash}`)

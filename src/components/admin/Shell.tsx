@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react'
-import { Activity, BarChart3, Bot, Cpu, FileCode2, KeyRound, LayoutDashboard, LogOut, Mic, ScrollText, Server, Users } from 'lucide-react'
+import { Activity, ArrowDownToLine, BarChart3, Bot, Cpu, FileCode2, KeyRound, LayoutDashboard, LogOut, Mic, ScrollText, Server, Users } from 'lucide-react'
 import { clsx } from 'clsx'
 import { NETWORKS, type NetworkConfig, type NetworkKey } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
@@ -9,6 +9,7 @@ import { Admin } from '../Admin'
 import { SystemSection } from '../AdminSystem'
 import { ApiKeys } from '../Platform'
 import { AgentChatTab } from './AgentChat'
+import { BridgeTab } from './Bridge'
 import { LogsTab } from './Logs'
 import { ModelsTab } from './Models'
 import { OverviewTab } from './Overview'
@@ -30,6 +31,7 @@ const NAV: { group: string; items: { id: AdminTab; label: string; hint: string; 
     items: [
       { id: 'users', label: 'Users', hint: 'Every wallet, with its orders, swaps, profit and agent use', icon: Users },
       { id: 'stats', label: 'Statistics', hint: 'Volume, revenue, orders, DCA and swaps', icon: BarChart3 },
+      { id: 'bridge', label: 'Bridge', hint: 'Deposits, fees earned and the bridge receiver', icon: ArrowDownToLine },
     ],
   },
   {
@@ -117,6 +119,9 @@ export function AdminDashboard({ network, token, address, onSignOut }: { network
       break
     case 'stats':
       body = <StatisticsTab token={token} network={network.key} />
+      break
+    case 'bridge':
+      body = <BridgeTab token={token} network={network.key} go={go} />
       break
     case 'agent':
       body = <AgentChatTab token={token} />

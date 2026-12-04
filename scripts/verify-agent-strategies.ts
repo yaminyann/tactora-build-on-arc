@@ -110,7 +110,7 @@ try {
   check('6. the deposit panel opens with 1000 USDC and Arbitrum already chosen', await until(async () => {
     const d = (await s.c.eval(`document.querySelector('[role=dialog]')?.innerText ?? ''`)) as string
     const v = (await s.c.eval(`[...document.querySelectorAll('[role=dialog] input')].map((i) => i.value).join('|')`)) as string
-    const sel = (await s.c.eval(`document.querySelector('[role=dialog] button[aria-label^="From:"]')?.getAttribute('aria-label') ?? ''`)) as string
+    const sel = (await s.c.eval(`document.querySelector('[role=dialog] [role=radio][aria-checked=true]')?.getAttribute('aria-label') ?? ''`)) as string
     return /Deposit USDC to Arc/.test(d) && v.includes('1000') && /Arbitrum Sepolia/.test(sel)
   }, 10_000))
   await s.shot('verify-strategy-bridge')

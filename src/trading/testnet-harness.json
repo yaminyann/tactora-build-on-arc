@@ -101,6 +101,9 @@
   "ordersV3DeployTx": "0xd0e3bd99c7359b7dd368d3bd440f1067bbef51156669c3e7989863b94ca9fcc2",
   "forwarder": "0x87c5893391b97a9430dbf92254d277558b76f5d4",
   "forwarderDeployTx": "0x9859501f4f82c2a1883d8a495b17b9d5e361758df9a9b8eb9ad95109b75eeb58",
-  "bridgeReceiver": "0xcedb5f28ceeebab2adc7144803fcbf6af519bfa3",
-  "bridgeReceiverDeployTx": "0x95944db9dedf8c8117d5d29b8091494b1f21ee999c1900dde16b6f93ae675832"
+  "bridgeReceiver": "0x300bc22132797aadafd1d3f80605ff3d916e962a",
+  "bridgeReceiverDeployTx": "0x9865e7f519771a75c43ae60e1cd2d6d7a8c5f2045bf1bd31b141c0c780c3de1a",
+  "bridgeReceiverPrevious": "0xcedb5f28ceeebab2adc7144803fcbf6af519bfa3",
+  "bridgeReceiverPreviousDeployTx": "0x95944db9dedf8c8117d5d29b8091494b1f21ee999c1900dde16b6f93ae675832",
+  "bridgeReceiverDeployBlock": 75559740
 }
