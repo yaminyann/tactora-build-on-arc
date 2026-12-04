@@ -21,6 +21,9 @@ import { afterFor, chipsAfter, type After } from '@/trading/agent/chips'
 import { pct } from '@/trading/agent/fees'
 import type { Chip, Msg, TableData } from '@/trading/agent/messages'
 import { useChat } from '@/trading/agent/chatStore'
+import { exitCommand, forgetExit, loadExits } from '@/trading/agent/pendingExits'
+import { toInputString } from '@/trading/math'
+import { useBridgeDrawer } from './BridgeDrawer'
 import { clock, speak, speechSupported, transcribeClip, useRecorder, useVoiceMute, type RecorderError } from '@/trading/agent/voice'
 import {
   addSpent,
@@ -170,6 +173,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   const account = useAccountSummary(network)
   const health = useBackendHealth()
   const chat = useChat()
+  const drawer = useBridgeDrawer()
   const modelOn = health.data?.agentChat?.enabled === true
   const [input, setInput] = useState(() => takeAgentPrefill())
   const [thinking, setThinking] = useState(false)
@@ -232,6 +236,23 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     }
   }, [account, network, tokens])
   const symbols = useMemo(() => chatCtx.tokens.map((t) => t.symbol), [chatCtx.tokens])
+
+  // A bracket's entry may fill while this page is closed. When it has, offer the take-profit and stop-loss as one OCO order for exactly
+  // the coins it bought. Nothing is sent: the offer is a button that goes through the same readback and signature as any order.
+  const { push: pushMessage } = chat
+  useEffect(() => {
+    if (!account.connected || account.orders.length === 0) return
+    for (const e of loadExits()) {
+      const o = account.orders.find((x) => x.id.toString() === e.orderId)
+      if (!o || o.status === Status.OPEN) continue
+      forgetExit(e.orderId)
+      if (o.status !== Status.EXECUTED || o.amountOut <= 0n) continue // cancelled or expired: there is nothing to protect
+      const t = tokens.find((x) => x.address.toLowerCase() === o.base.toLowerCase())
+      if (!t) continue
+      const bought = toInputString(o.amountOut, t.decimals)
+      pushMessage({ role: 'agent', kind: 'text', text: `Your bracket entry #${e.orderId} filled: you bought ${bought} ${t.symbol}. Place the take-profit and the stop-loss now?`, chips: [{ label: 'Place the exits (OCO)', command: exitCommand(e, bought) }] })
+    }
+  }, [account.connected, account.orders, tokens, pushMessage])
 
   const COMMANDS = useMemo(
     () => [
@@ -507,6 +528,11 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         }
       }
 
+      // Bringing USDC in only opens the deposit panel; the burn is signed there, in the wallet, on the other chain.
+      if (intent.kind === 'bridge') {
+        drawer.open({ amount: intent.amount ?? undefined, source: intent.source ?? undefined })
+        return void say(`${lead ? lead + '\n' : ''}I opened the deposit panel${intent.amount ? ` with ${intent.amount} USDC` : ''}${intent.source ? ` from ${intent.source}` : ''}. Check the amount and the amount that arrives, then confirm in your wallet. I never send it myself.`, { chips: chipsAfter('idle', lang) })
+      }
       if (isReadOnly(intent)) return void (await answerReadOnly(intent, lang, lead))
 
       // A new action replaces any readback still waiting, so a stray "yes" can only confirm the latest command.
@@ -518,7 +544,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       }
       await startAction(source, intent, lang)
     },
-    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, modelOn, network.isTestnet, answerReadOnly, startAction],
+    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, modelOn, network.isTestnet, answerReadOnly, startAction, drawer],
   )
 
   // The microphone. The clip becomes text, and the text goes through submit() exactly like typing: same parser, same card, same buttons.

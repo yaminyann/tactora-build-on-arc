@@ -4,7 +4,7 @@
  * for its own approval. The plan is built from live data (balances, oracle, quotes) so the confirmation
  * the user reads is the exact thing that will be sent.
  */
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useAccount, usePublicClient } from 'wagmi'
 import { erc20Abi, formatUnits, type Address, type Hex } from 'viem'
 import type { NetworkConfig, TokenInfo } from '../networks'
@@ -12,6 +12,9 @@ import { useTokenList } from '../tokens'
 import { useAccountSummary } from '../account'
 import { useTx } from '../tx'
 import { RelayError, useGasless } from '../gasless'
+import { rememberExit } from './pendingExits'
+import { breakevenPrice18 } from './strategies'
+import { matchesWhere, planBracket, planLadder, planReduce, planTwap, type StrategyDeps } from './strategyPlans'
 import { useSettings } from '../settings'
 import { useProtocolConfig } from '../admin'
 import { activityTable, fetchActivity, type ActivityTable } from '../activity'
@@ -533,10 +536,18 @@ export function useAgentEngine(network: NetworkConfig) {
       if (!address) return fail('Connect your wallet first.')
       if (!network.ordersAddress) return fail(`There is no order contract on ${network.label}.`)
       const orders = network.ordersAddress
-      const openOrders = intent.scope === 'dca' ? [] : account.orders.filter((o) => o.status === Status.OPEN)
+      const w = intent.where
+      const wantedPrice = w?.price ? parsePrice18(w.price) : null
+      const symbolFor = (a: string) => tokens.find((x) => x.address.toLowerCase() === a.toLowerCase())?.symbol
+      const refFor = (a: string): bigint | null => {
+        if (wantedPrice) return wantedPrice
+        const o = account.prices[a.toLowerCase()]
+        return o?.status === 'ok' ? o.price18 : null
+      }
+      const openOrders = intent.scope === 'dca' ? [] : account.orders.filter((o) => o.status === Status.OPEN && (!w || matchesWhere(o, w, refFor(o.base), symbolFor(o.base))))
       const livePlans = intent.scope === 'orders' ? [] : account.dcas.filter((d) => d.status === DcaStatus.ACTIVE || d.status === DcaStatus.PAUSED)
       const count = openOrders.length + livePlans.length
-      if (count === 0) return fail('You have nothing open to cancel.')
+      if (count === 0) return fail(w ? `No open ${w.type === 'limit' ? 'limit ' : ''}orders are priced ${w.relation} ${w.price ? w.price : 'the current price'}${w.token ? ` for ${w.token}` : ''}.` : 'You have nothing open to cancel.')
       if (count > 25) return fail(`That is ${count} items, and each needs its own wallet confirmation. Cancel them in smaller groups, for example "cancel order 12".`)
       const refund = livePlans.reduce((a, d) => a + d.budgetRemaining, 0n)
       const symbolOf = (a: string) => tokens.find((x) => x.address.toLowerCase() === a.toLowerCase())?.symbol ?? 'token'
@@ -544,7 +555,7 @@ export function useAgentEngine(network: NetworkConfig) {
         ok: true,
         plan: {
           scope: 'manage',
-          title: 'Cancel everything open',
+          title: w ? `Cancel ${w.type === 'limit' ? 'limit ' : ''}orders ${w.relation} ${w.price ?? 'market'}` : 'Cancel everything open',
           lines: [
             ['Action', `Cancel ${openOrders.length} order${openOrders.length === 1 ? '' : 's'} and ${livePlans.length} DCA plan${livePlans.length === 1 ? '' : 's'}`],
             ...openOrders.slice(0, 8).map((o): [string, string] => [`Order #${o.id}`, `${ORDER_TYPE_LABEL[o.orderType]} ${o.side === Side.BUY ? 'buy' : 'sell'} ${symbolOf(o.base)}`]),
@@ -570,7 +581,48 @@ export function useAgentEngine(network: NetworkConfig) {
         },
       }
     },
-    [address, network.ordersAddress, network.label, account.orders, account.dcas, tokens, q, callOrders],
+    [address, network.ordersAddress, network.label, account.orders, account.dcas, account.prices, tokens, q, callOrders],
+  )
+
+  // ---------- strategies: bracket, TWAP, ladder, close part and move the stop ----------
+  const strategyDeps = useMemo<StrategyDeps>(
+    () => ({
+      quote: q,
+      address,
+      slippageBps,
+      expiryDays,
+      resolveToken,
+      resolveAmount,
+      balanceOf,
+      ordersReady,
+      gaslessCovers,
+      callOrders,
+      limits: async () => {
+        const cfg = await protocolNow()
+        let minOrder = cfg?.minOrderQuote ?? 0n
+        if (!cfg && client && network.ordersAddress) minOrder = await client.readContract({ address: network.ordersAddress, abi: ordersAbi, functionName: 'minOrderQuote' }).catch(() => 0n)
+        return { minInterval: cfg?.minDcaInterval ?? 3600, maxBuys: cfg?.maxDcaBuys ?? 520, minOrder }
+      },
+      planSwap,
+      openOrders: () => account.orders,
+      breakeven: async (base) => {
+        if (!address) return null
+        try {
+          const pnl = await fetchPnl(network.chainId, address)
+          const pos = pnl.positions.find((p) => p.base.toLowerCase() === base.address.toLowerCase())
+          return pos ? breakevenPrice18(BigInt(pos.qty), BigInt(pos.cost), base.decimals, q.decimals) : null
+        } catch {
+          return null
+        }
+      },
+      lastOrderId: async (orders) => {
+        if (!client || !address) return null
+        const ids = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'getOrderIds', args: [address] }).catch(() => [] as readonly bigint[])
+        return ids.length > 0 ? ids[ids.length - 1] : null
+      },
+      rememberExit,
+    }),
+    [q, address, slippageBps, expiryDays, resolveToken, resolveAmount, balanceOf, ordersReady, gaslessCovers, callOrders, protocolNow, client, network.ordersAddress, network.chainId, planSwap, account.orders],
   )
 
   const buildPlan = useCallback(
@@ -592,11 +644,19 @@ export function useAgentEngine(network: NetworkConfig) {
           return planManage(intent)
         case 'cancel_all':
           return planCancelAll(intent)
+        case 'bracket':
+          return planBracket(intent, strategyDeps)
+        case 'twap':
+          return planTwap(intent, strategyDeps)
+        case 'ladder':
+          return planLadder(intent, strategyDeps)
+        case 'reduce':
+          return planReduce(intent, strategyDeps)
         default:
           return fail('That is not an action.')
       }
     },
-    [planSwap, planOrder, planDca, planManage, planCancelAll],
+    [planSwap, planOrder, planDca, planManage, planCancelAll, strategyDeps],
   )
 
   /** Read-only commands: answered at once, nothing to confirm. */

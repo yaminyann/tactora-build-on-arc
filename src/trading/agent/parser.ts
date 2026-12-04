@@ -34,12 +34,22 @@ export type Intent =
   | { kind: 'dca'; token: string; perBuy: string; frequency: Frequency; days: number; cap?: string }
   | { kind: 'cancel_order'; id: number }
   | { kind: 'manage_dca'; action: 'pause' | 'resume' | 'cancel'; id: number }
-  | { kind: 'cancel_all'; scope: 'orders' | 'dca' | 'all' }
+  | { kind: 'cancel_all'; scope: 'orders' | 'dca' | 'all'; where?: { relation: 'below' | 'above'; price?: string; token?: string; type?: 'limit'; side?: Side } }
+  | { kind: 'bracket'; token: string; amount: string; entry: BracketEntry; tp: LevelSpec; sl: LevelSpec }
+  | { kind: 'twap'; token: string; total: string; spanSeconds?: number; buys?: number; everySeconds?: number }
+  | { kind: 'ladder'; side: Side; token: string; amount: Amount; from: string; to: string; count: number }
+  | { kind: 'reduce'; token: string; amount: Amount; stopAt: 'breakeven' | { abs: string } }
+  | { kind: 'bridge'; amount: string | null; source: string | null }
+
+/** Where a bracket buys: now at market, at a price, or on a dip of a percentage below the price when the plan is made. */
+export type BracketEntry = { mode: 'market' } | { mode: 'limit'; price: string } | { mode: 'dip'; pct: number }
+/** One exit of a bracket: a price, or a percentage move from the entry price. */
+export type LevelSpec = { abs: string } | { pct: number }
 
 export type ParseResult = { ok: true; intent: Intent } | { ok: false; error: string; example?: string }
 
 /** Commands that only read: answered at once from live data, nothing to confirm and nothing to sign. */
-export const READ_ONLY_KINDS: readonly Intent['kind'][] = ['help', 'balance', 'orders', 'price', 'history', 'fees', 'pnl', 'volume', 'allocation', 'order_info', 'why', 'tokens', 'status', 'holding', 'dcas', 'estimate']
+export const READ_ONLY_KINDS: readonly Intent['kind'][] = ['help', 'balance', 'orders', 'price', 'history', 'fees', 'pnl', 'volume', 'allocation', 'order_info', 'why', 'tokens', 'status', 'holding', 'dcas', 'estimate', 'bridge']
 export const isReadOnly = (i: Intent) => READ_ONLY_KINDS.includes(i.kind)
 
 export const EXAMPLES = {
@@ -59,6 +69,12 @@ export const EXAMPLES = {
   holding: 'holding tBTC',
   estimate: 'estimate buy 100 USDC of tBTC',
   cancelAll: 'cancel all orders',
+  bracket: 'bracket buy 2000 USDC of tETH dip 4% tp +12% sl -3%',
+  twap: 'twap buy 10000 USDC of tETH over 2 hours',
+  ladder: 'ladder buy 3000 USDC of tBTC from 88000 to 91000 in 5 orders',
+  reduce: 'close 50% of tETH and move stop to breakeven',
+  cancelWhere: 'cancel limit orders below market',
+  bridge: 'bridge 1000 USDC from arbitrum',
 } as const
 
 const FILLERS = new Set(['of', 'with', 'into', 'in', 'using', 'to', 'the', 'a', 'an', 'my', 'worth', 'on', 'per', 'each', 'please', 'now', 'market', 'token', 'tokens', 'coin', 'coins', 'some', 'just', 'me', 'i', 'want', 'wanna', 'would', 'like', 'can', 'you', 'could', 'kindly', 'and', 'then'])
@@ -67,10 +83,10 @@ const PCT = /^\d+(?:\.\d+)?%$/
 const SYMBOL = /^(?:[a-z][a-z0-9]{1,15}|0x[0-9a-f]{40})$/
 const QUOTE_WORDS = new Set(['usdc', 'usd'])
 const FREQ: Record<string, Frequency> = { hourly: 'hourly', hour: 'hourly', daily: 'daily', day: 'daily', weekly: 'weekly', week: 'weekly', monthly: 'monthly', month: 'monthly' }
-const PRICE_MARKERS = new Set(['at', 'stop', 'limit', 'sl', 'tp', 'stoploss', 'takeprofit', 'target', 'cap', 'max', 'below', 'under', 'trail', 'by', 'distance'])
+const PRICE_MARKERS = new Set(['dip', 'at', 'stop', 'limit', 'sl', 'tp', 'stoploss', 'takeprofit', 'target', 'cap', 'max', 'below', 'under', 'trail', 'by', 'distance'])
 const RESERVED = new Set([
   ...PRICE_MARKERS,
-  'for', 'every', 'days', 'weeks', 'months', 'buy', 'sell', 'dca', 'all', 'half', 'order', 'price', 'orders', 'plan', 'id', 'why', 'status', 'tokens', 'estimate', 'holding', 'dcas', 'list', 'plans', 'details', 'info',
+  'for', 'every', 'days', 'weeks', 'months', 'buy', 'sell', 'dca', 'all', 'half', 'order', 'price', 'orders', 'plan', 'id', 'why', 'status', 'tokens', 'estimate', 'holding', 'dcas', 'list', 'plans', 'details', 'info', 'over', 'buys', 'parts', 'slices', 'equal', 'from', 'between', 'across', 'rungs', 'steps', 'breakeven', 'entry', 'hours', 'hour', 'hr', 'hrs', 'minutes', 'minute', 'min', 'mins', 'day', 'week', 'bracket', 'twap', 'ladder', 'reduce', 'close', 'bridge', 'split', 'spread', 'scale', 'grid', 'deposit', 'below', 'above', 'move', 'open', 'set', 'place', 'create', 'make', 'new', 'pending', 'current', 'stops', 'stop',
   ...Object.keys(FREQ),
   ...QUOTE_WORDS,
 ])
@@ -97,6 +113,9 @@ export function normalize(text: string): string[] {
     .replace(/\bbecho\b/g, 'sell')
     .replace(/\bsl\b/g, 'stoploss')
     .replace(/\btp\b/g, 'takeprofit')
+    .replace(/break[\s_-]*even/g, 'breakeven')
+    // "tp +12%" and "sl -3%": the word already says which way, so the sign is dropped
+    .replace(/(takeprofit|stoploss)\s+[+-](?=\d)/g, '$1 ')
     .replace(/(\d)\s+%/g, '$1%')
     .replace(/[?!.;]+$/g, '')
   return t.split(/\s+/).filter((w) => w && !FILLERS.has(w))
@@ -184,6 +203,130 @@ function pageArg(rest: string[]): number {
 }
 
 const TOKEN_LIST = /^\s*(tokens?|coins?|markets?|pairs|token list|list tokens|list coins)\s*[?!.]*\s*$/i
+
+// ---------- strategies: bracket, TWAP, ladder, reduce, cancel by price, bridge ----------
+
+const UNIT_SECONDS: Record<string, number> = { minute: 60, minutes: 60, min: 60, mins: 60, hour: 3_600, hours: 3_600, hr: 3_600, hrs: 3_600, day: 86_400, days: 86_400, week: 604_800, weeks: 604_800 }
+
+/** "2 hours", "30 minutes", "hour" (one) as seconds, from the words starting at `i`. Null when it is not a duration. */
+function durationAt(words: string[], i: number): number | null {
+  const first = words[i]
+  if (first === undefined) return null
+  if (first in UNIT_SECONDS) return UNIT_SECONDS[first]
+  if (NUM.test(first) && words[i + 1] !== undefined && words[i + 1] in UNIT_SECONDS) {
+    const s = Number(first) * UNIT_SECONDS[words[i + 1]]
+    return Number.isFinite(s) && s > 0 ? Math.round(s) : null
+  }
+  return null
+}
+
+function levelFrom(v: string | undefined): LevelSpec | null {
+  if (!v) return null
+  if (PCT.test(v)) return Number(v.slice(0, -1)) > 0 ? { pct: Number(v.slice(0, -1)) } : null
+  return NUM.test(v) && Number(v) > 0 ? { abs: v } : null
+}
+
+function parseBracket(rest: string[]): ParseResult {
+  const slots = readSlots(rest)
+  const f = findAmountAndToken(rest, slots, 'usdc')
+  if (f.conflict) return fail(f.conflict, EXAMPLES.bracket)
+  if (!f.token) return fail('Which token?', EXAMPLES.bracket)
+  const err = amountError(f.amount, EXAMPLES.bracket)
+  if (err) return err
+  if (f.amount!.kind !== 'usdc') return fail('A bracket entry needs the USDC to spend.', EXAMPLES.bracket)
+  const tp = levelFrom(slots.marked.get('takeprofit'))
+  const sl = levelFrom(slots.marked.get('stoploss'))
+  if (!tp || !sl) return fail('A bracket needs both a take-profit and a stop-loss, as a price or a percentage.', EXAMPLES.bracket)
+  let entry: BracketEntry = { mode: 'market' }
+  const dip = slots.marked.get('dip')
+  const at = slots.marked.get('at')
+  if (dip !== undefined) {
+    if (!PCT.test(dip) || !(Number(dip.slice(0, -1)) > 0 && Number(dip.slice(0, -1)) < 100)) return fail('A dip is a percentage between 0 and 100, for example dip 4%.', EXAMPLES.bracket)
+    entry = { mode: 'dip', pct: Number(dip.slice(0, -1)) }
+  } else if (at !== undefined) {
+    if (!NUM.test(at) || !(Number(at) > 0)) return fail('The entry price must be a number.', EXAMPLES.bracket)
+    entry = { mode: 'limit', price: at }
+  }
+  if ('abs' in tp && 'abs' in sl && Number(tp.abs) <= Number(sl.abs)) return fail('The take-profit must be above the stop-loss.', EXAMPLES.bracket)
+  return { ok: true, intent: { kind: 'bracket', token: f.token, amount: f.amount!.value, entry, tp, sl } }
+}
+
+function parseTwap(rest: string[]): ParseResult {
+  const slots = readSlots(rest)
+  const f = findAmountAndToken(rest, slots, 'usdc')
+  if (f.conflict) return fail(f.conflict, EXAMPLES.twap)
+  if (!f.token) return fail('Which token?', EXAMPLES.twap)
+  const err = amountError(f.amount, EXAMPLES.twap)
+  if (err) return err
+  if (f.amount!.kind !== 'usdc') return fail('A TWAP spends USDC, so give the total in USDC.', EXAMPLES.twap)
+  let span: number | undefined
+  let every: number | undefined
+  let buys: number | undefined
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === 'over') span ??= durationAt(rest, i + 1) ?? undefined
+    if (rest[i] === 'every') every ??= durationAt(rest, i + 1) ?? undefined
+    if ((rest[i] === 'buys' || rest[i] === 'parts' || rest[i] === 'slices') && i > 0) {
+      const back = rest[i - 1] === 'equal' ? rest[i - 2] : rest[i - 1]
+      if (back && /^\d{1,4}$/.test(back)) buys ??= Number(back)
+    }
+  }
+  if (span === undefined && !(buys !== undefined && every !== undefined)) return fail('Say how long to spread it ("over 2 hours"), or how many buys and how often ("10 buys every 4 hours").', EXAMPLES.twap)
+  return { ok: true, intent: { kind: 'twap', token: f.token, total: f.amount!.value, spanSeconds: span, buys, everySeconds: every } }
+}
+
+function parseLadder(rest: string[]): ParseResult {
+  const side: Side = rest.includes('sell') ? 'sell' : 'buy'
+  const slots = readSlots(rest)
+  const f = findAmountAndToken(rest, slots, side === 'buy' ? 'usdc' : 'token')
+  if (f.conflict) return fail(f.conflict, EXAMPLES.ladder)
+  if (!f.token) return fail('Which token?', EXAMPLES.ladder)
+  const err = amountError(f.amount, EXAMPLES.ladder)
+  if (err) return err
+  const amount = f.amount!
+  if (side === 'buy' && amount.kind !== 'usdc') return fail('A buy ladder spends USDC, so give the total in USDC.', EXAMPLES.ladder)
+  if (side === 'sell' && amount.kind === 'usdc') return fail('A sell ladder needs an amount of the token, a percentage or "all".', EXAMPLES.ladder)
+  const at = rest.findIndex((w) => w === 'from' || w === 'between')
+  const prices: string[] = []
+  if (at >= 0) for (let i = at + 1; i < rest.length && prices.length < 2; i++) if (NUM.test(rest[i])) prices.push(rest[i])
+  if (prices.length < 2) return fail('Give the price range: "from 88000 to 91000".', EXAMPLES.ladder)
+  let count = 0
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === 'orders' || rest[i] === 'rungs' || rest[i] === 'steps') {
+      const back = rest[i - 1] === 'limit' ? rest[i - 2] : rest[i - 1]
+      if (back && /^\d{1,3}$/.test(back)) count = Number(back)
+    }
+  }
+  if (count < 2 || count > 20) return fail('A ladder has 2 to 20 orders, for example "in 5 orders".', EXAMPLES.ladder)
+  if (!(Number(prices[0]) > 0) || !(Number(prices[1]) > 0)) return fail('Prices must be above zero.', EXAMPLES.ladder)
+  if (prices[0] === prices[1]) return fail('The two prices of a ladder must differ.', EXAMPLES.ladder)
+  return { ok: true, intent: { kind: 'ladder', side, token: f.token, amount, from: prices[0], to: prices[1], count } }
+}
+
+function parseReduce(verb: string, rest: string[], slots: Slots): ParseResult {
+  const f = findAmountAndToken(rest, slots, 'token')
+  if (f.conflict) return fail(f.conflict, EXAMPLES.reduce)
+  if (!f.token) return fail('Which token?', EXAMPLES.reduce)
+  const err = amountError(f.amount, EXAMPLES.reduce)
+  if (err) return err
+  const amount = f.amount!
+  if (amount.kind === 'usdc') return fail('Closing takes an amount of the token, a percentage, or "all".', EXAMPLES.reduce)
+  const breakeven = rest.includes('breakeven')
+  const stop = slots.marked.get('stoploss')
+  if (breakeven) return { ok: true, intent: { kind: 'reduce', token: f.token, amount, stopAt: 'breakeven' } }
+  if (stop !== undefined && NUM.test(stop) && Number(stop) > 0) return { ok: true, intent: { kind: 'reduce', token: f.token, amount, stopAt: { abs: stop } } }
+  // Without a stop to move it is just a market sell of that part.
+  void verb
+  return { ok: true, intent: { kind: 'swap', side: 'sell', token: f.token, amount } }
+}
+
+function parseBridge(rest: string[]): ParseResult {
+  // "bridge 1000 USDC from arbitrum and set a limit buy ..." is two requests: the chat layer reads it, not this one-line command.
+  if (rest.some((w) => ['limit', 'buy', 'sell', 'order', 'orders', 'stoploss', 'takeprofit', 'dca', 'oco', 'trailing'].includes(w))) return fail('Say the deposit on its own, for example: bridge 1000 USDC from arbitrum. Then place the order once the USDC has arrived.', EXAMPLES.bridge)
+  const amount = rest.find((w) => NUM.test(w) && Number(w) > 0) ?? null
+  const from = rest.indexOf('from')
+  const source = from >= 0 ? (rest.slice(from + 1).find((w) => /^[a-z][a-z0-9-]{1,20}$/.test(w) && !QUOTE_WORDS.has(w)) ?? null) : null
+  return { ok: true, intent: { kind: 'bridge', amount, source } }
+}
 
 export function parseCommand(text: string): ParseResult {
   // "token" and "coins" are filler words in a trade ("buy 5 USDC of token tBTC"), so the bare word is read before they are dropped.
@@ -387,9 +530,34 @@ export function parseCommand(text: string): ParseResult {
       return { ok: true, intent: { kind: 'dca', token: f.token, perBuy: f.amount!.value, frequency: FREQ[freqWord], days, cap: cap ?? undefined } }
     }
 
+    case 'bracket':
+      return parseBracket(rest)
+    case 'twap':
+      return parseTwap(rest)
+    case 'split':
+    case 'spread':
+      return rest.includes('buys') || rest.includes('over') ? parseTwap(rest) : fail('Say how to split it: "split 5000 USDC into 10 buys of tETH every 4 hours".', EXAMPLES.twap)
+    case 'ladder':
+    case 'scale':
+    case 'grid':
+      return parseLadder(rest)
+    case 'reduce':
+    case 'close':
+      return parseReduce(verb, rest, slots)
+    case 'bridge':
+    case 'deposit':
+      return parseBridge(rest)
     case 'cancel':
     case 'pause':
     case 'resume': {
+      // A number that follows "below" or "above" is a price, not an order id.
+      if (verb === 'cancel' && !rest.some((w, i) => /^\d+$/.test(w) && !slots.used.has(i)) && (rest.includes('below') || rest.includes('above'))) {
+        const relation = rest.includes('below') ? 'below' : 'above'
+        const price = slots.marked.get(relation)
+        const token = rest.find((w) => SYMBOL.test(w) && !RESERVED.has(w) && !NUM.test(w))
+        const side: Side | undefined = rest.includes('buy') ? 'buy' : rest.includes('sell') ? 'sell' : undefined
+        return { ok: true, intent: { kind: 'cancel_all', scope: 'orders', where: { relation, price: price && NUM.test(price) ? price : undefined, token, type: rest.includes('limit') ? 'limit' : undefined, side } } }
+      }
       if (verb === 'cancel' && rest.includes('all') && !rest.some((w) => /^\d+$/.test(w))) {
         const scope = rest.includes('dca') || rest.includes('plan') ? 'dca' : rest.includes('order') || rest.includes('orders') ? 'orders' : 'all'
         return { ok: true, intent: { kind: 'cancel_all', scope } }
@@ -425,6 +593,12 @@ export const HELP_LINES: [string, string][] = [
   ['One order, and why it waits', 'order 12 · why order 12 · holding tBTC'],
   ['Estimate a swap', 'estimate buy 100 USDC of tBTC'],
   ['Cancel everything', 'cancel all orders · cancel all dca'],
+  ['Cancel by price', EXAMPLES.cancelWhere + '  (or: above market, or below 90000)'],
+  ['Bracket (entry, take-profit, stop-loss)', EXAMPLES.bracket],
+  ['TWAP (spread a buy over time)', EXAMPLES.twap + '  (or: 10 buys every 4 hours)'],
+  ['Ladder of limit orders', EXAMPLES.ladder],
+  ['Close part and move the stop', EXAMPLES.reduce],
+  ['Bring USDC in from another chain', EXAMPLES.bridge],
   ['Trade history and fees', 'history · fees · history page 2'],
   ['Profit, volume and allocation', 'pnl · volume · allocation'],
 ]
