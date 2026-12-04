@@ -8,7 +8,8 @@ import { useIndicativePrice, useTokenList } from '@/trading/tokens'
 import { Button, Panel, Segmented, Skeleton } from './ui'
 import { MarketHeader, TokenSelector } from './PairBar'
 import { ChartToolbar, PriceChart } from './PriceChart'
-import { MarketStrip } from './MarketStrip'
+import { MarketStrip, type TileModel } from './MarketStrip'
+import { TokenBase } from './TokenIcon'
 import { TradePanel } from './TradePanel'
 import { OrderTabs } from './OrderTabs'
 import { NetworkBanner } from './NetworkBanner'
@@ -20,6 +21,12 @@ type Pane = 'order' | 'chart' | 'orders' | 'account'
 export function Terminal({ network }: { network: NetworkConfig }) {
   const { setNetworkKey, defaultTimeframe } = useSettings()
   const [baseAddr, setBaseAddr] = useState<string | undefined>()
+  // A market on the strip that is not listed on this network: its reference chart is shown, the order form keeps the token picked before.
+  const [view, setView] = useState<TileModel | null>(null)
+  const pickBase = (t: TokenInfo) => {
+    setView(null)
+    setBaseAddr(t.address)
+  }
   const [tf, setTf] = useState<Timeframe>(defaultTimeframe)
   // Phones show one section at a time, like an app. Wide screens show two columns.
   const [pane, setPane] = useState<Pane>('order')
@@ -34,8 +41,9 @@ export function Terminal({ network }: { network: NetworkConfig }) {
   const base: TokenInfo | undefined = bases.find((t) => t.address === baseAddr) ?? bases[0]
 
   // Market data: Coinbase for the few assets it lists, otherwise the token's deepest real pool on the chain.
-  const hasCex = Boolean(base?.referenceProduct)
-  const cex = useMarket(base?.referenceProduct, tf)
+  const chartProduct = view?.product ?? base?.referenceProduct
+  const hasCex = Boolean(chartProduct)
+  const cex = useMarket(chartProduct, tf)
   const dex = useDexMarket(network.chainId, base?.address, tf, !hasCex && !network.isTestnet && Boolean(base))
   const market = hasCex ? cex : dex
   const hasChart = market.kind !== null && !market.noPool
@@ -78,7 +86,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
 
   const sourceLabel =
     market.kind === 'cex'
-      ? `Reference chart from Coinbase ${base.referenceProduct}. It is not an Arc pool price.`
+      ? `Reference chart from Coinbase ${chartProduct}. It is not an Arc pool price.`
       : market.kind === 'dex' && market.pool
         ? `Chart of the deepest ${market.pool.dex} pool on Arc (${market.pool.symbol}/${market.pool.quoteSymbol}), in USD. Data from DexScreener and GeckoTerminal.`
         : null
@@ -96,12 +104,25 @@ export function Terminal({ network }: { network: NetworkConfig }) {
           <div className={clsx('order-2 min-w-0', only('chart'))}>
             <Panel glass className="p-4 sm:p-6">
               <MarketHeader
-                selector={<TokenSelector network={network} bases={bases} value={base} onChange={(t) => setBaseAddr(t.address)} feeds={feeds} />}
+                selector={
+                  view ? (
+                    <div className="inline-flex min-h-[48px] items-center gap-2.5 rounded-full bg-panel/80 py-1 pl-3 pr-1.5">
+                      <TokenBase token={{ symbol: view.symbol }} size={26} />
+                      <span className="text-lg font-medium">{view.symbol}</span>
+                      <span className="text-sm text-mute">/ USD · reference only</span>
+                      <button type="button" onClick={() => setView(null)} className="press ml-1 min-h-[36px] rounded-full bg-accent px-3.5 text-[13px] font-semibold text-accent-ink">
+                        Back to {base.symbol}
+                      </button>
+                    </div>
+                  ) : (
+                    <TokenSelector network={network} bases={bases} value={base} onChange={pickBase} feeds={feeds} />
+                  )
+                }
                 actions={hasChart ? <ChartToolbar timeframe={tf} onTimeframe={setTf} /> : undefined}
                 market={market}
-                oracle={oracle.data}
-                oracleLoading={oracle.isLoading}
-                indicative={{ price18: indicative.data ?? null, loading: indicative.isLoading }}
+                oracle={view ? undefined : oracle.data}
+                oracleLoading={view ? false : oracle.isLoading}
+                indicative={view ? undefined : { price18: indicative.data ?? null, loading: indicative.isLoading }}
               />
               {hasChart ? (
                 <PriceChart
@@ -132,7 +153,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
           </div>
 
           <div className={clsx('order-3 min-w-0', only('chart'))}>
-            <MarketStrip bases={bases} selected={base} onSelect={(t) => setBaseAddr(t.address)} />
+            <MarketStrip bases={bases} selected={base} view={view} onSelect={pickBase} onView={(m) => (setView(m), window.scrollTo({ top: 0, behavior: 'smooth' }))} />
           </div>
 
         </div>
