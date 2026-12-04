@@ -40,6 +40,7 @@ import { keeperStatus, startKeeper, type KeeperHandle } from './keeper'
 import { listProviders } from './automation/providers'
 import { metrics, RateLimiter, TtlCache } from './scale'
 import { isOperator, originAllowed, parseList, resolveClientIp } from './security'
+import { Relayer } from './relay'
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
 import { SecretStore, isSecretName, validSecretValue } from './secrets'
 import { computePlatformStats, computeUserStats, pageUserList, type UserStat } from './platform-stats'
@@ -106,6 +107,8 @@ const limitSpec = {
   // Reading and saving the agent conversation: a few calls per message sent.
   userChat: Math.round(300 * scale),
   login: Math.max(5, Math.round(15 * scale)),
+  // Gasless submissions: a few per minute is a trader using the app, more is a script. A per-wallet hourly limit sits inside the relayer.
+  relay: Math.max(4, Math.round(12 * scale)),
 }
 const limits = Object.fromEntries(Object.entries(limitSpec).map(([k, n]) => [k, new RateLimiter(n, 60_000)])) as Record<keyof typeof limitSpec, RateLimiter>
 
@@ -245,6 +248,7 @@ function netOf(url: URL, bodyChainId?: unknown): NetKey | null {
   const net = byName ? (NET_KEYS.includes(byName as NetKey) ? (byName as NetKey) : null) : chain !== null ? (netByChainId(chain)?.key ?? null) : defaultNet
   return net && apiNets.includes(net) ? net : null
 }
+const relayers = new Map<NetKey, Relayer>()
 const badNetwork = () => json({ error: { code: 'NETWORK_NOT_SERVED', message: `This backend serves: ${apiNets.map((n) => NETS[n].label).join(', ')}.` } }, 400)
 
 function startLocalKeeper() {
@@ -430,14 +434,15 @@ const server = Bun.serve({
     const isRpc = rpcMatch !== null
     const isUserAuth = req.method === 'POST' && url.pathname.startsWith('/auth/user/')
     const isChatStore = url.pathname === '/chat'
+    const isRelaySubmit = req.method === 'POST' && url.pathname === '/relay/submit'
     const isLlmAdmin = url.pathname.startsWith('/admin/agent-llm')
     const isAdminPath = url.pathname.startsWith('/admin/')
-    if (req.method !== 'GET' && !isSwapReport && !isChat && !isTranscribe && !isRpc && !isUserAuth && !isChatStore && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
+    if (req.method !== 'GET' && !isSwapReport && !isChat && !isTranscribe && !isRpc && !isUserAuth && !isChatStore && !isRelaySubmit && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
       return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'GET only (POST /swaps reports a confirmed swap, POST /agent-chat asks the optional chat model)' } }, 405)
     }
 
     const socketIp = srv.requestIP(req)?.address
-    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isTranscribe ? 'voice' : isRpc ? 'rpc' : isUserAuth ? 'login' : isChatStore ? 'userChat' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
+    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isTranscribe ? 'voice' : isRpc ? 'rpc' : isRelaySubmit ? 'relay' : isUserAuth ? 'login' : isChatStore ? 'userChat' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
     const key = resolveClientIp(req.headers.get('x-forwarded-for'), socketIp, trustedHops)
     const verdict = await allowRequest(bucket, key)
     if (!verdict.allowed) {
@@ -498,6 +503,34 @@ const server = Bun.serve({
         // Per endpoint: requests sent and times it refused (rate limit, 5xx, timeout). A rising number means add endpoints.
         rpc: rpcPoolStats(),
       })
+    }
+
+    if (url.pathname === '/relay/status' || isRelaySubmit) {
+      // Gasless use: the trader signs, this server pays the gas. See server/relay.ts for what it will and will not forward.
+      const net = netOf(url)
+      if (!net) return badNetwork()
+      const relayer = relayers.get(net) ?? relayers.set(net, new Relayer(net)).get(net)!
+      if (url.pathname === '/relay/status') {
+        const st = await relayer.status()
+        // The relayer wallet's balance is for operators; a visitor only needs to know whether it is on.
+        return json({ enabled: st.enabled, reason: st.reason, forwarder: st.forwarder, orders: st.orders, ...(operator ? { relayer: st.relayer, balanceUsdc: st.balanceUsdc, usedToday: st.usedToday, dailyCap: st.dailyCap } : {}) })
+      }
+      if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
+        return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the gasless service.' } }, 403)
+      }
+      let body: unknown
+      try {
+        body = await req.json()
+      } catch {
+        return json({ error: { code: 'INPUT_INVALID', message: 'The body must be JSON.' } }, 400)
+      }
+      const out = await relayer.submit(body)
+      if (!out.ok) {
+        logEvent({ kind: 'error', ok: false, detail: `relay ${net}: ${out.message}`.slice(0, 200) })
+        return json({ error: { code: out.status === 422 ? 'WOULD_REVERT' : 'RELAY_REFUSED', message: out.message } }, out.status)
+      }
+      logEvent({ kind: 'admin', ok: true, detail: `relay ${net}: ${out.action}` })
+      return json({ ok: true, hash: out.hash })
     }
 
     if (isTranscribe) {

@@ -36,6 +36,9 @@ x-backend-env: &backend-env
   VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
   VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}
   VITE_ORDERS_DEPLOY_TX_ARC_MAINNET: ${VITE_ORDERS_DEPLOY_TX_ARC_MAINNET:-}
+  # The ArcForwarder each order contract trusts (gasless orders). Public; the relayer key is only on the api service below.
+  VITE_FORWARDER_ADDRESS_ARC_TESTNET: ${VITE_FORWARDER_ADDRESS_ARC_TESTNET:-}
+  VITE_FORWARDER_ADDRESS_ARC_MAINNET: ${VITE_FORWARDER_ADDRESS_ARC_MAINNET:-}
   ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
   # Quote providers (the keeper uses them too)
   GATEWAY_PROVIDERS: ${GATEWAY_PROVIDERS:-0x,kyber,test-router,test-router-b}
@@ -150,6 +153,12 @@ services:
       # Wallets allowed into /admin (signature sign-in). Put the contract owner here too.
       PLATFORM_ADMIN_ADDRESSES: ${PLATFORM_ADMIN_ADDRESSES:-}
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
+      # Gasless relayer: one wallet per network, separate from the keeper and the owner, holding only gas money (docs/gasless.md).
+      RELAYER_PRIVATE_KEY_ARC_TESTNET: ${RELAYER_PRIVATE_KEY_ARC_TESTNET:-}
+      RELAYER_PRIVATE_KEY_ARC: ${RELAYER_PRIVATE_KEY_ARC:-}
+      RELAY_ENABLED: ${RELAY_ENABLED:-}
+      RELAY_DAILY_TX: ${RELAY_DAILY_TX:-}
+      RELAY_PER_WALLET_HOURLY: ${RELAY_PER_WALLET_HOURLY:-}
       # Agent chat model. The admin picks provider and model in the app; these only supply the keys.
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}

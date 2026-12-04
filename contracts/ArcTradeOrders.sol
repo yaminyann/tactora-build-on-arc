@@ -218,6 +218,9 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     error FeeTooHigh();
     error TreasuryNotSet();
 
+    /// @notice The forwarder whose calls carry the real user in the last 20 bytes of the calldata. Only the six user functions read it.
+    address public immutable trustedForwarder;
+
     event TokenConfigured(address indexed token, address indexed feed, uint8 feedDecimals, uint8 tokenDecimals, uint32 maxStaleness);
     event SwapTargetSet(address indexed target, bool allowed);
     event ConfigQueued(bytes32 indexed changeId, uint256 eta, address subject, address feed, uint32 maxStaleness, bool isToken, bool allowed);
@@ -249,8 +252,11 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     event DcaCompleted(uint256 indexed id);
 
     /// @notice Sets the administrator and the ERC-20 quote token; neither is hardcoded.
-    constructor(address owner_, address quote_, uint32 configDelay_) Ownable(owner_) {
+    /// @param forwarder_ The one contract allowed to act for a user who signed a request (see ArcForwarder), or address(0) for none.
+    ///        It is fixed for the life of this contract, so a changed owner key can never point it somewhere else.
+    constructor(address owner_, address quote_, uint32 configDelay_, address forwarder_) Ownable(owner_) {
         if (quote_ == address(0)) revert ZeroAddress();
+        trustedForwarder = forwarder_;
         if (configDelay_ < 1 hours || configDelay_ > 14 days) revert InvalidDelay();
         quote = quote_;
         configDelay = configDelay_;
@@ -517,7 +523,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         _checkMinimum(p.side == Side.BUY ? p.amountIn : quoteForBase(p.base, p.amountIn, price));
         id = nextOrderId++;
         Order storage o = _orders[id];
-        o.owner = msg.sender;
+        o.owner = _user();
         o.base = p.base;
         o.side = p.side;
         o.orderType = p.orderType;
@@ -530,9 +536,9 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         o.maxSlippageBps = p.maxSlippageBps;
         o.expiry = p.expiry;
         o.createdAt = _time(block.timestamp);
-        _orderIds[msg.sender].push(id);
+        _orderIds[_user()].push(id);
         _pull(p.side == Side.BUY ? quote : p.base, p.amountIn);
-        emit OrderCreated(id, msg.sender, p.base, p, o.peakPrice, o.createdAt);
+        emit OrderCreated(id, _user(), p.base, p, o.peakPrice, o.createdAt);
     }
 
     /// @notice Executes an open triggered order using keeper-provided calldata and net output checks.
@@ -614,7 +620,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     /// @notice Cancels the caller's open order and refunds its full input, including while paused.
     function cancelOrder(uint256 id) external nonReentrant {
         Order storage o = _openOrder(id);
-        if (o.owner != msg.sender) revert NotOrderOwner();
+        if (o.owner != _user()) revert NotOrderOwner();
         o.status = Status.CANCELLED;
         IERC20(o.side == Side.BUY ? quote : o.base).safeTransfer(o.owner, o.amountIn);
         emit OrderCancelled(id, o.owner, o.amountIn);
@@ -688,7 +694,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         uint256 budget = amountPerBuy * numBuys;
         id = nextDcaId++;
         Dca storage d = _dcas[id];
-        d.owner = msg.sender;
+        d.owner = _user();
         d.base = base;
         d.amountPerBuy = amountPerBuy;
         d.budgetRemaining = budget;
@@ -698,9 +704,9 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         d.maxPrice = maxPrice;
         d.status = DcaStatus.ACTIVE;
         d.createdAt = _time(block.timestamp);
-        _dcaIds[msg.sender].push(id);
+        _dcaIds[_user()].push(id);
         _pull(quote, budget);
-        emit DcaCreated(id, msg.sender, d);
+        emit DcaCreated(id, _user(), d);
     }
 
     /// @notice Executes one due purchase, paying the keeper in base tokens from the output.
@@ -928,13 +934,22 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         }
     }
 
+    /// @dev The account a user function acts for. Normally the caller. When the trusted forwarder calls, it has checked the user's
+    ///      signature and appended the user's address to the calldata. Keeper and owner functions never use this: they read msg.sender.
+    function _user() private view returns (address user) {
+        user = msg.sender;
+        if (user == trustedForwarder && msg.data.length >= 24) {
+            assembly ("memory-safe") { user := shr(96, calldataload(sub(calldatasize(), 20))) }
+        }
+    }
+
     function _checkKeeper() private view {
         if (keeperAllowlistEnabled && !authorizedKeepers[msg.sender]) revert KeeperNotAuthorized();
     }
 
     function _pull(address token, uint256 amount) private {
         uint256 beforeBalance = IERC20(token).balanceOf(address(this));
-        IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
+        IERC20(token).safeTransferFrom(_user(), address(this), amount);
         uint256 afterBalance = IERC20(token).balanceOf(address(this));
         if (afterBalance < beforeBalance || afterBalance - beforeBalance != amount) revert TransferAmountMismatch();
     }
@@ -959,7 +974,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
 
     function _ownedDca(uint256 id) private view returns (Dca storage d) {
         d = _existingDca(id);
-        if (d.owner != msg.sender) revert NotDcaOwner();
+        if (d.owner != _user()) revert NotDcaOwner();
     }
 
     function _floor(uint256 amount, uint16 slippage) private pure returns (uint256) {

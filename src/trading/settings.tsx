@@ -52,6 +52,8 @@ export interface Settings {
   timeFormat: TimeFormat
   timeZone: TimeZoneMode
   privacy: boolean
+  /** Use the free gasless route (sign, and the relayer sends) whenever the site offers it. */
+  gasless: boolean
   shortcuts: boolean
   scale: Scale
   motion: Motion
@@ -103,6 +105,7 @@ export const DEFAULTS: Settings = {
   timeFormat: '24h',
   timeZone: 'local',
   privacy: false,
+  gasless: true,
   shortcuts: true,
   scale: 'md',
   motion: 'full',
@@ -141,6 +144,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     timeFormat: oneOf(p.timeFormat, ['24h', '12h'], DEFAULTS.timeFormat),
     timeZone: oneOf(p.timeZone, ['local', 'utc'], DEFAULTS.timeZone),
     privacy: p.privacy === true,
+    gasless: p.gasless !== false,
     shortcuts: p.shortcuts !== false,
     scale: oneOf(p.scale, ['sm', 'md', 'lg'], DEFAULTS.scale),
     motion: oneOf(p.motion, ['full', 'reduced', 'off'], DEFAULTS.motion),

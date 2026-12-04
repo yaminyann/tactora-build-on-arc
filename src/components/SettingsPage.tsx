@@ -195,6 +195,7 @@ export function SettingsPage({ network }: { network: NetworkConfig }) {
                     <Segmented className="w-full" value={s.timeZone} onChange={(v: TimeZoneMode) => s.set('timeZone', v)} options={[{ id: 'local', label: 'My time zone' }, { id: 'utc', label: 'UTC' }]} />
                   </Group>
                   <Switch checked={s.privacy} onChange={(v) => s.set('privacy', v)} label="Hide balances" hint="Blurs your balance, account value and PnL. Useful on a shared screen." />
+                  <Switch checked={s.gasless} onChange={(v) => s.set('gasless', v)} label="Gasless orders" hint="When the site offers it, you sign and Tactora sends the transaction and pays the network fee. Turn off to send every transaction yourself." />
                 </>
               )}
 

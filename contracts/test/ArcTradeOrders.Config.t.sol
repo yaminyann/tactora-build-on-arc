@@ -21,21 +21,21 @@ contract ArcTradeOrdersConfigTest is ArcTradeOrdersTestBase {
 
     function test_Constructor_RevertsOnZeroQuote() public {
         vm.expectRevert(ArcTradeOrders.ZeroAddress.selector);
-        new ArcTradeOrders(owner, address(0), DELAY);
+        new ArcTradeOrders(owner, address(0), DELAY, address(0));
     }
 
     function test_Constructor_RevertsOnZeroOwner() public {
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableInvalidOwner.selector, address(0)));
-        new ArcTradeOrders(address(0), address(usdc), DELAY);
+        new ArcTradeOrders(address(0), address(usdc), DELAY, address(0));
     }
 
     function test_Constructor_DelayBounds() public {
         vm.expectRevert(ArcTradeOrders.InvalidDelay.selector);
-        new ArcTradeOrders(owner, address(usdc), 1 hours - 1);
+        new ArcTradeOrders(owner, address(usdc), 1 hours - 1, address(0));
         vm.expectRevert(ArcTradeOrders.InvalidDelay.selector);
-        new ArcTradeOrders(owner, address(usdc), 14 days + 1);
-        assertEq(new ArcTradeOrders(owner, address(usdc), 1 hours).configDelay(), 1 hours);
-        assertEq(new ArcTradeOrders(owner, address(usdc), 14 days).configDelay(), 14 days);
+        new ArcTradeOrders(owner, address(usdc), 14 days + 1, address(0));
+        assertEq(new ArcTradeOrders(owner, address(usdc), 1 hours, address(0)).configDelay(), 1 hours);
+        assertEq(new ArcTradeOrders(owner, address(usdc), 14 days, address(0)).configDelay(), 14 days);
     }
 
     function test_Ownable2Step_TransferNeedsAccept() public {
