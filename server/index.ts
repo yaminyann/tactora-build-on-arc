@@ -41,6 +41,7 @@ import { listProviders } from './automation/providers'
 import { metrics, RateLimiter, TtlCache } from './scale'
 import { isOperator, originAllowed, parseList, resolveClientIp } from './security'
 import { Relayer } from './relay'
+import { CCTP_ROUTES, IRIS_HOST, parseIris, ARC_DOMAIN, type CctpEnv } from '../src/trading/cctp'
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
 import { SecretStore, isSecretName, validSecretValue } from './secrets'
 import { computePlatformStats, computeUserStats, pageUserList, type UserStat } from './platform-stats'
@@ -249,6 +250,7 @@ function netOf(url: URL, bodyChainId?: unknown): NetKey | null {
   return net && apiNets.includes(net) ? net : null
 }
 const relayers = new Map<NetKey, Relayer>()
+const cctpCache = new TtlCache<unknown>(3_000, 200, 'cctp')
 const badNetwork = () => json({ error: { code: 'NETWORK_NOT_SERVED', message: `This backend serves: ${apiNets.map((n) => NETS[n].label).join(', ')}.` } }, 400)
 
 function startLocalKeeper() {
@@ -434,7 +436,7 @@ const server = Bun.serve({
     const isRpc = rpcMatch !== null
     const isUserAuth = req.method === 'POST' && url.pathname.startsWith('/auth/user/')
     const isChatStore = url.pathname === '/chat'
-    const isRelaySubmit = req.method === 'POST' && url.pathname === '/relay/submit'
+    const isRelaySubmit = req.method === 'POST' && (url.pathname === '/relay/submit' || url.pathname === '/relay/mint')
     const isLlmAdmin = url.pathname.startsWith('/admin/agent-llm')
     const isAdminPath = url.pathname.startsWith('/admin/')
     if (req.method !== 'GET' && !isSwapReport && !isChat && !isTranscribe && !isRpc && !isUserAuth && !isChatStore && !isRelaySubmit && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
@@ -505,6 +507,28 @@ const server = Bun.serve({
       })
     }
 
+    if (url.pathname === '/cctp/attestation' || url.pathname === '/cctp/fees') {
+      // A narrow window onto Circle's attestation service: only the two routes the bridge needs, only for the chains the app offers,
+      // so this is not an open proxy. The answers are cached for a few seconds so many tabs cost Circle one request.
+      const env = url.searchParams.get('env') as CctpEnv | null
+      const domain = Number(url.searchParams.get('domain'))
+      if ((env !== 'testnet' && env !== 'mainnet') || !CCTP_ROUTES.some((r) => r.env === env && r.domain === domain)) return json({ error: { code: 'INPUT_INVALID', message: 'env must be testnet or mainnet, and domain a supported source chain.' } }, 400)
+      const isFees = url.pathname === '/cctp/fees'
+      const txHash = url.searchParams.get('tx') ?? ''
+      if (!isFees && !/^0x[0-9a-fA-F]{64}$/.test(txHash)) return json({ error: { code: 'INPUT_INVALID', message: 'tx must be a 32-byte transaction hash.' } }, 400)
+      const target = isFees ? `${IRIS_HOST[env]}/v2/burn/USDC/fees/${domain}/${ARC_DOMAIN}` : `${IRIS_HOST[env]}/v2/messages/${domain}?transactionHash=${txHash.toLowerCase()}`
+      const body = await cctpCache.get(target, async () => {
+        const res = await fetch(target, { signal: AbortSignal.timeout(10_000), headers: { accept: 'application/json' } })
+        // Circle answers 404 for a burn it has not seen yet: that is "pending", not an error.
+        if (res.status === 404) return isFees ? null : { messages: [] }
+        if (!res.ok) throw new Error(`iris ${res.status}`)
+        return (await res.json()) as unknown
+      }).catch(() => undefined)
+      if (body === undefined) return json({ error: { code: 'ATTESTATION_UNAVAILABLE', message: "Circle's attestation service did not answer. Try again in a moment." } }, 502)
+      if (isFees) return json({ rows: Array.isArray(body) ? body.filter((r: unknown) => typeof (r as { finalityThreshold?: unknown })?.finalityThreshold === 'number' && typeof (r as { minimumFee?: unknown })?.minimumFee === 'number').map((r) => ({ finalityThreshold: (r as { finalityThreshold: number }).finalityThreshold, minimumFee: (r as { minimumFee: number }).minimumFee })) : [] })
+      return json(parseIris(body))
+    }
+
     if (url.pathname === '/relay/status' || isRelaySubmit) {
       // Gasless use: the trader signs, this server pays the gas. See server/relay.ts for what it will and will not forward.
       const net = netOf(url)
@@ -513,7 +537,7 @@ const server = Bun.serve({
       if (url.pathname === '/relay/status') {
         const st = await relayer.status()
         // The relayer wallet's balance is for operators; a visitor only needs to know whether it is on.
-        return json({ enabled: st.enabled, reason: st.reason, forwarder: st.forwarder, orders: st.orders, ...(operator ? { relayer: st.relayer, balanceUsdc: st.balanceUsdc, usedToday: st.usedToday, dailyCap: st.dailyCap } : {}) })
+        return json({ enabled: st.enabled, reason: st.reason, forwarder: st.forwarder, orders: st.orders, mint: st.mint, ...(operator ? { relayer: st.relayer, balanceUsdc: st.balanceUsdc, usedToday: st.usedToday, dailyCap: st.dailyCap } : {}) })
       }
       if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
         return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the gasless service.' } }, 403)
@@ -523,6 +547,15 @@ const server = Bun.serve({
         body = await req.json()
       } catch {
         return json({ error: { code: 'INPUT_INVALID', message: 'The body must be JSON.' } }, 400)
+      }
+      if (url.pathname === '/relay/mint') {
+        const minted = await relayer.mint(body)
+        if (!minted.ok) {
+          logEvent({ kind: 'error', ok: false, detail: `mint ${net}: ${minted.message}`.slice(0, 200) })
+          return json({ error: { code: minted.status === 409 ? 'ALREADY_MINTED' : 'MINT_REFUSED', message: minted.message } }, minted.status)
+        }
+        logEvent({ kind: 'admin', ok: true, detail: `relay ${net}: minted bridged USDC` })
+        return json({ ok: true, hash: minted.hash, recipient: minted.recipient, amount: minted.amount.toString() })
       }
       const out = await relayer.submit(body)
       if (!out.ok) {

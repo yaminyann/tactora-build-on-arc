@@ -7,6 +7,9 @@
  *     cancel DCA, pause, resume). The forwarder enforces the same list on chain; this check just saves the gas of a refused request.
  *   - Every request is simulated against the chain first. One that would revert is refused with the reason, before any gas is spent.
  *   - It never holds, moves or approves anyone's tokens. The trader's signature is what moves their funds, and only as signed.
+ *   - It also mints bridged USDC on Arc: a CCTP burn on another chain leaves "anyone may submit" open, and Circle's signed attestation is the
+ *     only authority, so submitting it for the trader (who may arrive with no USDC for gas) needs no trust. Only messages for Arc's own
+ *     token messenger are accepted. See mint() below.
  *   - Its own wallet is separate from the keeper's (so their nonces never collide) and holds only gas money.
  *   - Spending is bounded: a per-trader rate limit and a daily cap on transactions.
  *
@@ -29,6 +32,7 @@ import { applyGasFloor } from './keeper-core'
 import { redactSecrets } from './security'
 import { envNamesFor, NETS, ordersAddressFor, type NetKey } from './networks'
 import { RateLimiter } from './scale'
+import { ARC_CCTP, ARC_DOMAIN, decodeMessage, messageTransmitterAbi, ZERO_BYTES32, type CctpEnv } from '../src/trading/cctp'
 
 type Env = Record<string, string | undefined>
 
@@ -177,6 +181,8 @@ export interface RelayStatus {
   balanceUsdc: number | null
   usedToday: number
   dailyCap: number
+  /** Minting bridged USDC needs only the relayer wallet, not the forwarder, so it can be on while order relaying is off. */
+  mint: { enabled: boolean; reason: string | null }
 }
 
 interface RelayerDeps {
@@ -252,6 +258,13 @@ export class Relayer {
     return this.deps.publicClient ?? publicClientFor(NETS[this.net].chainId)
   }
 
+  private account(): { ok: true; account: ReturnType<typeof privateKeyToAccount> } | { ok: false; reason: string } {
+    if (this.env.RELAY_ENABLED === 'false') return { ok: false, reason: 'Gasless is switched off on this server (RELAY_ENABLED=false).' }
+    const k = relayerKeyFor(this.net, this.env)
+    if (!k.key) return { ok: false, reason: k.error ?? 'No relayer key.' }
+    return { ok: true, account: privateKeyToAccount(k.key) }
+  }
+
   private config(): { ok: true; forwarder: Address; orders: Address; account: ReturnType<typeof privateKeyToAccount> } | { ok: false; reason: string } {
     if (this.env.RELAY_ENABLED === 'false') return { ok: false, reason: 'Gasless is switched off on this server (RELAY_ENABLED=false).' }
     const orders = ordersAddressFor(this.net, this.env)
@@ -275,8 +288,17 @@ export class Relayer {
   async status(): Promise<RelayStatus> {
     this.today()
     const c = this.config()
-    const base = { usedToday: this.used, dailyCap: this.dailyCap }
-    if (!c.ok) return { enabled: false, reason: c.reason, forwarder: forwarderAddressFor(this.net, this.env) ?? null, orders: ordersAddressFor(this.net, this.env) ?? null, relayer: null, balanceUsdc: null, ...base }
+    const acct = this.account()
+    const mintOff = (reason: string) => ({ enabled: false, reason })
+    let mint: RelayStatus['mint'] = acct.ok ? { enabled: true, reason: null } : mintOff(acct.reason)
+    if (acct.ok && this.used >= this.dailyCap) mint = mintOff('The daily limit of relayed transactions is used up.')
+    const base = { usedToday: this.used, dailyCap: this.dailyCap, mint }
+    if (!c.ok) {
+      let bal: number | null = null
+      if (acct.ok) bal = await this.client().getBalance({ address: acct.account.address }).then((v) => Number(v) / 1e18).catch(() => null)
+      if (acct.ok && bal !== null && bal < 0.05) base.mint = mintOff('The relayer wallet is out of gas money.')
+      return { enabled: false, reason: c.reason, forwarder: forwarderAddressFor(this.net, this.env) ?? null, orders: ordersAddressFor(this.net, this.env) ?? null, relayer: acct.ok ? acct.account.address : null, balanceUsdc: bal, ...base }
+    }
     let balanceUsdc: number | null = null
     try {
       balanceUsdc = Number(await this.client().getBalance({ address: c.account.address })) / 1e18
@@ -284,7 +306,7 @@ export class Relayer {
       balanceUsdc = null
     }
     // Without gas money the relayer cannot send: say so instead of letting every request fail.
-    if (balanceUsdc !== null && balanceUsdc < 0.05) return { enabled: false, reason: 'The relayer wallet is out of gas money.', forwarder: c.forwarder, orders: c.orders, relayer: c.account.address, balanceUsdc, ...base }
+    if (balanceUsdc !== null && balanceUsdc < 0.05) return { enabled: false, reason: 'The relayer wallet is out of gas money.', forwarder: c.forwarder, orders: c.orders, relayer: c.account.address, balanceUsdc, ...base, mint: mintOff('The relayer wallet is out of gas money.') }
     if (this.used >= this.dailyCap) return { enabled: false, reason: 'The daily limit of gasless transactions is used up. Transactions you send yourself still work.', forwarder: c.forwarder, orders: c.orders, relayer: c.account.address, balanceUsdc, ...base }
     return { enabled: true, reason: null, forwarder: c.forwarder, orders: c.orders, relayer: c.account.address, balanceUsdc, ...base }
   }
@@ -314,6 +336,50 @@ export class Relayer {
       const reverted = await this.revertedAfter(publicClient, hash)
       if (reverted) return { ok: false as const, status: 502, message: 'The transaction was sent but reverted on chain. Nothing changed.' }
       return { ok: true as const, hash, action: checked.action }
+    })
+  }
+
+  /**
+   * Submits a Circle attestation on Arc, minting the bridged USDC to the address the burn named. The message must be a burn for this
+   * network's own token messenger, addressed to Arc, with no destination caller; the chain checks Circle's signature. Gas is the relayer's.
+   */
+  async mint(body: unknown): Promise<{ ok: true; hash: Hex; recipient: Address; amount: bigint } | { ok: false; status: number; message: string }> {
+    const a = this.account()
+    if (!a.ok) return { ok: false, status: 503, message: a.reason }
+    this.today()
+    if (this.used >= this.dailyCap) return { ok: false, status: 503, message: 'The daily limit of relayed transactions is used up. Mint it from your own wallet instead.' }
+    const b = (body ?? {}) as { message?: unknown; attestation?: unknown }
+    const hex = (v: unknown, max: number): Hex | null => (typeof v === 'string' && /^0x([0-9a-fA-F]{2})+$/.test(v) && (v.length - 2) / 2 <= max ? (v as Hex) : null)
+    const message = hex(b.message, 2048)
+    const attestation = hex(b.attestation, 2048)
+    if (!message || !attestation) return { ok: false, status: 400, message: 'message and attestation must be hex.' }
+    const env: CctpEnv = this.net === 'arc' ? 'mainnet' : 'testnet'
+    const arc = ARC_CCTP[env]
+    const d = decodeMessage(message)
+    if (!d) return { ok: false, status: 400, message: 'That is not a CCTP message.' }
+    if (d.version !== 1) return { ok: false, status: 400, message: 'Unsupported CCTP message version.' }
+    if (d.destinationDomain !== ARC_DOMAIN) return { ok: false, status: 403, message: 'This message is not for Arc.' }
+    if (d.recipient.toLowerCase() !== arc.tokenMessenger.toLowerCase()) return { ok: false, status: 403, message: 'This message is not a USDC transfer for this network.' }
+    if (d.destinationCaller.toLowerCase() !== ZERO_BYTES32) return { ok: false, status: 403, message: 'This transfer can only be minted by the address that was named when it was sent.' }
+    if (d.mintRecipient === null || d.amount === null || d.amount === 0n) return { ok: false, status: 400, message: 'This message carries no USDC.' }
+    if (!this.perWallet.allow(`mint:${d.mintRecipient.toLowerCase()}`)) return { ok: false, status: 429, message: 'Too many mints for this wallet. Try again later, or mint it from your own wallet.' }
+
+    const publicClient = this.client()
+    let gas: bigint
+    try {
+      gas = await publicClient.estimateContractGas({ address: arc.messageTransmitter, abi: messageTransmitterAbi, functionName: 'receiveMessage', args: [message, attestation], account: a.account })
+    } catch (e) {
+      const text = e instanceof Error ? e.message : String(e)
+      if (/nonce already used/i.test(text)) return { ok: false, status: 409, message: 'This transfer was already minted.' }
+      return { ok: false, status: 422, message: 'Circle\'s attestation was not accepted by the chain, so nothing was sent.' }
+    }
+    const recipient = d.mintRecipient
+    const amount = d.amount
+    return this.send(async () => {
+      const hash = await this.broadcast(a.account, publicClient, { address: arc.messageTransmitter, abi: messageTransmitterAbi, functionName: 'receiveMessage', args: [message, attestation], gas })
+      const reverted = await this.revertedAfter(publicClient, hash)
+      if (reverted) return { ok: false as const, status: 502, message: 'The mint was sent but reverted on chain. Nothing changed.' }
+      return { ok: true as const, hash, recipient, amount }
     })
   }
 

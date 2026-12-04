@@ -10,7 +10,7 @@ export type Theme = 'dark' | 'light'
 export type Accent = 'ink' | 'primary' | 'violet' | 'lavender' | 'glow'
 export type Scale = 'sm' | 'md' | 'lg'
 export type DefaultOrderType = 'market' | 'limit'
-export type Page = 'home' | 'trade' | 'dashboard' | 'agent' | 'settings' | 'admin' | 'platform'
+export type Page = 'home' | 'trade' | 'dashboard' | 'agent' | 'bridge' | 'settings' | 'admin' | 'platform'
 export type TimeFormat = '24h' | '12h'
 export type TimeZoneMode = 'local' | 'utc'
 export type StartPage = 'home' | 'trade' | 'dashboard'
@@ -20,7 +20,7 @@ export type ChartType = 'candles' | 'line'
 export type ToastPosition = 'top-center' | 'bottom-center' | 'bottom-right'
 export type ToastMode = 'all' | 'errors' | 'off'
 
-export const PAGES: Page[] = ['home', 'trade', 'dashboard', 'agent', 'settings', 'admin', 'platform']
+export const PAGES: Page[] = ['home', 'trade', 'dashboard', 'agent', 'bridge', 'settings', 'admin', 'platform']
 
 /**
  * Accent colours as a flat fill (RGB), all taken from the Tactora logo. `fg` is the text colour on that fill: white on

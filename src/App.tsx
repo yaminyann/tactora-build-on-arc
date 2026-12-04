@@ -4,6 +4,8 @@ import { Toaster } from 'sonner'
 import { NETWORKS } from '@/trading/networks'
 import { SettingsProvider, useSettings } from '@/trading/settings'
 import { Header } from '@/components/Header'
+import { BridgePage } from '@/components/Bridge'
+import { BridgeDrawer, BridgeDrawerProvider } from '@/components/BridgeDrawer'
 import { BottomNav } from '@/components/BottomNav'
 import { Footer } from '@/components/Footer'
 import { Terminal } from '@/components/Terminal'
@@ -62,12 +64,14 @@ function Shell() {
               {page === 'trade' && <Terminal network={network} />}
               {page === 'dashboard' && <Dashboard network={network} />}
               {page === 'agent' && <AgentStation network={network} />}
+              {page === 'bridge' && <BridgePage network={network} />}
               {page === 'settings' && <SettingsPage network={network} />}
             </ErrorBoundary>
         </PageFade>
       </main>
       {!isConnected && <Footer />}
       <BottomNav />
+      <BridgeDrawer network={network} />
       {toasts !== 'off' && <Toaster position={toastPosition} offset={toastPosition === 'top-center' ? 64 : 76} duration={5000} theme={theme} />}
     </div>
   )
@@ -77,7 +81,9 @@ export default function App() {
   return (
     <SettingsProvider>
       <ConnectDialogProvider>
-        <Shell />
+        <BridgeDrawerProvider>
+          <Shell />
+        </BridgeDrawerProvider>
       </ConnectDialogProvider>
     </SettingsProvider>
   )

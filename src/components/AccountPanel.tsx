@@ -1,16 +1,21 @@
 import { ConnectWalletButton } from '@/wallet/ConnectDialog'
-import { ExternalLink } from 'lucide-react'
+import { ArrowDownToLine, ExternalLink } from 'lucide-react'
 import type { NetworkConfig } from '@/trading/networks'
 import { useAccountSummary } from '@/trading/account'
 import { useSettings } from '@/trading/settings'
 import { formatToken } from '@/trading/math'
 import { Panel, Row, Skeleton } from './ui'
 import { TokenBase } from './TokenIcon'
+import { useBridgeDrawer } from './BridgeDrawer'
+
+/** Below this much free USDC the deposit button becomes the main action of the box. */
+const LOW_USDC = 10n
 
 /** Compact account box beside the order form: value, free and escrowed USDC, PnL and what you hold. */
 export function AccountPanel({ network }: { network: NetworkConfig }) {
   const a = useAccountSummary(network)
   const { setPage } = useSettings()
+  const bridge = useBridgeDrawer()
   const q = network.quote
   const usd = (v: bigint) => `${formatToken(v, q.decimals, 2)} USDC`
   const held = a.rows.filter((r) => r.available + r.locked > 0n && r.token.address !== q.address)
@@ -53,6 +58,21 @@ export function AccountPanel({ network }: { network: NetworkConfig }) {
             </ul>
           )}
         </>
+      )}
+
+      {a.connected && (
+        // The quick way to bring USDC in without leaving the chart. It is the main button when the balance is low, a quiet link otherwise.
+        <button
+          onClick={() => bridge.open()}
+          className={
+            a.available < LOW_USDC * 10n ** BigInt(q.decimals)
+              ? 'press mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-accent text-sm font-semibold text-accent-ink hover:opacity-90'
+              : 'press mt-4 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-panel text-sm font-semibold shadow-card hover:bg-raised'
+          }
+        >
+          <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
+          {a.available < LOW_USDC * 10n ** BigInt(q.decimals) ? 'Deposit via CCTP' : 'Deposit USDC'}
+        </button>
       )}
 
       {network.isTestnet && (

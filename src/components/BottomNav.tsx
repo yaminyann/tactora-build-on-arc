@@ -1,4 +1,4 @@
-import { ChartCandlestick, Command, House, SlidersHorizontal, Wallet } from 'lucide-react'
+import { ArrowDownToLine, ChartCandlestick, Command, House, SlidersHorizontal, Wallet } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useSettings, type Page } from '@/trading/settings'
 import { usePageLinks } from './Header'
@@ -8,6 +8,7 @@ const ICONS: Partial<Record<Page, typeof House>> = {
   trade: ChartCandlestick,
   dashboard: Wallet,
   agent: Command,
+  bridge: ArrowDownToLine,
   settings: SlidersHorizontal,
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { encodeFunctionData, keccak256, toBytes, type Address, type Hex } from 'viem'
+import { concat, encodeFunctionData, keccak256, numberToHex, pad, toBytes, type Address, type Hex } from 'viem'
+import { ARC_CCTP } from '../src/trading/cctp'
 import { checkRelayBody, FORWARDABLE, forwarderAddressFor, Relayer, relayerKeyFor } from '../server/relay'
 import { ordersAbi } from '../src/trading/ordersAbi'
 
@@ -159,5 +160,84 @@ describe('the relayer', () => {
     const third = await r.submit(good())
     expect(third.ok).toBe(false)
     if (!third.ok) expect(third.status).toBe(429)
+  })
+})
+
+describe('minting bridged USDC on Arc', () => {
+  const env = { VITE_ORDERS_ADDRESS_ARC_TESTNET: ORDERS, RELAYER_PRIVATE_KEY_ARC_TESTNET: KEY } // no forwarder: minting does not need one
+  const TM = ARC_CCTP.testnet.tokenMessenger
+  const att = `0x${'cd'.repeat(65)}` as Hex
+  const message = (o: { dst?: number; recipient?: Address; caller?: Hex; version?: number; amount?: bigint; mintTo?: Address } = {}) =>
+    concat([
+      numberToHex(o.version ?? 1, { size: 4 }),
+      numberToHex(6, { size: 4 }),
+      numberToHex(o.dst ?? 26, { size: 4 }),
+      pad('0x01', { size: 32 }),
+      pad(ALICE, { size: 32 }),
+      pad(o.recipient ?? TM, { size: 32 }),
+      o.caller ?? pad('0x', { size: 32 }),
+      numberToHex(1000, { size: 4 }),
+      numberToHex(1000, { size: 4 }),
+      numberToHex(1, { size: 4 }),
+      pad(ALICE, { size: 32 }),
+      pad(o.mintTo ?? ORDERS, { size: 32 }),
+      numberToHex(o.amount ?? 5_000_000n, { size: 32 }),
+      pad(ALICE, { size: 32 }),
+      numberToHex(0n, { size: 32 }),
+      numberToHex(0n, { size: 32 }),
+      numberToHex(0n, { size: 32 }),
+    ])
+  const client = (over: Record<string, unknown> = {}) => ({ getBalance: async () => 5n * 10n ** 18n, ...over }) as never
+
+  test('is on with only a relayer key, and says so in the status', async () => {
+    const st = await new Relayer('arc-testnet', env, { publicClient: client() }).status()
+    expect(st.enabled).toBe(false) // order relaying still needs the forwarder
+    expect(st.mint).toEqual({ enabled: true, reason: null })
+    const off = await new Relayer('arc-testnet', { ...env, RELAYER_PRIVATE_KEY_ARC_TESTNET: undefined }, { publicClient: client() }).status()
+    expect(off.mint.enabled).toBe(false)
+    expect(off.mint.reason).toMatch(/RELAYER_PRIVATE_KEY/)
+    const broke = await new Relayer('arc-testnet', env, { publicClient: client({ getBalance: async () => 0n }) }).status()
+    expect(broke.mint).toEqual({ enabled: false, reason: 'The relayer wallet is out of gas money.' })
+  })
+
+  test('only a USDC burn for Arc, to Arc\'s token messenger, with nobody named to submit it, goes anywhere near the chain', async () => {
+    let asked = 0
+    const r = new Relayer('arc-testnet', env, { publicClient: client({ estimateContractGas: async () => { asked += 1; return 1n } }) })
+    const refused = async (m: Hex, status: number) => {
+      const out = await r.mint({ message: m, attestation: att })
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.status).toBe(status)
+    }
+    await refused(message({ dst: 3 }), 403) // for another chain
+    await refused(message({ recipient: ALICE }), 403) // not the token messenger
+    await refused(message({ caller: pad(ALICE, { size: 32 }) }), 403) // only the named address may submit it
+    await refused(message({ version: 2 }), 400)
+    await refused(message({ amount: 0n }), 400)
+    await refused('0x1234', 400)
+    expect((await r.mint({ message: 'nope', attestation: att })).ok).toBe(false)
+    expect((await r.mint({ message: message(), attestation: '0x' })).ok).toBe(false)
+    expect((await r.mint(null)).ok).toBe(false)
+    expect(asked).toBe(0)
+  })
+
+  test('a transfer that was already minted is said to be, and a bad attestation is refused before any gas is spent', async () => {
+    let sent = false
+    const used = new Relayer('arc-testnet', env, { publicClient: client({ estimateContractGas: async () => { throw new Error('execution reverted: Nonce already used') }, getTransactionCount: async () => { sent = true; return 0 } }) })
+    const a = await used.mint({ message: message(), attestation: att })
+    expect(a.ok).toBe(false)
+    if (!a.ok) expect([a.status, a.message]).toEqual([409, 'This transfer was already minted.'])
+    const bad = new Relayer('arc-testnet', env, { publicClient: client({ estimateContractGas: async () => { throw new Error('execution reverted') } }) })
+    const b = await bad.mint({ message: message(), attestation: att })
+    expect(b.ok).toBe(false)
+    if (!b.ok) expect(b.status).toBe(422)
+    expect(sent).toBe(false)
+  })
+
+  test('one recipient cannot make the relayer mint without limit', async () => {
+    const r = new Relayer('arc-testnet', { ...env, RELAY_PER_WALLET_HOURLY: '1' }, { publicClient: client({ estimateContractGas: async () => { throw new Error('execution reverted') } }) })
+    await r.mint({ message: message(), attestation: att })
+    const second = await r.mint({ message: message(), attestation: att })
+    expect(second.ok).toBe(false)
+    if (!second.ok) expect(second.status).toBe(429)
   })
 })
