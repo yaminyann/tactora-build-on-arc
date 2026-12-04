@@ -14,6 +14,9 @@ import { arc, arcTestnet } from 'viem/chains'
 import { parsePlatformFee } from '../../server/gateway/fee'
 import { NET_KEYS, NETS, keeperKeyEnvFor, ordersAddressFor, type NetKey } from '../../server/networks'
 import { ordersAbi } from '../../src/trading/ordersAbi'
+import { bridgeReceiverAbi } from '../../src/trading/bridgeReceiverAbi'
+import { ARC_CCTP } from '../../src/trading/cctp'
+import { bridgeReceiverFor, forwarderAddressFor, relayerKeyFor } from '../../server/relay'
 
 const file = process.argv[2]
 if (!file) {
@@ -93,6 +96,66 @@ const keyOf = (n: NetKey) => (n === 'arc' ? (env.KEEPER_PRIVATE_KEY_ARC ?? '') :
 if (keyOf('arc') && keyOf('arc') === keyOf('arc-testnet')) bad('the testnet and mainnet keepers use the same key. Use a separate wallet per network')
 if (env.KEEPER_PRIVATE_KEY && !env.KEEPER_PRIVATE_KEY_ARC_TESTNET) warn('KEEPER_PRIVATE_KEY is only used as the testnet fallback; set KEEPER_PRIVATE_KEY_ARC_TESTNET and KEEPER_PRIVATE_KEY_ARC')
 
+type Client = ReturnType<typeof createPublicClient>
+
+/** Gasless orders: the forwarder the order contract trusts, and the relayer wallet that pays the gas. Off is fine; half set is not. */
+async function checkGasless(client: Client, net: NetKey, orders: Address | undefined, keeperKey: string) {
+  const label = NETS[net].label
+  const forwarder = forwarderAddressFor(net, env)
+  const relayer = relayerKeyFor(net, env, () => '')
+  if (!forwarder && !relayer.key) {
+    warn(`${label}: gasless orders are off (no VITE_FORWARDER_ADDRESS_${NETS[net].suffix === 'ARC' ? 'ARC_MAINNET' : 'ARC_TESTNET'} and no relayer key). Traders pay their own gas; everything else works`)
+    return
+  }
+  if (forwarder && orders) {
+    const code = await client.getCode({ address: forwarder })
+    if (!code || code === '0x') bad(`${label}: no contract code at the forwarder ${forwarder}`)
+    else {
+      try {
+        const trusted = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'trustedForwarder' })
+        if (trusted.toLowerCase() !== forwarder.toLowerCase()) bad(`${label}: the order contract trusts ${trusted}, not the forwarder ${forwarder}. Gasless orders would be refused`)
+        else ok(`${label}: the order contract trusts the forwarder ${forwarder}`)
+      } catch {
+        warn(`${label}: this order contract has no trustedForwarder (it predates v4): gasless orders cannot work with it`)
+      }
+    }
+  } else if (forwarder && !orders) warn(`${label}: a forwarder is set but there is no order contract`)
+  if (forwarder && !relayer.key) warn(`${label}: the forwarder is set but there is no relayer key (${relayer.error ?? 'RELAYER_PRIVATE_KEY_' + NETS[net].suffix}): gasless orders and the free mint for bridge deposits stay off`)
+  if (relayer.key) {
+    const addr = privateKeyToAddress(relayer.key)
+    if (keeperKey && /^0x[0-9a-fA-F]{64}$/.test(keeperKey) && privateKeyToAddress(keeperKey as Hex).toLowerCase() === addr.toLowerCase()) bad(`${label}: the relayer and the keeper use the same wallet: their nonces would collide. Use a separate wallet`)
+    const bal = Number(formatUnits(await client.getBalance({ address: addr }), 18))
+    if (bal < 0.5) warn(`${label}: the relayer ${addr} holds ${bal.toFixed(3)} USDC; it pays the gas of every gasless transaction, so fund it`)
+    else ok(`${label}: relayer ${addr} holds ${bal.toFixed(2)} USDC for gas`)
+  }
+}
+
+/** The bridge receiver: the contract that takes the owner-set platform fee on CCTP deposits. Unset means deposits are fee-free and direct. */
+async function checkBridge(client: Client, net: NetKey) {
+  const label = NETS[net].label
+  const receiver = bridgeReceiverFor(net, env)
+  if (!receiver) {
+    warn(`${label}: no bridge receiver (VITE_BRIDGE_RECEIVER_ADDRESS_${NETS[net].suffix === 'ARC' ? 'ARC_MAINNET' : 'ARC_TESTNET'}): CCTP deposits go straight to the trader and no bridge fee is taken`)
+    return
+  }
+  const code = await client.getCode({ address: receiver })
+  if (!code || code === '0x') {
+    bad(`${label}: no contract code at the bridge receiver ${receiver}`)
+    return
+  }
+  try {
+    const read = (functionName: string) => client.readContract({ address: receiver, abi: bridgeReceiverAbi, functionName } as never) as Promise<unknown>
+    const [owner, fee, max, treasury, transmitter] = await Promise.all([read('owner'), read('feeBps'), read('MAX_FEE_BPS'), read('treasury'), read('transmitter')])
+    const expected = ARC_CCTP[net === 'arc' ? 'mainnet' : 'testnet'].messageTransmitter
+    if (String(transmitter).toLowerCase() !== expected.toLowerCase()) bad(`${label}: the bridge receiver points at ${String(transmitter)}, not Circle's MessageTransmitter ${expected}`)
+    else ok(`${label}: bridge receiver ${receiver}: fee ${Number(fee) / 100}% (ceiling ${Number(max) / 100}%), owner ${String(owner)}, treasury ${String(treasury)}`)
+    if (admins.length > 0 && !admins.some((a) => a.toLowerCase() === String(owner).toLowerCase())) warn(`${label}: the bridge receiver owner is not in PLATFORM_ADMIN_ADDRESSES (that wallet signs the fee change in Admin > Contract)`)
+  } catch {
+    bad(`${label}: ${receiver} does not answer like an ArcBridgeReceiver (owner, feeBps, treasury, transmitter)`)
+  }
+  if (!env[`VITE_BRIDGE_RECEIVER_DEPLOY_TX_${NETS[net].suffix === 'ARC' ? 'ARC_MAINNET' : 'ARC_TESTNET'}`]) warn(`${label}: VITE_BRIDGE_RECEIVER_DEPLOY_TX is not set: the admin Bridge ledger will start from the last 200,000 blocks only`)
+}
+
 // --- per network
 async function checkNet(net: NetKey) {
   const isMain = net === 'arc'
@@ -148,6 +211,9 @@ async function checkNet(net: NetKey) {
         }
       }
     }
+
+    await checkGasless(client, net, orders, keyValue)
+    await checkBridge(client, net)
 
     if (env.KEEPER_ENABLED === 'true') {
       if (!/^0x[0-9a-fA-F]{64}$/.test(keyValue)) {

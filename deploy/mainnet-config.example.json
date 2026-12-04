@@ -1,0 +1,32 @@
+{
+  "_read_me": "Copy this file to deploy/mainnet-config.json (git-ignored), fill every FILL_IN value, then run: bun run scripts/mainnet/deploy.ts (a dry run first). See docs/mainnet-runbook.md. Remove nothing else: keys starting with _ are ignored.",
+  "owner": "FILL_IN: the wallet that will own the contracts. A multisig is recommended. It can change fees and settings, so it must not be a hot key",
+  "treasury": "FILL_IN: the wallet that receives the protocol fee and the bridge fee (it can be the same as the owner)",
+  "configDelaySeconds": 172800,
+  "protocolFeeBps": 10,
+  "keeperFeeBps": 0,
+  "keeperFlatFeeUnits": 10000,
+  "minOrderUsdc": "1",
+  "bridgeFeeBps": 10,
+  "usdcFeed": "FILL_IN: the Chainlink USDC/USD feed on Arc mainnet. Check its decimals() and that its heartbeat suits maxStalenessSeconds",
+  "tokens": [
+    {
+      "symbol": "cirBTC",
+      "address": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "feed": "FILL_IN: the Chainlink BTC/USD feed on Arc mainnet",
+      "maxStalenessSeconds": 172800
+    }
+  ],
+  "swapTargets": [
+    "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5",
+    "0x0000000000001fF3684f28c67538d4D072C22734"
+  ],
+  "_notes": {
+    "owner": "The order contract and the bridge receiver both get this owner. Ownership moves in two steps afterwards (offer, accept), and renouncing is disabled.",
+    "protocolFeeBps": "0.10% = 10. Ceiling in the contract: 300 (3%). Queued behind configDelaySeconds when the owner is the deployer.",
+    "keeperFlatFeeUnits": "USDC units, 6 decimals: 10000 = 0.01 USDC per execution. Ceiling 1000000 (1 USDC).",
+    "bridgeFeeBps": "0.10% = 10. Ceiling 100 (1%). The owner can change it any time with one transaction, no redeploy.",
+    "swapTargets": "KyberSwap router and the 0x AllowanceHolder, both checked against their own documentation. Only reviewed routers: never a token contract.",
+    "tokens": "Every token the order forms should accept needs a Chainlink feed. Add one object per token. Market swaps work for any listed token without one."
+  }
+}

@@ -20,3 +20,7 @@ powershell.cmd
 
 # forge writes the failed-test list here
 /cache/
+
+.bridge-fixture.json
+deploy/mainnet-config.json
+deploy/mainnet-deployment.json

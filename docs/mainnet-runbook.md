@@ -4,6 +4,20 @@ Order of work from "contract is audited" to "live on Arc Mainnet". You run every
 
 Read first: [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md) (what is and is not proven), [deployment.md](deployment.md) (Foundry details), [deployment-coolify.md](deployment-coolify.md) (the stack).
 
+## Quick path (the kit)
+
+Everything below is also done by a small kit, so that going live is "fill in values, run, paste":
+
+1. `cp deploy/mainnet-config.example.json deploy/mainnet-config.json` and fill every `FILL_IN` value: owner (a multisig), treasury, the Chainlink feeds (USDC and each coin; verify them against Chainlink's directory first), the fees (defaults: protocol 0.10%, flat keeper fee 0.01 USDC, bridge 0.10%, 48 h delay) and the routers.
+2. `bun run scripts/mainnet/deploy.ts` is a **dry run**: it checks the RPC is Arc mainnet, USDC and Circle's CCTP contracts are there, every feed answers with a fresh price, each constructor would succeed (an eth_call of the deployment) and the order contract fits the size limit. It sends nothing and needs no key. It exits 1 until everything is right.
+3. `MAINNET_DEPLOYER_PRIVATE_KEY=0x... MAINNET_CONFIRM=DEPLOY_TO_MAINNET bun run scripts/mainnet/deploy.ts --broadcast` deploys ArcForwarder, ArcTradeOrders and ArcBridgeReceiver, queues the timelocked settings when the deployer is the owner (otherwise prints each owner transaction as calldata for the multisig) and prints the five environment lines to paste.
+4. `bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key` writes the production environment with the secrets and the four hot wallets (keeper and relayer, testnet and mainnet) generated; `deploy/coolify/production.env.example` is the same file with no secrets, to read or copy. Paste the five lines from step 3 and fill `PLATFORM_ADMIN_ADDRESSES` and `ALLOWED_ORIGINS`.
+5. Fund the keeper and the relayer with a few USDC each, then `bun run scripts/coolify/preflight.ts deploy/coolify/production.env`. It checks the order contract, that it trusts the forwarder, the bridge receiver (owner, fee, treasury, that it points at Circle's transmitter) and both wallets' gas.
+6. After the config delay, `bun run scripts/mainnet/apply-config.ts` lists what is queued and applies what is ready (`--broadcast` with the owner key, or calldata for the multisig).
+7. Deploy the stack, then the checks in section 6. In the admin, **Bridge** shows every deposit and the fee it took; **Contract** changes the bridge fee, with no redeploy.
+
+The mainnet deploy was never run from this repository: the dry run was run against the real mainnet RPC (read-only) and passed everything except the Chainlink feeds, which are yours to fill in.
+
 ## 0. Wallets, and who may do what
 
 | Wallet | Used for | Where the key lives |
@@ -11,7 +25,8 @@ Read first: [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness
 | Contract owner | Owner functions on the order contract (timelocked config, pause, fees, keeper list) | Multisig, or a hardware wallet. Never on the server |
 | Platform admin(s) | Sign in to `/admin` (monitoring, restart or pause the workers, API keys, chat model) | Hardware or personal wallet. Listed in `PLATFORM_ADMIN_ADDRESSES`. Put the owner here too |
 | Keeper (one per network) | Pays gas and earns the keeper fee | A hot key in that network's keeper container only (`KEEPER_PRIVATE_KEY_ARC` for mainnet, `KEEPER_PRIVATE_KEY_ARC_TESTNET` for testnet). A few USDC. Never the owner key, never shared between networks |
-| Treasury | Receives the protocol fee from the contract | Any address you control. Defaults to the owner at deploy |
+| Relayer (one per network) | Pays the gas of gasless orders and of the free mint for bridge deposits | A hot key in the api container only (`RELAYER_PRIVATE_KEY_ARC`). A few USDC. Never the keeper, never the owner |
+| Treasury | Receives the protocol fee from the contract and the bridge fee from the receiver | Any address you control. Defaults to the owner at deploy |
 | Fee recipient | Receives the aggregator swap fee | Set in `PLATFORM_FEE_RECIPIENT` |
 
 A platform admin can restart and pause the off-chain workers. A platform admin **cannot** change the contract: every contract change is a transaction signed by the owner wallet. That split is on purpose.

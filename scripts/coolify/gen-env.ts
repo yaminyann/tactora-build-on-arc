@@ -5,7 +5,9 @@
  *
  *   bun run scripts/coolify/gen-env.ts                      # testnet, reuses public values from ./.env
  *   bun run scripts/coolify/gen-env.ts --mainnet            # mainnet defaults (no order contract yet)
- *   bun run scripts/coolify/gen-env.ts --new-keeper-key     # also create a dedicated keeper wallet
+ *   bun run scripts/coolify/gen-env.ts --new-keeper-key     # also create dedicated keeper and relayer wallets (one each per network)
+ *   bun run scripts/coolify/gen-env.ts --template --mainnet --out deploy/coolify/production.env.example --force
+ *                                                           # the same file with no secrets in it: what is committed as the template
  *   bun run scripts/coolify/gen-env.ts --out path/to/file.env
  *
  * The output is git-ignored. It contains secrets: do not paste it into chats or commit it.
@@ -19,6 +21,8 @@ const args = process.argv.slice(2)
 const flag = (n: string) => args.includes(n)
 const value = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1] : undefined)
 const mainnet = flag('--mainnet')
+/** A template has a placeholder wherever a secret would be, and no wallet keys. */
+const template = flag('--template')
 const out = value('--out') ?? 'deploy/coolify/production.env'
 
 /** Public (non-secret) values worth carrying over from the local .env. */
@@ -32,32 +36,54 @@ function readLocal(): Record<string, string> {
   return map
 }
 const local = readLocal()
-const carry = (k: string, fallback = '') => local[k] || fallback
+const carry = (k: string, fallback = '') => (template ? fallback : local[k] || fallback)
 
-if (existsSync(out) && !flag('--force')) {
+if (existsSync(out) && !flag('--force') && !template) {
   console.error(`${out} already exists. Re-run with --force to overwrite it (this rotates ADMIN_TOKEN).`)
   process.exit(1)
 }
 
-const adminToken = randomBytes(32).toString('hex')
-const secretsKey = randomBytes(32).toString('hex')
+const secret = (bytes: number, hint: string) => (template ? `<${hint}>` : randomBytes(bytes).toString('hex'))
+const adminToken = secret(32, 'run: openssl rand -hex 32')
+const secretsKey = secret(32, 'run: openssl rand -hex 32')
 // Hex only, so the value is safe inside the connection URLs compose builds.
-const pgPassword = randomBytes(24).toString('hex')
-const redisPassword = randomBytes(24).toString('hex')
+const pgPassword = secret(24, 'run: openssl rand -hex 24')
+const redisPassword = secret(24, 'run: openssl rand -hex 24')
 // One keeper wallet per network, never shared: a leaked or drained testnet key cannot touch mainnet.
 const keepers = { testnet: { key: carry('KEEPER_PRIVATE_KEY_ARC_TESTNET'), address: '' }, mainnet: { key: carry('KEEPER_PRIVATE_KEY_ARC'), address: '' } }
-if (flag('--new-keeper-key')) {
+if (flag('--new-keeper-key') && !template) {
   keepers.testnet.key = generatePrivateKey()
   keepers.mainnet.key = generatePrivateKey()
 }
+// The relayer pays the gas of gasless orders and of the free mint for bridge deposits. Its own wallet, never the keeper's or the owner's.
+const relayers = { testnet: { key: carry('RELAYER_PRIVATE_KEY_ARC_TESTNET'), address: '' }, mainnet: { key: carry('RELAYER_PRIVATE_KEY_ARC'), address: '' } }
+if (flag('--new-keeper-key') && !template) {
+  relayers.testnet.key = generatePrivateKey()
+  relayers.mainnet.key = generatePrivateKey()
+}
+for (const k of [relayers.testnet, relayers.mainnet]) if (k.key) k.address = privateKeyToAddress(k.key as `0x${string}`)
 for (const k of [keepers.testnet, keepers.mainnet]) if (k.key) k.address = privateKeyToAddress(k.key as `0x${string}`)
 // The network the app opens on. Both networks always run; this only picks which one a new visitor sees.
 const net = mainnet ? 'arc' : 'arc-testnet'
 const keeperNote = (k: { address: string }, usdc: string) => (k.address ? `# Keeper wallet address (${usdc}): ${k.address}\n` : '# Use a DEDICATED low-balance wallet. Never reuse the contract owner key.\n')
 
-const lines = `# Tactora - Coolify environment (${mainnet ? 'MAINNET' : 'TESTNET'}). Generated ${new Date().toISOString()}.
+const header = template
+  ? `# Tactora - production environment TEMPLATE (${mainnet ? 'MAINNET' : 'TESTNET'}). This file holds no secrets.
+# Copy it to deploy/coolify/production.env (git-ignored) and fill it in, or run gen-env.ts without --template to have the secrets generated.
+#
+# YOU MUST FILL IN for mainnet:
+#   secrets            ADMIN_TOKEN, SECRETS_ENCRYPTION_KEY, POSTGRES_PASSWORD, REDIS_PASSWORD (openssl rand -hex 32 / 24)
+#   wallets            PLATFORM_ADMIN_ADDRESSES, KEEPER_PRIVATE_KEY_ARC, RELAYER_PRIVATE_KEY_ARC (two separate hot wallets with a few USDC each)
+#   contracts          VITE_ORDERS_ADDRESS_ARC_MAINNET, VITE_ORDERS_DEPLOY_TX_ARC_MAINNET, VITE_FORWARDER_ADDRESS_ARC_MAINNET,
+#                      VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET, VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET (scripts/mainnet/deploy.ts prints all five)
+#   site               ALLOWED_ORIGINS (your public URL), RPC_URL_Arc and VITE_RPC_URL_ARC if you have your own provider
+#   swap fee           PLATFORM_FEE_BPS and PLATFORM_FEE_RECIPIENT together, if you want a fee on market swaps
+# Then: bun run scripts/coolify/preflight.ts deploy/coolify/production.env
+`
+  : `# Tactora - Coolify environment (${mainnet ? 'MAINNET' : 'TESTNET'}). Generated ${new Date().toISOString()}.
 # Contains secrets. Paste into Coolify -> Environment Variables -> Developer view. Never commit or share it.
-
+`
+const lines = `${header}
 # ---- Required ----------------------------------------------------------------------------------
 # Bearer token for /metrics and the admin page's backend status. Keep it secret.
 ADMIN_TOKEN=${adminToken}
@@ -105,6 +131,28 @@ KEEPER_ENABLED=true
 ${keeperNote(keepers.testnet, 'testnet: fund it from the faucet')}KEEPER_PRIVATE_KEY_ARC_TESTNET=${keepers.testnet.key}
 ${keeperNote(keepers.mainnet, 'mainnet: fund it with a few USDC for gas')}KEEPER_PRIVATE_KEY_ARC=${keepers.mainnet.key}
 KEEPER_INTERVAL_MS=5000
+
+# ---- Gasless orders and the free mint for bridge deposits ----------------------------------------------------------
+# The ArcForwarder that the order contract trusts (public) and the RELAYER wallet that pays the gas for traders. The relayer is a
+# separate hot wallet that holds only gas money: never the keeper, never the contract owner. Without both, traders pay their own gas.
+VITE_FORWARDER_ADDRESS_ARC_TESTNET=${carry('VITE_FORWARDER_ADDRESS_ARC_TESTNET')}
+VITE_FORWARDER_ADDRESS_ARC_MAINNET=
+${keeperNote(relayers.testnet, 'testnet relayer: fund it from the faucet')}RELAYER_PRIVATE_KEY_ARC_TESTNET=${relayers.testnet.key}
+${keeperNote(relayers.mainnet, 'mainnet relayer: fund it with a few USDC for gas')}RELAYER_PRIVATE_KEY_ARC=${relayers.mainnet.key}
+# false turns gasless and the free mint off everywhere. The limits bound what the relayer can spend.
+RELAY_ENABLED=
+RELAY_DAILY_TX=500
+RELAY_PER_WALLET_HOURLY=30
+RELAY_MIN_GAS_PRICE_GWEI=20
+
+# ---- Bridge (Circle CCTP deposits) -------------------------------------------------------------------------------------------
+# The bridge receiver takes the platform fee on deposits. Its owner sets the fee on chain (0 to 1%) with one transaction, no redeploy,
+# and the app and the admin read it from the chain. Empty: deposits go straight to the trader and no fee is taken.
+# The deploy transaction is where the admin's Bridge ledger starts reading the receiver's events.
+VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET=${carry('VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET')}
+VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET=${carry('VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET')}
+VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET=
+VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET=
 
 # ---- Platform fee on market swaps -----------------------------------------------------------------
 # 30 = 0.30% of the sell amount, paid by the aggregator to the recipient inside the swap. 0 = off. Max 100.
@@ -165,5 +213,7 @@ console.log(`  SECRETS_ENCRYPTION_KEY generated (${secretsKey.length} chars)`)
 console.log('  POSTGRES_PASSWORD, REDIS_PASSWORD generated')
 if (keepers.testnet.address) console.log(`  testnet keeper     ${keepers.testnet.address}  <- fund from the faucet`)
 if (keepers.mainnet.address) console.log(`  mainnet keeper     ${keepers.mainnet.address}  <- fund with a few USDC for gas`)
+if (relayers.testnet.address) console.log(`  testnet relayer    ${relayers.testnet.address}  <- fund from the faucet`)
+if (relayers.mainnet.address) console.log(`  mainnet relayer    ${relayers.mainnet.address}  <- fund with a few USDC for gas`)
 if (!keepers.testnet.key || !keepers.mainnet.key) console.log('  a KEEPER_PRIVATE_KEY_* is empty: set it, or re-run with --new-keeper-key')
 console.log(`Next: bun run scripts/coolify/preflight.ts ${out}`)
