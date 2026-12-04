@@ -40,7 +40,7 @@ import { keeperStatus, startKeeper, type KeeperHandle } from './keeper'
 import { listProviders } from './automation/providers'
 import { metrics, RateLimiter, TtlCache } from './scale'
 import { isOperator, originAllowed, parseList, resolveClientIp } from './security'
-import { Relayer } from './relay'
+import { Relayer, bridgeReceiverFor } from './relay'
 import { CCTP_ROUTES, IRIS_HOST, parseIris, ARC_DOMAIN, type CctpEnv } from '../src/trading/cctp'
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
 import { SecretStore, isSecretName, validSecretValue } from './secrets'
@@ -537,7 +537,7 @@ const server = Bun.serve({
       if (url.pathname === '/relay/status') {
         const st = await relayer.status()
         // The relayer wallet's balance is for operators; a visitor only needs to know whether it is on.
-        return json({ enabled: st.enabled, reason: st.reason, forwarder: st.forwarder, orders: st.orders, mint: st.mint, ...(operator ? { relayer: st.relayer, balanceUsdc: st.balanceUsdc, usedToday: st.usedToday, dailyCap: st.dailyCap } : {}) })
+        return json({ enabled: st.enabled, reason: st.reason, forwarder: st.forwarder, orders: st.orders, mint: st.mint, bridgeReceiver: bridgeReceiverFor(net) ?? null, ...(operator ? { relayer: st.relayer, balanceUsdc: st.balanceUsdc, usedToday: st.usedToday, dailyCap: st.dailyCap } : {}) })
       }
       if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
         return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the gasless service.' } }, 403)

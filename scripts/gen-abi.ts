@@ -1,5 +1,5 @@
 /**
- * Regenerates src/trading/ordersAbi.ts and src/trading/forwarderAbi.ts from the Foundry artifacts. Run after any contract change:
+ * Regenerates src/trading/ordersAbi.ts, forwarderAbi.ts and bridgeReceiverAbi.ts from the Foundry artifacts. Run after any contract change:
  *   forge build && ~/.bun/bin/bun run scripts/gen-abi.ts
  */
 import fs from 'node:fs'
@@ -19,3 +19,4 @@ function generate(contract: string, exportName: string, file: string) {
 
 generate('ArcTradeOrders', 'ordersAbi', 'ordersAbi.ts')
 generate('ArcForwarder', 'forwarderAbi', 'forwarderAbi.ts')
+generate('ArcBridgeReceiver', 'bridgeReceiverAbi', 'bridgeReceiverAbi.ts')

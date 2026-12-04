@@ -39,6 +39,9 @@ x-backend-env: &backend-env
   # The ArcForwarder each order contract trusts (gasless orders). Public; the relayer key is only on the api service below.
   VITE_FORWARDER_ADDRESS_ARC_TESTNET: ${VITE_FORWARDER_ADDRESS_ARC_TESTNET:-}
   VITE_FORWARDER_ADDRESS_ARC_MAINNET: ${VITE_FORWARDER_ADDRESS_ARC_MAINNET:-}
+  # The bridge receiver that takes the platform fee on CCTP deposits (public; the owner changes the fee on chain, no redeploy).
+  VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET: ${VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET:-}
+  VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET: ${VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET:-}
   ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
   # Quote providers (the keeper uses them too)
   GATEWAY_PROVIDERS: ${GATEWAY_PROVIDERS:-0x,kyber,test-router,test-router-b}

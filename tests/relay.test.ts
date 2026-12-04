@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { concat, encodeFunctionData, keccak256, numberToHex, pad, toBytes, type Address, type Hex } from 'viem'
-import { ARC_CCTP } from '../src/trading/cctp'
-import { checkRelayBody, FORWARDABLE, forwarderAddressFor, Relayer, relayerKeyFor } from '../server/relay'
+import { ARC_CCTP, encodeHook } from '../src/trading/cctp'
+import { bridgeReceiverFor, checkRelayBody, FORWARDABLE, forwarderAddressFor, Relayer, relayerKeyFor } from '../server/relay'
 import { ordersAbi } from '../src/trading/ordersAbi'
 
 const ORDERS = `0x${'a1'.repeat(20)}` as Address
@@ -167,7 +167,7 @@ describe('minting bridged USDC on Arc', () => {
   const env = { VITE_ORDERS_ADDRESS_ARC_TESTNET: ORDERS, RELAYER_PRIVATE_KEY_ARC_TESTNET: KEY } // no forwarder: minting does not need one
   const TM = ARC_CCTP.testnet.tokenMessenger
   const att = `0x${'cd'.repeat(65)}` as Hex
-  const message = (o: { dst?: number; recipient?: Address; caller?: Hex; version?: number; amount?: bigint; mintTo?: Address } = {}) =>
+  const message = (o: { dst?: number; recipient?: Address; caller?: Hex; version?: number; amount?: bigint; mintTo?: Address; hook?: Hex } = {}) =>
     concat([
       numberToHex(o.version ?? 1, { size: 4 }),
       numberToHex(6, { size: 4 }),
@@ -186,6 +186,7 @@ describe('minting bridged USDC on Arc', () => {
       numberToHex(0n, { size: 32 }),
       numberToHex(0n, { size: 32 }),
       numberToHex(0n, { size: 32 }),
+      ...(o.hook ? [o.hook] : []),
     ])
   const client = (over: Record<string, unknown> = {}) => ({ getBalance: async () => 5n * 10n ** 18n, ...over }) as never
 
@@ -218,6 +219,75 @@ describe('minting bridged USDC on Arc', () => {
     expect((await r.mint({ message: message(), attestation: '0x' })).ok).toBe(false)
     expect((await r.mint(null)).ok).toBe(false)
     expect(asked).toBe(0)
+  })
+
+  describe('deposits through the bridge receiver (the platform fee)', () => {
+    const RECV = `0x${'d4'.repeat(20)}` as Address
+    const renv = { ...env, VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET: RECV }
+    const via = (o: { mintTo?: Address; caller?: Address; hook?: Hex } = {}) => message({ caller: pad(o.caller ?? RECV, { size: 32 }), mintTo: o.mintTo ?? RECV, hook: o.hook ?? encodeHook(ALICE, 10) })
+    type Asked = { address?: string; functionName?: string }
+
+    test('the receiver address is read from the settings, and only when it is an address', () => {
+      expect(bridgeReceiverFor('arc-testnet', renv)).toBe(RECV)
+      expect(bridgeReceiverFor('arc-testnet', { VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET: 'nope' })).toBeUndefined()
+      expect(bridgeReceiverFor('arc', renv)).toBeUndefined()
+    })
+
+    test('a deposit that names the receiver is finished through the receiver', async () => {
+      const seen: Asked[] = []
+      const r = new Relayer('arc-testnet', renv, {
+        publicClient: client({
+          estimateContractGas: async (a: Asked) => {
+            seen.push(a)
+            throw new Error('execution reverted')
+          },
+        }),
+      })
+      const out = await r.mint({ message: via(), attestation: att })
+      expect(out.ok).toBe(false) // the stand-in chain refuses, which is not the point: it was asked in the right place
+      expect(seen).toHaveLength(1)
+      expect(seen[0].address).toBe(RECV)
+      expect(seen[0].functionName).toBe('finish')
+    })
+
+    test('a direct deposit still goes to the transmitter even when a receiver is set', async () => {
+      const seen: Asked[] = []
+      const r = new Relayer('arc-testnet', renv, {
+        publicClient: client({
+          estimateContractGas: async (a: Asked) => {
+            seen.push(a)
+            throw new Error('execution reverted')
+          },
+        }),
+      })
+      await r.mint({ message: message(), attestation: att })
+      expect(seen[0].address).toBe(ARC_CCTP.testnet.messageTransmitter)
+      expect(seen[0].functionName).toBe('receiveMessage')
+    })
+
+    test('anything that does not fully name the receiver is refused before the chain is asked', async () => {
+      let asked = 0
+      const spy = client({
+        estimateContractGas: async () => {
+          asked += 1
+          return 1n
+        },
+      })
+      const r = new Relayer('arc-testnet', renv, { publicClient: spy })
+      const refused = async (m: Hex) => {
+        const out = await r.mint({ message: m, attestation: att })
+        expect(out.ok).toBe(false)
+        if (!out.ok) expect(out.status).toBe(403)
+      }
+      await refused(via({ caller: ALICE })) // someone else is named to finish it
+      await refused(via({ mintTo: ALICE })) // the receiver is not the one who gets the USDC
+      await refused(via({ hook: '0x' })) // no hook data: nobody to pay
+      await refused(via({ hook: '0x1234' }))
+      // a receiver that is not configured on this network cannot be used at all
+      const bare = new Relayer('arc-testnet', env, { publicClient: spy })
+      expect((await bare.mint({ message: via(), attestation: att })).ok).toBe(false)
+      expect(asked).toBe(0)
+    })
   })
 
   test('a transfer that was already minted is said to be, and a bad attestation is refused before any gas is spent', async () => {

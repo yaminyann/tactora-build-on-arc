@@ -8,7 +8,8 @@ import { useAccount, usePublicClient, useSwitchChain, useWalletClient } from 'wa
 import { erc20Abi, type Address, type Hex } from 'viem'
 import { arc, arcTestnet } from 'viem/chains'
 import { parseOnchainError } from './tx'
-import { ARC_CCTP, FINALITY, ZERO_BYTES32, loadTransfers, messageTransmitterAbi, parseIris, routeById, saveTransfers, toBytes32, tokenMessengerAbi, type Attestation, type CctpEnv, type CctpRoute, type FeeRow, type Quote, type SavedTransfer, type TransferState } from './cctp'
+import { bridgeReceiverAbi } from './bridgeReceiverAbi'
+import { ARC_CCTP, FINALITY, ZERO_BYTES32, encodeHook, loadTransfers, messageTransmitterAbi, parseIris, routeById, saveTransfers, toBytes32, tokenMessengerAbi, type Attestation, type CctpEnv, type CctpRoute, type FeeRow, type Quote, type SavedTransfer, type TransferState } from './cctp'
 import type { NetworkConfig } from './networks'
 
 // ---------------------------------------------------------------- saved transfers (shared by the page and the drawer)
@@ -95,6 +96,36 @@ export function useRelayMint(network: NetworkConfig) {
   })
 }
 
+export interface ReceiverInfo {
+  address: Address
+  /** The platform fee now, in basis points, read from the contract. */
+  feeBps: number
+}
+
+/**
+ * The bridge receiver of this network and its platform fee, read live from the contract (so a change by the owner shows at once, with no
+ * redeploy and no new build). Null when no receiver is set up: deposits then go straight to the trader with no platform fee.
+ */
+export function useBridgeReceiver(network: NetworkConfig) {
+  const client = usePublicClient({ chainId: network.chainId })
+  return useQuery({
+    queryKey: ['bridge-receiver', network.key],
+    enabled: Boolean(client),
+    staleTime: 20_000,
+    refetchInterval: 60_000,
+    retry: 1,
+    queryFn: async (): Promise<ReceiverInfo | null> => {
+      const res = await fetch(`/api/relay/status?network=${network.key}`, { signal: AbortSignal.timeout(8_000) })
+      if (!res.ok) return null
+      const b = (await res.json()) as { bridgeReceiver?: string | null }
+      if (!b.bridgeReceiver || !/^0x[0-9a-fA-F]{40}$/.test(b.bridgeReceiver) || !client) return null
+      const address = b.bridgeReceiver as Address
+      const bps = await client.readContract({ address, abi: bridgeReceiverAbi, functionName: 'feeBps' })
+      return { address, feeBps: Number(bps) }
+    },
+  })
+}
+
 export async function fetchAttestation(env: CctpEnv, domain: number, tx: Hex): Promise<Attestation> {
   const res = await fetch(`/api/cctp/attestation?env=${env}&domain=${domain}&tx=${tx}`, { signal: AbortSignal.timeout(15_000) })
   if (!res.ok) throw new Error('attestation service unavailable')
@@ -127,7 +158,7 @@ export function useBridgeRunner(network: NetworkConfig) {
 
   /** Switch, approve if short, burn. Resolves with the saved transfer once the burn is confirmed on the source chain. */
   const start = useCallback(
-    async (route: CctpRoute, quote: Quote, publicClient: NonNullable<ReturnType<typeof usePublicClient>>): Promise<SavedTransfer | null> => {
+    async (route: CctpRoute, quote: Quote, publicClient: NonNullable<ReturnType<typeof usePublicClient>>, via?: Address): Promise<SavedTransfer | null> => {
       if (!address || !wallet) {
         setError('Connect a wallet first.')
         return null
@@ -147,23 +178,41 @@ export function useBridgeRunner(network: NetworkConfig) {
           if (r.status !== 'success') throw new Error('The approval reverted.')
         }
         setStep('burn')
-        // destinationCaller is empty on purpose: anyone, including Tactora's relayer, may submit the mint, so a trader with no USDC for
-        // gas on Arc is not stuck. The USDC can only ever go to mintRecipient, which is the trader's own address.
-        const burn = await wallet.writeContract({
-          address: route.tokenMessenger,
-          abi: tokenMessengerAbi,
-          functionName: 'depositForBurn',
-          args: [quote.amount, ARC_CCTP[env].domain, toBytes32(address), route.usdc, ZERO_BYTES32, quote.maxFee, quote.speed === 'fast' ? FINALITY.fast : FINALITY.standard],
-          chain: route.chain,
-          account: address,
-        })
+        const finality = quote.speed === 'fast' ? FINALITY.fast : FINALITY.standard
+        // Direct: destinationCaller is empty on purpose, so anyone (Tactora's relayer included) may submit the mint and a trader with no
+        // USDC for gas on Arc is not stuck; the USDC can only go to mintRecipient, the trader's own address.
+        // Through the receiver: the receiver is the mint recipient and the only caller, the trader and the fee they were shown are in the
+        // hook data, and the receiver pays the trader the rest in the same transaction.
+        const burn = via
+          ? await wallet.writeContract({
+              address: route.tokenMessenger,
+              abi: tokenMessengerAbi,
+              functionName: 'depositForBurnWithHook',
+              args: [quote.amount, ARC_CCTP[env].domain, toBytes32(via), route.usdc, toBytes32(via), quote.maxFee, finality, encodeHook(address, quote.platformBps)],
+              chain: route.chain,
+              account: address,
+            })
+          : await wallet.writeContract({
+              address: route.tokenMessenger,
+              abi: tokenMessengerAbi,
+              functionName: 'depositForBurn',
+              args: [quote.amount, ARC_CCTP[env].domain, toBytes32(address), route.usdc, ZERO_BYTES32, quote.maxFee, finality],
+              chain: route.chain,
+              account: address,
+            })
+        // Saved the moment the wallet hands back a hash, before the burn confirms: closing the tab now must not lose track of USDC that
+        // is on its way to being burned.
+        const t: SavedTransfer = { id: burn, env, sourceId: route.id, speed: quote.speed, amount: quote.amount.toString(), receive: quote.receive.toString(), recipient: address, ...(via ? { via } : {}), burnTx: burn, startedAt: Date.now(), state: 'burning' }
+        addTransfer(t)
         setStep('confirm')
         const receipt = await publicClient.waitForTransactionReceipt({ hash: burn })
-        if (receipt.status !== 'success') throw new Error('The burn reverted.')
-        const t: SavedTransfer = { id: burn, env, sourceId: route.id, speed: quote.speed, amount: quote.amount.toString(), receive: quote.receive.toString(), recipient: address, burnTx: burn, startedAt: Date.now(), state: 'attesting' }
-        addTransfer(t)
+        if (receipt.status !== 'success') {
+          patchTransfer(burn, { state: 'failed', note: 'The burn reverted on the source chain. Nothing was taken.' })
+          throw new Error('The burn reverted.')
+        }
+        patchTransfer(burn, { state: 'attesting' })
         void qc.invalidateQueries({ queryKey: ['cctp-source'] })
-        return t
+        return { ...t, state: 'attesting' }
       } catch (e) {
         const m = parseOnchainError(e)
         setError(m === 'Transaction cancelled.' ? 'You cancelled the request in your wallet.' : /insufficient funds/i.test(String((e as Error)?.message)) ? `Not enough ${route.chain.nativeCurrency.symbol} on ${route.label} for the network fee.` : m)
@@ -193,7 +242,7 @@ export function useTransferWatcher(network: NetworkConfig) {
   const env: CctpEnv = network.isTestnet ? 'testnet' : 'mainnet'
 
   useEffect(() => {
-    const waiting = list.filter((t) => t.env === env && (t.state === 'attesting' || t.state === 'ready' || t.state === 'minting'))
+    const waiting = list.filter((t) => t.env === env && (t.state === 'burning' || t.state === 'attesting' || t.state === 'ready' || t.state === 'minting'))
     if (waiting.length === 0) return
     const stop = new AbortController()
     const tick = async () => {
@@ -210,7 +259,7 @@ export function useTransferWatcher(network: NetworkConfig) {
             continue
           }
           if (att.status !== 'complete' || !att.message || !att.attestation) continue
-          if (t.state === 'attesting') patchTransfer(t.id, { state: 'ready' })
+          if (t.state === 'attesting' || t.state === 'burning') patchTransfer(t.id, { state: 'ready' })
           if (relayOn && t.state !== 'minting') {
             patchTransfer(t.id, { state: 'minting' })
             const out = await relayMint(network, att.message, att.attestation)
@@ -266,7 +315,9 @@ export function useSelfMint(network: NetworkConfig) {
         if (chainId !== network.chainId) await switchChainAsync({ chainId: network.chainId })
         patchTransfer(t.id, { state: 'minting' })
         const arcChain = network.isTestnet ? arcTestnet : arc
-        const hash = await wallet.writeContract({ address: ARC_CCTP[t.env].messageTransmitter, abi: messageTransmitterAbi, functionName: 'receiveMessage', args: [att.message, att.attestation], chain: arcChain, account: address })
+        const hash = t.via
+          ? await wallet.writeContract({ address: t.via, abi: bridgeReceiverAbi, functionName: 'finish', args: [att.message, att.attestation], chain: arcChain, account: address })
+          : await wallet.writeContract({ address: ARC_CCTP[t.env].messageTransmitter, abi: messageTransmitterAbi, functionName: 'receiveMessage', args: [att.message, att.attestation], chain: arcChain, account: address })
         const r = await arcClient.waitForTransactionReceipt({ hash })
         if (r.status !== 'success') throw new Error('reverted')
         patchTransfer(t.id, { state: 'done', mintTx: hash })

@@ -2,6 +2,12 @@
  * Circle CCTP V2: moving native USDC from another chain to Arc by burning it there and minting it here. No pool, no wrapped token, no
  * price: the amount that arrives is the amount sent minus the Fast Transfer fee, if Fast is chosen. A Standard Transfer is free.
  *
+ * Two ways to arrive. Without a bridge receiver the burn names the trader as the mint recipient and anyone may submit the mint (below).
+ * With one (src/trading/bridgeReceiverAbi.ts, contracts/ArcBridgeReceiver.sol) the burn names that contract as mint recipient and sole
+ * caller and puts the trader and the fee they were shown in the hook data; the contract mints, takes the owner-set platform fee in
+ * USDC and pays the rest to the trader in one transaction. The fee is read from the contract, shown before signing, and capped by
+ * the figure the trader signed.
+ *
  * The steps (all of them shown to the trader as they happen):
  *   1. approve USDC for TokenMessengerV2 on the source chain (only when the allowance is short),
  *   2. depositForBurn on the source chain: burns the USDC and asks Circle to attest it (the mint recipient is the trader's own address),
@@ -13,7 +19,7 @@
  * Every address here is checked against the chains by scripts/verify-cctp-addresses.ts. The pure helpers (fees, byte layouts, the
  * message header) are shared by the web app and the server.
  */
-import { pad, type Address, type Hex } from 'viem'
+import { encodeAbiParameters, pad, type Address, type Hex } from 'viem'
 import { arbitrum, arbitrumSepolia, base, baseSepolia, mainnet, optimism, optimismSepolia, polygon, sepolia } from 'viem/chains'
 import type { Chain } from 'viem'
 
@@ -104,23 +110,38 @@ export interface Quote {
   amount: bigint
   /** The fee Circle charges for this speed (zero for Standard). */
   fee: bigint
-  /** What arrives on Arc, before any gas on Arc (which the relayer pays when it is on). */
+  /** Tactora's platform fee in USDC units (zero without a receiver or when its fee is zero), taken from what Circle minted. */
+  platformFee: bigint
+  /** The platform fee in basis points this quote was made with. It is also the most the depositor can be charged. */
+  platformBps: number
+  /** What arrives in the trader's wallet on Arc, after both fees and before any gas on Arc (which the relayer pays when it is on). */
   receive: bigint
   maxFee: bigint
   /** The expected wait, in words. */
   eta: string
 }
 
-export function quoteFor(route: CctpRoute, speed: Speed, amount: bigint, rows: readonly FeeRow[] | undefined): Quote | null {
+/** The platform fee on what Circle minted, in the contract's own arithmetic (rounded down). */
+export const platformFeeOf = (minted: bigint, bps: number): bigint => (bps > 0 && minted > 0n ? (minted * BigInt(bps)) / 10_000n : 0n)
+
+export function quoteFor(route: CctpRoute, speed: Speed, amount: bigint, rows: readonly FeeRow[] | undefined, platformBps = 0): Quote | null {
   if (amount <= 0n) return null
   if (speed === 'fast' && !route.fast) return null
-  if (speed === 'standard') return { speed, amount, fee: 0n, receive: amount, maxFee: 0n, eta: route.standardTime }
-  const row = rows?.find((r) => r.finalityThreshold === FINALITY.fast)
-  if (!row) return null // never guess a fee: without Circle's number there is no Fast quote
-  const fee = fastFee(amount, row.minimumFee)
-  if (fee >= amount) return null
-  return { speed, amount, fee, receive: amount - fee, maxFee: maxFeeFor(fee), eta: 'about 8 to 20 seconds' }
+  let fee = 0n
+  let maxFee = 0n
+  if (speed === 'fast') {
+    const row = rows?.find((r) => r.finalityThreshold === FINALITY.fast)
+    if (!row) return null // never guess a fee: without Circle's number there is no Fast quote
+    fee = fastFee(amount, row.minimumFee)
+    if (fee >= amount) return null
+    maxFee = maxFeeFor(fee)
+  }
+  const platformFee = platformFeeOf(amount - fee, platformBps)
+  return { speed, amount, fee, platformFee, platformBps, receive: amount - fee - platformFee, maxFee, eta: speed === 'fast' ? 'about 8 to 20 seconds' : route.standardTime }
 }
+
+/** The hook data of a deposit through the receiver: who is paid, and the most the platform may charge (basis points). */
+export const encodeHook = (to: Address, maxFeeBps: number): Hex => encodeAbiParameters([{ type: 'address' }, { type: 'uint16' }], [to, maxFeeBps])
 
 // ---------------------------------------------------------------- byte layouts
 
@@ -140,10 +161,13 @@ export interface MessageHeader {
   /** For a burn message: where the USDC is minted, and how much (before the fee). Null for another kind of message. */
   mintRecipient: Address | null
   amount: bigint | null
+  /** For a deposit through a receiver: who is finally paid and the fee cap that was signed. Null when there is no such hook data. */
+  hook: { to: Address; maxFeeBps: number } | null
 }
 
 const HEADER_BYTES = 148
 const BURN_BODY_MIN = 228
+const HOOK_BYTES = 64
 
 const hexToBytes = (h: Hex): number[] => (h.slice(2).match(/../g) ?? []).map((x) => parseInt(x, 16))
 const word = (b: number[], at: number, len: number) => b.slice(at, at + len)
@@ -170,6 +194,7 @@ export function decodeMessage(message: Hex): MessageHeader | null {
     finalityThresholdExecuted: Number(uint(word(b, 144, 4))),
     mintRecipient: burn ? addr(word(body, 36, 32)) : null,
     amount: burn ? uint(word(body, 68, 32)) : null,
+    hook: burn && body.length === BURN_BODY_MIN + HOOK_BYTES && word(body, BURN_BODY_MIN, 12).every((x) => x === 0) && word(body, BURN_BODY_MIN + 32, 30).every((x) => x === 0) ? { to: addr(word(body, BURN_BODY_MIN, 32)), maxFeeBps: Number(uint(word(body, BURN_BODY_MIN + 62, 2))) } : null,
   }
 }
 
@@ -188,6 +213,22 @@ export const tokenMessengerAbi = [
       { name: 'destinationCaller', type: 'bytes32' },
       { name: 'maxFee', type: 'uint256' },
       { name: 'minFinalityThreshold', type: 'uint32' },
+    ],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'depositForBurnWithHook',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'amount', type: 'uint256' },
+      { name: 'destinationDomain', type: 'uint32' },
+      { name: 'mintRecipient', type: 'bytes32' },
+      { name: 'burnToken', type: 'address' },
+      { name: 'destinationCaller', type: 'bytes32' },
+      { name: 'maxFee', type: 'uint256' },
+      { name: 'minFinalityThreshold', type: 'uint32' },
+      { name: 'hookData', type: 'bytes' },
     ],
     outputs: [],
   },
@@ -219,6 +260,8 @@ export interface SavedTransfer {
   amount: string
   receive: string
   recipient: Address
+  /** The bridge receiver this deposit goes through (the platform fee is taken there). Absent for a direct deposit. */
+  via?: Address
   burnTx: Hex
   startedAt: number
   mintTx?: Hex
@@ -262,6 +305,7 @@ export function isSaved(v: unknown): v is SavedTransfer {
     /^\d{1,30}$/.test(t.receive) &&
     typeof t.recipient === 'string' &&
     /^0x[0-9a-fA-F]{40}$/.test(t.recipient) &&
+    (t.via === undefined || (typeof t.via === 'string' && /^0x[0-9a-fA-F]{40}$/.test(t.via))) &&
     typeof t.burnTx === 'string' &&
     /^0x[0-9a-fA-F]{64}$/.test(t.burnTx) &&
     typeof t.startedAt === 'number' &&

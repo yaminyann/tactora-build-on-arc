@@ -15,6 +15,7 @@
  *
  * Settings per network (see server/networks.ts):
  *   VITE_FORWARDER_ADDRESS_ARC_TESTNET | _ARC_MAINNET   the ArcForwarder the orders contract trusts (public, the web app reads it too)
+ *   VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET | _ARC_MAINNET   the ArcBridgeReceiver (optional): deposits that go through it carry the platform fee
  *   RELAYER_PRIVATE_KEY_ARC_TESTNET | RELAYER_PRIVATE_KEY_ARC   the relayer wallet (or RELAYER_PRIVATE_KEY_FILE_<suffix>)
  *   RELAY_ENABLED=false     turns it off everywhere
  *   RELAY_DAILY_TX          most relayed transactions per network per UTC day (default 500)
@@ -26,6 +27,7 @@ import { BaseError, createWalletClient, decodeErrorResult, isAddress, isHex, kec
 import { privateKeyToAccount } from 'viem/accounts'
 import { forwarderAbi } from '../src/trading/forwarderAbi'
 import { ordersAbi } from '../src/trading/ordersAbi'
+import { bridgeReceiverAbi } from '../src/trading/bridgeReceiverAbi'
 import { CHAIN_NAMES, publicClientFor, resolveRpcUrls, transportFor } from './rpc'
 import { getChain } from '../src/onchain-facts'
 import { applyGasFloor } from './keeper-core'
@@ -38,6 +40,15 @@ type Env = Record<string, string | undefined>
 
 export function forwarderAddressFor(net: NetKey, env: Env = process.env): Address | undefined {
   for (const name of envNamesFor('VITE_FORWARDER_ADDRESS', net)) {
+    const v = env[name]?.trim()
+    if (v && /^0x[0-9a-fA-F]{40}$/.test(v)) return v as Address
+  }
+  return undefined
+}
+
+/** The ArcBridgeReceiver for one network (the contract that takes the owner-set platform fee on a CCTP deposit), if one is set. */
+export function bridgeReceiverFor(net: NetKey, env: Env = process.env): Address | undefined {
+  for (const name of envNamesFor('VITE_BRIDGE_RECEIVER_ADDRESS', net)) {
     const v = env[name]?.trim()
     if (v && /^0x[0-9a-fA-F]{40}$/.test(v)) return v as Address
   }
@@ -360,23 +371,30 @@ export class Relayer {
     if (d.version !== 1) return { ok: false, status: 400, message: 'Unsupported CCTP message version.' }
     if (d.destinationDomain !== ARC_DOMAIN) return { ok: false, status: 403, message: 'This message is not for Arc.' }
     if (d.recipient.toLowerCase() !== arc.tokenMessenger.toLowerCase()) return { ok: false, status: 403, message: 'This message is not a USDC transfer for this network.' }
-    if (d.destinationCaller.toLowerCase() !== ZERO_BYTES32) return { ok: false, status: 403, message: 'This transfer can only be minted by the address that was named when it was sent.' }
+    // Two kinds of deposit. Direct: nobody is named to finish it, the USDC goes to the depositor's own address. Through the receiver:
+    // only that contract may finish it, and it pays the depositor named in the hook data, minus the owner-set platform fee.
+    const receiver = bridgeReceiverFor(this.net, this.env)
+    const viaReceiver = receiver !== undefined && d.destinationCaller.toLowerCase() === `0x${receiver.slice(2).toLowerCase().padStart(64, '0')}`
+    if (!viaReceiver && d.destinationCaller.toLowerCase() !== ZERO_BYTES32) return { ok: false, status: 403, message: 'This transfer can only be minted by the address that was named when it was sent.' }
     if (d.mintRecipient === null || d.amount === null || d.amount === 0n) return { ok: false, status: 400, message: 'This message carries no USDC.' }
-    if (!this.perWallet.allow(`mint:${d.mintRecipient.toLowerCase()}`)) return { ok: false, status: 429, message: 'Too many mints for this wallet. Try again later, or mint it from your own wallet.' }
+    if (viaReceiver && (d.mintRecipient.toLowerCase() !== receiver.toLowerCase() || d.hook === null)) return { ok: false, status: 403, message: 'This deposit does not name the Tactora bridge receiver and a recipient.' }
+    const payee = viaReceiver && d.hook ? d.hook.to : d.mintRecipient
+    if (!this.perWallet.allow(`mint:${payee.toLowerCase()}`)) return { ok: false, status: 429, message: 'Too many mints for this wallet. Try again later, or mint it from your own wallet.' }
 
     const publicClient = this.client()
+    const target = viaReceiver && receiver ? { address: receiver, abi: bridgeReceiverAbi, functionName: 'finish' } : { address: arc.messageTransmitter, abi: messageTransmitterAbi, functionName: 'receiveMessage' }
     let gas: bigint
     try {
-      gas = await publicClient.estimateContractGas({ address: arc.messageTransmitter, abi: messageTransmitterAbi, functionName: 'receiveMessage', args: [message, attestation], account: a.account })
+      gas = await publicClient.estimateContractGas({ ...target, args: [message, attestation], account: a.account } as never)
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e)
       if (/nonce already used/i.test(text)) return { ok: false, status: 409, message: 'This transfer was already minted.' }
       return { ok: false, status: 422, message: 'Circle\'s attestation was not accepted by the chain, so nothing was sent.' }
     }
-    const recipient = d.mintRecipient
+    const recipient = payee
     const amount = d.amount
     return this.send(async () => {
-      const hash = await this.broadcast(a.account, publicClient, { address: arc.messageTransmitter, abi: messageTransmitterAbi, functionName: 'receiveMessage', args: [message, attestation], gas })
+      const hash = await this.broadcast(a.account, publicClient, { ...target, args: [message, attestation], gas })
       const reverted = await this.revertedAfter(publicClient, hash)
       if (reverted) return { ok: false as const, status: 502, message: 'The mint was sent but reverted on chain. Nothing changed.' }
       return { ok: true as const, hash, recipient, amount }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { concat, numberToHex, pad, type Address, type Hex } from 'viem'
-import { ARC_CCTP, ARC_DOMAIN, CCTP_ROUTES, decodeMessage, fastFee, FINALITY, isSaved, loadTransfers, maxFeeFor, parseIris, quoteFor, routeById, routesFor, saveTransfers, toBytes32, type FeeRow, type SavedTransfer } from '../src/trading/cctp'
+import { ARC_CCTP, ARC_DOMAIN, CCTP_ROUTES, decodeMessage, encodeHook, fastFee, platformFeeOf, FINALITY, isSaved, loadTransfers, maxFeeFor, parseIris, quoteFor, routeById, routesFor, saveTransfers, toBytes32, type FeeRow, type SavedTransfer } from '../src/trading/cctp'
 
 const A = '0x1111111111111111111111111111111111111111' as Address
 const B = '0x2222222222222222222222222222222222222222' as Address
@@ -30,6 +30,17 @@ describe('fees', () => {
     expect(fast.receive + fast.fee).toBe(fast.amount)
     const std = quoteFor(eth, 'standard', 10_000_000n, rows)!
     expect(std).toMatchObject({ fee: 0n, receive: 10_000_000n, maxFee: 0n })
+  })
+  test('the platform fee is taken from what Circle minted, rounded down like the contract, and the shown percentage is what a deposit signs', () => {
+    expect(platformFeeOf(10_000_000n, 10)).toBe(10_000n) // 0.10% of 10 USDC
+    expect(platformFeeOf(999n, 10)).toBe(0n) // rounds down
+    expect(platformFeeOf(10_000_000n, 0)).toBe(0n)
+    const q = quoteFor(eth, 'fast', 10_000_000n, rows, 10)!
+    expect(q).toMatchObject({ fee: 1_300n, platformBps: 10, platformFee: 9_998n, receive: 10_000_000n - 1_300n - 9_998n })
+    expect(q.receive + q.fee + q.platformFee).toBe(q.amount)
+    const std = quoteFor(eth, 'standard', 10_000_000n, rows, 25)!
+    expect(std).toMatchObject({ fee: 0n, platformFee: 25_000n, receive: 9_975_000n })
+    expect(quoteFor(eth, 'standard', 10_000_000n, rows)!.platformFee).toBe(0n) // no receiver: no platform fee
   })
   test('there is no Fast quote without Circle\'s number, on a chain without Fast, or when the fee would eat the amount', () => {
     expect(quoteFor(eth, 'fast', 10_000_000n, undefined)).toBeNull()
@@ -97,6 +108,17 @@ describe('bytes', () => {
     expect(caller.destinationCaller).toBe(pad(A, { size: 32 }))
     expect(decodeMessage(concat([header({ dst: 3 }), burnBody(A, 1n)]))!.destinationDomain).toBe(3)
     expect(decodeMessage(concat([header({ version: 2 }), burnBody(A, 1n)]))!.version).toBe(2)
+  })
+  test('the hook data of a deposit through the receiver is read back: who is paid and the fee cap that was signed', () => {
+    const hook = encodeHook(A, 25)
+    expect(hook.length).toBe(2 + 128)
+    const d = decodeMessage(concat([header({ caller: pad(B, { size: 32 }) }), burnBody(B, 5_000_000n), hook]))!
+    expect(d.hook).toEqual({ to: A, maxFeeBps: 25 })
+    expect(d.mintRecipient).toBe(B)
+    expect(decodeMessage(concat([header(), burnBody(A, 1n)]))!.hook).toBeNull() // a direct deposit has none
+    expect(decodeMessage(concat([header(), burnBody(A, 1n), '0x1234']))!.hook).toBeNull() // not the shape this app writes
+    const dirty = concat([header(), burnBody(A, 1n), pad('0x01', { size: 32 }), pad('0xffffff', { size: 32 })]) // a fee cap that does not fit 16 bits
+    expect(decodeMessage(dirty)!.hook).toBeNull()
   })
   test('a message with no burn body has no mint recipient, and junk is not a message', () => {
     expect(decodeMessage(header())).toMatchObject({ mintRecipient: null, amount: null })
