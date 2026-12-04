@@ -6,7 +6,7 @@
 import { openSession, wait } from './social/session'
 
 const IGNORE = [/favicon/i, /Download the React DevTools/i, /\[vite\]/i, /WebSocket connection to 'ws:\/\/localhost:5173/i]
-const pages = process.argv.slice(2).length ? process.argv.slice(2) : ['#/trade', '#/dashboard', '#/agent', '#/settings', '#/admin']
+const pages = process.argv.slice(2).length ? process.argv.slice(2) : ['#/trade', '#/bridge', '#/dashboard', '#/agent', '#/settings', '#/admin']
 let bad = 0
 for (const [w, h] of [
   [1440, 900],
