@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ArrowUp, ExternalLink, Loader2, Mic, Pencil, RotateCcw, ShieldCheck, SlidersHorizontal, Square, TerminalSquare, Volume2, VolumeX, X } from 'lucide-react'
+import { ArrowUp, ChevronRight, ExternalLink, Loader2, Mic, Pencil, RotateCcw, ShieldCheck, SlidersHorizontal, Square, TerminalSquare, Volume2, VolumeX, X } from 'lucide-react'
 import { formatUnits } from 'viem'
 import { clsx } from 'clsx'
 import { buildTxExplorerUrl } from '@/onchain-facts'
@@ -262,6 +262,10 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       { group: 'Manage', items: ['cancel order 12', 'cancel all orders', 'pause dca 3', 'resume dca 3', 'cancel dca 3', 'cancel all dca'] },
       { group: 'Look up', items: [`price ${sample}`, `holding ${sample}`, `estimate buy 100 USDC of ${sample}`, 'balance', 'orders', 'order 12', 'why order 12', 'dcas', 'tokens', 'status', 'history', 'fees', 'help'] },
       { group: 'Analytics', items: ['pnl', 'volume', 'allocation'] },
+      {
+        group: 'Strategies',
+        items: [`Buy $5 ${sample} if it dips 4%, set take-profit at +12% and stop-loss at -3%`, `TWAP buy $4 ${sample} over 2 hours`, `Scale into $4 ${sample} between $80,000 and $85,000 across 4 limit orders`, `Close 50% of my ${sample} position and move stop-loss to 1500`, 'Bridge 1,000 USDC from Arbitrum'],
+      },
     ],
     [sample],
   )
@@ -901,26 +905,25 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         </div>
       </section>
 
-      {/* Right column: permission, voice and commands, filling the height of the chat. */}
-      <aside className="thin-scroll hidden min-h-0 flex-col gap-3 overflow-y-auto pr-1 lg:flex" aria-label="Permission, voice and commands">
-        <PermissionSummary spent={spent} onEdit={() => setPanel('permission')} onReset={() => setSpent(0)} />
-        <section className="shrink-0 rounded-[22px] bg-panel p-4 shadow-card">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">Voice</h2>
-            <Badge tone={voiceOn ? 'up' : 'mute'}>{voiceOn ? 'Microphone on' : 'Microphone off'}</Badge>
-          </div>
-          <div className="mt-1">
+      {/* Right column: one frosted card with three quiet sections. It fits the height of the chat, so it never scrolls. */}
+      <aside className="hidden min-h-0 lg:block" aria-label="Permission, voice and commands">
+        <div className="glass flex h-full min-h-0 flex-col overflow-hidden rounded-[28px]">
+          <PermissionSummary spent={spent} onEdit={() => setPanel('permission')} onReset={() => setSpent(0)} />
+          <section className="shrink-0 border-t border-line/70 px-5 py-4" aria-label="Voice">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2.5 text-base font-semibold">
+                <SideIcon>
+                  <Mic className="h-4 w-4" aria-hidden="true" />
+                </SideIcon>
+                Voice
+              </h2>
+              <Badge tone={voiceOn ? 'up' : 'mute'}>{voiceOn ? 'Microphone on' : 'Microphone off'}</Badge>
+            </div>
             <Switch checked={!muted} onChange={(v) => setMuted(!v)} label="Speak the agent's replies" hint={canSpeak ? 'Tables are summed up in one sentence.' : 'This browser has no speech output.'} />
-          </div>
-          <p className="mt-1 text-xs text-mute">{voiceOn ? 'Press the microphone beside the box and say it in English, Bangla, Banglish or Hindi. ' : 'Add a Groq key on the backend to turn the microphone on. '}Speech only becomes text: a trade still needs the card and your tap, and a spoken yes never signs.</p>
-        </section>
-        <section className="flex min-h-[260px] flex-1 flex-col rounded-[22px] bg-panel p-4 shadow-card">
-          <h2 className="text-base font-semibold">Commands</h2>
-          <p className="mb-2 mt-0.5 text-xs text-mute">Tap one to put it in the box, change the numbers, then send.</p>
-          <div className="flex-1">
-            <CommandList groups={COMMANDS} onPick={insert} />
-          </div>
-        </section>
+            <p className="text-xs leading-relaxed text-mute">{voiceOn ? 'Press the microphone beside the box and speak. ' : 'A Groq key on the backend turns the microphone on. '}Speech only becomes text: a trade still needs the card and your tap.</p>
+          </section>
+          <CommandsCard groups={COMMANDS} onPick={insert} onAll={() => setPanel('commands')} />
+        </div>
       </aside>
 
       <Modal open={panel === 'permission'} onClose={() => setPanel(null)} title="Permission and limits">
@@ -940,7 +943,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   )
 }
 
-/** The grouped command examples. Used in the side column and in the phone's Commands sheet. */
+/** The grouped command examples, as a list of groups. Used in the phone's Commands sheet. */
 function CommandList({ groups, onPick }: { groups: { group: string; items: string[] }[]; onPick: (command: string) => void }) {
   return (
     <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
@@ -965,59 +968,122 @@ function CommandList({ groups, onPick }: { groups: { group: string; items: strin
   )
 }
 
-/** The side column's permission card: the grant at a glance, with Change (edit) and Revoke. The full form opens in a sheet. */
+/** A small rounded tile for a section's icon. */
+function SideIcon({ children }: { children: ReactNode }) {
+  return <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-raised text-ink">{children}</span>
+}
+
+/** The side column's command section: pick a group with one tap, tap a command to put it in the box. The full list opens in a sheet. */
+function CommandsCard({ groups, onPick, onAll }: { groups: { group: string; items: string[] }[]; onPick: (command: string) => void; onAll: () => void }) {
+  const [open, setOpen] = useState(0)
+  const g = groups[Math.min(open, groups.length - 1)]
+  const total = groups.reduce((n, x) => n + x.items.length, 0)
+  return (
+    <section className="flex min-h-0 flex-1 flex-col border-t border-line/70 px-5 py-4" aria-label="Commands">
+      <h2 className="flex items-center gap-2.5 text-base font-semibold">
+        <SideIcon>
+          <TerminalSquare className="h-4 w-4" aria-hidden="true" />
+        </SideIcon>
+        Commands
+      </h2>
+      <p className="mb-2.5 mt-1.5 text-xs text-mute">Tap one to put it in the box, change the numbers, then send.</p>
+      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Command groups">
+        {groups.map((x, i) => (
+          <button
+            key={x.group}
+            role="tab"
+            aria-selected={i === open}
+            onClick={() => setOpen(i)}
+            className={clsx('press min-h-[32px] rounded-full px-3 text-xs font-semibold', i === open ? 'bg-accent text-accent-ink' : 'bg-raised/80 text-ink hover:bg-raised')}
+          >
+            {x.group}
+          </button>
+        ))}
+      </div>
+      <ul className="mt-2.5 min-h-0 flex-1 space-y-1.5 overflow-hidden">
+        {g.items.slice(0, 5).map((c, i) => (
+          <li key={c} className={clsx(i >= 3 && '[@media(max-height:820px)]:hidden')}>
+            <button onClick={() => onPick(c)} title={c} className="press group flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl bg-raised/70 px-3 py-1.5 text-left hover:bg-raised">
+              <span className="num line-clamp-2 text-xs leading-snug">{c}</span>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-mute group-hover:text-ink" aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button onClick={onAll} className="press mt-2 min-h-[36px] shrink-0 self-start rounded-full px-1 text-xs font-semibold underline underline-offset-2 hover:text-mute">
+        All commands ({total})
+      </button>
+    </section>
+  )
+}
+
+/** The side column's permission section: the grant at a glance, with Edit and Revoke. The full form opens in a sheet. */
 function PermissionSummary({ spent, onEdit, onReset }: { spent: number; onEdit: () => void; onReset: () => void }) {
   const s = useSettings()
   const p = s.agent
   const active = isGrantActive(p, useNowSeconds(10_000) * 1000)
-  const row = (k: string, v: string) => (
-    <div className="flex items-center justify-between gap-3 border-b border-line py-1.5 text-xs last:border-b-0">
-      <span className="text-mute">{k}</span>
-      <span className="num text-right font-semibold">{v}</span>
+  const used = p.dailyLimit > 0 ? Math.min(100, (spent / p.dailyLimit) * 100) : 0
+  const stat = (k: string, v: string) => (
+    <div className="min-w-0 rounded-2xl bg-raised/60 px-3 py-2">
+      <div className="text-[11px] text-mute">{k}</div>
+      <div className="num truncate text-sm font-semibold" title={v}>
+        {v}
+      </div>
     </div>
   )
-  const used = p.dailyLimit > 0 ? Math.min(100, (spent / p.dailyLimit) * 100) : 0
   return (
-    <section className="shrink-0 rounded-[22px] bg-panel p-4 shadow-card">
+    <section className="shrink-0 px-5 py-4" aria-label="Permission">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Permission
+        <h2 className="flex items-center gap-2.5 text-base font-semibold">
+          <SideIcon>
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+          </SideIcon>
+          Permission
         </h2>
         <Badge tone={active ? 'up' : p.granted ? 'down' : 'mute'}>{active ? 'Granted' : p.granted ? 'Expired' : 'Not granted'}</Badge>
       </div>
       {active ? (
         <>
-          <div className="mt-2 rounded-xl border border-line px-3">
-            {row('Until', p.expiresAt ? new Date(p.expiresAt).toLocaleString() : 'You revoke it')}
-            {row('Before running', p.mode === 'auto' ? 'Run inside limits' : 'Ask "is this exact?"')}
-            {row('Largest command', `${p.maxPerCommand} USDC`)}
-            {row('Largest per day', `${p.dailyLimit} USDC`)}
-            {row('Used today', `${spent.toLocaleString(undefined, { maximumFractionDigits: 2 })} USDC`)}
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {stat('Largest command', `${p.maxPerCommand} USDC`)}
+            {stat('Largest per day', `${p.dailyLimit} USDC`)}
+            {stat('Before running', p.mode === 'auto' ? 'Inside limits' : 'Ask me first')}
+            {stat('Until', p.expiresAt ? new Date(p.expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'I revoke it')}
           </div>
-          <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-raised" role="img" aria-label={`${Math.round(used)} percent of today's limit used`}>
-            <div className="h-full rounded-full bg-accent" style={{ width: `${used}%` }} />
+          <div className="mt-3">
+            <div className="mb-1 flex items-baseline justify-between text-xs">
+              <span className="text-mute">Used today</span>
+              <span className="num font-semibold">
+                {spent.toLocaleString(undefined, { maximumFractionDigits: 2 })} of {p.dailyLimit} USDC
+              </span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-raised" role="img" aria-label={`${Math.round(used)} percent of today's limit used`}>
+              <div className="h-full rounded-full bg-accent" style={{ width: `${used}%` }} />
+            </div>
           </div>
-          <div className="mt-3 flex gap-2">
-            <Button className="min-h-[40px] flex-1 text-xs" onClick={onEdit}>
+          <div className="mt-3 flex items-center gap-2">
+            <Button className="min-h-[38px] flex-1 text-xs" onClick={onEdit}>
               <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
             </Button>
-            <Button variant="danger" className="min-h-[40px] flex-1 text-xs" onClick={() => s.setAgent({ ...p, granted: false })}>
+            <Button variant="danger" className="min-h-[38px] flex-1 text-xs" onClick={() => s.setAgent({ ...p, granted: false })}>
               Revoke
             </Button>
+            <button
+              aria-label="Reset today's usage"
+              title="Reset today's usage"
+              className="press grid h-[38px] w-[38px] shrink-0 place-items-center rounded-full bg-raised/80 text-mute hover:text-ink"
+              onClick={() => {
+                localStorage.removeItem('lumarc-agent-usage-v1')
+                onReset()
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           </div>
-          <button
-            className="mt-1.5 min-h-[28px] text-xs font-semibold underline underline-offset-2"
-            onClick={() => {
-              localStorage.removeItem('lumarc-agent-usage-v1')
-              onReset()
-            }}
-          >
-            Reset today's usage
-          </button>
         </>
       ) : (
         <>
-          <p className="mt-2 text-xs text-mute">Grant it once with limits you choose. Until then the agent can explain, look things up and prepare proposals, but it cannot act.</p>
+          <p className="mt-2.5 text-xs leading-relaxed text-mute">Grant it once with limits you choose. Until then the agent can explain, look things up and prepare proposals, but it cannot act.</p>
           <Button variant="primary" className="mt-3 min-h-[44px] w-full" onClick={onEdit}>
             Set up permission
           </Button>
