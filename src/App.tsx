@@ -59,7 +59,7 @@ function Shell() {
         Skip to content
       </a>
       <Header network={network} />
-      <main id="main" className={fitWindow ? 'h-[calc(100dvh-4rem)] w-full overflow-hidden px-3 pb-24 sm:px-6 md:h-[calc(100dvh-76px)] md:pb-3 lg:px-8' : `w-full px-3 pt-2 sm:px-6 lg:px-8 ${isConnected ? 'pb-28 md:pb-8' : 'pb-6'}`}>
+      <main id="main" className={fitWindow ? 'h-[calc(100dvh-4rem)] w-full overflow-hidden px-3 pb-[5.5rem] sm:px-6 md:h-[calc(100dvh-76px)] md:pb-3 lg:px-8' : `w-full px-3 pt-2 sm:px-6 lg:px-8 ${isConnected ? 'pb-28 md:pb-8' : 'pb-6'}`}>
         <PageFade key={page} pageKey={page} className={fitWindow ? 'h-full' : undefined}>
             <ErrorBoundary resetKey={page}>
               {page === 'home' && (reconnecting ? <Skeleton className="h-[60vh]" /> : showLanding ? <Landing /> : null)}

@@ -7,6 +7,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAccount, usePublicClient, useSwitchChain, useWalletClient } from 'wagmi'
 import { erc20Abi, type Address, type Hex } from 'viem'
 import { arc, arcTestnet } from 'viem/chains'
+import { toast } from 'sonner'
+import { formatToken } from './math'
 import { parseOnchainError } from './tx'
 import { bridgeReceiverAbi } from './bridgeReceiverAbi'
 import { ARC_CCTP, FINALITY, ZERO_BYTES32, encodeHook, loadTransfers, messageTransmitterAbi, parseIris, routeById, saveTransfers, toBytes32, tokenMessengerAbi, type Attestation, type CctpEnv, type CctpRoute, type FeeRow, type Quote, type SavedTransfer, type TransferState } from './cctp'
@@ -211,11 +213,14 @@ export function useBridgeRunner(network: NetworkConfig) {
           throw new Error('The burn reverted.')
         }
         patchTransfer(burn, { state: 'attesting' })
+        toast.success('Burn confirmed', { description: 'Circle is signing it. Follow it under Transfers.' })
         void qc.invalidateQueries({ queryKey: ['cctp-source'] })
         return { ...t, state: 'attesting' }
       } catch (e) {
         const m = parseOnchainError(e)
-        setError(m === 'Transaction cancelled.' ? 'You cancelled the request in your wallet.' : /insufficient funds/i.test(String((e as Error)?.message)) ? `Not enough ${route.chain.nativeCurrency.symbol} on ${route.label} for the network fee.` : m)
+        const msg = m === 'Transaction cancelled.' ? 'You cancelled the request in your wallet.' : /insufficient funds/i.test(String((e as Error)?.message)) ? `Not enough ${route.chain.nativeCurrency.symbol} on ${route.label} for the network fee.` : m
+        setError(msg)
+        toast.error('The deposit did not go through', { description: msg })
         return null
       } finally {
         setStep('idle')
@@ -255,6 +260,7 @@ export function useTransferWatcher(network: NetworkConfig) {
           const att = await fetchAttestation(t.env, route.domain, t.burnTx)
           if (att.destinationMintTxHash) {
             patchTransfer(t.id, { state: 'done', mintTx: att.destinationMintTxHash })
+            toast.success(`${formatToken(BigInt(t.receive), 6, 2)} USDC arrived on Arc`)
             void qc.invalidateQueries({ queryKey: ['balances'] })
             continue
           }
@@ -265,12 +271,14 @@ export function useTransferWatcher(network: NetworkConfig) {
             const out = await relayMint(network, att.message, att.attestation)
             if ('hash' in out) {
               patchTransfer(t.id, { state: 'done', mintTx: out.hash })
+              toast.success(`${formatToken(BigInt(t.receive), 6, 2)} USDC arrived on Arc`)
               void qc.invalidateQueries({ queryKey: ['balances'] })
             } else if (out.already) {
               patchTransfer(t.id, { state: 'done', note: 'Already minted.' })
             } else {
               // Not a failure of the transfer: the USDC is burned and attested. The trader can mint it from their own wallet.
               patchTransfer(t.id, { state: 'ready', note: out.error })
+              toast.message('Your USDC is burned and signed', { description: 'Tactora could not mint it for you just now. Open Transfers and mint it from your wallet.' })
             }
           }
         } catch {
@@ -310,6 +318,7 @@ export function useSelfMint(network: NetworkConfig) {
         const att = await fetchAttestation(t.env, route.domain, t.burnTx)
         if (att.status !== 'complete' || !att.message || !att.attestation) {
           setError("Circle's attestation is not ready yet.")
+          toast.message("Circle's attestation is not ready yet", { description: 'Try again in a moment.' })
           return
         }
         if (chainId !== network.chainId) await switchChainAsync({ chainId: network.chainId })
@@ -321,11 +330,14 @@ export function useSelfMint(network: NetworkConfig) {
         const r = await arcClient.waitForTransactionReceipt({ hash })
         if (r.status !== 'success') throw new Error('reverted')
         patchTransfer(t.id, { state: 'done', mintTx: hash })
+        toast.success(`${formatToken(BigInt(t.receive), 6, 2)} USDC arrived on Arc`)
         void qc.invalidateQueries({ queryKey: ['balances'] })
       } catch (e) {
         patchTransfer(t.id, { state: 'ready' })
         const m = parseOnchainError(e)
-        setError(m === 'Transaction cancelled.' ? 'You cancelled the request in your wallet.' : /insufficient funds/i.test(String((e as Error)?.message)) ? 'Arc needs a little USDC in this wallet to pay for the mint. Tactora\'s gasless mint is not available right now.' : m)
+        const msg = m === 'Transaction cancelled.' ? 'You cancelled the request in your wallet.' : /insufficient funds/i.test(String((e as Error)?.message)) ? "Arc needs a little USDC in this wallet to pay for the mint, and Tactora's gasless mint is not available right now." : m
+        setError(msg)
+        toast.error('Could not mint', { description: msg })
       } finally {
         setBusyId(null)
       }
