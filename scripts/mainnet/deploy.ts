@@ -23,6 +23,7 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { arc } from 'viem/chains'
 import { ARC_CCTP } from '../../src/trading/cctp'
 import { ordersAbi } from '../../src/trading/ordersAbi'
+const looseOrdersAbi: Abi = ordersAbi
 import { parseConfig, type MainnetConfig } from './config'
 
 const USDC: Address = '0x3600000000000000000000000000000000000000'
@@ -145,7 +146,7 @@ if (!ownerIsDeployer) console.log(`\nThe owner (${cfg.owner}) is ${deployer ? 'n
 
 // The owner's transactions, in order. Sent by the deployer when it is the owner, printed otherwise.
 interface OwnerCall { label: string; to: 'orders' | 'receiver'; data: Hex }
-const ordersCall = (label: string, functionName: string, args: unknown[]): OwnerCall => ({ label, to: 'orders', data: encodeFunctionData({ abi: ordersAbi, functionName, args } as never) })
+const ordersCall = (label: string, functionName: string, args: unknown[]): OwnerCall => ({ label, to: 'orders', data: encodeFunctionData({ abi: looseOrdersAbi, functionName, args }) })
 const plan: OwnerCall[] = [
   ordersCall('queue the USDC feed', 'queueTokenConfig', [USDC, cfg.usdcFeed, 172_800]),
   ...cfg.tokens.map((t) => ordersCall(`queue the ${t.symbol} feed`, 'queueTokenConfig', [t.address, t.feed, t.maxStalenessSeconds])),
@@ -172,7 +173,7 @@ if (problems > 0 || !deployer) {
 
 const wallet = createWalletClient({ account: deployer, chain: arc, transport: http(rpc, { timeout: 30_000 }) })
 const deployOne = async (label: string, a: { abi: Abi; bytecode: { object: Hex } }, args: unknown[]) => {
-  const hash = await wallet.deployContract({ abi: a.abi, bytecode: a.bytecode.object, args } as never)
+  const hash = await wallet.deployContract({ abi: a.abi, bytecode: a.bytecode.object, args })
   const r = await client.waitForTransactionReceipt({ hash })
   if (r.status !== 'success' || !r.contractAddress) throw new Error(`${label} deployment failed (tx ${hash})`)
   console.log(`  ${label} -> ${r.contractAddress} (tx ${hash}, block ${r.blockNumber})`)
@@ -197,7 +198,7 @@ for (const p of plan) {
   for (const l of rc.logs) {
     try {
       const ev = decodeEventLog({ abi: ordersAbi, data: l.data, topics: l.topics })
-      if (ev.eventName === 'ConfigQueued' || ev.eventName === 'ParamQueued') queued.push({ label: p.label, changeId: ev.args.changeId as Hex, eta: Number(ev.args.eta) })
+      if (ev.eventName === 'ConfigQueued' || ev.eventName === 'ParamQueued') queued.push({ label: p.label, changeId: ev.args.changeId, eta: Number(ev.args.eta) })
     } catch {
       /* a log from another contract */
     }

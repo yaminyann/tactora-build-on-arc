@@ -63,7 +63,7 @@ export function parseConfig(raw: unknown): { config: MainnetConfig | null; error
   const keeperFeeBps = int('keeperFeeBps', o.keeperFeeBps, 0, LIMITS.keeperFeeBps, 0)
   const keeperFlatFeeUnits = int('keeperFlatFeeUnits', o.keeperFlatFeeUnits, 0, LIMITS.keeperFlatFeeUnits, 10_000)
   const bridgeFeeBps = int('bridgeFeeBps', o.bridgeFeeBps, 0, LIMITS.bridgeFeeBps, 0)
-  const minOrderUsdc = String(o.minOrderUsdc ?? '1')
+  const minOrderUsdc = typeof o.minOrderUsdc === 'string' || typeof o.minOrderUsdc === 'number' ? String(o.minOrderUsdc) : '1'
   if (!/^[0-9]+(\.[0-9]{1,6})?$/.test(minOrderUsdc)) errors.push(`minOrderUsdc must be a USDC amount such as 1 or 0.5 (got ${minOrderUsdc})`)
   else if (parseUnits(minOrderUsdc, 6) > 10_000n * 10n ** 6n) errors.push('minOrderUsdc is above the contract maximum of 10000')
   const usdcFeed = addr('usdcFeed', o.usdcFeed)

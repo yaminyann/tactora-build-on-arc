@@ -481,7 +481,7 @@ const NO_SPARK: SparkResponse = { points: [], high: null, low: null }
 
 /** The "/" key focuses the search box (not while typing in another field). */
 export function useSlashFocus(focus: () => void) {
-  const stable = useCallback(focus, [focus])
+  const stable = useCallback(() => focus(), [focus])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return

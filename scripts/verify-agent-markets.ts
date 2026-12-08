@@ -110,7 +110,7 @@ try {
   const json = await ev<string>(`[...document.querySelectorAll('[role=log] pre code')].pop()?.textContent ?? ''`)
   let parsed: { title?: string; data?: unknown } = {}
   try {
-    parsed = JSON.parse(json)
+    parsed = JSON.parse(json) as typeof parsed
   } catch {
     // reported below
   }

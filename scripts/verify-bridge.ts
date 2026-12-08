@@ -28,7 +28,6 @@ const until = async (fn: () => Promise<boolean>, ms = 25_000) => {
 const body = (s: Session) => s.c.eval(`document.body.innerText`) as Promise<string>
 const type = (s: Session, value: string) =>
   s.c.eval(`(() => { const i = [...document.querySelectorAll('input')].find((x) => x.placeholder === '0.00'); if (!i) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, ${JSON.stringify(value)}); i.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
-const checked = (s: Session) => s.c.eval(`document.querySelector('[role=radio][aria-checked=true]')?.getAttribute('aria-label') ?? ''`) as Promise<string>
 const dialogName = (s: Session) => s.c.eval(`document.querySelector('[role=dialog]')?.getAttribute('aria-label') ?? ''`) as Promise<string>
 const escape = async (s: Session) => {
   await s.c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })

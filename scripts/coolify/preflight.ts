@@ -8,13 +8,14 @@
  * Exit code 1 when something must be fixed before deploying. Warnings do not fail the run.
  */
 import { readFileSync } from 'node:fs'
-import { createPublicClient, formatUnits, http, isAddress, type Address, type Hex } from 'viem'
+import { createPublicClient, formatUnits, http, isAddress, type Abi, type Address, type Hex } from 'viem'
 import { privateKeyToAddress } from 'viem/accounts'
 import { arc, arcTestnet } from 'viem/chains'
 import { parsePlatformFee } from '../../server/gateway/fee'
 import { NET_KEYS, NETS, keeperKeyEnvFor, ordersAddressFor, type NetKey } from '../../server/networks'
 import { ordersAbi } from '../../src/trading/ordersAbi'
 import { bridgeReceiverAbi } from '../../src/trading/bridgeReceiverAbi'
+const looseReceiverAbi: Abi = bridgeReceiverAbi
 import { ARC_CCTP } from '../../src/trading/cctp'
 import { bridgeReceiverFor, forwarderAddressFor, relayerKeyFor } from '../../server/relay'
 
@@ -164,7 +165,7 @@ async function checkBridge(client: Client, net: NetKey) {
     return
   }
   try {
-    const read = (functionName: string) => client.readContract({ address: receiver, abi: bridgeReceiverAbi, functionName } as never) as Promise<unknown>
+    const read = (functionName: string) => client.readContract({ address: receiver, abi: looseReceiverAbi, functionName })
     const [owner, fee, max, treasury, transmitter] = await Promise.all([read('owner'), read('feeBps'), read('MAX_FEE_BPS'), read('treasury'), read('transmitter')])
     const expected = ARC_CCTP[net === 'arc' ? 'mainnet' : 'testnet'].messageTransmitter
     if (String(transmitter).toLowerCase() !== expected.toLowerCase()) bad(`${label}: the bridge receiver points at ${String(transmitter)}, not Circle's MessageTransmitter ${expected}`)

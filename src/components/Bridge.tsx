@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAccount, usePublicClient } from 'wagmi'
-import { isAddress, type Address } from 'viem'
+import { isAddress } from 'viem'
 import { CIRCLE_CONNECTOR_ID } from '@/wallet/circleConnector'
 import { AlertTriangle, ArrowDownUp, ArrowRight, BadgeCheck, Check, ChevronDown, Circle, ExternalLink, Flame, ListChecks, Loader2, Sparkles, Trash2 } from 'lucide-react'
 import { clsx } from 'clsx'
@@ -306,7 +306,7 @@ export function BridgePanel({ network, preset, compact, lockDirection, onSelect 
 
   // Where the USDC lands: always the connected wallet, in both directions. There is no address to type, so a typo cannot send USDC to
   // an address nobody controls. A passkey wallet is a smart account that only exists on Arc, so it has no usable address on another chain.
-  const recipient = address && isAddress(address) && !passkey ? (address as Address) : undefined
+  const recipient = address && isAddress(address) && !passkey ? address : undefined
 
   let problem: string | null = null
   if (amount && units === null) problem = 'Enter a valid amount.'

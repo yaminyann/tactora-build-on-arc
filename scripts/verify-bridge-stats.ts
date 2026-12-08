@@ -32,7 +32,7 @@ const deploy = async (a: { abi: Abi; bytecode: { object: Hex } }, args: unknown[
   return { address: r.contractAddress, hash, block: r.blockNumber }
 }
 const send = async (address: Address, abi: Abi, functionName: string, args: unknown[]) => {
-  const hash = await wallet.writeContract({ address, abi, functionName, args } as never)
+  const hash = await wallet.writeContract({ address, abi, functionName, args })
   return pub.waitForTransactionReceipt({ hash })
 }
 
@@ -53,12 +53,12 @@ const message = (to: Address, amount: bigint, circleFee: bigint, maxFeeBps: numb
   const body = concat([toHex(1, { size: 4 }), pad('0x3333', { size: 32 }), self32, pad(toHex(amount), { size: 32 }), pad('0x4444', { size: 32 }), pad(toHex(circleFee), { size: 32 }), pad(toHex(circleFee), { size: 32 }), pad('0x00', { size: 32 })])
   return concat([header, body, encodeAbiParameters([{ type: 'address' }, { type: 'uint16' }], [to, maxFeeBps])])
 }
-const finish = (to: Address, amount: bigint, circleFee: bigint, cap: number) => send(receiver.address, bridgeReceiverAbi as Abi, 'finish', [message(to, amount, circleFee, cap), '0x1234'])
+const finish = (to: Address, amount: bigint, circleFee: bigint, cap: number) => send(receiver.address, bridgeReceiverAbi, 'finish', [message(to, amount, circleFee, cap), '0x1234'])
 
 // four deposits: alice 100 and 40 at 0.10%, then the owner raises the fee to 0.25% and bob 60 and alice 10 follow
 await finish(alice, 100_000_000n, 32_500n, 100) // Circle took 0.0325, so 99.9675 is minted
 await finish(alice, 40_000_000n, 0n, 100)
-await send(receiver.address, bridgeReceiverAbi as Abi, 'setFeeBps', [25])
+await send(receiver.address, bridgeReceiverAbi, 'setFeeBps', [25])
 await finish(bob, 60_000_000n, 0n, 100)
 await finish(alice, 10_000_000n, 0n, 10) // this one was shown 0.10% and is charged that, not the new 0.25%
 
@@ -67,7 +67,7 @@ const m1 = 99_967_500n
 const expected = { minted: m1 + 40_000_000n + 60_000_000n + 10_000_000n, fee: feeOf(m1, 10n) + feeOf(40_000_000n, 10n) + feeOf(60_000_000n, 25n) + feeOf(10_000_000n, 10n) }
 
 const stats = new BridgeStats('arc-testnet', {
-  client: pub as never,
+  client: pub,
   file: null,
   env: { VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET: receiver.address, VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET: receiver.hash },
 })

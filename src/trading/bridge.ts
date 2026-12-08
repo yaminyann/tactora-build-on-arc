@@ -326,7 +326,7 @@ export function useTransferWatcher(network: NetworkConfig) {
  * The trader mints a ready transfer from their own wallet: on Arc for a deposit (needs a little USDC there for the network fee when the
  * gasless service is off), on the other chain for a transfer out of Arc (needs that chain's own coin for the network fee).
  */
-export function useSelfMint(network: NetworkConfig) {
+export function useSelfMint(_network: NetworkConfig) {
   const { chainId, address } = useAccount()
   const { switchChainAsync } = useSwitchChain()
   const { data: wallet } = useWalletClient()
@@ -341,7 +341,7 @@ export function useSelfMint(network: NetworkConfig) {
       if (!other || !wallet || !address) return
       const out = t.dir === 'out'
       const { from, to } = endsOf(t.env, other, out ? 'out' : 'in')
-      const destClient = getPublicClient(config, { chainId: to.chain.id as never })
+      const destClient = getPublicClient(config, { chainId: to.chain.id })
       if (!destClient) return
       setError(null)
       setBusyId(t.id)

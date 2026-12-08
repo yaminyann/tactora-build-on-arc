@@ -18,7 +18,7 @@ for (const [w, h] of [
   s.c.on((m) => {
     const p = m.params as Record<string, unknown> | undefined
     if (m.method === 'Runtime.exceptionThrown') seen.push(`EXCEPTION ${JSON.stringify((p?.exceptionDetails as { exception?: { description?: string }; text?: string })?.exception?.description ?? (p?.exceptionDetails as { text?: string })?.text).slice(0, 300)}`)
-    if (m.method === 'Runtime.consoleAPICalled' && (p?.type === 'error' || p?.type === 'warning')) seen.push(`${String(p.type).toUpperCase()} ${JSON.stringify((p.args as { value?: unknown; description?: string }[]).map((a) => a.value ?? a.description).join(' ')).slice(0, 300)}`)
+    if (m.method === 'Runtime.consoleAPICalled' && (p?.type === 'error' || p?.type === 'warning')) seen.push(`${String(p.type).toUpperCase()} ${JSON.stringify((p.args as { value?: unknown; description?: string }[]).map((a) => (typeof a.value === "string" ? a.value : (a.description ?? JSON.stringify(a.value)))).join(' ')).slice(0, 300)}`)
     if (m.method === 'Log.entryAdded') {
       const e = p?.entry as { level?: string; text?: string; url?: string }
       if (e?.level === 'error') seen.push(`LOG ${e.text} ${e.url ?? ''}`.slice(0, 300))

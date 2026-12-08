@@ -6,10 +6,11 @@
  * conjured). A real deposit needs funds on a source chain; Circle's attestation cannot be forged, so that step is covered by the
  * Foundry tests with a transmitter stand-in (contracts/test/ArcBridgeReceiver.t.sol).
  */
-import { concat, createPublicClient, createWalletClient, encodeAbiParameters, http, pad, toHex, type Address, type Hex } from 'viem'
+import { concat, createPublicClient, createWalletClient, encodeAbiParameters, http, pad, toHex, type Abi, type Address, type Hex } from 'viem'
 import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts'
 import { arcTestnet } from 'viem/chains'
 import { bridgeReceiverAbi } from '../src/trading/bridgeReceiverAbi'
+const looseReceiverAbi: Abi = bridgeReceiverAbi
 import { ARC_CCTP } from '../src/trading/cctp'
 import harness from '../src/trading/testnet-harness.json'
 
@@ -25,7 +26,7 @@ const check = (name: string, ok: boolean, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' (' + detail.slice(0, 160) + ')' : ''}`)
   if (!ok) failures++
 }
-const read = (fn: string) => pub.readContract({ address: receiver, abi: bridgeReceiverAbi, functionName: fn } as never)
+const read = (fn: string) => pub.readContract({ address: receiver, abi: looseReceiverAbi, functionName: fn })
 const sets = async (bps: number) => {
   const hash = await wallet.writeContract({ address: receiver, abi: bridgeReceiverAbi, functionName: 'setFeeBps', args: [bps] })
   await pub.waitForTransactionReceipt({ hash })

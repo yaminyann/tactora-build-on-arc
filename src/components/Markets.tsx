@@ -32,7 +32,7 @@ import {
   type SortKey,
   type SortState,
 } from '@/trading/markets'
-import { Badge, Button, Empty, Modal, Notice, Panel, Segmented, Skeleton } from './ui'
+import { Badge, Empty, Notice, Panel, Segmented, Skeleton } from './ui'
 import { Pager } from './Pager'
 import { TokenBase } from './TokenIcon'
 import { MarketTicker } from './MarketTicker'
