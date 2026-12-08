@@ -117,3 +117,51 @@ describe('passkey wallet configuration', () => {
     expect(sponsorGas(TESTNET, { VITE_CIRCLE_SPONSOR_GAS: 'false' })).toBe(false)
   })
 })
+
+describe('the Client Key must match the network', () => {
+  const TEST = { VITE_CIRCLE_CLIENT_KEY: 'TEST_CLIENT_KEY:aa:bb' }
+  const LIVE = { VITE_CIRCLE_CLIENT_KEY: 'LIVE_CLIENT_KEY:aa:bb' }
+  test('a test key works on testnet only, a live key on mainnet only', async () => {
+    const { circleKeyMatchesChain } = await import('../src/wallet/circle')
+    expect(circleKeyMatchesChain(TESTNET, TEST)).toBe(true)
+    expect(circleKeyMatchesChain(MAINNET, TEST)).toBe(false)
+    expect(circleKeyMatchesChain(MAINNET, LIVE)).toBe(true)
+    expect(circleKeyMatchesChain(TESTNET, LIVE)).toBe(false)
+  })
+  test("Circle's own refusal is explained in plain words", async () => {
+    const { passkeyErrorMessage } = await import('../src/wallet/passkeyErrors')
+    const msg = passkeyErrorMessage({ message: 'Invalid parameters were provided to the RPC method.', details: 'TEST_API key cannot be used with blockchain mainnets, or LIVE_API key cannot be used with blockchain testnets.' })
+    expect(msg).toMatch(/test key/i)
+    expect(msg).toMatch(/Testnet/)
+  })
+})
+
+describe('the name given to a passkey wallet', () => {
+  const store = new Map<string, string>()
+  const shim = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }
+  test('is remembered by credential id and shown for the signed-in passkey only', async () => {
+    const g = globalThis as { localStorage?: unknown; sessionStorage?: unknown }
+    const before = { l: g.localStorage, s: g.sessionStorage }
+    g.localStorage = shim
+    g.sessionStorage = shim
+    try {
+      const { rememberPasskeyName, currentPasskeyName, setSessionCredential } = await import('../src/wallet/circle')
+      setSessionCredential({ id: 'cred-1', publicKey: '0x01' } as never)
+      expect(currentPasskeyName()).toBeNull()
+      rememberPasskeyName('cred-1', '  Amina   Rahman ')
+      expect(currentPasskeyName()).toBe('Amina Rahman')
+      setSessionCredential({ id: 'cred-2', publicKey: '0x02' } as never)
+      expect(currentPasskeyName()).toBeNull()
+      setSessionCredential({ id: 'cred-1', publicKey: '0x01' } as never)
+      expect(currentPasskeyName()).toBe('Amina Rahman')
+      // Signing out forgets the credential, not the name
+      setSessionCredential(null)
+      expect(currentPasskeyName()).toBeNull()
+      rememberPasskeyName('cred-3', '   ')
+      expect(JSON.parse(store.get('lumarc-passkey-names-v1') ?? '{}')['cred-3']).toBeUndefined()
+    } finally {
+      g.localStorage = before.l
+      g.sessionStorage = before.s
+    }
+  })
+})

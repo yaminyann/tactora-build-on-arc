@@ -19,6 +19,8 @@ Files: [`Dockerfile`](../Dockerfile) (targets `web` and `api`), [`docker-compose
 
 Scaling: `api` is stateless (sessions, rate limits and cache are in Redis), so it can run several replicas. The keeper and the indexer can run 2 replicas each as hot standbys (`KEEPER_REPLICAS`, `INDEXER_REPLICAS`): a Redis lock picks one leader, and a per-order claim stops two keepers filling the same order. Without `REDIS_URL` (plain `bun run server`) everything runs in one process as before. See [scaling.md](scaling.md) for keeper sharding.
 
+> **Added 2026-12-08.** The api service also reads `GROQ_API_KEY` and `AGENT_STT_*` (the Agent microphone), `USER_SESSION_TTL_HOURS` (Agent sign-in, default seven days), `RATE_LIMIT_SCALE`, `HTTP_IDLE_TIMEOUT_S` and `GECKO_CALLS_PER_MIN` (market data budget); `TACTORA_TAG` pins both images to a build. nginx waits up to 75 s on `/api` (the model reply streams) and accepts 4 MB bodies (voice clips). The Images workflow runs on pushes to `main`; run it by hand (Actions > Images > Run workflow) for another branch.
+
 ## 1. Prepare the environment file
 
 On your machine, in the repository:

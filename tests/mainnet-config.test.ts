@@ -27,7 +27,7 @@ describe('the mainnet configuration', () => {
   test('filled in, it is accepted, with the defaults the runbook recommends', () => {
     const r = parseConfig(filled())
     expect(r.errors).toEqual([])
-    expect(r.config).toMatchObject({ owner: A, treasury: B, configDelaySeconds: 172_800, protocolFeeBps: 10, keeperFeeBps: 0, keeperFlatFeeUnits: 10_000, minOrderUsdc: '1', bridgeFeeBps: 10 })
+    expect(r.config).toMatchObject({ owner: A, treasury: B, configDelaySeconds: 172_800, protocolFeeBps: 10, keeperFeeBps: 0, keeperFlatFeeUnits: 10_000, minOrderUsdc: '1', bridgeFeeBps: 0 })
     expect(r.config?.tokens).toHaveLength(1)
     expect(r.config?.swapTargets).toHaveLength(2)
     expect(r.warnings).toEqual([])

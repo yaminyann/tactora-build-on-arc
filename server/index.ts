@@ -41,6 +41,7 @@ import { listProviders } from './automation/providers'
 import { metrics, RateLimiter, TtlCache } from './scale'
 import { isOperator, originAllowed, parseList, resolveClientIp } from './security'
 import { Relayer, bridgeReceiverFor } from './relay'
+import { BridgeWatcher } from './bridge-watch'
 import { bridgeStatsFor } from './bridge-stats'
 import { CCTP_ROUTES, IRIS_HOST, parseIris, ARC_DOMAIN, type CctpEnv } from '../src/trading/cctp'
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
@@ -65,6 +66,7 @@ import { recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
 import { createTokenList } from './gateway/tokens'
 import { DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
+import { activityFor, buildBoard, sparkFor, trendFor } from './market/board'
 import { parsePlatformFee } from './gateway/fee'
 import { cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
 import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './agent-voice'
@@ -196,6 +198,8 @@ const sessions = new AdminSessions(adminList.addresses, { store: redisConfigured
 // accepted through the contract's own signature check on the network the visitor is on.
 const userSessions = new UserSessions({
   store: redisConfigured() ? redisUserSessionStore : undefined,
+  persistPath: `${process.env.DATA_DIR ?? './data'}/user-sessions.json`,
+  sessionTtlMs: Number(process.env.USER_SESSION_TTL_HOURS) > 0 ? Number(process.env.USER_SESSION_TTL_HOURS) * 3_600_000 : undefined,
   verify: defaultVerify((address, message, signature, chainId) => {
     const id = chainId !== undefined && CHAIN_NAMES[chainId] ? chainId : NETS[defaultNet].chainId
     return publicClientFor(id).verifyMessage({ address: address as Address, message, signature })
@@ -251,7 +255,38 @@ function netOf(url: URL, bodyChainId?: unknown): NetKey | null {
   return net && apiNets.includes(net) ? net : null
 }
 const relayers = new Map<NetKey, Relayer>()
+/** One server-side bridge watcher per network: it finishes a deposit (mints on Arc) after the browser tab has been closed. */
+const bridgeWatchers = new Map<NetKey, BridgeWatcher>()
+function bridgeWatcherFor(net: NetKey): BridgeWatcher {
+  let w = bridgeWatchers.get(net)
+  if (!w) {
+    const env: CctpEnv = net === 'arc' ? 'mainnet' : 'testnet'
+    const relayer = relayers.get(net) ?? relayers.set(net, new Relayer(net)).get(net)!
+    w = new BridgeWatcher({
+      env,
+      attest: async (domain, tx) => parseIris(await irisMessages(env, domain, tx)),
+      mint: async (message, attestation) => {
+        const out = await relayer.mint({ message, attestation })
+        return out.ok ? { ok: true } : { ok: false, status: out.status }
+      },
+    })
+    w.start()
+    bridgeWatchers.set(net, w)
+  }
+  return w
+}
 const cctpCache = new TtlCache<unknown>(3_000, 200, 'cctp')
+/** One read of Circle's attestation service, cached for a few seconds so many tabs and the server-side watcher cost Circle one request. */
+function irisGet(target: string, isFees: boolean): Promise<unknown> {
+  return cctpCache.get(target, async () => {
+    const res = await fetch(target, { signal: AbortSignal.timeout(10_000), headers: { accept: 'application/json' } })
+    // Circle answers 404 for a burn it has not seen yet: that is "pending", not an error.
+    if (res.status === 404) return isFees ? null : { messages: [] }
+    if (!res.ok) throw new Error(`iris ${res.status}`)
+    return (await res.json()) as unknown
+  })
+}
+const irisMessages = (env: CctpEnv, domain: number, tx: string) => irisGet(`${IRIS_HOST[env]}/v2/messages/${domain}?transactionHash=${tx.toLowerCase()}`, false)
 const badNetwork = () => json({ error: { code: 'NETWORK_NOT_SERVED', message: `This backend serves: ${apiNets.map((n) => NETS[n].label).join(', ')}.` } }, 400)
 
 function startLocalKeeper() {
@@ -437,7 +472,7 @@ const server = Bun.serve({
     const isRpc = rpcMatch !== null
     const isUserAuth = req.method === 'POST' && url.pathname.startsWith('/auth/user/')
     const isChatStore = url.pathname === '/chat'
-    const isRelaySubmit = req.method === 'POST' && (url.pathname === '/relay/submit' || url.pathname === '/relay/mint')
+    const isRelaySubmit = req.method === 'POST' && (url.pathname === '/relay/submit' || url.pathname === '/relay/mint' || url.pathname === '/relay/watch')
     const isLlmAdmin = url.pathname.startsWith('/admin/agent-llm')
     const isAdminPath = url.pathname.startsWith('/admin/')
     if (req.method !== 'GET' && !isSwapReport && !isChat && !isTranscribe && !isRpc && !isUserAuth && !isChatStore && !isRelaySubmit && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
@@ -513,18 +548,16 @@ const server = Bun.serve({
       // so this is not an open proxy. The answers are cached for a few seconds so many tabs cost Circle one request.
       const env = url.searchParams.get('env') as CctpEnv | null
       const domain = Number(url.searchParams.get('domain'))
-      if ((env !== 'testnet' && env !== 'mainnet') || !CCTP_ROUTES.some((r) => r.env === env && r.domain === domain)) return json({ error: { code: 'INPUT_INVALID', message: 'env must be testnet or mainnet, and domain a supported source chain.' } }, 400)
+      if ((env !== 'testnet' && env !== 'mainnet') || (domain !== ARC_DOMAIN && !CCTP_ROUTES.some((r) => r.env === env && r.domain === domain))) return json({ error: { code: 'INPUT_INVALID', message: 'env must be testnet or mainnet, and domain a supported source chain.' } }, 400)
+      // Fees can be asked for a burn on Arc too (Arc to another chain): then `dst` names that other chain. Otherwise the burn ends on Arc.
+      const dstRaw = url.searchParams.get('dst')
+      const dst = dstRaw === null ? ARC_DOMAIN : Number(dstRaw)
+      if (url.pathname === '/cctp/fees' && (dst === domain || (dst !== ARC_DOMAIN && !CCTP_ROUTES.some((r) => r.env === env && r.domain === dst)) || (dst === ARC_DOMAIN && domain === ARC_DOMAIN))) return json({ error: { code: 'INPUT_INVALID', message: 'dst must be a supported chain other than the source.' } }, 400)
       const isFees = url.pathname === '/cctp/fees'
       const txHash = url.searchParams.get('tx') ?? ''
       if (!isFees && !/^0x[0-9a-fA-F]{64}$/.test(txHash)) return json({ error: { code: 'INPUT_INVALID', message: 'tx must be a 32-byte transaction hash.' } }, 400)
-      const target = isFees ? `${IRIS_HOST[env]}/v2/burn/USDC/fees/${domain}/${ARC_DOMAIN}` : `${IRIS_HOST[env]}/v2/messages/${domain}?transactionHash=${txHash.toLowerCase()}`
-      const body = await cctpCache.get(target, async () => {
-        const res = await fetch(target, { signal: AbortSignal.timeout(10_000), headers: { accept: 'application/json' } })
-        // Circle answers 404 for a burn it has not seen yet: that is "pending", not an error.
-        if (res.status === 404) return isFees ? null : { messages: [] }
-        if (!res.ok) throw new Error(`iris ${res.status}`)
-        return (await res.json()) as unknown
-      }).catch(() => undefined)
+      const target = isFees ? `${IRIS_HOST[env]}/v2/burn/USDC/fees/${domain}/${dst}` : `${IRIS_HOST[env]}/v2/messages/${domain}?transactionHash=${txHash.toLowerCase()}`
+      const body = await irisGet(target, isFees).catch(() => undefined)
       if (body === undefined) return json({ error: { code: 'ATTESTATION_UNAVAILABLE', message: "Circle's attestation service did not answer. Try again in a moment." } }, 502)
       if (isFees) return json({ rows: Array.isArray(body) ? body.filter((r: unknown) => typeof (r as { finalityThreshold?: unknown })?.finalityThreshold === 'number' && typeof (r as { minimumFee?: unknown })?.minimumFee === 'number').map((r) => ({ finalityThreshold: (r as { finalityThreshold: number }).finalityThreshold, minimumFee: (r as { minimumFee: number }).minimumFee })) : [] })
       return json(parseIris(body))
@@ -548,6 +581,14 @@ const server = Bun.serve({
         body = await req.json()
       } catch {
         return json({ error: { code: 'INPUT_INVALID', message: 'The body must be JSON.' } }, 400)
+      }
+      if (url.pathname === '/relay/watch') {
+        // The browser hands over a confirmed burn so the server can finish it even if the tab is closed. See server/bridge-watch.ts.
+        const b = (body ?? {}) as { domain?: unknown; tx?: unknown }
+        const result = bridgeWatcherFor(net).add(typeof b.domain === 'number' ? b.domain : -1, typeof b.tx === 'string' ? b.tx : '')
+        if (result === 'invalid') return json({ error: { code: 'INPUT_INVALID', message: 'domain must be a supported source chain and tx a 32-byte transaction hash.' } }, 400)
+        if (result === 'full') return json({ error: { code: 'WATCH_FULL', message: 'The server is following as many deposits as it can. Your browser will finish this one.' } }, 503)
+        return json({ ok: true, watching: true })
       }
       if (url.pathname === '/relay/mint') {
         const minted = await relayer.mint(body)
@@ -912,6 +953,28 @@ const server = Bun.serve({
         const names = new Map(listed.map((t) => [t.address.toLowerCase(), t.name]))
         const pools = await dexData.topMarkets(chainId, listed, { limit: 8 })
         return json({ markets: pools.map((p) => ({ ...p, name: names.get(p.token) ?? p.symbol })) }, 200, { 'cache-control': 'public, max-age=30' })
+      } catch {
+        metrics.http.upstreamErrors += 1
+        return json({ error: { code: 'MARKET_DATA_UNAVAILABLE', message: 'Market data is temporarily unavailable.' } }, 502)
+      }
+    }
+
+    if (url.pathname === '/market/board' || url.pathname === '/market/spark' || url.pathname === '/market/trend' || url.pathname === '/market/activity') {
+      // The Markets page: every token on Arc with a real pool (price, change, volume, liquidity), a sparkline with 24h high and low per token,
+      // and an hourly volume trend of the busiest pools. Real pool data only; a token without a pool is not listed.
+      const chainId = Number(url.searchParams.get('chainId'))
+      if (!Number.isInteger(chainId) || !dexData.supports(chainId) || !tokenList.supports(chainId)) return json({ markets: [], totalVolume24hUsd: 0, totalLiquidityUsd: 0, chainId })
+      try {
+        if (url.pathname === '/market/spark') {
+          const token = url.searchParams.get('token') ?? ''
+          if (!/^0x[0-9a-fA-F]{40}$/.test(token)) return json({ error: { code: 'INPUT_INVALID', message: 'a token address is required' } }, 400)
+          return json(await sparkFor(dexData, chainId, token), 200, { 'cache-control': 'public, max-age=60' })
+        }
+        const listed = await tokenList.get(chainId)
+        const board = await buildBoard(dexData, chainId, listed)
+        if (url.pathname === '/market/trend') return json(await trendFor(dexData, board), 200, { 'cache-control': 'public, max-age=60' })
+        if (url.pathname === '/market/activity') return json(await activityFor(dexData, chainId, listed, board), 200, { 'cache-control': 'public, max-age=60' })
+        return json(board, 200, { 'cache-control': 'public, max-age=30' })
       } catch {
         metrics.http.upstreamErrors += 1
         return json({ error: { code: 'MARKET_DATA_UNAVAILABLE', message: 'Market data is temporarily unavailable.' } }, 502)

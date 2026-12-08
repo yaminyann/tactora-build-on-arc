@@ -34,7 +34,7 @@ if (h.bridgeReceiver && process.env.TESTNET_REDEPLOY !== 'true') {
 }
 const treasury = (process.env.TESTNET_TREASURY ?? h.treasury ?? account.address) as Address
 if (!isAddress(treasury)) throw new Error('the treasury is not an address')
-const feeBps = Number(process.env.TESTNET_BRIDGE_FEE_BPS ?? 10)
+const feeBps = Number(process.env.TESTNET_BRIDGE_FEE_BPS ?? 0)
 if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps > 100) throw new Error('TESTNET_BRIDGE_FEE_BPS must be 0 to 100')
 
 const art = JSON.parse(await readFile('contracts/out/ArcBridgeReceiver.sol/ArcBridgeReceiver.json', 'utf8')) as { abi: Abi; bytecode: { object: Hex } }

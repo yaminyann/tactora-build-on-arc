@@ -112,7 +112,7 @@ Keeper fees per fill come from execution logs. Wallet swaps made elsewhere are n
 
 ## Design system
 
-A soft glass trading terminal, written up in [DESIGN.md](../DESIGN.md): a lavender and peach wash behind one rounded frame, frosted panels with white cards, pill controls, a near-black primary action, DM Sans with tabular numbers, mint and butter candles. Light is the default; a dark theme ships too. The Trade page is a chart card (token, big price, timeframe chips, chart), a row of market cards (`MarketStrip.tsx`) and the order tabs on the left, and the order form and account on the right.
+A soft glass trading terminal, written up in [DESIGN.md](../DESIGN.md): a lavender and peach wash behind one rounded frame, frosted panels with white cards, pill controls, a near-black primary action, DM Sans with tabular numbers, mint and butter candles. Light is the default; a dark theme ships too. The Trade page is a chart card (token, big price, timeframe chips, chart), the Markets price tape along the bottom (`MarketTradeTicker.tsx`, every coin pressable) and the order tabs on the left, and the order form and account on the right.
 
 ## Accessibility and responsiveness
 

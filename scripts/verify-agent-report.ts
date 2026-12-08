@@ -60,7 +60,7 @@ const hover = async (groupLabel: string, fraction: number) =>
 try {
   await s.go('#/agent', 7000)
   await s.c.eval(`(() => { const real = window.fetch.bind(window); window.fetch = (u, i) => String(u).includes('/api/pnl') ? Promise.resolve(new Response(${JSON.stringify(JSON.stringify(fake))}, { status: 200, headers: { 'content-type': 'application/json' } })) : real(u, i); return true })()`)
-  check('the signed-in thread is open', await until(async () => (await s.c.eval(`Boolean(sessionStorage.getItem('tactora-chat-session'))`)) as boolean, 30_000))
+  check('the signed-in thread is open', await until(async () => (await s.c.eval(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)) as boolean, 30_000))
 
   // 1. PnL: KPI cards, a curve with a hover readout, bars per token.
   await say('pnl')

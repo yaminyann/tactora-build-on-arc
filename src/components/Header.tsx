@@ -16,6 +16,7 @@ import { Skeleton } from './ui'
 export function usePageLinks(): { id: Page; label: string }[] {
   const { isConnected } = useAccount()
   const links: { id: Page; label: string }[] = [
+    { id: 'markets', label: 'Markets' },
     { id: 'trade', label: 'Trade' },
     { id: 'dashboard', label: 'Dashboard' },
     { id: 'agent', label: 'Agent' },

@@ -6,6 +6,7 @@
  */
 import { useCallback, useMemo } from 'react'
 import { useAccount, usePublicClient } from 'wagmi'
+import { useQueryClient } from '@tanstack/react-query'
 import { erc20Abi, formatUnits, type Address, type Hex } from 'viem'
 import type { NetworkConfig, TokenInfo } from '../networks'
 import { useTokenList } from '../tokens'
@@ -31,6 +32,9 @@ import { DCA_REASON, DCA_STATUS_LABEL, DcaStatus, FREQUENCIES, ORDER_REASON, ORD
 import type { AgentScope } from '../agent-permission'
 import type { Amount, Intent } from './parser'
 import { HELP_LINES } from './parser'
+import { BOARD_KEY, useMainnetBoard, type BoardResponse } from '../markets'
+import { findMarket, highLow, loadMarketBook } from './marketData'
+import { compareAnswer, marketAnswer, marketsAnswer } from './marketAnswers'
 
 export interface RunResult {
   summary: string
@@ -58,7 +62,7 @@ export interface AnswerTable extends ActivityTable {
   page: number
   pages: number
   total: number
-  kind: 'history' | 'fees'
+  kind: 'history' | 'fees' | 'data'
 }
 export type Answer = { lines: [string, string][]; text?: string; table?: AnswerTable; note?: string; report?: ReportData; /** The sentence the voice reads instead of the table or charts. */ spoken?: string }
 
@@ -72,6 +76,9 @@ export function useAgentEngine(network: NetworkConfig) {
   const tx = useTx(network)
   const { slippageBps, expiryDays } = useSettings()
   const tokens = useTokenList(network).tokens
+  const qc = useQueryClient()
+  // On Testnet the Mainnet pool board is read too, so a request for a Mainnet-only token gets a clear answer instead of "unknown token".
+  useMainnetBoard(network.isTestnet)
   const account = useAccountSummary(network)
   const protocol = useProtocolConfig(network)
   const health = useBackendHealth()
@@ -96,10 +103,14 @@ export function useAgentEngine(network: NetworkConfig) {
       const hits = all.filter((t) => t.symbol.toLowerCase() === name.toLowerCase())
       if (hits.length === 1) return { token: hits[0] }
       if (hits.length > 1) return { error: `More than one token is called ${name}. Use its contract address:\n${hits.map((t) => `${t.symbol} ${t.address}`).join('\n')}` }
+      if (network.isTestnet) {
+        const known = qc.getQueryData<BoardResponse>(BOARD_KEY)?.markets.find((m) => m.symbol.toLowerCase() === name.toLowerCase())
+        if (known) return { error: `${known.symbol} is an Arc Mainnet market (real data: ${known.priceUsd > 0 ? '$' + known.priceUsd.toPrecision(4) : 'no price'}). It has no token on ${network.label}, so I cannot trade it here and nothing was prepared. Switch the network to Mainnet in the header (real funds), then ask again.` }
+      }
       const sample = all.slice(0, 5).map((t) => t.symbol).join(', ')
       return { error: `I do not know a token called "${name}" on ${network.label}. Tradable here: ${sample}${all.length > 5 ? ', ...' : ''}.` }
     },
-    [network.label, tokens, q.symbol],
+    [network.label, network.isTestnet, tokens, q.symbol, qc],
   )
 
   const balanceOf = useCallback(
@@ -685,7 +696,12 @@ export function useAgentEngine(network: NetworkConfig) {
       }
       if (intent.kind === 'price') {
         const r = resolveToken(intent.token)
-        if ('error' in r) return { lines: [], text: r.error }
+        if ('error' in r) {
+          // Not tradable here, but it may be a market on Arc: answer with its real market data instead of a dead end.
+          const book = await loadMarketBook(qc, network)
+          const row = findMarket(book.rows, intent.token, network)
+          return row ? marketAnswer(row, await highLow(row), network) : { lines: [], text: r.error }
+        }
         const lines: [string, string][] = []
         if (client && network.ordersAddress) {
           const o = await readOracle(client, network.ordersAddress, r.token.address)
@@ -810,6 +826,20 @@ export function useAgentEngine(network: NetworkConfig) {
           return { lines: [], text: tr(lang, 'estimateDown') }
         }
       }
+      if (intent.kind === 'markets' || intent.kind === 'market' || intent.kind === 'compare') {
+        const book = await loadMarketBook(qc, network)
+        if (book.rows.length === 0) return { lines: [], text: 'I cannot read Arc market data right now. I will not guess prices, so please try again in a moment.' }
+        if (intent.kind === 'markets') return marketsAnswer(book.rows, intent.view, network)
+        const miss = (w: string) => ({ lines: [] as [string, string][], text: `I do not see a market called "${w}" on Arc. Say "markets" to list the ones with a pool.` })
+        const a = findMarket(book.rows, intent.kind === 'market' ? intent.token : intent.a, network)
+        if (!a) return miss(intent.kind === 'market' ? intent.token : intent.a)
+        if (intent.kind === 'market') return marketAnswer(a, await highLow(a), network)
+        const b = findMarket(book.rows, intent.b, network)
+        if (!b) return miss(intent.b)
+        if (a.key === b.key) return { lines: [], text: 'That is the same market twice. Name two different tokens to compare.' }
+        const [hlA, hlB] = await Promise.all([highLow(a), highLow(b)])
+        return compareAnswer(a, b, hlA, hlB, network)
+      }
       if (intent.kind === 'pnl' || intent.kind === 'volume' || intent.kind === 'allocation') {
         if (!address) return { lines: [], text: tr(lang, 'connectHistory') }
         const ctx: ReportContext = { lang, tokens, quote: q, prices: Object.fromEntries(Object.entries(account.prices).map(([k, v]) => [k, v?.status === 'ok' ? v.price18 : undefined])) }
@@ -859,7 +889,7 @@ export function useAgentEngine(network: NetworkConfig) {
       }
       return { lines: [] }
     },
-    [address, account, q, network, tokens, client, resolveToken, resolveAmount, slippageBps, health.data],
+    [address, account, q, network, tokens, client, resolveToken, resolveAmount, slippageBps, health.data, qc],
   )
 
   return { buildPlan, answer, connected: Boolean(address), busy: tx.busy }

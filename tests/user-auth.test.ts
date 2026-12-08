@@ -72,7 +72,7 @@ describe('visitor sign-in for the agent conversation', () => {
     if (!c3.ok) throw new Error('no challenge')
     const r3 = await s.login(acct.address, c3.nonce, await acct.signMessage({ message: c3.message }))
     if (!r3.ok) throw new Error('login failed')
-    t += 25 * 3_600_000
+    t += 8 * 24 * 3_600_000
     expect(await s.verify(r3.token)).toBeNull()
   })
 
@@ -82,5 +82,52 @@ describe('visitor sign-in for the agent conversation', () => {
     const c = await s.challenge(acct.address)
     if (!c.ok) throw new Error('no challenge')
     expect((await s.login(acct.address, c.nonce, '0x1234')).ok).toBe(false)
+  })
+})
+
+describe('one signature per week, and a restart does not sign anyone out', () => {
+  const file = `${process.env.TEMP ?? '/tmp'}/tactora-user-sessions-${Date.now()}.json`
+
+  async function login(s: UserSessions) {
+    const c = await s.challenge(acct.address)
+    if (!c.ok) throw new Error('no challenge')
+    const r = await s.login(acct.address, c.nonce, await acct.signMessage({ message: c.message }))
+    if (!r.ok) throw new Error('no login')
+    return r
+  }
+
+  test('the default session lasts seven days', async () => {
+    let t = 1_000_000
+    const s = sessions({ now: () => t })
+    const r = await login(s)
+    expect(r.expiresAt - t).toBe(7 * 24 * 3_600_000)
+    t += 6 * 24 * 3_600_000
+    expect(await s.verify(r.token)).not.toBeNull()
+    t += 2 * 24 * 3_600_000
+    expect(await s.verify(r.token)).toBeNull()
+  })
+
+  test('a session survives a new process (file), and the file holds no usable token', async () => {
+    const { readFileSync, rmSync } = await import('node:fs')
+    const a = new UserSessions({ persistPath: file, verify: defaultVerify(async () => false) })
+    const r = await login(a)
+    const b = new UserSessions({ persistPath: file, verify: defaultVerify(async () => false) })
+    expect((await b.verify(r.token))?.address).toBe(acct.address.toLowerCase())
+    expect(readFileSync(file, 'utf8')).not.toContain(r.token)
+    // Signing out removes it for the next process as well
+    await b.logout(r.token)
+    const c = new UserSessions({ persistPath: file, verify: defaultVerify(async () => false) })
+    expect(await c.verify(r.token)).toBeNull()
+    rmSync(file, { force: true })
+  })
+
+  test('an expired or damaged file is ignored, never trusted', async () => {
+    const { writeFileSync, rmSync } = await import('node:fs')
+    writeFileSync(file, '{not json')
+    expect(await new UserSessions({ persistPath: file, verify: defaultVerify(async () => false) }).verify('x')).toBeNull()
+    writeFileSync(file, JSON.stringify({ ['a'.repeat(64)]: { address: acct.address, expires: 1 } }))
+    const s = new UserSessions({ persistPath: file, verify: defaultVerify(async () => false) })
+    expect(await s.verify('anything')).toBeNull()
+    rmSync(file, { force: true })
   })
 })

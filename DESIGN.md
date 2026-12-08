@@ -16,7 +16,7 @@ Design read: a soft glass trading terminal. A lavender and peach wash across the
 | Type | DM Sans for everything, regular weight for big numbers (price is 44 to 56px), tabular numerals (`.num`). No monospace, no tracked capitals |
 | Numbers | Big amount fields with the unit on the right (`Field`), plain label and value rows (`Row`), no boxes around summaries |
 | Charts | Candles in mint (`--candle-up`) and butter (`--candle-down`), a faint horizontal grid only, a dashed black crosshair with a black price label |
-| Markets row | Four white cards under the chart (`MarketStrip.tsx`): pair, change pill, price and a sparkline from the same candle feed. Click one to switch the chart and the form |
+| Price tape | The Markets page's marquee (`MarketTicker.tsx`) fixed along the bottom of Trade and Markets: logo, symbol, price and 24h change, pauses under the pointer, every coin a button that loads it into the terminal (`MarketTradeTicker.tsx`) |
 
 ## Colour
 
@@ -34,7 +34,7 @@ Tokens live in `src/index.css` (`:root` light, `.dark` dark) as space-separated 
 | `--candle-up` / `--candle-down` | `62 199 165` / `247 209 103` | Candles and sparklines |
 | `--brand` | `91 63 208` | The Tactora purple, allowed as text and in the logo |
 
-The accent is chosen in Settings: Ink (default), or one of the logo colours `#7138FF`, `#963BFF`, `#C18AFF`, `#E5C5FF`. It always carries its own text colour (`ACCENTS` in `settings.tsx`). Names from older builds map to the brand purple. Both light and dark ship; light is the default.
+The accent is chosen in Settings: Ink (default), or one of the logo colours `#7138FF`, `#963BFF`, `#C18AFF`, `#E5C5FF`. It always carries its own text colour (`ACCENTS` in `settings.tsx`). Names from older builds map to the brand purple. Both light and dark ship; light is the default. Dark is obsidian and slate (page 8 9 12, card 16 18 23, raised 26 29 36, hairline 40 44 54, soft indigo brand 143 153 255), neutral rather than violet, with one faint indigo glow.
 
 ## Rules
 

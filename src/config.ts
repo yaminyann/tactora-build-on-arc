@@ -5,7 +5,7 @@
 import { fallback, http, createConfig } from 'wagmi'
 import { arbitrum, arbitrumSepolia, base, baseSepolia, mainnet, optimism, optimismSepolia, polygon, sepolia } from 'wagmi/chains'
 import { arc, arcTestnet } from 'viem/chains'
-import { injected } from 'wagmi/connectors'
+import { injected, walletConnect } from 'wagmi/connectors'
 import { getChain } from './onchain-facts'
 import { circleEnabled } from './wallet/circle'
 import { circlePasskey } from './wallet/circleConnector'
@@ -37,12 +37,16 @@ function transportFor(urls: string[], proxyNetwork: 'arc-testnet' | 'arc') {
 const testnetUrls = rpcUrls(env.VITE_RPC_URL_ARC_TESTNET, getChain(arcTestnet.id)?.rpcUrls[0], arcTestnet.rpcUrls.default.http[0])
 const mainnetUrls = rpcUrls(env.VITE_RPC_URL_ARC, getChain(arc.id)?.rpcUrls[0], arc.rpcUrls.default.http[0])
 
+/** WalletConnect (phone and desktop wallets that are not in this browser). Offered only when the operator sets a free project id from cloud.reown.com. */
+const walletConnectId = env.VITE_WALLETCONNECT_PROJECT_ID?.trim()
+export const walletConnectEnabled = Boolean(walletConnectId)
+
 export const config = createConfig({
   // The other chains are the places a bridge deposit can come from (src/trading/cctp.ts). The wallet is asked to switch to one only
   // while a deposit is being sent, and Ethereum mainnet also serves ENS names.
   chains: [arcTestnet, arc, mainnet, sepolia, base, baseSepolia, arbitrum, arbitrumSepolia, optimism, optimismSepolia, polygon],
   // The passkey wallet is offered only when the operator has set a Circle Client Key. Browser wallets always work.
-  connectors: [injected(), ...(circleEnabled ? [circlePasskey({ rpcUrls: { [arcTestnet.id]: testnetUrls[0], [arc.id]: mainnetUrls[0] } })] : [])],
+  connectors: [injected(), ...(walletConnectId ? [walletConnect({ projectId: walletConnectId, showQrModal: true, metadata: { name: 'Tactora', description: 'Non-custodial trading terminal on Arc', url: typeof window === 'undefined' ? 'https://tactora.xyz' : window.location.origin, icons: [] } })] : []), ...(circleEnabled ? [circlePasskey({ rpcUrls: { [arcTestnet.id]: testnetUrls[0], [arc.id]: mainnetUrls[0] } })] : [])],
   // viem splits a multicall into requests of at most 1 KB of calldata by default, so one table refresh became
   // four or five requests. 16 KB keeps each refresh to a single request.
   batch: { multicall: { batchSize: 16_384, wait: 25 } },

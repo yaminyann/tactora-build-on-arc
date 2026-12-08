@@ -24,3 +24,12 @@ powershell.cmd
 .bridge-fixture.json
 deploy/mainnet-config.json
 deploy/mainnet-deployment.json
+
+# Screenshots written by the scripts/verify-*.ts browser checks (regenerated on every run)
+brand/social/shots/verify-*.png
+
+# Promo film sources and renders (hundreds of MB, not part of the app)
+tactora-promo/
+
+# Scratch files from local end-to-end runs
+.tmp-e2e*

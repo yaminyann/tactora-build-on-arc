@@ -17,6 +17,9 @@ import { canonicalizeIntent, didYouMean, interpretChat, startsWithCommandWord, t
 import { askAgentModelStream } from '@/trading/agent/llm'
 import { useAgentEngine, type Plan } from '@/trading/agent/engine'
 import { detectLanguage, readLookup, tr, type Lang } from '@/trading/agent/lang'
+import { applyFormat, executionSteps, extractFormat, walletPrompt, type FormattableAnswer, type OutputFormat } from '@/trading/agent/formats'
+import { readMarketLookup } from '@/trading/agent/marketIntent'
+import { useMainnetBoard } from '@/trading/markets'
 import { afterFor, chipsAfter, type After } from '@/trading/agent/chips'
 import { pct } from '@/trading/agent/fees'
 import type { Chip, Msg, TableData } from '@/trading/agent/messages'
@@ -236,6 +239,14 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     }
   }, [account, network, tokens])
   const symbols = useMemo(() => chatCtx.tokens.map((t) => t.symbol), [chatCtx.tokens])
+  // Every market the Agent can talk about: this network's tokens and the Arc pools (Mainnet data). Used only to read market questions.
+  const board = useMainnetBoard()
+  const marketTokens = useMemo(() => {
+    const seen = new Set(chatCtx.tokens.map((t) => t.symbol.toLowerCase()))
+    return [...chatCtx.tokens, ...(board.data?.markets ?? []).filter((m) => !seen.has(m.symbol.toLowerCase())).map((m) => ({ symbol: m.symbol, name: m.name }))]
+  }, [chatCtx.tokens, board.data])
+  // The last read-only answer as the engine gave it, so "as json" or "make it a table" can show the same data another way.
+  const lastAnswer = useRef<{ a: FormattableAnswer; intent: Intent } | null>(null)
 
   // A bracket's entry may fill while this page is closed. When it has, offer the take-profit and stop-loss as one OCO order for exactly
   // the coins it bought. Nothing is sent: the offer is a button that goes through the same readback and signature as any order.
@@ -261,13 +272,15 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       { group: 'DCA', items: [`dca 1 USDC into ${sample} daily for 7 days`] },
       { group: 'Manage', items: ['cancel order 12', 'cancel all orders', 'pause dca 3', 'resume dca 3', 'cancel dca 3', 'cancel all dca'] },
       { group: 'Look up', items: [`price ${sample}`, `holding ${sample}`, `estimate buy 100 USDC of ${sample}`, 'balance', 'orders', 'order 12', 'why order 12', 'dcas', 'tokens', 'status', 'history', 'fees', 'help'] },
+      { group: 'Arc markets', items: ['markets', 'top gainers', 'top losers', 'markets volume', `market ${sample}`, `compare ${sample} ${tokens[1]?.symbol ?? 'WETH'}`] },
+      { group: 'Choose the format', items: ['markets as a table', 'balance as json', 'orders in bullet points', 'top gainers briefly', `buy 10 USDC of ${sample} step by step`, 'as json'] },
       { group: 'Analytics', items: ['pnl', 'volume', 'allocation'] },
       {
         group: 'Strategies',
         items: [`Buy $5 ${sample} if it dips 4%, set take-profit at +12% and stop-loss at -3%`, `TWAP buy $4 ${sample} over 2 hours`, `Scale into $4 ${sample} between $80,000 and $85,000 across 4 limit orders`, `Close 50% of my ${sample} position and move stop-loss to 1500`, 'Bridge 1,000 USDC from Arbitrum'],
       },
     ],
-    [sample],
+    [sample, tokens],
   )
 
   const push = chat.push
@@ -333,7 +346,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   )
 
   const startAction = useCallback(
-    async (text: string, intent: Intent, lang: Lang, skipGrantCheck = false) => {
+    async (text: string, intent: Intent, lang: Lang, skipGrantCheck = false, format: OutputFormat | null = null) => {
       if (!engine.connected) {
         // The strategy is still understood without a wallet, so show how it was read.
         const view = describeIntent(intent, symbols)
@@ -358,6 +371,8 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
           return
         }
         const id = addProposal(intent, text, plan, gate.autoRun, lang)
+        // "step by step": the same proposal, with its life laid out in order next to the terms.
+        if (format === 'steps' || format === 'bullets') say(executionSteps(plan).map((t, i) => (format === 'steps' ? `${i + 1}. ${t}` : `- ${t}`)).join('\n'))
         if (gate.autoRun) {
           setThinking(false)
           await run(id, plan)
@@ -430,30 +445,44 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     [chat],
   )
 
+  /** Draws an answer in the format asked for (or its own default). The data is the engine's; a format only rearranges it. */
+  const showAnswer = useCallback(
+    (intent: Intent, answer: FormattableAnswer, lang: Lang, lead?: string, format: OutputFormat | null = null) => {
+      const a = applyFormat(answer, format)
+      const after: After = afterFor(intent)
+      const table = a.table ? { head: a.table.head, rows: a.table.rows, page: a.table.page, pages: a.table.pages, total: a.table.total, kind: a.table.kind } : undefined
+      const chips = chipsAfter(after, lang, { symbol: 'token' in intent ? intent.token : undefined, page: table?.page, pages: table?.pages })
+      const spoken = a.spoken && !table ? a.spoken : table ? [tr(lang, 'spokenTable', { count: table.rows.length, total: table.total, page: table.page, pages: table.pages }), a.spoken].filter(Boolean).join(' ') : a.lines.length ? [a.text, ...a.lines.slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('. ') : (format ? a.spoken : undefined)
+      say([lead, a.text].filter(Boolean).join('\n'), { lines: a.lines.length ? a.lines : undefined, table, report: a.report, note: a.note, chips, spoken })
+    },
+    [say],
+  )
+
   const answerReadOnly = useCallback(
-    async (intent: Intent, lang: Lang, lead?: string) => {
+    async (intent: Intent, lang: Lang, lead?: string, format: OutputFormat | null = null) => {
       setThinking(true)
       try {
         const a = await engine.answer(intent, lang)
-        const after: After = afterFor(intent)
-        const table = a.table ? { head: a.table.head, rows: a.table.rows, page: a.table.page, pages: a.table.pages, total: a.table.total, kind: a.table.kind } : undefined
-        const chips = chipsAfter(after, lang, { symbol: 'token' in intent ? intent.token : undefined, page: table?.page, pages: table?.pages })
-        const spoken = a.spoken && !table ? a.spoken : table ? [tr(lang, 'spokenTable', { count: table.rows.length, total: table.total, page: table.page, pages: table.pages }), a.spoken].filter(Boolean).join(' ') : a.lines.length ? [a.text, ...a.lines.slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('. ') : undefined
-        say([lead, a.text].filter(Boolean).join('\n'), { lines: a.lines.length ? a.lines : undefined, table, report: a.report, note: a.note, chips, spoken })
+        lastAnswer.current = { a, intent }
+        showAnswer(intent, a, lang, lead, format)
       } finally {
         setThinking(false)
       }
     },
-    [engine, say],
+    [engine, showAnswer],
   )
 
   const submit = useCallback(
     async (raw: string, opts: { display?: string; voice?: boolean } = {}) => {
-      const text = raw.trim()
-      if (!text || thinking) return
+      const original = raw.trim()
+      if (!original || thinking) return
+      // "as a table", "in bullets", "as json", "briefly", "step by step": the wording is taken out, so the rest is read as an ordinary request,
+      // and the answer is shown that way afterwards.
+      const fx = extractFormat(original)
+      const text = fx.text || original
       setInput('')
       if (inputRef.current) inputRef.current.style.height = ''
-      const shown = (opts.display ?? text).trim()
+      const shown = (opts.display ?? original).trim()
       const lang = detectLanguage(shown)
       setLastLang(lang)
       langRef.current = lang
@@ -461,6 +490,11 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       // Only the button signs. A "yes" that came from the microphone is explained, not obeyed.
       if (YES.test(text)) return void (opts.voice ? say(tr(lang, 'voiceConfirm')) : await confirmLatest(lang))
       if (NO.test(text)) return cancelLatest(lang)
+      if (fx.reformatLast) {
+        const last = lastAnswer.current
+        if (!last) return void say('There is no earlier answer to show another way yet. Ask for something first, for example "markets" or "balance", then say "as a table" or "as json".', { chips: chipsAfter('idle', lang) })
+        return void showAnswer(last.intent, last.a, lang, undefined, fx.format)
+      }
 
       // 1. The strict grammar. 2. A look-up in any supported language. 3. Plain wording, read by fixed rules (free).
       // 4. The operator's optional model. Every action ends in the same place: one command of the grammar, a readback, a wallet signature.
@@ -471,7 +505,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       const strict = parseCommand(text)
       if (strict.ok) intent = canonicalizeIntent(strict.intent, chatCtx.tokens)
       else {
-        const look = readLookup(text, symbols)
+        const look = readMarketLookup(text, marketTokens) ?? readLookup(text, symbols)
         if (look) intent = look
         else {
           const rules = interpretChat(text, chatCtx)
@@ -496,7 +530,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         if (!intent && modelOn) {
           setThinking(true)
           try {
-            const out = await askAgentModelStream(shown, symbols, chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token() }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)))
+            const out = await askAgentModelStream(shown, marketTokens.map((t) => t.symbol), chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token() }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)))
             const p = out.command ? parseCommand(out.command) : null
             const chips: Chip[] = out.suggestions.length ? out.suggestions : chipsAfter('idle', lang)
             if (p?.ok && out.command) {
@@ -537,7 +571,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         drawer.open({ amount: intent.amount ?? undefined, source: intent.source ?? undefined })
         return void say(`${lead ? lead + '\n' : ''}I opened the deposit panel${intent.amount ? ` with ${intent.amount} USDC` : ''}${intent.source ? ` from ${intent.source}` : ''}. Check the amount and the amount that arrives, then confirm in your wallet. I never send it myself.`, { chips: chipsAfter('idle', lang) })
       }
-      if (isReadOnly(intent)) return void (await answerReadOnly(intent, lang, lead))
+      if (isReadOnly(intent)) return void (await answerReadOnly(intent, lang, lead, fx.format))
 
       // A new action replaces any readback still waiting, so a stray "yes" can only confirm the latest command.
       for (const m of chat.snapshot()) {
@@ -546,9 +580,9 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
           plans.current.delete(m.id)
         }
       }
-      await startAction(source, intent, lang)
+      await startAction(source, intent, lang, false, fx.format)
     },
-    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, modelOn, network.isTestnet, answerReadOnly, startAction, drawer],
+    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, marketTokens, modelOn, network.isTestnet, answerReadOnly, showAnswer, startAction, drawer],
   )
 
   // The microphone. The clip becomes text, and the text goes through submit() exactly like typing: same parser, same card, same buttons.
@@ -1151,6 +1185,13 @@ function ConfirmCard({ m, network, symbols, onConfirm, onCancel, onEdit }: { m: 
             </li>
           ))}
         </ul>
+      )}
+
+      {m.state === 'waiting' && (
+        <div className="mt-2 rounded-lg border border-line bg-raised p-2.5 text-xs" data-testid="wallet-prompt">
+          <div className="font-semibold">Your wallet will ask: {walletPrompt(m.plan).headline}</div>
+          <p className="mt-0.5 text-mute">{walletPrompt(m.plan).detail}</p>
+        </div>
       )}
 
       {m.state === 'waiting' && (

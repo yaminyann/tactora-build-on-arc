@@ -65,7 +65,7 @@ try {
   await s.click('Use another wallet', 'document.querySelector("[role=dialog]")')
   check('"Use another wallet" shows the connect list with the detected wallet', await until(async () => /Connect a wallet/.test(await s.c.eval(`document.querySelector('[role=dialog]')?.getAttribute('aria-label') ?? ''`) as string) && /Test Wallet/.test(await dialog(s)), 8000))
   t = await dialog(s)
-  check('the list is plain: wallets, the network line, no gradients or fake badges', /Wallets/.test(t) && /Arc Testnet/.test(t) && /Test funds, no value/.test(t))
+  check('the list is plain: wallets, the network line, no gradients or fake badges', /wallets/i.test(t) && /Arc Testnet/.test(t) && /Test funds, no value/.test(t))
   await s.shot('verify-wallet-connect')
   await s.c.eval(`(() => { const b = [...document.querySelectorAll('[role=dialog] button')].find((x) => x.textContent.startsWith('Test Wallet')); b?.click(); return Boolean(b) })()`)
   check('choosing the wallet connects and closes the dialog', await until(async () => !(await hasDialog(s)) && ((await s.c.eval(`document.querySelector('header').innerText`)) as string).match(/0x[0-9a-fA-F]{4}\.\.\.[0-9a-fA-F]{4}/) !== null, 15_000))
@@ -76,7 +76,7 @@ try {
   await s.click('Disconnect', 'document.querySelector("[role=dialog]")')
   check('Disconnect closes the dialog and the header offers Connect wallet', await until(async () => !(await hasDialog(s)) && /Connect wallet/.test((await s.c.eval(`document.querySelector('header').innerText`)) as string), 8000))
   await headerButton(s)
-  check('disconnected: the same button opens the connect list', await until(async () => /Wallets/.test(await dialog(s)), 5000))
+  check('disconnected: the same button opens the connect list', await until(async () => /wallets/i.test(await dialog(s)), 5000))
 } finally {
   await s.close()
 }

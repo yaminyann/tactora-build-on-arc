@@ -73,25 +73,28 @@ for (const [w, h] of [[1280, 720], [1366, 768]] as const) {
 const s = await openSession(1280, 720, 1)
 try {
   await s.go('#/bridge', 5000)
+  await s.c.eval(`localStorage.setItem('tactora-bridge-direction', 'in'); location.reload()`)
+  await wait(3000)
   await until(async () => /You receive on Arc/.test(await body(s)))
-  // One tap picks the pair
-  const radios = (await s.c.eval(`[...document.querySelectorAll('[role=radiogroup][aria-label="From chain"] [role=radio]')].map((r) => r.getAttribute('aria-label') + (r.querySelector('svg, img') ? ' +logo' : ' NOLOGO')).join('|')`)) as string
-  check('the From side is one tap per chain, each with its logo', radios === 'From Ethereum Sepolia +logo|From Base Sepolia +logo|From Arbitrum Sepolia +logo|From OP Sepolia +logo', radios)
-  check('the To side names Arc and wears its logo', /Arc Testnet/.test((await s.c.eval(`document.querySelector('[aria-label^="To:"]')?.getAttribute('aria-label') ?? ''`)) as string) && ((await s.c.eval(`document.querySelectorAll('[aria-label^="To:"] svg').length`)) as number) >= 1)
-  await s.c.eval(`document.querySelector('[role=radio][aria-label="From Base Sepolia"]').click()`)
-  check('one tap switches the pair, and the guide follows it', await until(async () => /Base Sepolia/.test(await checked(s)) && /burned on Base Sepolia/i.test(await body(s)), 4000))
-  await s.c.eval(`document.querySelector('[role=radio][aria-label="From Base Sepolia"]').focus()`)
-  await s.c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
-  await s.c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
-  check('the arrow keys move the choice too', await until(async () => /Arbitrum Sepolia/.test(await checked(s)), 3000))
-  await s.c.eval(`document.querySelector('[role=radio][aria-label="From Base Sepolia"]').click()`)
+  // The chain is picked from a short menu with logos; the loop button swaps the direction
+  const openMenu = () => s.c.eval(`document.querySelector('button[aria-label^="From chain"]')?.click()`)
+  await openMenu()
+  const options = (await s.c.eval(`[...document.querySelectorAll('[role=listbox] [role=option]')].map((r) => r.textContent.trim() + (r.querySelector('svg, img') ? ' +logo' : ' NOLOGO')).join('|')`)) as string
+  check('the From menu lists each chain with its logo', options === 'Ethereum Sepolia +logo|Base Sepolia +logo|Arbitrum Sepolia +logo|OP Sepolia +logo', options)
+  check('the To side names Arc and wears its logo', /Arc Testnet/.test(await body(s)) && ((await s.c.eval(`document.querySelectorAll('main section[aria-label=Bridge] svg, main section[aria-label=Bridge] img').length`)) as number) >= 2)
+  await s.c.eval(`[...document.querySelectorAll('[role=listbox] [role=option]')].find((o) => /Base Sepolia/.test(o.textContent)).click()`)
+  check('picking a chain switches the pair, and the guide follows it', await until(async () => /From chain: Base Sepolia/.test((await s.c.eval(`document.querySelector('button[aria-label^="From chain"]')?.getAttribute('aria-label') ?? ''`)) as string) && /burned on Base Sepolia/i.test(await body(s)), 4000))
 
   await type(s, '10')
   check("Circle's live Fast fee is read and shown as a percentage", await until(async () => /Circle Fast fee \(0\.\d{3}%\)/.test(await body(s)), 20_000))
   const q = await body(s)
   const circle = /Circle Fast fee[^\n]*\n?\s*([\d.]+) USDC/.exec(q)?.[1]
   const recv = /You receive on Arc\s*([\d.,]+) USDC/.exec(q)?.[1]
-  if (receiver) {
+  if (receiver && chainFeeBps === 0) {
+    // A free bridge: the fee line is a badge in words, and the amount that arrives is 10 minus Circle's fee only.
+    check('a fee of zero on the receiver shows the "0.00 Protocol Fee · Free Bridge" badge', /0\.00 Protocol Fee · Free Bridge/.test(q))
+    check("with a free bridge the amount that arrives is 10 minus Circle's fee", Boolean(circle && recv) && Math.abs(10 - Number(circle) - Number(recv)) < 1e-9, `10 - ${circle} = ${recv}`)
+  } else if (receiver) {
     const m = /Tactora fee \(([\d.]+)%\)\s*([\d.]+) USDC/.exec(q)
     check('the Tactora fee shown is the fee the bridge receiver contract holds', Boolean(m) && Math.abs(Number(m![1]) - (chainFeeBps ?? -1) / 100) < 1e-9, `${m?.[1]}% on screen, ${chainFeeBps} bps on chain`)
     check('the amount that arrives is exactly 10 minus both fees', Boolean(circle && m && recv) && Math.abs(10 - Number(circle) - Number(m![2]) - Number(recv)) < 1e-9, `10 - ${circle} - ${m?.[2]} = ${recv}`)
@@ -106,7 +109,9 @@ try {
   await wait(500)
   const std = await body(s)
   check('Standard is free at Circle: no Circle fee, the wait is minutes', /Circle fee\s*None/.test(std) && /15 to 20 minutes/.test(std))
-  if (receiver) {
+  if (receiver && chainFeeBps === 0) {
+    check('the free-bridge badge is still shown on Standard and the full amount arrives', /Free Bridge/.test(std) && /You receive on Arc\s*10 USDC/.test(std))
+  } else if (receiver) {
     check('the Tactora fee is still shown on Standard and the amount that arrives drops by exactly it', (() => {
       const m = /Tactora fee \(([\d.]+)%\)\s*([\d.]+) USDC/.exec(std)
       const r = /You receive on Arc\s*([\d.,]+) USDC/.exec(std)?.[1]
@@ -136,6 +141,20 @@ try {
   await escape(s)
   check('Escape closes it', await until(async () => (await dialogName(s)) === '', 3000))
 
+  // The other way: from Arc to another chain, with the loop button
+  const attr = (sel: string) => s.c.eval(`document.querySelector(${JSON.stringify(sel)})?.getAttribute('aria-label') ?? ''`) as Promise<string>
+  await s.c.eval(`document.querySelector('button[aria-label^="Switch direction"]').click()`)
+  check('the loop button swaps the direction: the chain menu moves to the To side', await until(async () => /To chain: Base Sepolia/.test(await attr('button[aria-label^="To chain"]')), 4000))
+  check('a transfer out has no address field: it goes to the connected wallet', (await s.c.eval(`document.querySelector('#bridge-recipient') === null && /Arrives at your connected wallet/.test(document.body.innerText)`)) === true)
+  check('the guide follows the direction: burned on Arc, minted on the other chain', await until(async () => /burned on Arc Testnet/i.test(await body(s)) && /minted on Base Sepolia/i.test(await body(s)), 4000))
+  await type(s, '10')
+  check('the quote reads "You receive on" the other chain, with no platform fee', await until(async () => /You receive on Base/.test(await body(s)) && /Free Bridge/.test(await body(s)), 20_000))
+  const out = await fits(s)
+  check('the page still fits in the other direction, no page scroll and nothing hidden', out.doc && out.bridge === true, JSON.stringify(out))
+  await s.shot('verify-bridge-out')
+  await s.c.eval(`document.querySelector('button[aria-label^="Switch direction"]').click()`)
+  check('the loop button swaps back to a deposit', await until(async () => /From chain: Base Sepolia/.test(await attr('button[aria-label^="From chain"]')), 4000))
+
   // Invalid input
   await type(s, 'abc')
   check('a bad amount is refused with a sentence', await until(async () => /Enter a valid amount/.test(await body(s)), 4000))
@@ -153,7 +172,7 @@ try {
 
   // Bridge is one more link in the header, after the three that matter most
   const nav = (await s.c.eval(`[...document.querySelectorAll('header nav[aria-label=Pages] button')].map((b) => b.textContent.trim()).join('|')`)) as string
-  check('the header lists Trade, Dashboard, Agent, then Bridge (and Admin for an admin wallet)', nav === 'Trade|Dashboard|Agent|Bridge' || nav === 'Trade|Dashboard|Agent|Bridge|Admin', nav)
+  check('the header lists Markets, Trade, Dashboard, Agent, then Bridge (and Admin for an admin wallet)', nav === 'Markets|Trade|Dashboard|Agent|Bridge' || nav === 'Markets|Trade|Dashboard|Agent|Bridge|Admin', nav)
 } finally {
   await s.close()
 }

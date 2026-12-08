@@ -7,7 +7,7 @@
   "keeperFeeBps": 0,
   "keeperFlatFeeUnits": 10000,
   "minOrderUsdc": "1",
-  "bridgeFeeBps": 10,
+  "bridgeFeeBps": 0,
   "usdcFeed": "FILL_IN: the Chainlink USDC/USD feed on Arc mainnet. Check its decimals() and that its heartbeat suits maxStalenessSeconds",
   "tokens": [
     {
@@ -25,7 +25,7 @@
     "owner": "The order contract and the bridge receiver both get this owner. Ownership moves in two steps afterwards (offer, accept), and renouncing is disabled.",
     "protocolFeeBps": "0.10% = 10. Ceiling in the contract: 300 (3%). Queued behind configDelaySeconds when the owner is the deployer.",
     "keeperFlatFeeUnits": "USDC units, 6 decimals: 10000 = 0.01 USDC per execution. Ceiling 1000000 (1 USDC).",
-    "bridgeFeeBps": "0.10% = 10. Ceiling 100 (1%). The owner can change it any time with one transaction, no redeploy.",
+    "bridgeFeeBps": "Free bridge: 0. (Ceiling 100 = 1%.) The owner can change it any time with one transaction, no redeploy.",
     "swapTargets": "KyberSwap router and the 0x AllowanceHolder, both checked against their own documentation. Only reviewed routers: never a token contract.",
     "tokens": "Every token the order forms should accept needs a Chainlink feed. Add one object per token. Market swaps work for any listed token without one."
   }

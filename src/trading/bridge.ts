@@ -4,14 +4,14 @@
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAccount, usePublicClient, useSwitchChain, useWalletClient } from 'wagmi'
+import { useAccount, useConfig, usePublicClient, useSwitchChain, useWalletClient } from 'wagmi'
+import { getPublicClient } from 'wagmi/actions'
 import { erc20Abi, type Address, type Hex } from 'viem'
-import { arc, arcTestnet } from 'viem/chains'
 import { toast } from 'sonner'
 import { formatToken } from './math'
 import { parseOnchainError } from './tx'
 import { bridgeReceiverAbi } from './bridgeReceiverAbi'
-import { ARC_CCTP, FINALITY, ZERO_BYTES32, encodeHook, loadTransfers, messageTransmitterAbi, parseIris, routeById, saveTransfers, toBytes32, tokenMessengerAbi, type Attestation, type CctpEnv, type CctpRoute, type FeeRow, type Quote, type SavedTransfer, type TransferState } from './cctp'
+import { ARC_DOMAIN, FINALITY, ZERO_BYTES32, encodeHook, endsOf, loadTransfers, messageTransmitterAbi, parseIris, routeById, saveTransfers, toBytes32, tokenMessengerAbi, type Attestation, type CctpEnv, type CctpRoute, type FeeRow, type Quote, type SavedTransfer, type TransferState } from './cctp'
 import type { NetworkConfig } from './networks'
 
 // ---------------------------------------------------------------- saved transfers (shared by the page and the drawer)
@@ -42,14 +42,14 @@ export const removeTransfer = (id: string) => write(read().filter((t) => t.id !=
 
 // ---------------------------------------------------------------- reads
 
-export function useFastFee(env: CctpEnv, route: CctpRoute | undefined) {
+export function useFastFee(env: CctpEnv, route: CctpRoute | undefined, to?: CctpRoute) {
   return useQuery({
-    queryKey: ['cctp-fees', env, route?.domain],
+    queryKey: ['cctp-fees', env, route?.domain, to?.domain],
     enabled: Boolean(route?.fast),
     staleTime: 5 * 60_000,
     retry: 1,
     queryFn: async (): Promise<FeeRow[]> => {
-      const res = await fetch(`/api/cctp/fees?env=${env}&domain=${route!.domain}`, { signal: AbortSignal.timeout(12_000) })
+      const res = await fetch(`/api/cctp/fees?env=${env}&domain=${route!.domain}${to ? `&dst=${to.domain}` : ''}`, { signal: AbortSignal.timeout(12_000) })
       if (!res.ok) throw new Error("Circle's fee service did not answer.")
       const b = (await res.json()) as { rows?: FeeRow[] }
       return Array.isArray(b.rows) ? b.rows : []
@@ -145,6 +145,14 @@ export async function relayMint(network: NetworkConfig, message: Hex, attestatio
   }
 }
 
+/**
+ * Asks the server to follow a burn to the end, so the mint on Arc happens even if this tab is closed. Fire and forget: when the server
+ * cannot take it (relayer off, list full), this page's own watcher below still does the job while it is open.
+ */
+export function watchOnServer(network: NetworkConfig, domain: number, tx: Hex): void {
+  void fetch(`/api/relay/watch?network=${network.key}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ domain, tx }), signal: AbortSignal.timeout(10_000) }).catch(() => undefined)
+}
+
 // ---------------------------------------------------------------- the runner
 
 export type RunStep = 'idle' | 'switch' | 'approve' | 'burn' | 'confirm'
@@ -160,7 +168,9 @@ export function useBridgeRunner(network: NetworkConfig) {
 
   /** Switch, approve if short, burn. Resolves with the saved transfer once the burn is confirmed on the source chain. */
   const start = useCallback(
-    async (route: CctpRoute, quote: Quote, publicClient: NonNullable<ReturnType<typeof usePublicClient>>, via?: Address): Promise<SavedTransfer | null> => {
+    async ({ from: route, to, quote, publicClient, via, recipient, other }: { from: CctpRoute; to: CctpRoute; quote: Quote; publicClient: NonNullable<ReturnType<typeof usePublicClient>>; via?: Address; recipient?: Address; other: CctpRoute }): Promise<SavedTransfer | null> => {
+      const dir = to.domain === ARC_DOMAIN ? 'in' : 'out'
+      const mintTo = recipient ?? address
       if (!address || !wallet) {
         setError('Connect a wallet first.')
         return null
@@ -179,6 +189,7 @@ export function useBridgeRunner(network: NetworkConfig) {
           const r = await publicClient.waitForTransactionReceipt({ hash })
           if (r.status !== 'success') throw new Error('The approval reverted.')
         }
+        if (!mintTo) throw new Error('Choose who receives the USDC.')
         setStep('burn')
         const finality = quote.speed === 'fast' ? FINALITY.fast : FINALITY.standard
         // Direct: destinationCaller is empty on purpose, so anyone (Tactora's relayer included) may submit the mint and a trader with no
@@ -190,7 +201,7 @@ export function useBridgeRunner(network: NetworkConfig) {
               address: route.tokenMessenger,
               abi: tokenMessengerAbi,
               functionName: 'depositForBurnWithHook',
-              args: [quote.amount, ARC_CCTP[env].domain, toBytes32(via), route.usdc, toBytes32(via), quote.maxFee, finality, encodeHook(address, quote.platformBps)],
+              args: [quote.amount, to.domain, toBytes32(via), route.usdc, toBytes32(via), quote.maxFee, finality, encodeHook(mintTo, quote.platformBps)],
               chain: route.chain,
               account: address,
             })
@@ -198,14 +209,16 @@ export function useBridgeRunner(network: NetworkConfig) {
               address: route.tokenMessenger,
               abi: tokenMessengerAbi,
               functionName: 'depositForBurn',
-              args: [quote.amount, ARC_CCTP[env].domain, toBytes32(address), route.usdc, ZERO_BYTES32, quote.maxFee, finality],
+              args: [quote.amount, to.domain, toBytes32(mintTo), route.usdc, ZERO_BYTES32, quote.maxFee, finality],
               chain: route.chain,
               account: address,
             })
         // Saved the moment the wallet hands back a hash, before the burn confirms: closing the tab now must not lose track of USDC that
         // is on its way to being burned.
-        const t: SavedTransfer = { id: burn, env, sourceId: route.id, speed: quote.speed, amount: quote.amount.toString(), receive: quote.receive.toString(), recipient: address, ...(via ? { via } : {}), burnTx: burn, startedAt: Date.now(), state: 'burning' }
+        const t: SavedTransfer = { id: burn, env, sourceId: other.id, speed: quote.speed, amount: quote.amount.toString(), receive: quote.receive.toString(), recipient: mintTo, sender: address, ...(dir === 'out' ? { dir } : {}), ...(via ? { via } : {}), burnTx: burn, startedAt: Date.now(), state: 'burning' }
         addTransfer(t)
+        // Only a deposit to Arc is followed by the server: its relayer mints on Arc and nowhere else.
+        if (dir === 'in') watchOnServer(network, route.domain, burn)
         setStep('confirm')
         const receipt = await publicClient.waitForTransactionReceipt({ hash: burn })
         if (receipt.status !== 'success') {
@@ -214,6 +227,7 @@ export function useBridgeRunner(network: NetworkConfig) {
         }
         patchTransfer(burn, { state: 'attesting' })
         toast.success('Burn confirmed', { description: 'Circle is signing it. Follow it under Transfers.' })
+        void qc.invalidateQueries({ queryKey: ['balances'] })
         void qc.invalidateQueries({ queryKey: ['cctp-source'] })
         return { ...t, state: 'attesting' }
       } catch (e) {
@@ -226,7 +240,7 @@ export function useBridgeRunner(network: NetworkConfig) {
         setStep('idle')
       }
     },
-    [address, wallet, chainId, switchChainAsync, env, qc],
+    [address, wallet, chainId, switchChainAsync, env, qc, network],
   )
 
   return { start, step, error, clearError: () => setError(null), busy: step !== 'idle' }
@@ -243,6 +257,7 @@ export function useTransferWatcher(network: NetworkConfig) {
   const mintStatus = useRelayMint(network)
   const qc = useQueryClient()
   const busy = useRef(new Set<string>())
+  const handed = useRef(new Set<string>())
   const relayOn = mintStatus.data?.enabled === true
   const env: CctpEnv = network.isTestnet ? 'testnet' : 'mainnet'
 
@@ -250,6 +265,14 @@ export function useTransferWatcher(network: NetworkConfig) {
     const waiting = list.filter((t) => t.env === env && (t.state === 'burning' || t.state === 'attesting' || t.state === 'ready' || t.state === 'minting'))
     if (waiting.length === 0) return
     const stop = new AbortController()
+    // Hand every waiting burn to the server once per page load, so a reload or a restart of the server never leaves one unwatched.
+    for (const t of waiting) {
+      const r = routeById(t.sourceId)
+      if (r && t.dir !== 'out' && !handed.current.has(t.id)) {
+        handed.current.add(t.id)
+        watchOnServer(network, r.domain, t.burnTx)
+      }
+    }
     const tick = async () => {
       for (const t of waiting) {
         if (stop.signal.aborted || busy.current.has(t.id)) continue
@@ -257,16 +280,18 @@ export function useTransferWatcher(network: NetworkConfig) {
         if (!route) continue
         busy.current.add(t.id)
         try {
-          const att = await fetchAttestation(t.env, route.domain, t.burnTx)
+          const outbound = t.dir === 'out'
+          const att = await fetchAttestation(t.env, outbound ? ARC_DOMAIN : route.domain, t.burnTx)
           if (att.destinationMintTxHash) {
             patchTransfer(t.id, { state: 'done', mintTx: att.destinationMintTxHash })
-            toast.success(`${formatToken(BigInt(t.receive), 6, 2)} USDC arrived on Arc`)
+            toast.success(`${formatToken(BigInt(t.receive), 6, 2)} USDC arrived on ${outbound ? route.label : 'Arc'}`)
             void qc.invalidateQueries({ queryKey: ['balances'] })
             continue
           }
           if (att.status !== 'complete' || !att.message || !att.attestation) continue
           if (t.state === 'attesting' || t.state === 'burning') patchTransfer(t.id, { state: 'ready' })
-          if (relayOn && t.state !== 'minting') {
+          // Arc to another chain: nobody but the trader's own wallet on that chain can pay for the mint there.
+          if (!outbound && relayOn && t.state !== 'minting') {
             patchTransfer(t.id, { state: 'minting' })
             const out = await relayMint(network, att.message, att.attestation)
             if ('hash' in out) {
@@ -297,52 +322,65 @@ export function useTransferWatcher(network: NetworkConfig) {
   }, [list, env, relayOn, network, qc])
 }
 
-/** The trader mints a ready transfer from their own wallet (needs USDC for gas on Arc). */
+/**
+ * The trader mints a ready transfer from their own wallet: on Arc for a deposit (needs a little USDC there for the network fee when the
+ * gasless service is off), on the other chain for a transfer out of Arc (needs that chain's own coin for the network fee).
+ */
 export function useSelfMint(network: NetworkConfig) {
-  const { chainId } = useAccount()
+  const { chainId, address } = useAccount()
   const { switchChainAsync } = useSwitchChain()
   const { data: wallet } = useWalletClient()
-  const { address } = useAccount()
-  const arcClient = usePublicClient({ chainId: network.chainId })
+  const config = useConfig()
   const qc = useQueryClient()
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const mint = useCallback(
     async (t: SavedTransfer) => {
-      const route = routeById(t.sourceId)
-      if (!route || !wallet || !address || !arcClient) return
+      const other = routeById(t.sourceId)
+      if (!other || !wallet || !address) return
+      const out = t.dir === 'out'
+      const { from, to } = endsOf(t.env, other, out ? 'out' : 'in')
+      const destClient = getPublicClient(config, { chainId: to.chain.id as never })
+      if (!destClient) return
       setError(null)
       setBusyId(t.id)
       try {
-        const att = await fetchAttestation(t.env, route.domain, t.burnTx)
+        const att = await fetchAttestation(t.env, from.domain, t.burnTx)
         if (att.status !== 'complete' || !att.message || !att.attestation) {
           setError("Circle's attestation is not ready yet.")
           toast.message("Circle's attestation is not ready yet", { description: 'Try again in a moment.' })
           return
         }
-        if (chainId !== network.chainId) await switchChainAsync({ chainId: network.chainId })
+        if (chainId !== to.chain.id) await switchChainAsync({ chainId: to.chain.id })
         patchTransfer(t.id, { state: 'minting' })
-        const arcChain = network.isTestnet ? arcTestnet : arc
         const hash = t.via
-          ? await wallet.writeContract({ address: t.via, abi: bridgeReceiverAbi, functionName: 'finish', args: [att.message, att.attestation], chain: arcChain, account: address })
-          : await wallet.writeContract({ address: ARC_CCTP[t.env].messageTransmitter, abi: messageTransmitterAbi, functionName: 'receiveMessage', args: [att.message, att.attestation], chain: arcChain, account: address })
-        const r = await arcClient.waitForTransactionReceipt({ hash })
+          ? await wallet.writeContract({ address: t.via, abi: bridgeReceiverAbi, functionName: 'finish', args: [att.message, att.attestation], chain: to.chain, account: address })
+          : await wallet.writeContract({ address: to.messageTransmitter, abi: messageTransmitterAbi, functionName: 'receiveMessage', args: [att.message, att.attestation], chain: to.chain, account: address })
+        const r = await destClient.waitForTransactionReceipt({ hash })
         if (r.status !== 'success') throw new Error('reverted')
         patchTransfer(t.id, { state: 'done', mintTx: hash })
-        toast.success(`${formatToken(BigInt(t.receive), 6, 2)} USDC arrived on Arc`)
+        toast.success(`${formatToken(BigInt(t.receive), 6, 2)} USDC arrived on ${to.label}`)
         void qc.invalidateQueries({ queryKey: ['balances'] })
+        void qc.invalidateQueries({ queryKey: ['cctp-source'] })
       } catch (e) {
         patchTransfer(t.id, { state: 'ready' })
         const m = parseOnchainError(e)
-        const msg = m === 'Transaction cancelled.' ? 'You cancelled the request in your wallet.' : /insufficient funds/i.test(String((e as Error)?.message)) ? "Arc needs a little USDC in this wallet to pay for the mint, and Tactora's gasless mint is not available right now." : m
+        const msg =
+          m === 'Transaction cancelled.'
+            ? 'You cancelled the request in your wallet.'
+            : /insufficient funds/i.test(String((e as Error)?.message))
+              ? out
+                ? `${to.label} needs a little ${to.chain.nativeCurrency.symbol} in this wallet to pay for the mint.`
+                : "Arc needs a little USDC in this wallet to pay for the mint, and Tactora's gasless mint is not available right now."
+              : m
         setError(msg)
         toast.error('Could not mint', { description: msg })
       } finally {
         setBusyId(null)
       }
     },
-    [wallet, address, arcClient, chainId, network, switchChainAsync, qc],
+    [wallet, address, config, chainId, switchChainAsync, qc],
   )
   return { mint, busyId, error }
 }
@@ -350,8 +388,8 @@ export function useSelfMint(network: NetworkConfig) {
 export const stateLabel: Record<TransferState, string> = {
   burning: 'Burning on the source chain',
   attesting: 'Waiting for Circle',
-  ready: 'Ready to mint on Arc',
-  minting: 'Minting on Arc',
-  done: 'Arrived on Arc',
+  ready: 'Ready to mint',
+  minting: 'Minting',
+  done: 'Arrived',
   failed: 'Failed',
 }

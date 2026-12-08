@@ -1,10 +1,11 @@
-import { ArrowDownToLine, ChartCandlestick, Command, House, SlidersHorizontal, Wallet } from 'lucide-react'
+import { ArrowDownToLine, ChartCandlestick, ChartNoAxesColumn, Command, House, SlidersHorizontal, Wallet } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useSettings, type Page } from '@/trading/settings'
 import { usePageLinks } from './Header'
 
 const ICONS: Partial<Record<Page, typeof House>> = {
   home: House,
+  markets: ChartNoAxesColumn,
   trade: ChartCandlestick,
   dashboard: Wallet,
   agent: Command,
@@ -30,7 +31,7 @@ export function BottomNav() {
               <button
                 onClick={() => setPage(t.id)}
                 aria-current={active ? 'page' : undefined}
-                className={clsx('flex min-h-[50px] w-full flex-col items-center justify-center gap-0.5 rounded-full text-[10.5px] font-semibold', active ? 'bg-accent text-accent-ink' : 'text-mute')}
+                className={clsx('flex min-h-[50px] w-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-full px-0.5 font-semibold', tabs.length > 6 ? 'text-[9.5px] tracking-tight' : 'text-[10.5px]', active ? 'bg-accent text-accent-ink' : 'text-mute')}
               >
                 <Icon className="h-5 w-5" />
                 {t.label}

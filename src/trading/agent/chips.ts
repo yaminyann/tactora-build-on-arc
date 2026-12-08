@@ -7,7 +7,7 @@ import { tr, type Lang } from './lang'
 import type { Chip } from './messages'
 import type { Intent } from './parser'
 
-export type After = 'idle' | 'pnl' | 'volume' | 'allocation' | 'balance' | 'orders' | 'history' | 'fees' | 'price' | 'help' | 'done' | 'error' | 'proposal' | 'order_info' | 'why' | 'tokens' | 'status' | 'holding' | 'dcas' | 'estimate'
+export type After = 'idle' | 'pnl' | 'volume' | 'allocation' | 'balance' | 'orders' | 'history' | 'fees' | 'price' | 'help' | 'done' | 'error' | 'proposal' | 'order_info' | 'why' | 'tokens' | 'status' | 'holding' | 'dcas' | 'estimate' | 'markets' | 'market' | 'compare'
 
 /** Which follow-up buttons belong after an answer to this read-only command. */
 export function afterFor(intent: Intent): After {
@@ -28,6 +28,9 @@ export function afterFor(intent: Intent): After {
     case 'holding':
     case 'dcas':
     case 'estimate':
+    case 'markets':
+    case 'market':
+    case 'compare':
       return intent.kind
     default:
       return 'idle'
@@ -72,6 +75,12 @@ export function chipsAfter(after: After, lang: Lang, o: { symbol?: string; page?
       return [balance, orders, ...price].slice(0, 3)
     case 'estimate':
       return [balance, orders, { label: tr(lang, 'chipTokens'), command: 'tokens' }]
+    case 'markets':
+      return [{ label: 'Top gainers', command: 'top gainers' }, { label: 'Top losers', command: 'top losers' }, { label: 'Most traded', command: 'markets volume' }]
+    case 'market':
+      return [{ label: 'All markets', command: 'markets' }, { label: 'Top gainers', command: 'top gainers' }, ...price].slice(0, 3)
+    case 'compare':
+      return [{ label: 'All markets', command: 'markets' }, { label: 'Top gainers', command: 'top gainers' }, balance]
     case 'done':
       return [orders, balance, history]
     case 'proposal':

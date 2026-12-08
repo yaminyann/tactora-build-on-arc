@@ -63,7 +63,7 @@ export function BridgeDrawer({ network }: { network: NetworkConfig }) {
           </button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <BridgePanel key={`${network.key}:${epoch}`} network={network} preset={preset ?? undefined} compact />
+          <BridgePanel key={`${network.key}:${epoch}`} network={network} preset={preset ?? undefined} compact lockDirection />
         </div>
       </aside>
     </div>

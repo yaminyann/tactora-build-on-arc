@@ -10,7 +10,7 @@ export type Theme = 'dark' | 'light'
 export type Accent = 'ink' | 'primary' | 'violet' | 'lavender' | 'glow'
 export type Scale = 'sm' | 'md' | 'lg'
 export type DefaultOrderType = 'market' | 'limit'
-export type Page = 'home' | 'trade' | 'dashboard' | 'agent' | 'bridge' | 'settings' | 'admin' | 'platform'
+export type Page = 'home' | 'markets' | 'trade' | 'dashboard' | 'agent' | 'bridge' | 'settings' | 'admin' | 'platform'
 export type TimeFormat = '24h' | '12h'
 export type TimeZoneMode = 'local' | 'utc'
 export type StartPage = 'home' | 'trade' | 'dashboard'
@@ -20,7 +20,7 @@ export type ChartType = 'candles' | 'line'
 export type ToastPosition = 'top-center' | 'bottom-center' | 'bottom-right'
 export type ToastMode = 'all' | 'errors' | 'off'
 
-export const PAGES: Page[] = ['home', 'trade', 'dashboard', 'agent', 'bridge', 'settings', 'admin', 'platform']
+export const PAGES: Page[] = ['home', 'markets', 'trade', 'dashboard', 'agent', 'bridge', 'settings', 'admin', 'platform']
 
 /**
  * Accent colours as a flat fill (RGB), all taken from the Tactora logo. `fg` is the text colour on that fill: white on
@@ -231,8 +231,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     root.classList.toggle('dark', theme === 'dark')
     // Ink flips with the theme: a near-black pill on light, a near-white pill on dark.
     const inkDark = state.accent === 'ink' && theme === 'dark'
-    root.style.setProperty('--accent', inkDark ? '240 238 250' : ACCENTS[state.accent].rgb)
-    root.style.setProperty('--accent-fg', inkDark ? '17 14 36' : ACCENTS[state.accent].fg)
+    root.style.setProperty('--accent', inkDark ? '237 240 246' : ACCENTS[state.accent].rgb)
+    root.style.setProperty('--accent-fg', inkDark ? '10 12 16' : ACCENTS[state.accent].fg)
     root.style.fontSize = `${SCALES[state.scale].px}px`
     root.dataset.density = state.density
     root.dataset.motion = animate ? state.motion : 'off'

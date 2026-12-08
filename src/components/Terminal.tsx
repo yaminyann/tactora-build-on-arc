@@ -1,14 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { clsx } from 'clsx'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
 import { useOracle, useOraclePrices } from '@/trading/hooks'
 import { useDexMarket, useMarket, type Timeframe } from '@/trading/market'
 import { useIndicativePrice, useTokenList } from '@/trading/tokens'
+import { clearPickedMarket, peekPickedMarket } from '@/trading/markets'
 import { Button, Panel, Segmented, Skeleton } from './ui'
 import { MarketHeader, TokenSelector } from './PairBar'
 import { ChartToolbar, PriceChart } from './PriceChart'
-import { MarketStrip } from './MarketStrip'
+import { MarketTradeTicker } from './MarketTradeTicker'
 import { TradePanel } from './TradePanel'
 import { OrderTabs } from './OrderTabs'
 import { NetworkBanner } from './NetworkBanner'
@@ -19,7 +20,8 @@ type Pane = 'order' | 'chart' | 'orders' | 'account'
 
 export function Terminal({ network }: { network: NetworkConfig }) {
   const { setNetworkKey, defaultTimeframe } = useSettings()
-  const [baseAddr, setBaseAddr] = useState<string | undefined>()
+  const [baseAddr, setBaseAddr] = useState<string | undefined>(peekPickedMarket)
+  useEffect(() => clearPickedMarket(), [])
   const pickBase = (t: TokenInfo) => setBaseAddr(t.address)
   const [tf, setTf] = useState<Timeframe>(defaultTimeframe)
   // Phones show one section at a time, like an app. Wide screens show two columns.
@@ -32,7 +34,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
   const list = useTokenList(network)
   const bases = list.tokens
   // Derived: an address picked on another network falls back to this network's first token.
-  const base: TokenInfo | undefined = bases.find((t) => t.address === baseAddr) ?? bases[0]
+  const base: TokenInfo | undefined = bases.find((t) => t.address.toLowerCase() === baseAddr?.toLowerCase()) ?? bases[0]
 
   // Market data: Coinbase for the few assets it lists, otherwise the token's deepest real pool on the chain.
   const hasCex = Boolean(base?.referenceProduct)
@@ -85,7 +87,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
         : null
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-14">
       <NetworkBanner network={network} />
       <div className="lg:hidden">
         <Segmented className="w-full" value={pane} onChange={choosePane} options={[{ id: 'order', label: 'Order' }, { id: 'chart', label: 'Chart' }, ...(network.ordersAddress ? [{ id: 'orders' as const, label: 'Orders' }] : []), { id: 'account', label: 'Account' }]} />
@@ -132,10 +134,6 @@ export function Terminal({ network }: { network: NetworkConfig }) {
             </Panel>
           </div>
 
-          <div className={clsx('order-3 min-w-0', only('chart'))}>
-            <MarketStrip network={network} bases={bases} selected={base} onSelect={pickBase} />
-          </div>
-
         </div>
 
         <div className="contents lg:block lg:space-y-4 lg:self-start lg:[@media(min-height:860px)]:sticky lg:[@media(min-height:860px)]:top-24">
@@ -155,6 +153,9 @@ export function Terminal({ network }: { network: NetworkConfig }) {
           <OrderTabs network={network} />
         </div>
       )}
+
+      {/* The Markets page's price tape: pressing a coin loads it into the chart and the order form. */}
+      <MarketTradeTicker network={network} selected={base.address} onSelect={setBaseAddr} />
     </div>
   )
 }

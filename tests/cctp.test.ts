@@ -161,3 +161,58 @@ describe('saved transfers', () => {
     expect(isSaved({ ...good, speed: 'warp' })).toBe(false)
   })
 })
+
+describe('both directions', () => {
+  const msg = ('0x' + 'ab'.repeat(40)) as `0x${string}`
+  const att = ('0x' + 'cd'.repeat(65)) as `0x${string}`
+
+  test('an attestation read by the backend reads the same in the browser (a finished burn is never "pending" for ever)', () => {
+    const fromCircle = parseIris({ messages: [{ status: 'complete', message: msg, attestation: att }] })
+    expect(fromCircle.status).toBe('complete')
+    expect(parseIris(fromCircle)).toEqual(fromCircle)
+    expect(parseIris({ status: 'pending' }).status).toBe('pending')
+    expect(parseIris({ status: 'complete', message: msg, attestation: 'PENDING' }).status).toBe('pending')
+    expect(parseIris(null).status).toBe('pending')
+  })
+
+  test('Arc is a route of its own, never one of the other chains', async () => {
+    const { arcRoute, endsOf } = await import('../src/trading/cctp')
+    for (const env of ['testnet', 'mainnet'] as const) {
+      const arc = arcRoute(env)
+      expect(arc.domain).toBe(ARC_DOMAIN)
+      expect(arc.tokenMessenger).toBe(ARC_CCTP[env].tokenMessenger)
+      expect(arc.usdc).toMatch(/^0x[0-9a-fA-F]{40}$/)
+      expect(routesFor(env).some((r) => r.domain === ARC_DOMAIN)).toBe(false)
+      const base = routesFor(env).find((r) => r.id.startsWith('base'))!
+      expect(endsOf(env, base, 'in')).toEqual({ from: base, to: arc })
+      expect(endsOf(env, base, 'out')).toEqual({ from: arc, to: base })
+    }
+  })
+
+  test('a saved transfer may be a transfer out with a sender; a bad direction or sender is dropped', async () => {
+    const { isMine } = await import('../src/trading/cctp')
+    const A = '0x1111111111111111111111111111111111111111' as const
+    const B = '0x2222222222222222222222222222222222222222' as const
+    const base: SavedTransfer = { id: 'x', env: 'testnet', sourceId: 'base-sepolia', speed: 'fast', amount: '1000000', receive: '1000000', recipient: B, burnTx: ('0x' + '11'.repeat(32)) as `0x${string}`, startedAt: 1, state: 'attesting' }
+    expect(isSaved(base)).toBe(true)
+    expect(isSaved({ ...base, dir: 'out', sender: A })).toBe(true)
+    expect(isSaved({ ...base, dir: 'sideways' })).toBe(false)
+    expect(isSaved({ ...base, sender: 'nope' })).toBe(false)
+    // The sender sees a transfer out; the recipient sees a deposit; a stranger sees neither.
+    expect(isMine({ ...base, dir: 'out', sender: A }, A)).toBe(true)
+    expect(isMine({ ...base, dir: 'out', sender: A }, B)).toBe(true)
+    expect(isMine({ ...base, dir: 'out', sender: A }, '0x3333333333333333333333333333333333333333')).toBe(false)
+    expect(isMine(base, undefined)).toBe(true)
+  })
+
+  test('the fee of a transfer out is quoted from Arc with the same rules', async () => {
+    const { arcRoute } = await import('../src/trading/cctp')
+    const arc = arcRoute('testnet')
+    const rows: FeeRow[] = [{ finalityThreshold: FINALITY.fast, minimumFee: 1.3 }]
+    const q = quoteFor(arc, 'fast', 10_000_000n, rows, 0)!
+    expect(q.fee).toBe(fastFee(10_000_000n, 1.3))
+    expect(q.platformFee).toBe(0n)
+    expect(q.receive).toBe(10_000_000n - q.fee)
+    expect(quoteFor(arc, 'standard', 10_000_000n, undefined, 0)!.receive).toBe(10_000_000n)
+  })
+})

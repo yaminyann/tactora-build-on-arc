@@ -59,7 +59,7 @@ try {
   const ordersBefore = await countOrders()
   const dcasBefore = await countDcas()
   await s.go('#/agent', 6000)
-  check('one wallet signature opens the conversation', await until(async () => (await s.c.eval(`Boolean(sessionStorage.getItem('tactora-chat-session'))`)) as boolean, 30_000))
+  check('one wallet signature opens the conversation', await until(async () => (await s.c.eval(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)) as boolean, 30_000))
 
   // The one-time permission, so plans can be built. Confirming each still needs its own tap.
   await say('cancel order 999999')
@@ -110,7 +110,8 @@ try {
   check('6. the deposit panel opens with 1000 USDC and Arbitrum already chosen', await until(async () => {
     const d = (await s.c.eval(`document.querySelector('[role=dialog]')?.innerText ?? ''`)) as string
     const v = (await s.c.eval(`[...document.querySelectorAll('[role=dialog] input')].map((i) => i.value).join('|')`)) as string
-    const sel = (await s.c.eval(`document.querySelector('[role=dialog] [role=radio][aria-checked=true]')?.getAttribute('aria-label') ?? ''`)) as string
+    // The chain is a menu button ("From chain: Arbitrum Sepolia") since the Bridge redesign; older builds had a radio group.
+    const sel = (await s.c.eval(`(document.querySelector('[role=dialog] button[aria-label^="From chain"]') ?? document.querySelector('[role=dialog] [role=radio][aria-checked=true]'))?.getAttribute('aria-label') ?? ''`)) as string
     return /Deposit USDC to Arc/.test(d) && v.includes('1000') && /Arbitrum Sepolia/.test(sel)
   }, 10_000))
   await s.shot('verify-strategy-bridge')

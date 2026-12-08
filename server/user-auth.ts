@@ -9,9 +9,13 @@
  * the address itself, the check falls back to the contract's own signature validation (ERC-1271), which viem does through
  * `verifyMessage` on a public client. A wallet that is not deployed yet is checked with the ERC-6492 wrapper.
  *
- * A session lasts a day. Sessions live in memory, and also in the shared store (Redis) when there is one, so API replicas agree.
+ * A session lasts a week, so a trader signs once and the Agent stays open across tabs, reloads and days. Sessions live in memory, and also in
+ * the shared store (Redis) when there is one, so API replicas agree. Without Redis they are kept in a small file (only the hash of each token
+ * and the address, never the token itself), so restarting the server does not ask everyone to sign again.
  */
 import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { recoverMessageAddress, type Hex } from 'viem'
 import type { SessionStore } from './admin-auth'
 
@@ -33,12 +37,16 @@ interface Options {
   challengeTtlMs?: number
   sessionTtlMs?: number
   now?: () => number
+  /** Where to keep sessions when there is no shared store, so a restart does not sign everyone out. */
+  persistPath?: string
   /** True when `signature` proves control of `address` for `message`. Replaceable so tests need no real signature. */
   verify?: (address: string, message: string, signature: Hex, chainId?: number) => Promise<boolean>
 }
 
 const MAX_PENDING = 2_000
 const MAX_SESSIONS = 5_000
+/** Seven days: one signature per week per browser. */
+export const DEFAULT_SESSION_TTL_MS = 7 * 24 * 3_600_000
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/
 
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex')
@@ -69,13 +77,42 @@ export class UserSessions {
   private readonly now: () => number
   private readonly verifySig: NonNullable<Options['verify']>
   private readonly store?: SessionStore
+  private readonly persistPath?: string
 
   constructor(opts: Options & { verify: NonNullable<Options['verify']> }) {
     this.store = opts.store
     this.challengeTtl = opts.challengeTtlMs ?? 5 * 60_000
-    this.sessionTtl = opts.sessionTtlMs ?? 24 * 3_600_000
+    this.sessionTtl = opts.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS
     this.now = opts.now ?? Date.now
     this.verifySig = opts.verify
+    // A shared store already keeps sessions; the file is only for a single process.
+    this.persistPath = opts.store ? undefined : opts.persistPath
+    this.load()
+  }
+
+  private load(): void {
+    if (!this.persistPath || !existsSync(this.persistPath)) return
+    try {
+      const raw = JSON.parse(readFileSync(this.persistPath, 'utf8')) as Record<string, { address?: unknown; expires?: unknown }>
+      const t = this.now()
+      for (const [hash, v] of Object.entries(raw)) {
+        if (/^[0-9a-f]{64}$/.test(hash) && typeof v?.address === 'string' && ADDRESS.test(v.address) && typeof v.expires === 'number' && v.expires > t) this.sessions.set(hash, { address: v.address.toLowerCase(), expires: v.expires })
+      }
+    } catch {
+      /* an unreadable file only means everyone signs in once more */
+    }
+  }
+
+  private save(): void {
+    if (!this.persistPath) return
+    try {
+      mkdirSync(path.dirname(this.persistPath), { recursive: true })
+      const tmp = `${this.persistPath}.tmp`
+      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.sessions)), { mode: 0o600 })
+      renameSync(tmp, this.persistPath)
+    } catch {
+      /* the session still works until the process restarts */
+    }
   }
 
   private prune(): void {
@@ -120,6 +157,7 @@ export class UserSessions {
     const expiresAt = this.now() + this.sessionTtl
     this.sessions.set(hashToken(token), { address: pending.address, expires: expiresAt })
     if (this.store) await this.store.putSession(hashToken(token), { address: pending.address, expires: expiresAt }, this.sessionTtl)
+    this.save()
     return { ok: true, token, address: pending.address, expiresAt }
   }
 
@@ -149,5 +187,6 @@ export class UserSessions {
     if (!token) return
     this.sessions.delete(hashToken(token))
     if (this.store) await this.store.delSession(hashToken(token))
+    this.save()
   }
 }

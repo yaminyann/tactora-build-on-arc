@@ -23,6 +23,9 @@ export type Intent =
   | { kind: 'status' }
   | { kind: 'holding'; token: string }
   | { kind: 'dcas' }
+  | { kind: 'markets'; view: MarketsView }
+  | { kind: 'market'; token: string }
+  | { kind: 'compare'; a: string; b: string }
   | { kind: 'estimate'; side: Side; token: string; amount: Amount }
   | { kind: 'swap'; side: Side; token: string; amount: Amount }
   | { kind: 'limit'; side: Side; token: string; amount: Amount; price: string }
@@ -42,6 +45,9 @@ export type Intent =
   | { kind: 'bridge'; amount: string | null; source: string | null }
 
 /** Where a bracket buys: now at market, at a price, or on a dip of a percentage below the price when the plan is made. */
+/** Which list of Arc markets `markets` shows. */
+export type MarketsView = 'top' | 'gainers' | 'losers' | 'volume' | 'new'
+
 export type BracketEntry = { mode: 'market' } | { mode: 'limit'; price: string } | { mode: 'dip'; pct: number }
 /** One exit of a bracket: a price, or a percentage move from the entry price. */
 export type LevelSpec = { abs: string } | { pct: number }
@@ -49,7 +55,7 @@ export type LevelSpec = { abs: string } | { pct: number }
 export type ParseResult = { ok: true; intent: Intent } | { ok: false; error: string; example?: string }
 
 /** Commands that only read: answered at once from live data, nothing to confirm and nothing to sign. */
-export const READ_ONLY_KINDS: readonly Intent['kind'][] = ['help', 'balance', 'orders', 'price', 'history', 'fees', 'pnl', 'volume', 'allocation', 'order_info', 'why', 'tokens', 'status', 'holding', 'dcas', 'estimate', 'bridge']
+export const READ_ONLY_KINDS: readonly Intent['kind'][] = ['help', 'balance', 'orders', 'price', 'history', 'fees', 'pnl', 'volume', 'allocation', 'order_info', 'why', 'tokens', 'status', 'holding', 'dcas', 'estimate', 'bridge', 'markets', 'market', 'compare']
 export const isReadOnly = (i: Intent) => READ_ONLY_KINDS.includes(i.kind)
 
 export const EXAMPLES = {
@@ -67,6 +73,9 @@ export const EXAMPLES = {
   orderInfo: 'order 12',
   why: 'why order 12',
   holding: 'holding tBTC',
+  markets: 'markets · top gainers · top losers · most traded',
+  market: 'market WETH',
+  compare: 'compare cirBTC WETH',
   estimate: 'estimate buy 100 USDC of tBTC',
   cancelAll: 'cancel all orders',
   bracket: 'bracket buy 2000 USDC of tETH dip 4% tp +12% sl -3%',
@@ -86,7 +95,7 @@ const FREQ: Record<string, Frequency> = { hourly: 'hourly', hour: 'hourly', dail
 const PRICE_MARKERS = new Set(['dip', 'at', 'stop', 'limit', 'sl', 'tp', 'stoploss', 'takeprofit', 'target', 'cap', 'max', 'below', 'under', 'trail', 'by', 'distance'])
 const RESERVED = new Set([
   ...PRICE_MARKERS,
-  'for', 'every', 'days', 'weeks', 'months', 'buy', 'sell', 'dca', 'all', 'half', 'order', 'price', 'orders', 'plan', 'id', 'why', 'status', 'tokens', 'estimate', 'holding', 'dcas', 'list', 'plans', 'details', 'info', 'over', 'buys', 'parts', 'slices', 'equal', 'from', 'between', 'across', 'rungs', 'steps', 'breakeven', 'entry', 'hours', 'hour', 'hr', 'hrs', 'minutes', 'minute', 'min', 'mins', 'day', 'week', 'bracket', 'twap', 'ladder', 'reduce', 'close', 'bridge', 'split', 'spread', 'scale', 'grid', 'deposit', 'below', 'above', 'move', 'open', 'set', 'place', 'create', 'make', 'new', 'pending', 'current', 'stops', 'stop',
+  'for', 'every', 'days', 'weeks', 'months', 'buy', 'sell', 'dca', 'all', 'half', 'order', 'price', 'orders', 'plan', 'id', 'why', 'status', 'tokens', 'estimate', 'holding', 'dcas', 'markets', 'market', 'compare', 'gainers', 'losers', 'movers', 'top', 'versus', 'vs', 'list', 'plans', 'details', 'info', 'over', 'buys', 'parts', 'slices', 'equal', 'from', 'between', 'across', 'rungs', 'steps', 'breakeven', 'entry', 'hours', 'hour', 'hr', 'hrs', 'minutes', 'minute', 'min', 'mins', 'day', 'week', 'bracket', 'twap', 'ladder', 'reduce', 'close', 'bridge', 'split', 'spread', 'scale', 'grid', 'deposit', 'below', 'above', 'move', 'open', 'set', 'place', 'create', 'make', 'new', 'pending', 'current', 'stops', 'stop',
   ...Object.keys(FREQ),
   ...QUOTE_WORDS,
 ])
@@ -202,7 +211,42 @@ function pageArg(rest: string[]): number {
   return 1
 }
 
-const TOKEN_LIST = /^\s*(tokens?|coins?|markets?|pairs|token list|list tokens|list coins)\s*[?!.]*\s*$/i
+const TOKEN_LIST = /^\s*(tokens?|coins?|pairs|token list|list tokens|list coins)\s*[?!.]*\s*$/i
+
+/** Words that choose the list `markets` shows. */
+function marketsView(words: string[]): MarketsView {
+  if (words.some((w) => ['gainers', 'gainer', 'winners', 'up', 'best', 'pumping', 'rising'].includes(w))) return 'gainers'
+  if (words.some((w) => ['losers', 'loser', 'down', 'worst', 'dumping', 'falling'].includes(w))) return 'losers'
+  if (words.some((w) => ['volume', 'traded', 'busiest', 'active', 'liquid'].includes(w))) return 'volume'
+  if (words.some((w) => ['new', 'newest', 'latest', 'fresh'].includes(w))) return 'new'
+  return 'top'
+}
+
+const SYMBOL_WORD = /^(?:[a-z][a-z0-9]{1,15}|0x[0-9a-f]{40})$/
+const LIST_WORDS = ['top', 'gainers', 'losers', 'movers', 'volume', 'new', 'overview', 'list', 'markets', 'tokens', 'coins', 'by', 'most', 'traded']
+
+/** `market WETH`, `compare A B`, `A vs B`, `markets gainers`: read before the filler words (market, token) are dropped. */
+function parseMarketCommand(text: string): ParseResult | null {
+  const t = text.toLowerCase().replace(/[?!.;]+$/g, '').trim()
+  const w = t.split(/\s+/)
+  if (w[0] === 'market' && w.length >= 2 && !LIST_WORDS.includes(w[1])) {
+    const token = w.slice(1).find((x) => SYMBOL_WORD.test(x) && !['of', 'for', 'the', 'my', 'data', 'info', 'stats', 'price'].includes(x))
+    return token ? { ok: true, intent: { kind: 'market', token } } : null
+  }
+  if (w[0] === 'markets' || w[0] === 'market' || w[0] === 'movers' || w[0] === 'gainers' || w[0] === 'losers' || (w[0] === 'top' && w.length >= 2 && ['gainers', 'losers', 'movers', 'markets', 'tokens', 'coins'].includes(w[1]))) {
+    // `markets` alone, or `markets gainers`, `top gainers`: a list. Anything else after it is not part of this command.
+    if (w.slice(1).every((x) => LIST_WORDS.includes(x))) return { ok: true, intent: { kind: 'markets', view: marketsView(w) } }
+    return null
+  }
+  if (w[0] === 'compare') {
+    const names = [...new Set(w.slice(1).filter((x) => SYMBOL_WORD.test(x) && !['and', 'with', 'vs', 'versus', 'to', 'the', 'of', 'price', 'prices'].includes(x)))]
+    if (names.length === 2) return { ok: true, intent: { kind: 'compare', a: names[0], b: names[1] } }
+    return fail('Name two tokens to compare, for example: ' + EXAMPLES.compare, EXAMPLES.compare)
+  }
+  const vs = /^([a-z][a-z0-9]{1,15})\s+(?:vs\.?|versus)\s+([a-z][a-z0-9]{1,15})$/.exec(t)
+  if (vs && vs[1] !== vs[2]) return { ok: true, intent: { kind: 'compare', a: vs[1], b: vs[2] } }
+  return null
+}
 
 // ---------- strategies: bracket, TWAP, ladder, reduce, cancel by price, bridge ----------
 
@@ -331,6 +375,8 @@ function parseBridge(rest: string[]): ParseResult {
 export function parseCommand(text: string): ParseResult {
   // "token" and "coins" are filler words in a trade ("buy 5 USDC of token tBTC"), so the bare word is read before they are dropped.
   if (TOKEN_LIST.test(text)) return { ok: true, intent: { kind: 'tokens' } }
+  const market = parseMarketCommand(text)
+  if (market) return market
   const words = normalize(text)
   if (words.length === 0) return fail('Type a command, for example: ' + EXAMPLES.buy)
   const verb = words[0]
@@ -590,6 +636,8 @@ export const HELP_LINES: [string, string][] = [
   ['Cancel an order', EXAMPLES.cancel],
   ['Pause, resume or cancel a DCA', EXAMPLES.dcaManage],
   ['Look things up', 'price tBTC · balance · orders · dcas · tokens · status'],
+  ['Arc markets (real pool data)', EXAMPLES.markets],
+  ['One market, or two side by side', EXAMPLES.market + ' · ' + EXAMPLES.compare + '  (add "as a table", "as json", "in bullets" or "short" to any answer)'],
   ['One order, and why it waits', 'order 12 · why order 12 · holding tBTC'],
   ['Estimate a swap', 'estimate buy 100 USDC of tBTC'],
   ['Cancel everything', 'cancel all orders · cancel all dca'],

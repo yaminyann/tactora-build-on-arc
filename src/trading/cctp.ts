@@ -20,7 +20,8 @@
  * message header) are shared by the web app and the server.
  */
 import { encodeAbiParameters, pad, type Address, type Hex } from 'viem'
-import { arbitrum, arbitrumSepolia, base, baseSepolia, mainnet, optimism, optimismSepolia, polygon, sepolia } from 'viem/chains'
+import { arbitrum, arbitrumSepolia, arc, arcTestnet, base, baseSepolia, mainnet, optimism, optimismSepolia, polygon, sepolia } from 'viem/chains'
+import { getUsdc } from '../onchain-facts'
 import type { Chain } from 'viem'
 
 export type CctpEnv = 'testnet' | 'mainnet'
@@ -68,6 +69,40 @@ export const CCTP_ROUTES: readonly CctpRoute[] = [
   // Polygon PoS has no Fast Transfer: its Standard attestation is the quick one.
   { id: 'polygon', env: 'mainnet', label: 'Polygon', domain: 7, chain: polygon, usdc: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', tokenMessenger: TM_MAINNET, messageTransmitter: MT_MAINNET, fast: false, standardTime: 'a few minutes' },
 ]
+
+/** The two ways across: `in` brings USDC to Arc from another chain, `out` sends it from Arc to another chain. */
+export type Direction = 'in' | 'out'
+
+/**
+ * Arc as a route, for the side of a transfer that is Arc. It is not in CCTP_ROUTES on purpose: that list is "the other chains", used
+ * for pickers and for what the server will talk to. A burn on Arc names the other chain as its destination.
+ */
+export function arcRoute(env: CctpEnv): CctpRoute {
+  const chain = env === 'testnet' ? arcTestnet : arc
+  const usdc = getUsdc(chain.id)?.address as Address | undefined
+  if (!usdc) throw new Error(`USDC is missing from onchain facts for chain ${chain.id}`)
+  return {
+    id: env === 'testnet' ? 'arc-testnet' : 'arc',
+    env,
+    label: env === 'testnet' ? 'Arc Testnet' : 'Arc',
+    domain: ARC_DOMAIN,
+    chain,
+    usdc,
+    tokenMessenger: ARC_CCTP[env].tokenMessenger,
+    messageTransmitter: ARC_CCTP[env].messageTransmitter,
+    fast: true,
+    standardTime: 'usually within minutes',
+  }
+}
+
+/** The two ends of a transfer: where the USDC is burned and where it is minted. */
+export function endsOf(env: CctpEnv, other: CctpRoute, dir: Direction): { from: CctpRoute; to: CctpRoute } {
+  const arcSide = arcRoute(env)
+  return dir === 'in' ? { from: other, to: arcSide } : { from: arcSide, to: other }
+}
+
+/** Whether a saved transfer belongs to this wallet: it sent it, or (for a deposit) it is the one that receives it. */
+export const isMine = (t: SavedTransfer, address: string | undefined): boolean => !address || t.recipient.toLowerCase() === address.toLowerCase() || t.sender?.toLowerCase() === address.toLowerCase()
 
 export const routesFor = (env: CctpEnv): CctpRoute[] => CCTP_ROUTES.filter((r) => r.env === env)
 export const routeById = (id: string): CctpRoute | undefined => CCTP_ROUTES.find((r) => r.id === id)
@@ -260,6 +295,10 @@ export interface SavedTransfer {
   amount: string
   receive: string
   recipient: Address
+  /** `in` (the default, and what every older saved transfer is) or `out`. For `out`, `sourceId` names the chain the USDC goes TO. */
+  dir?: Direction
+  /** The wallet that burned the USDC. For a deposit it is the recipient; for a transfer out the recipient may be another address. */
+  sender?: Address
   /** The bridge receiver this deposit goes through (the platform fee is taken there). Absent for a direct deposit. */
   via?: Address
   burnTx: Hex
@@ -303,6 +342,8 @@ export function isSaved(v: unknown): v is SavedTransfer {
     /^\d{1,30}$/.test(t.amount) &&
     typeof t.receive === 'string' &&
     /^\d{1,30}$/.test(t.receive) &&
+    (t.dir === undefined || t.dir === 'in' || t.dir === 'out') &&
+    (t.sender === undefined || (typeof t.sender === 'string' && /^0x[0-9a-fA-F]{40}$/.test(t.sender))) &&
     typeof t.recipient === 'string' &&
     /^0x[0-9a-fA-F]{40}$/.test(t.recipient) &&
     (t.via === undefined || (typeof t.via === 'string' && /^0x[0-9a-fA-F]{40}$/.test(t.via))) &&
@@ -325,7 +366,10 @@ export interface Attestation {
 
 /** Reads Iris' answer for one burn transaction. Anything unexpected counts as "not ready yet", never as a result. */
 export function parseIris(body: unknown): Attestation {
-  const first = (body as { messages?: unknown[] } | null)?.messages?.[0] as Record<string, unknown> | undefined
+  // Circle's own answer has a list of messages. Tactora's backend passes on the first one already read (the same fields, no list), and
+  // the browser reads that again: both shapes must give the same result, or a finished burn would look pending for ever.
+  const asObject = body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : undefined
+  const first = (Array.isArray(asObject?.messages) ? asObject.messages[0] : asObject && typeof asObject.status === 'string' ? asObject : undefined) as Record<string, unknown> | undefined
   if (!first) return { status: 'pending' }
   const message = typeof first.message === 'string' && /^0x([0-9a-fA-F]{2})+$/.test(first.message) ? (first.message as Hex) : undefined
   const attestation = typeof first.attestation === 'string' && /^0x([0-9a-fA-F]{2})+$/.test(first.attestation) ? (first.attestation as Hex) : undefined

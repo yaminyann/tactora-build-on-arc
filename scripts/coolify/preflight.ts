@@ -70,6 +70,26 @@ if (fee.problem) bad(fee.problem)
 else if (fee.fee) ok(`platform fee ${fee.fee.bps / 100}% to ${fee.fee.recipient}`)
 else ok('platform fee is off')
 
+// --- market data: the Markets page, sparklines and the Trade chart live off two free public APIs
+const gecko = Number(env.GECKO_CALLS_PER_MIN || 24)
+if (!Number.isFinite(gecko) || gecko < 10) bad('GECKO_CALLS_PER_MIN must be a number of at least 10 (the chart keeps 8 of it)')
+else if (gecko > 30) warn(`GECKO_CALLS_PER_MIN=${gecko} is above GeckoTerminal's free limit (about 30 a minute): charts will start failing with 429`)
+else ok(`market data budget ${gecko} GeckoTerminal calls a minute (8 kept for the Trade chart)`)
+for (const [name, url] of [
+  ['DexScreener', 'https://api.dexscreener.com/tokens/v1/arc/0x3600000000000000000000000000000000000000'],
+  ['GeckoTerminal', 'https://api.geckoterminal.com/api/v2/networks/arc/pools?page=1'],
+] as const) {
+  try {
+    const res = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) })
+    if (res.ok) ok(`${name} answers for Arc`)
+    else warn(`${name} answered ${res.status} from here (it can limit a shared address; the app serves cached data and the other source meanwhile)`)
+  } catch {
+    warn(`${name} could not be reached from here: the app falls back to the other source and to cached data`)
+  }
+}
+if (!env.GROQ_API_KEY && !env.AGENT_STT_URL && env.AGENT_STT_PROVIDER !== 'openai') warn('No GROQ_API_KEY: the Agent microphone stays off until a key is set here or saved in Admin > API keys')
+if (!env.OPENROUTER_API_KEY && !env.GEMINI_API_KEY && !env.OPENAI_API_KEY && !env.AGENT_LLM_API_KEY) warn('No chat model key: the Agent answers with its fixed rules only (fine, but it cannot understand free wording beyond them)')
+
 // --- quote providers. Testnet has no real aggregator: its keeper can only swap through the test routers.
 const providers = (env.GATEWAY_PROVIDERS ?? "0x,kyber,test-router,test-router-b").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
 if (ordersAddressFor("arc-testnet", env) && !providers.some((p) => p.startsWith("test-router"))) {

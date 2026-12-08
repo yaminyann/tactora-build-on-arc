@@ -2,6 +2,19 @@
 
 Tactora is a trading terminal first. The deposit has two small entry points and no more: the **Bridge** page (`#/bridge`, one link in the header after Agent) and a **quick-deposit drawer** that opens from the Account box on the Trade page ("Deposit via CCTP" when free USDC is low, "Deposit USDC" otherwise), so a trader never leaves the chart. The Agent can open the same drawer ("bridge 1000 USDC from arbitrum").
 
+## Arc to another chain: the receiver is always the connected wallet
+
+There is no address field. A transfer out of Arc always mints to the connected wallet's own address on the other chain (the screen
+shows it: "Arrives at your connected wallet, 0x1234...abcd, on Base"), so a mistyped address cannot send USDC where nobody holds the key.
+The passkey wallet is a smart account that exists on Arc only, so it can neither start a deposit nor receive a transfer out: the panel
+asks for an Ethereum wallet (MetaMask, Rabby, WalletConnect) in both directions.
+
+## Free bridge (2026-12-08)
+
+The platform charges **0%** on bridging: the Arc Testnet receiver was set to 0 with `scripts/set-bridge-fee.ts 0`, the mainnet config defaults to `bridgeFeeBps: 0`, and the Bridge page shows a "0.00 Protocol Fee · Free Bridge" badge whenever the receiver reports 0. Circle's own Fast Transfer fee still applies and is shown. The fee setting stays in the contract (ceiling 1%), so it can be turned on again without a redeploy.
+
+A deposit is also followed **on the server** (`server/bridge-watch.ts`, `POST /api/relay/watch`): the browser hands over the burn and the relayer mints on Arc even if the tab is closed. The list is in memory; the Bridge page hands waiting burns over again after a restart. A passkey wallet works on Arc only, so it cannot be the source of a deposit.
+
 ## What happens
 
 CCTP V2 burns native USDC on the source chain and mints native USDC on Arc. There is no pool, no wrapped token and no price.
@@ -18,7 +31,7 @@ A platform fee needs a contract, because CCTP itself only burns and mints. `cont
 - **A deposit is never charged more than the fee its sender was shown.** The percentage shown at deposit time is the `maxFeeBps` in the hook data, and the charge is the smaller of that and the current setting. Raising the fee later cannot reach a deposit already on its way; lowering it does.
 - **The fee is taken from what Circle minted**, after Circle's own Fast fee, rounded down. The panel shows Circle's fee, the Tactora fee (with its percentage) and the exact amount that arrives.
 - **No receiver, no fee.** If `VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET` / `_ARC_MAINNET` is not set for a network, deposits go straight to the trader as before and the panel says "Tactora fee: None". The browser gets the address from `/api/relay/status` (`bridgeReceiver`), then reads the fee from the contract.
-- **Deploy.** Testnet: `bun --env-file=.env.stack run server/testnet/deploy-bridge-receiver.ts` (fee from `TESTNET_BRIDGE_FEE_BPS`, default 0.10%), then set the env variable. Mainnet is deployed by the operator: constructor `(owner, USDC, MessageTransmitterV2, treasury, feeBps)`. Arc Testnet: `0x300bc22132797aadafd1d3f80605ff3d916e962a` (redeployed 2026-12-04 at block 75,559,740; it replaced `0xcedb5f28ceeebab2adc7144803fcbf6af519bfa3`, which had no deposits; owner the harness deployer key, unaudited). Mainnet: `scripts/mainnet/deploy.ts` (see the runbook). The admin **Bridge** tab is its ledger. 19 Foundry tests, including a fuzz test that the split always adds up and never exceeds either fee.
+- **Deploy.** Testnet: `bun --env-file=.env.stack run server/testnet/deploy-bridge-receiver.ts` (fee from `TESTNET_BRIDGE_FEE_BPS`, default 0: a free bridge; `scripts/set-bridge-fee.ts` changes it later), then set the env variable. Mainnet is deployed by the operator: constructor `(owner, USDC, MessageTransmitterV2, treasury, feeBps)`. Arc Testnet: `0x300bc22132797aadafd1d3f80605ff3d916e962a` (redeployed 2026-12-04 at block 75,559,740; it replaced `0xcedb5f28ceeebab2adc7144803fcbf6af519bfa3`, which had no deposits; owner the harness deployer key, unaudited). Mainnet: `scripts/mainnet/deploy.ts` (see the runbook). The admin **Bridge** tab is its ledger. 19 Foundry tests, including a fuzz test that the split always adds up and never exceeds either fee.
 - **Audit notes on the earlier direct flow.** (1) The burn was only saved after it confirmed, so closing the tab between signing and confirmation lost track of it: it is now saved the moment the wallet returns a hash and resumed. (2) With `destinationCaller` empty anyone can mint to the trader's address; that is safe (the recipient is fixed in the burn) and is kept for the no-receiver case. (3) There was no way to take a fee at all.
 
 ## The Bridge page
@@ -45,3 +58,17 @@ Not supported: Solana and other non-EVM chains (they need a different wallet), t
 ## Testing
 
 `tests/cctp.test.ts` (fees, byte layouts, message header, saved transfers, Circle's answer), `tests/relay.test.ts` (the mint refusals, and the receiver route), `contracts/test/ArcBridgeReceiver.t.sol` (the fee, the cap, the settings), `scripts/verify-bridge-receiver.ts` (the live contract: the owner changes the fee, the ceiling holds, Circle's transmitter refuses a made-up message), `scripts/verify-bridge.ts` (the screens in a real browser against live Circle fee data). The test wallet holds nothing on the source chains, so no burn is sent by the scripts: a funded wallet should do one small Standard transfer on testnet before this is announced.
+
+## Both directions (2026-12-08)
+
+The Bridge page works both ways. A round loop button between the two chain panels swaps the direction (saved in `tactora-bridge-direction`); the chain menu sits on whichever side is not Arc.
+
+- **Other chain to Arc** (deposit): as above. The platform fee path (`ArcBridgeReceiver`) and the server watcher apply.
+- **Arc to another chain** (transfer out): `depositForBurn` on Arc (domain 26) naming the other chain's domain and the receiving address typed on the page (the connected wallet unless changed; a passkey wallet has no address elsewhere, so it must be typed). Circle's fee is read with `GET /api/cctp/fees?env&domain=26&dst=<domain>`. There is no platform fee. Circle signs the burn (`GET /api/cctp/attestation?domain=26&tx`), then the **trader's own wallet mints on the other chain** (`receiveMessage`, paying that chain's coin for gas): Tactora's relayer mints on Arc only, so a transfer out is never handed to the server watcher and ends "Ready to mint" in the Transfers window until the trader mints it. The passkey wallet works on Arc only, so it can start a transfer out but not finish it.
+- Saved transfers carry `dir` (`out` for a transfer out; absent means a deposit) and `sender`; `sourceId` always names the chain that is not Arc. `arcRoute(env)` and `endsOf(env, other, dir)` in `src/trading/cctp.ts` give the two ends.
+- Fixed on the way: the browser read Circle's attestation twice (the backend already reads it, then the browser parsed the result again as if it were raw), so a finished burn could look pending for ever. `parseIris` now reads both shapes.
+- Checks: `scripts/verify-bridge.ts` (the screen, both directions) and `scripts/verify-bridge-out.ts` (sends 0.5 test USDC from Arc Testnet to Base Sepolia through the screen and waits for Circle's attestation; the final mint on Base Sepolia needs ETH there and was not run).
+
+## Wallet name
+
+A passkey wallet is shown by the name given when it was created (header button and wallet window), kept on this device by credential id (`rememberPasskeyName`, `currentPasskeyName` in `src/wallet/circle.ts`; hook `useWalletName`). A passkey made on another device shows its address until it is created or named here. The connect window is wide (wallets on the left, passkey on the right, two tabs on a phone) so nothing scrolls.

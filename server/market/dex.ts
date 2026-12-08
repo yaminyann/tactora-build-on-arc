@@ -111,6 +111,135 @@ export function pickBestPool(chain: string, token: string, pairs: RawPair[]): De
   return best
 }
 
+/** A pool as the network-wide list of GeckoTerminal describes it (the second source, and the only one that is not limited to known tokens). */
+export interface NetworkPool {
+  pair: string
+  dex: string
+  base: { address: string; symbol: string }
+  quote: { address: string; symbol: string }
+  baseUsd: number
+  baseInQuote: number
+  change24hPct: number | null
+  volume24hUsd: number
+  liquidityUsd: number
+}
+
+interface GeckoPoolItem {
+  attributes?: {
+    address?: string
+    name?: string
+    base_token_price_usd?: string
+    base_token_price_quote_token?: string
+    price_change_percentage?: { h24?: string }
+    volume_usd?: { h24?: string }
+    reserve_in_usd?: string
+  }
+  relationships?: { base_token?: { data?: { id?: string } }; quote_token?: { data?: { id?: string } }; dex?: { data?: { id?: string } } }
+}
+interface GeckoIncluded {
+  id?: string
+  attributes?: { address?: string; symbol?: string }
+}
+
+const idAddress = (id: string | undefined): string => (id ?? '').split('_').pop()?.toLowerCase() ?? ''
+
+/** Parses one page of GeckoTerminal's `/networks/<n>/pools`. A pool without a usable address, price or liquidity is dropped. Pure, for tests. */
+export function parseNetworkPools(body: unknown): NetworkPool[] {
+  const b = body as { data?: GeckoPoolItem[]; included?: GeckoIncluded[] } | null
+  if (!b || !Array.isArray(b.data)) return []
+  const symbols = new Map<string, string>()
+  for (const t of Array.isArray(b.included) ? b.included : []) {
+    const a = idAddress(t.id)
+    if (ADDRESS_RE.test(a) && typeof t.attributes?.symbol === 'string') symbols.set(a, t.attributes.symbol)
+  }
+  const out: NetworkPool[] = []
+  for (const item of b.data) {
+    const a = item.attributes
+    const pair = a?.address ?? ''
+    const base = idAddress(item.relationships?.base_token?.data?.id)
+    const quote = idAddress(item.relationships?.quote_token?.data?.id)
+    if (!a || !POOL_RE.test(pair) || !ADDRESS_RE.test(base) || !ADDRESS_RE.test(quote)) continue
+    const liquidity = Number(a.reserve_in_usd)
+    const volume = Number(a.volume_usd?.h24)
+    const baseUsd = Number(a.base_token_price_usd)
+    if (!Number.isFinite(liquidity) || liquidity < 0 || !Number.isFinite(volume) || volume < 0 || !(baseUsd > 0)) continue
+    const names = String(a.name ?? '').split(' / ')
+    const nameQuote = (names[1] ?? '').replace(/\s+\d[\d.]*%.*$/, '').trim()
+    const change = a.price_change_percentage?.h24 === undefined ? NaN : Number(a.price_change_percentage.h24)
+    out.push({
+      pair,
+      dex: String(item.relationships?.dex?.data?.id ?? 'dex').replace(/-arc$/, '').slice(0, 24),
+      base: { address: base, symbol: (symbols.get(base) ?? names[0] ?? '').slice(0, 16) },
+      quote: { address: quote, symbol: (symbols.get(quote) ?? nameQuote).slice(0, 16) },
+      baseUsd,
+      baseInQuote: Number(a.base_token_price_quote_token) || 0,
+      change24hPct: Number.isFinite(change) ? change : null,
+      volume24hUsd: volume,
+      liquidityUsd: liquidity,
+    })
+  }
+  return out
+}
+
+/** The same pool in the shape DexScreener answers with, so one picker and one counter serve both sources. */
+export function networkPoolToPair(chain: string, p: NetworkPool): RawPair {
+  return {
+    chainId: chain,
+    dexId: p.dex,
+    url: undefined,
+    pairAddress: p.pair,
+    baseToken: p.base,
+    quoteToken: p.quote,
+    priceUsd: String(p.baseUsd),
+    priceNative: String(p.baseInQuote),
+    volume: { h24: p.volume24hUsd },
+    liquidity: { usd: p.liquidityUsd },
+    priceChange: p.change24hPct === null ? undefined : { h24: p.change24hPct },
+  }
+}
+
+/** What the two sources have in common: one entry per pool, so a pool listed twice is counted once. */
+export interface PoolActivity {
+  /** Where the numbers come from. */
+  source: 'geckoterminal' | 'dexscreener'
+  /** `all`: every pool the source lists; `top`: the busiest pools only (the list was cut); `tracked`: the pools of the tokens we list. */
+  coverage: 'all' | 'top' | 'tracked'
+  totalVolume24hUsd: number
+  totalLiquidityUsd: number
+  /** Pools with any trading in the last 24 hours. */
+  activePools: number
+  /** Pools that were counted in all. */
+  pools: number
+  /** The busiest pools, most volume first. */
+  top: { pair: string; label: string; dex: string; volume24hUsd: number }[]
+  /** Unix ms when the figures were read. */
+  at: number
+}
+
+/** Totals over distinct pools. Pure, for tests; nothing is estimated, a pool with no liquidity or a bad volume is skipped. */
+export function summarizePools(
+  pools: { pair: string; label: string; dex: string; volume24hUsd: number; liquidityUsd: number }[],
+  meta: { source: PoolActivity['source']; coverage: PoolActivity['coverage']; at: number },
+): PoolActivity {
+  const seen = new Set<string>()
+  const unique: typeof pools = []
+  for (const p of pools) {
+    const k = p.pair.toLowerCase()
+    if (seen.has(k) || !(p.liquidityUsd > 0) || !Number.isFinite(p.volume24hUsd) || p.volume24hUsd < 0) continue
+    seen.add(k)
+    unique.push(p)
+  }
+  unique.sort((a, b) => b.volume24hUsd - a.volume24hUsd)
+  return {
+    ...meta,
+    totalVolume24hUsd: unique.reduce((a, p) => a + p.volume24hUsd, 0),
+    totalLiquidityUsd: unique.reduce((a, p) => a + p.liquidityUsd, 0),
+    activePools: unique.filter((p) => p.volume24hUsd > 0).length,
+    pools: unique.length,
+    top: unique.slice(0, 8).map((p) => ({ pair: p.pair, label: p.label, dex: p.dex, volume24hUsd: p.volume24hUsd })),
+  }
+}
+
 interface GeckoSpec {
   unit: 'minute' | 'hour' | 'day'
   aggregate: number
@@ -176,9 +305,25 @@ export interface DexDataOptions {
   poolTtlMs?: number
 }
 
+interface NetworkPoolsResult {
+  pools: NetworkPool[]
+  /** True when the list ended on its own (a short last page), so every pool of the network is in it. */
+  exhausted: boolean
+  at: number
+  /** The run stopped early (budget or an error on a later page): ask again sooner than usual. */
+  retrySoon: boolean
+}
+
+const NETWORK_PAGES = 5
+const NETWORK_PAGE_SIZE = 20
+const NETWORK_TTL_MS = 5 * 60_000
+
 export class DexData {
   private pools = new Map<string, CacheEntry<DexPool | null>>()
   private tops = new Map<string, CacheEntry<DexPool[]>>()
+  private netPools = new Map<string, NetworkPoolsResult>()
+  private tracked = new Map<string, PoolActivity>()
+  private sources = new Map<string, PoolActivity['source']>()
   private candleCache = new Map<string, CacheEntry<DexCandle[]>>()
   private inflight = new Map<string, Promise<unknown>>()
   private geckoCalls: number[] = []
@@ -206,10 +351,11 @@ export class DexData {
     return p
   }
 
-  private geckoAllowed(): boolean {
+  /** `reserve` calls per minute are kept free for the chart: background work (sparklines) passes a reserve, the chart passes none. */
+  private geckoAllowed(reserve = 0): boolean {
     const t = this.now()
     this.geckoCalls = this.geckoCalls.filter((x) => t - x < 60_000)
-    if (this.geckoCalls.length >= this.geckoPerMinute) return false
+    if (this.geckoCalls.length >= Math.max(1, this.geckoPerMinute - reserve)) return false
     this.geckoCalls.push(t)
     return true
   }
@@ -223,10 +369,19 @@ export class DexData {
     if (hit && this.now() - hit.at < this.poolTtl) return hit.value
     try {
       const value = await this.share(`pool:${key}`, async () => {
-        const res = await this.doFetch(`${DEXSCREENER}/tokens/v1/${chain}/${token}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
-        if (!res.ok) throw new Error(`dexscreener answered ${res.status}`)
-        const body = (await res.json()) as unknown
-        return pickBestPool(chain, token, Array.isArray(body) ? (body as RawPair[]) : [])
+        try {
+          const res = await this.doFetch(`${DEXSCREENER}/tokens/v1/${chain}/${token}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
+          if (!res.ok) throw new Error(`dexscreener answered ${res.status}`)
+          const body = (await res.json()) as unknown
+          return pickBestPool(chain, token, Array.isArray(body) ? (body as RawPair[]) : [])
+        } catch (e) {
+          // DexScreener is down or limiting: GeckoTerminal's list of the network's busiest pools is the second source. A token it does not
+          // list is NOT reported as "no market" (that would be a guess); the error stands and the caller shows "unavailable".
+          const net = await this.networkPools(chainId, 8).catch(() => null)
+          const found = net ? pickBestPool(chain, token, net.pools.map((p) => networkPoolToPair(chain, p))) : null
+          if (found) return found
+          throw e
+        }
       })
       this.pools.set(key, { at: this.now(), value })
       if (this.pools.size > 2000) this.pools.delete(this.pools.keys().next().value as string)
@@ -245,7 +400,7 @@ export class DexData {
   async topMarkets(chainId: number, tokens: { address: string; symbol: string }[], opts: { limit?: number; minLiquidityUsd?: number } = {}): Promise<DexPool[]> {
     const chain = CHAIN_SLUGS[chainId]
     if (!chain) return []
-    const limit = Math.max(1, Math.min(24, opts.limit ?? 8))
+    const limit = Math.max(1, Math.min(120, opts.limit ?? 8))
     const minLiquidity = opts.minLiquidityUsd ?? 1_000
     const wanted = tokens.filter((t) => ADDRESS_RE.test(t.address) && !STABLE_SYMBOLS.has(t.symbol.toUpperCase()))
     const key = `top:${chain}:${limit}:${minLiquidity}:${wanted.map((t) => t.address.toLowerCase()).sort().join(',')}`
@@ -253,21 +408,27 @@ export class DexData {
     if (hit && this.now() - hit.at < this.poolTtl) return hit.value
     try {
       const value = await this.share(key, async () => {
+        const { pairs, source } = await this.pairsFor(chainId, chain, wanted.map((t) => t.address))
         const found: DexPool[] = []
-        for (let i = 0; i < wanted.length; i += 30) {
-          const batch = wanted.slice(i, i + 30)
-          const res = await this.doFetch(`${DEXSCREENER}/tokens/v1/${chain}/${batch.map((t) => t.address).join(',')}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) })
-          if (!res.ok) throw new Error(`dexscreener answered ${res.status}`)
-          const body = (await res.json()) as unknown
-          const pairs = Array.isArray(body) ? (body as RawPair[]) : []
-          for (const t of batch) {
-            const pool = pickBestPool(chain, t.address, pairs)
-            if (pool && pool.liquidityUsd >= minLiquidity && !STABLE_SYMBOLS.has(pool.symbol.toUpperCase())) {
-              found.push(pool)
-              this.pools.set(`${chain}:${t.address.toLowerCase()}`, { at: this.now(), value: pool })
-            }
+        for (const t of wanted) {
+          const pool = pickBestPool(chain, t.address, pairs)
+          if (pool && pool.liquidityUsd >= minLiquidity && !STABLE_SYMBOLS.has(pool.symbol.toUpperCase())) {
+            found.push(pool)
+            this.pools.set(`${chain}:${t.address.toLowerCase()}`, { at: this.now(), value: pool })
           }
         }
+        this.sources.set(chain, source)
+        // Every pool of the listed tokens (not only each token's deepest), counted once: the fallback for the network volume figure.
+        const addrs = new Set(wanted.map((t) => t.address.toLowerCase()))
+        this.tracked.set(
+          chain,
+          summarizePools(
+            pairs
+              .filter((p) => p.pairAddress && (addrs.has(p.baseToken?.address?.toLowerCase() ?? '') || addrs.has(p.quoteToken?.address?.toLowerCase() ?? '')))
+              .map((p) => ({ pair: p.pairAddress as string, label: `${p.baseToken?.symbol ?? '?'}/${p.quoteToken?.symbol ?? '?'}`, dex: String(p.dexId ?? 'dex').slice(0, 24), volume24hUsd: Number(p.volume?.h24 ?? 0) || 0, liquidityUsd: Number(p.liquidity?.usd ?? 0) || 0 })),
+            { source, coverage: 'tracked', at: this.now() },
+          ),
+        )
         return found.sort((a, b) => b.volume24hUsd - a.volume24hUsd || b.liquidityUsd - a.liquidityUsd).slice(0, limit)
       })
       this.tops.set(key, { at: this.now(), value })
@@ -279,15 +440,110 @@ export class DexData {
     }
   }
 
+  /**
+   * Every pool of these tokens. DexScreener answers up to 30 addresses per call; if it fails, GeckoTerminal's list of the network's busiest
+   * pools stands in (it only knows the busiest ones, which is what the markets list needs). Nothing is merged across sources: one call
+   * path gives one consistent set, and the caller learns which source it was.
+   */
+  private async pairsFor(chainId: number, chain: string, addresses: string[]): Promise<{ pairs: RawPair[]; source: PoolActivity['source'] }> {
+    try {
+      const pairs: RawPair[] = []
+      for (let i = 0; i < addresses.length; i += 30) {
+        const batch = addresses.slice(i, i + 30)
+        const res = await this.doFetch(`${DEXSCREENER}/tokens/v1/${chain}/${batch.join(',')}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) })
+        if (!res.ok) throw new Error(`dexscreener answered ${res.status}`)
+        const body = (await res.json()) as unknown
+        if (Array.isArray(body)) pairs.push(...(body as RawPair[]))
+      }
+      return { pairs, source: 'dexscreener' }
+    } catch (e) {
+      const net = await this.networkPools(chainId, 8).catch(() => null)
+      if (!net || net.pools.length === 0) throw e
+      return { pairs: net.pools.map((p) => networkPoolToPair(chain, p)), source: 'geckoterminal' }
+    }
+  }
+
+  /** The source of the last markets list for a chain. */
+  sourceOf(chainId: number): PoolActivity['source'] {
+    return this.sources.get(CHAIN_SLUGS[chainId] ?? '') ?? 'dexscreener'
+  }
+
+  /**
+   * GeckoTerminal's list of the network's pools, busiest (24h volume) first, up to five pages of 20 (five calls, cached five minutes).
+   * `reserve` keeps that many calls per minute free for the chart. If the budget or the service runs out part way, what was read is
+   * returned and asked for again sooner; with nothing read it throws, and a stale list is served when there is one.
+   */
+  async networkPools(chainId: number, reserve = 0): Promise<NetworkPoolsResult> {
+    const chain = CHAIN_SLUGS[chainId]
+    if (!chain) return { pools: [], exhausted: true, at: this.now(), retrySoon: false }
+    const hit = this.netPools.get(chain)
+    if (hit && this.now() - hit.at < (hit.retrySoon ? 60_000 : NETWORK_TTL_MS)) return hit
+    try {
+      const out = await this.share(`net:${chain}`, async () => {
+        const pools: NetworkPool[] = []
+        let exhausted = false
+        let retrySoon = false
+        for (let page = 1; page <= NETWORK_PAGES; page++) {
+          if (!this.geckoAllowed(reserve)) {
+            retrySoon = true
+            break
+          }
+          const res = await this.doFetch(`${GECKO}/networks/${chain}/pools?page=${page}&sort=h24_volume_usd_desc&include=base_token,quote_token`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) })
+          if (!res.ok) {
+            if (page === 1) throw new Error(`geckoterminal answered ${res.status}`)
+            retrySoon = true
+            break
+          }
+          const body = (await res.json()) as { data?: unknown[] }
+          const raw = Array.isArray(body.data) ? body.data.length : 0
+          pools.push(...parseNetworkPools(body))
+          if (raw < NETWORK_PAGE_SIZE) {
+            exhausted = true
+            break
+          }
+        }
+        if (pools.length === 0) throw new Error('geckoterminal pool list unavailable')
+        return { pools, exhausted, at: this.now(), retrySoon }
+      })
+      this.netPools.set(chain, out)
+      return out
+    } catch (e) {
+      if (hit) return hit
+      throw e
+    }
+  }
+
+  /**
+   * Trading activity on the whole chain in 24 hours. First choice: every pool GeckoTerminal lists for the network, whatever its tokens
+   * (so a pool of a token we do not list still counts). If that source cannot answer, the pools of the listed tokens from DexScreener,
+   * labelled as such. The caller gets the source and the coverage, so the page never presents a partial figure as the whole.
+   */
+  async activity(chainId: number, tokens: { address: string; symbol: string }[]): Promise<PoolActivity> {
+    const chain = CHAIN_SLUGS[chainId]
+    if (!chain) throw new Error('unsupported chain')
+    try {
+      const net = await this.networkPools(chainId, 8)
+      return summarizePools(
+        net.pools.map((p) => ({ pair: p.pair, label: `${p.base.symbol}/${p.quote.symbol}`, dex: p.dex, volume24hUsd: p.volume24hUsd, liquidityUsd: p.liquidityUsd })),
+        { source: 'geckoterminal', coverage: net.exhausted ? 'all' : 'top', at: net.at },
+      )
+    } catch (e) {
+      await this.topMarkets(chainId, tokens, { limit: 120 }).catch(() => undefined)
+      const tracked = this.tracked.get(chain)
+      if (tracked) return tracked
+      throw e
+    }
+  }
+
   /** Candles for a token's deepest pool, priced in USD. Served from cache, or stale cache when the upstream fails. */
-  async candles(chainId: number, token: string, tf: Timeframe): Promise<{ pool: DexPool; candles: DexCandle[]; stale: boolean } | null> {
+  async candles(chainId: number, token: string, tf: Timeframe, opts: { minTtlMs?: number; reserve?: number } = {}): Promise<{ pool: DexPool; candles: DexCandle[]; stale: boolean } | null> {
     const pool = await this.pool(chainId, token)
     if (!pool) return null
     const spec = SPECS[tf]
     const key = `${pool.pair}:${token.toLowerCase()}:${tf}`
     const hit = this.candleCache.get(key)
-    if (hit && this.now() - hit.at < spec.ttlMs) return { pool, candles: hit.value, stale: false }
-    if (!this.geckoAllowed()) {
+    if (hit && this.now() - hit.at < Math.max(spec.ttlMs, opts.minTtlMs ?? 0)) return { pool, candles: hit.value, stale: false }
+    if (!this.geckoAllowed(opts.reserve ?? 0)) {
       if (hit) return { pool, candles: hit.value, stale: true }
       throw new Error('The chart service is busy. Try again in a moment.')
     }
@@ -309,4 +565,45 @@ export class DexData {
       throw e
     }
   }
+}
+
+/** What a market row shows besides the pool numbers: the last 24 hourly closes, the 24h high and low, all from real pool candles. */
+export interface Spark {
+  points: number[]
+  high: number | null
+  low: number | null
+}
+
+/** Reduces hourly candles (ascending) to the last 24 bars. Pure, for tests. No candles gives no numbers, never a guess. */
+export function sparkFromCandles(candles: DexCandle[]): Spark {
+  const last = candles.slice(-24)
+  if (last.length === 0) return { points: [], high: null, low: null }
+  return { points: last.map((c) => c.close), high: Math.max(...last.map((c) => c.high)), low: Math.min(...last.map((c) => c.low)) }
+}
+
+export interface VolumeTrend {
+  /** Unix seconds of the start of each hour, ascending. */
+  times: number[]
+  /** USD traded in that hour across the pools that were counted. */
+  volumeUsd: number[]
+  /** Symbols of the pools that were counted. */
+  pools: string[]
+  /** Volume of the latest 12 hours against the 12 before, as a fraction (0.1 is +10%). Null when there is no earlier volume to compare. */
+  changePct: number | null
+}
+
+/** Sums hourly volume over several pools onto one hourly axis (the last 24 hours that any pool has). Pure, for tests. */
+export function sumHourlyVolume(series: { symbol: string; candles: DexCandle[] }[]): VolumeTrend {
+  const byHour = new Map<number, number>()
+  const counted: string[] = []
+  for (const { symbol, candles } of series) {
+    if (candles.length === 0) continue
+    counted.push(symbol)
+    for (const c of candles.slice(-24)) byHour.set(c.time, (byHour.get(c.time) ?? 0) + c.volume)
+  }
+  const times = [...byHour.keys()].sort((a, b) => a - b).slice(-24)
+  const volumeUsd = times.map((t) => byHour.get(t) ?? 0)
+  const recent = volumeUsd.slice(-12).reduce((a, b) => a + b, 0)
+  const before = volumeUsd.slice(-24, -12).reduce((a, b) => a + b, 0)
+  return { times, volumeUsd, pools: counted, changePct: before > 0 ? recent / before - 1 : null }
 }
