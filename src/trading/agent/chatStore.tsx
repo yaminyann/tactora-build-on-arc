@@ -5,8 +5,9 @@
  * One continuous thread per wallet, kept by the backend (`/api/chat`):
  *   - opening the Agent loads the newest 30 messages; "Load older messages" adds 30 more each time;
  *   - every message is saved as it is written (in order, retried if the network drops) and never deleted;
- *   - the wallet signs one plain message to prove it owns the thread (no transaction, no gas). The session token lasts a day
- *     and is kept for this tab only. If the trader declines or the backend has no database, the conversation still works and
+ *   - the wallet signs one plain message to prove it owns the thread (no transaction, no gas). The session token lasts a week and
+ *     is kept in this browser (all tabs, across reloads), so the trader signs once, not on every visit. Disconnecting the wallet
+ *     forgets it. If the trader declines or the backend has no database, the conversation still works and
  *     stays in memory for this visit: the page says so and offers to save it.
  *
  * Browsing wallets: each address has its own thread in memory, so switching wallets never shows someone else's messages.
@@ -37,31 +38,55 @@ const empty = (): Thread => ({ messages: [], next: null, mode: 'idle', reason: n
 
 // ---------- backend calls ----------
 
-const TOKEN_KEY = 'tactora-chat-session'
+const TOKEN_KEY = 'tactora-chat-sessions-v2'
+const LEGACY_KEY = 'tactora-chat-session'
 
 interface Saved {
-  address: string
   token: string
   expiresAt: number
 }
 
-function readToken(address: string): string | null {
+/** One saved session per wallet address (lower case), kept in this browser so a new tab or a reload does not ask for a signature again. */
+function readAll(): Record<string, Saved> {
+  const out: Record<string, Saved> = {}
   try {
-    const raw = sessionStorage.getItem(TOKEN_KEY)
-    if (!raw) return null
-    const s = JSON.parse(raw) as Partial<Saved>
-    return s.address === address.toLowerCase() && typeof s.token === 'string' && typeof s.expiresAt === 'number' && s.expiresAt > Date.now() + 60_000 ? s.token : null
+    const raw = JSON.parse(localStorage.getItem(TOKEN_KEY) ?? '{}') as Record<string, Partial<Saved>>
+    for (const [a, s] of Object.entries(raw ?? {})) if (typeof s?.token === 'string' && typeof s.expiresAt === 'number' && s.expiresAt > Date.now()) out[a] = { token: s.token, expiresAt: s.expiresAt }
+    // The one-tab copy of an earlier version is moved over once.
+    const old = sessionStorage.getItem(LEGACY_KEY)
+    if (old) {
+      sessionStorage.removeItem(LEGACY_KEY)
+      const s = JSON.parse(old) as Partial<Saved> & { address?: string }
+      if (typeof s.address === 'string' && typeof s.token === 'string' && typeof s.expiresAt === 'number' && s.expiresAt > Date.now() && !out[s.address]) {
+        out[s.address] = { token: s.token, expiresAt: s.expiresAt }
+        localStorage.setItem(TOKEN_KEY, JSON.stringify(out))
+      }
+    }
   } catch {
-    return null
+    /* storage blocked or damaged: the sign-in then lasts only while this page stays open */
+  }
+  return out
+}
+
+function readToken(address: string): string | null {
+  const s = readAll()[address.toLowerCase()]
+  return s && s.expiresAt > Date.now() + 60_000 ? s.token : null
+}
+
+function writeToken(address: string, s: Saved | null) {
+  try {
+    const all = readAll()
+    if (s) all[address.toLowerCase()] = s
+    else delete all[address.toLowerCase()]
+    localStorage.setItem(TOKEN_KEY, JSON.stringify(all))
+  } catch {
+    /* storage blocked */
   }
 }
-const writeToken = (s: Saved | null) => {
-  try {
-    if (s) sessionStorage.setItem(TOKEN_KEY, JSON.stringify(s))
-    else sessionStorage.removeItem(TOKEN_KEY)
-  } catch {
-    /* storage blocked: the sign-in then lasts only while this page stays open */
-  }
+
+/** Forgets the saved sign-in of one wallet (used when that wallet is disconnected). */
+export const clearChatSession = (address: string | undefined) => {
+  if (address) writeToken(address, null)
 }
 
 type Fail = { ok: false; kind: 'auth' | 'no-storage' | 'offline' }
@@ -155,7 +180,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           const r = await chatApi.save(token, batch)
           if (!r.ok) {
             if (r.kind === 'auth') {
-              writeToken(null)
+              writeToken(a, null)
               update(a, (x) => ({ ...x, mode: 'needs-sign-in' }))
             } else if (r.kind === 'no-storage') {
               update(a, (x) => ({ ...x, mode: 'local', reason: 'no-storage', unsent: [] }))
@@ -184,7 +209,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const r = await chatApi.page(token, FIRST_PAGE)
       if (!r.ok) {
         if (r.kind === 'auth') {
-          writeToken(null)
+          writeToken(a, null)
           update(a, (t) => ({ ...t, mode: 'needs-sign-in' }))
         } else update(a, (t) => ({ ...t, mode: 'local', reason: r.kind === 'no-storage' ? 'no-storage' : 'offline', unsent: r.kind === 'no-storage' ? [] : t.unsent }))
         return
@@ -216,7 +241,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         update(a, (t) => ({ ...t, mode: 'local', reason: 'declined' }))
         return
       }
-      writeToken({ address: a, token: l.token, expiresAt: l.expiresAt })
+      writeToken(a, { token: l.token, expiresAt: l.expiresAt })
       await loadFirst(a, l.token)
     } catch {
       // The wallet window was closed or the signature was refused.

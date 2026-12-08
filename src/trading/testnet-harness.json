@@ -2,8 +2,8 @@
   "network": "arc-testnet",
   "chainId": 5042002,
   "deployer": "0x43aBbA38cCfbfa7D0044104681542347dfCB34F7",
-  "orders": "0x3d77826ee65c042d016a12568320e1a8ae877a52",
-  "ordersDeployTx": "0xd0e3bd99c7359b7dd368d3bd440f1067bbef51156669c3e7989863b94ca9fcc2",
+  "orders": "0xc4eeb5a8518f20fb90fa907971b382e55d1484b6",
+  "ordersDeployTx": "0xca6908982bb18273434f10073e38562386fd881a8c8630b8e0e0be47fb3a95d7",
   "router": "0x6812943fc8cf6acf9a098cbabb2277112d77a93f",
   "usdcFeed": "0x956f192a631cb9033d50eb2e1ffc02a200eb0dad",
   "assets": [
@@ -41,46 +41,46 @@
   "queuedConfig": [
     {
       "label": "USDC feed",
-      "changeId": "0x8193c7b4c1e89510cc3f1b39781fe06d9e992c5f117c6e055857fcc0adebd27b",
-      "eta": 1796219529
+      "changeId": "0x528e5b2627f72087aaffe1e2bfd5141aa908b12bf37bb02728815a1083329f1c",
+      "eta": 1796343883
     },
     {
       "label": "tBTC feed",
-      "changeId": "0x0ca8a131eb958f9ba4c3b0fb05a41c69f237402c7d5a21ad007e9784927d8aa1",
-      "eta": 1796219530
+      "changeId": "0x138f71fd7e1fb7f1e9f913de2de32e1ac4ddfd855228573f7725df80f4392af2",
+      "eta": 1796343885
     },
     {
       "label": "tETH feed",
-      "changeId": "0xe1460ead2fb869a661e6e5b9922ce77c6d0eb54de98a711498de07d6ac0440fb",
-      "eta": 1796219531
+      "changeId": "0x8beb7cc5d926464646552acf99cd5b927fd557acc22b812bb64131d85cdc6dc8",
+      "eta": 1796343886
     },
     {
       "label": "tSOL feed",
-      "changeId": "0xfff9849c3430f0afff1838403c18cdff0ab6315a42a8cfc3a9fca312bdc99140",
-      "eta": 1796219533
+      "changeId": "0xd4340837b8272165992e9c5257935fe980c1042161aa3814744494c1fd10d107",
+      "eta": 1796343887
     },
     {
       "label": "swap router",
-      "changeId": "0xdfc2bea41073985c8361701fd6d77ed3e1a6499b7ed657ef81dc067be1996f3b",
-      "eta": 1796219534
+      "changeId": "0x3a86eb83cd29b2288f4cf89b79169615e76a1f3fc88c0e448c85b7be8a73aad7",
+      "eta": 1796343889
     },
     {
       "label": "swap router B",
-      "changeId": "0xb8fbabf6669dfd750c546ac53f8e15f12425989d4e481d2747840d4491e04a21",
-      "eta": 1796219536
+      "changeId": "0x5abdc6507f39bfcc0ee69d852bfdb7f6ed11bf83c11aed7249f87bfb1e284d2b",
+      "eta": 1796343891
     },
     {
       "label": "protocol fee 0.1%",
-      "changeId": "0x6d83eacffdccdf295bc8bf39d7d130fa13a9db9b2b2076c5e7d8cc28e91ed1e6",
-      "eta": 1796219537
+      "changeId": "0x3332a395ff269d56bad8744dd626ec8efd3f988da7230bf4d76275232d81dd40",
+      "eta": 1796343893
     },
     {
       "label": "flat keeper fee 0.01 USDC",
-      "changeId": "0x4fe4b483378ca93b3ca84ec097b0253509dddada75e1a69666122b6070f34949",
-      "eta": 1796219539
+      "changeId": "0x33c47f9258171a443d520487e0f7345d1868225c91fc9cf6ec8fea0282ca6346",
+      "eta": 1796343894
     }
   ],
-  "deployedAt": "2026-12-02T12:52:22.883Z",
+  "deployedAt": "2026-12-03T23:24:58.131Z",
   "routerB": "0x5efcfe5aecbf618c149288496289d305edf107bd",
   "ordersV1": "0x259d5810aadfde23ac193dce84e6462025cea02c",
   "ordersV1DeployTx": "0xe4502544be333a434ce839a274e24df077c49259a9872da0de6d38c2bddb3750",
@@ -91,10 +91,19 @@
   },
   "ordersV2": "0xa83efe842010dbd470dfe7cc210d61c4edd908aa",
   "ordersV2DeployTx": "0x986e8257cf2e63f5f4edba97509bb97ea757bad63ba07605becb1a2ce0f36fa3",
-  "treasury": "0xcc3349382b621140dd05d47424a14ae0cdfb9e2f",
+  "treasury": "0x43aBbA38cCfbfa7D0044104681542347dfCB34F7",
   "ordersPrevious": "0x15564c7638ec9af9d3bc9006564008e1acb667f9",
   "ordersPreviousDeployTx": "0x2ee3d29daa73e810d2150182b2e5f3e0ae69e45274aa3d8d0c79f80ee22c459a",
   "marketRouter": "0xa3e40b357e2e87245178f93a9190ade13586c116",
   "marketRouterDeployTx": "0xc2de143438b5ffcf9191a732462cdb4f9e680181e70da83e79c0d79642be11dd",
-  "marketFeeReceiver": "0xcc3349382b621140dd05d47424a14ae0cdfb9e2f"
+  "marketFeeReceiver": "0xcc3349382b621140dd05d47424a14ae0cdfb9e2f",
+  "ordersV3": "0x3d77826ee65c042d016a12568320e1a8ae877a52",
+  "ordersV3DeployTx": "0xd0e3bd99c7359b7dd368d3bd440f1067bbef51156669c3e7989863b94ca9fcc2",
+  "forwarder": "0x87c5893391b97a9430dbf92254d277558b76f5d4",
+  "forwarderDeployTx": "0x9859501f4f82c2a1883d8a495b17b9d5e361758df9a9b8eb9ad95109b75eeb58",
+  "bridgeReceiver": "0x300bc22132797aadafd1d3f80605ff3d916e962a",
+  "bridgeReceiverDeployTx": "0x9865e7f519771a75c43ae60e1cd2d6d7a8c5f2045bf1bd31b141c0c780c3de1a",
+  "bridgeReceiverPrevious": "0xcedb5f28ceeebab2adc7144803fcbf6af519bfa3",
+  "bridgeReceiverPreviousDeployTx": "0x95944db9dedf8c8117d5d29b8091494b1f21ee999c1900dde16b6f93ae675832",
+  "bridgeReceiverDeployBlock": 75559740
 }

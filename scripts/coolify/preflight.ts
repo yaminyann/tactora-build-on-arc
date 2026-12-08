@@ -8,12 +8,16 @@
  * Exit code 1 when something must be fixed before deploying. Warnings do not fail the run.
  */
 import { readFileSync } from 'node:fs'
-import { createPublicClient, formatUnits, http, isAddress, type Address, type Hex } from 'viem'
+import { createPublicClient, formatUnits, http, isAddress, type Abi, type Address, type Hex } from 'viem'
 import { privateKeyToAddress } from 'viem/accounts'
 import { arc, arcTestnet } from 'viem/chains'
 import { parsePlatformFee } from '../../server/gateway/fee'
 import { NET_KEYS, NETS, keeperKeyEnvFor, ordersAddressFor, type NetKey } from '../../server/networks'
 import { ordersAbi } from '../../src/trading/ordersAbi'
+import { bridgeReceiverAbi } from '../../src/trading/bridgeReceiverAbi'
+const looseReceiverAbi: Abi = bridgeReceiverAbi
+import { ARC_CCTP } from '../../src/trading/cctp'
+import { bridgeReceiverFor, forwarderAddressFor, relayerKeyFor } from '../../server/relay'
 
 const file = process.argv[2]
 if (!file) {
@@ -67,6 +71,26 @@ if (fee.problem) bad(fee.problem)
 else if (fee.fee) ok(`platform fee ${fee.fee.bps / 100}% to ${fee.fee.recipient}`)
 else ok('platform fee is off')
 
+// --- market data: the Markets page, sparklines and the Trade chart live off two free public APIs
+const gecko = Number(env.GECKO_CALLS_PER_MIN || 24)
+if (!Number.isFinite(gecko) || gecko < 10) bad('GECKO_CALLS_PER_MIN must be a number of at least 10 (the chart keeps 8 of it)')
+else if (gecko > 30) warn(`GECKO_CALLS_PER_MIN=${gecko} is above GeckoTerminal's free limit (about 30 a minute): charts will start failing with 429`)
+else ok(`market data budget ${gecko} GeckoTerminal calls a minute (8 kept for the Trade chart)`)
+for (const [name, url] of [
+  ['DexScreener', 'https://api.dexscreener.com/tokens/v1/arc/0x3600000000000000000000000000000000000000'],
+  ['GeckoTerminal', 'https://api.geckoterminal.com/api/v2/networks/arc/pools?page=1'],
+] as const) {
+  try {
+    const res = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) })
+    if (res.ok) ok(`${name} answers for Arc`)
+    else warn(`${name} answered ${res.status} from here (it can limit a shared address; the app serves cached data and the other source meanwhile)`)
+  } catch {
+    warn(`${name} could not be reached from here: the app falls back to the other source and to cached data`)
+  }
+}
+if (!env.GROQ_API_KEY && !env.AGENT_STT_URL && env.AGENT_STT_PROVIDER !== 'openai') warn('No GROQ_API_KEY: the Agent microphone stays off until a key is set here or saved in Admin > API keys')
+if (!env.OPENROUTER_API_KEY && !env.GEMINI_API_KEY && !env.OPENAI_API_KEY && !env.AGENT_LLM_API_KEY) warn('No chat model key: the Agent answers with its fixed rules only (fine, but it cannot understand free wording beyond them)')
+
 // --- quote providers. Testnet has no real aggregator: its keeper can only swap through the test routers.
 const providers = (env.GATEWAY_PROVIDERS ?? "0x,kyber,test-router,test-router-b").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
 if (ordersAddressFor("arc-testnet", env) && !providers.some((p) => p.startsWith("test-router"))) {
@@ -92,6 +116,66 @@ if (env.VITE_RPC_PROXY === 'false') warn('VITE_RPC_PROXY=false: browsers read fr
 const keyOf = (n: NetKey) => (n === 'arc' ? (env.KEEPER_PRIVATE_KEY_ARC ?? '') : (keeperKeyEnvFor(n, env).value ?? ''))
 if (keyOf('arc') && keyOf('arc') === keyOf('arc-testnet')) bad('the testnet and mainnet keepers use the same key. Use a separate wallet per network')
 if (env.KEEPER_PRIVATE_KEY && !env.KEEPER_PRIVATE_KEY_ARC_TESTNET) warn('KEEPER_PRIVATE_KEY is only used as the testnet fallback; set KEEPER_PRIVATE_KEY_ARC_TESTNET and KEEPER_PRIVATE_KEY_ARC')
+
+type Client = ReturnType<typeof createPublicClient>
+
+/** Gasless orders: the forwarder the order contract trusts, and the relayer wallet that pays the gas. Off is fine; half set is not. */
+async function checkGasless(client: Client, net: NetKey, orders: Address | undefined, keeperKey: string) {
+  const label = NETS[net].label
+  const forwarder = forwarderAddressFor(net, env)
+  const relayer = relayerKeyFor(net, env, () => '')
+  if (!forwarder && !relayer.key) {
+    warn(`${label}: gasless orders are off (no VITE_FORWARDER_ADDRESS_${NETS[net].suffix === 'ARC' ? 'ARC_MAINNET' : 'ARC_TESTNET'} and no relayer key). Traders pay their own gas; everything else works`)
+    return
+  }
+  if (forwarder && orders) {
+    const code = await client.getCode({ address: forwarder })
+    if (!code || code === '0x') bad(`${label}: no contract code at the forwarder ${forwarder}`)
+    else {
+      try {
+        const trusted = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'trustedForwarder' })
+        if (trusted.toLowerCase() !== forwarder.toLowerCase()) bad(`${label}: the order contract trusts ${trusted}, not the forwarder ${forwarder}. Gasless orders would be refused`)
+        else ok(`${label}: the order contract trusts the forwarder ${forwarder}`)
+      } catch {
+        warn(`${label}: this order contract has no trustedForwarder (it predates v4): gasless orders cannot work with it`)
+      }
+    }
+  } else if (forwarder && !orders) warn(`${label}: a forwarder is set but there is no order contract`)
+  if (forwarder && !relayer.key) warn(`${label}: the forwarder is set but there is no relayer key (${relayer.error ?? 'RELAYER_PRIVATE_KEY_' + NETS[net].suffix}): gasless orders and the free mint for bridge deposits stay off`)
+  if (relayer.key) {
+    const addr = privateKeyToAddress(relayer.key)
+    if (keeperKey && /^0x[0-9a-fA-F]{64}$/.test(keeperKey) && privateKeyToAddress(keeperKey as Hex).toLowerCase() === addr.toLowerCase()) bad(`${label}: the relayer and the keeper use the same wallet: their nonces would collide. Use a separate wallet`)
+    const bal = Number(formatUnits(await client.getBalance({ address: addr }), 18))
+    if (bal < 0.5) warn(`${label}: the relayer ${addr} holds ${bal.toFixed(3)} USDC; it pays the gas of every gasless transaction, so fund it`)
+    else ok(`${label}: relayer ${addr} holds ${bal.toFixed(2)} USDC for gas`)
+  }
+}
+
+/** The bridge receiver: the contract that takes the owner-set platform fee on CCTP deposits. Unset means deposits are fee-free and direct. */
+async function checkBridge(client: Client, net: NetKey) {
+  const label = NETS[net].label
+  const receiver = bridgeReceiverFor(net, env)
+  if (!receiver) {
+    warn(`${label}: no bridge receiver (VITE_BRIDGE_RECEIVER_ADDRESS_${NETS[net].suffix === 'ARC' ? 'ARC_MAINNET' : 'ARC_TESTNET'}): CCTP deposits go straight to the trader and no bridge fee is taken`)
+    return
+  }
+  const code = await client.getCode({ address: receiver })
+  if (!code || code === '0x') {
+    bad(`${label}: no contract code at the bridge receiver ${receiver}`)
+    return
+  }
+  try {
+    const read = (functionName: string) => client.readContract({ address: receiver, abi: looseReceiverAbi, functionName })
+    const [owner, fee, max, treasury, transmitter] = await Promise.all([read('owner'), read('feeBps'), read('MAX_FEE_BPS'), read('treasury'), read('transmitter')])
+    const expected = ARC_CCTP[net === 'arc' ? 'mainnet' : 'testnet'].messageTransmitter
+    if (String(transmitter).toLowerCase() !== expected.toLowerCase()) bad(`${label}: the bridge receiver points at ${String(transmitter)}, not Circle's MessageTransmitter ${expected}`)
+    else ok(`${label}: bridge receiver ${receiver}: fee ${Number(fee) / 100}% (ceiling ${Number(max) / 100}%), owner ${String(owner)}, treasury ${String(treasury)}`)
+    if (admins.length > 0 && !admins.some((a) => a.toLowerCase() === String(owner).toLowerCase())) warn(`${label}: the bridge receiver owner is not in PLATFORM_ADMIN_ADDRESSES (that wallet signs the fee change in Admin > Contract)`)
+  } catch {
+    bad(`${label}: ${receiver} does not answer like an ArcBridgeReceiver (owner, feeBps, treasury, transmitter)`)
+  }
+  if (!env[`VITE_BRIDGE_RECEIVER_DEPLOY_TX_${NETS[net].suffix === 'ARC' ? 'ARC_MAINNET' : 'ARC_TESTNET'}`]) warn(`${label}: VITE_BRIDGE_RECEIVER_DEPLOY_TX is not set: the admin Bridge ledger will start from the last 200,000 blocks only`)
+}
 
 // --- per network
 async function checkNet(net: NetKey) {
@@ -148,6 +232,9 @@ async function checkNet(net: NetKey) {
         }
       }
     }
+
+    await checkGasless(client, net, orders, keyValue)
+    await checkBridge(client, net)
 
     if (env.KEEPER_ENABLED === 'true') {
       if (!/^0x[0-9a-fA-F]{64}$/.test(keyValue)) {

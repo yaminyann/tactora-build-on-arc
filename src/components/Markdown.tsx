@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 
 /**
@@ -26,6 +26,30 @@ function inline(text: string, key: string): ReactNode[] {
 
 const splitRow = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
 const isDivider = (line: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line)
+
+/** A fenced code block (for JSON and other raw output): plain text only, with a button that copies it. */
+function CodeBlock({ code, lang }: { code: string; lang: string }) {
+  const [copied, setCopied] = useState(false)
+  const copy = () => {
+    void navigator.clipboard?.writeText(code).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    })
+  }
+  return (
+    <div className="my-2 overflow-hidden rounded-lg border border-line bg-raised">
+      <div className="flex items-center justify-between border-b border-line px-2.5 py-1 text-[11px] text-mute">
+        <span>{lang || 'text'}</span>
+        <button type="button" onClick={copy} className="min-h-[28px] rounded px-2 font-semibold text-ink hover:bg-panel">
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre className="thin-scroll max-h-80 overflow-auto p-3 text-xs leading-relaxed">
+        <code className="num">{code}</code>
+      </pre>
+    </div>
+  )
+}
 
 export function MarkdownTable({ head, rows, className }: { head: string[]; rows: string[][]; className?: string }) {
   return (
@@ -63,6 +87,16 @@ export function Markdown({ text, className }: { text: string; className?: string
       i++
       continue
     }
+    // A fenced block: everything up to the closing fence is shown as it is.
+    const fence = /^\s*```\s*([\w-]*)\s*$/.exec(line)
+    if (fence) {
+      const code: string[] = []
+      i++
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) code.push(lines[i++])
+      i++
+      blocks.push(<CodeBlock key={k++} code={code.join('\n')} lang={fence[1]} />)
+      continue
+    }
     // Table: a header row, a divider row, then rows.
     if (line.includes('|') && i + 1 < lines.length && isDivider(lines[i + 1])) {
       const head = splitRow(line)
@@ -97,7 +131,7 @@ export function Markdown({ text, className }: { text: string; className?: string
       continue
     }
     const para: string[] = []
-    while (i < lines.length && lines[i].trim() && !(lines[i].includes('|') && i + 1 < lines.length && isDivider(lines[i + 1])) && !/^\s*([-*]|\d+[.)])\s+/.test(lines[i])) para.push(lines[i++])
+    while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) && !(lines[i].includes('|') && i + 1 < lines.length && isDivider(lines[i + 1])) && !/^\s*([-*]|\d+[.)])\s+/.test(lines[i])) para.push(lines[i++])
     blocks.push(
       <p key={k++} className="my-1 first:mt-0 last:mb-0">
         {para.map((t, j) => (

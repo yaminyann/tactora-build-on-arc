@@ -96,7 +96,7 @@ Every action is a card in the chat before anything is signed. It shows the pair 
 
 Each wallet has one continuous thread, kept by the backend in the `chat_messages` table (`id, wallet_address, role, content, metadata_json, created_at`, with an index on `(wallet_address, created_at desc)`). There is no delete, no edit and no second thread, in the page or in the API.
 
-- **Sign-in.** The wallet signs one plain message (no transaction, no gas) the first time the Agent opens in a tab. The session token lasts 24 hours and is kept for the tab only. Smart-contract wallets (the passkey wallet) work through ERC-1271. If the visitor declines, or the backend has no database, the conversation still works and stays on the page; the page says so and offers to save it.
+- **Sign-in.** The wallet signs one plain message (no transaction, no gas) once. The session token lasts 7 days (`USER_SESSION_TTL_HOURS`) and is kept in this browser (localStorage, one entry per wallet), so a reload, a new tab or a later visit does not ask again; disconnecting the wallet forgets it. The server keeps only a hash of each token and the wallet address in `DATA_DIR/user-sessions.json` (mode 0600), so a restart does not sign anyone out. This sign-in only opens the saved conversation. Every trade still needs the wallet: one gasless signature per action, or a transaction when the relayer is off. Smart-contract wallets (the passkey wallet) work through ERC-1271. If the visitor declines, or the backend has no database, the conversation still works and stays on the page; the page says so and offers to save it.
 - **Loading.** Opening the Agent loads the newest 30 messages. **Load older messages** at the top adds 30 more each time (cursor paging, one indexed read).
 - **Survives navigation.** The thread lives above the pages, so leaving for Trade or Dashboard and coming back shows the same conversation at once.
 - **Saving.** Every message is saved as it is written, in order, and retried if the network drops. A proposal is saved as shown; when it ends, a short status note records the result. A proposal read back from the store is never "waiting": it has no function to run, so a stale quote cannot be signed after a reload.
@@ -127,6 +127,22 @@ What it is allowed to do:
 - Per-client rate limit (12 a minute), global daily budget, 12 second timeout, input limited to 300 characters. If the model fails or the budget is used up, the built-in rules keep working.
 - The chat tells users when the model is on, and that their message may be sent to it.
 
+## Strategies: bracket, TWAP, ladder, close part, cancel by price, deposit
+
+One sentence can set up several orders. The chat reads it into one command of the grammar, the plan is built from live data, **every figure is on the card**, and nothing is sent until Confirm and sign. Each can be edited (the Edit button puts the command back in the box).
+
+| You write | It reads | What the card shows and what happens |
+| --- | --- | --- |
+| `Buy $2,000 ETH if it dips 4%, take profit +12%, stop loss -3%` | `bracket buy 2000 USDC of tETH dip 4% tp +12% sl -3%` | Entry, take-profit and stop-loss as prices and percentages from the entry. A limit entry waits in the contract; **when it fills this chat offers the exits as one OCO order for exactly the coins bought** (the contract cannot hold an exit before you own the coins, and there are no session keys). A market entry buys, then places the OCO for the coins that arrived. |
+| `TWAP buy $10k ETH over 2 hours` | `twap buy 10000 USDC of tETH over 2 hours` | A DCA plan with its own spacing: buys now, after 1 hour and after 2 hours. The contract's shortest interval (1 hour by default) is respected and explained, never silently stretched. Dust that does not divide evenly is left out and said. |
+| `Split $5,000 into 10 equal buys of ARB every 4 hours` | `twap buy 5000 USDC of tARB 10 buys every 4 hours` | The same, from a count and an interval. |
+| `Scale into $3,000 BTC between $88,000 and $91,000 across 5 limit orders` | `ladder buy 3000 USDC of tBTC from 88000 to 91000 in 5 orders` | Every rung with its share and price. The shares add up to the total exactly. The first order approves (or, gasless, signs a permit for) the whole total once. |
+| `Close 50% of my ETH position and move stop-loss to breakeven` | `close 50% of tETH and move stop to breakeven` | Cancels the old stop-type orders, sells that part at market, places one new stop on the rest at your average cost (from the trade log; if it cannot be worked out, it says so and asks for a price). Take-profits, limits and OCO orders are left alone and never counted as sellable. A stop at or above the current price is refused. |
+| `Cancel all open limit orders below current market price` | `cancel limit orders below market` | The orders that match, listed by id; each cancel needs its own confirmation (or signature, gasless). |
+| `Bridge 1,000 USDC from Arbitrum and set a limit buy for ETH at $3,100` | `bridge 1000 usdc from arbitrum` (opens the deposit panel) and a `limit buy tETH 1000 USDC at 3100` button | The deposit panel opens with the amount and chain filled in. The limit order is only offered to edit and send **after the USDC has arrived**: funds are not on Arc until the transfer lands. |
+
+Arithmetic lives in `src/trading/agent/strategies.ts` (integers only, no floating point), the plans in `strategyPlans.ts`, the reading of plain words in `chat.ts`. Tests: `agent-strategies`, `agent-advanced`, `agent-strategy-chat` and `agent-strategy-plans` (the plans are built against fake chain data, so a wrong sign or a lost unit shows up as a failing test). Browser check: `scripts/verify-agent-strategies.ts` (six prompts, no Confirm pressed, the chain proves nothing was created).
+
 ## Commands
 
 | What | Example |
@@ -147,6 +163,8 @@ What it is allowed to do:
 | Lists | `dcas` · `tokens` (what can be traded on this network) · `holding tBTC` (available, in orders, value at the oracle price) |
 | Check before you trade | `estimate buy 100 USDC of tBTC` · `estimate sell 50% of tBTC` (a live quote, labelled an estimate: nothing is sent) |
 | System | `status` (backend, keeper, quotes, history service, order contract: from the backend's own health, no personal data) |
+| Markets | `markets` · `top gainers` · `top losers` · `new markets` · `market WETH` · `compare bitcoin and ether` (real Arc pool data; Mainnet-only markets are marked and cannot be traded on Testnet: see `docs/markets.md`) |
+| Answer format | add `as a table`, `in bullet points`, `briefly`, `as json`, or `step by step` to any request; a bare `as json` reshapes the last answer (a rearrangement of real data, never new figures) |
 
 Tokens are matched by symbol from the network's tradable list, or by contract address. If two tokens share a symbol the agent lists their addresses and asks you to use one. A market **buy** needs the USDC to spend so the result is exact; sells take an amount, a percentage or `all`.
 

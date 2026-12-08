@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ArrowUp, ExternalLink, Loader2, Mic, Pencil, RotateCcw, ShieldCheck, SlidersHorizontal, Square, TerminalSquare, Volume2, VolumeX, X } from 'lucide-react'
+import { ArrowUp, ChevronRight, ExternalLink, Loader2, Mic, Pencil, RotateCcw, ShieldCheck, SlidersHorizontal, Square, TerminalSquare, Volume2, VolumeX, X } from 'lucide-react'
 import { formatUnits } from 'viem'
 import { clsx } from 'clsx'
 import { buildTxExplorerUrl } from '@/onchain-facts'
@@ -17,10 +17,16 @@ import { canonicalizeIntent, didYouMean, interpretChat, startsWithCommandWord, t
 import { askAgentModelStream } from '@/trading/agent/llm'
 import { useAgentEngine, type Plan } from '@/trading/agent/engine'
 import { detectLanguage, readLookup, tr, type Lang } from '@/trading/agent/lang'
+import { applyFormat, executionSteps, extractFormat, walletPrompt, type FormattableAnswer, type OutputFormat } from '@/trading/agent/formats'
+import { readMarketLookup } from '@/trading/agent/marketIntent'
+import { useMainnetBoard } from '@/trading/markets'
 import { afterFor, chipsAfter, type After } from '@/trading/agent/chips'
 import { pct } from '@/trading/agent/fees'
 import type { Chip, Msg, TableData } from '@/trading/agent/messages'
 import { useChat } from '@/trading/agent/chatStore'
+import { exitCommand, forgetExit, loadExits } from '@/trading/agent/pendingExits'
+import { toInputString } from '@/trading/math'
+import { useBridgeDrawer } from './BridgeDrawer'
 import { clock, speak, speechSupported, transcribeClip, useRecorder, useVoiceMute, type RecorderError } from '@/trading/agent/voice'
 import {
   addSpent,
@@ -170,6 +176,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   const account = useAccountSummary(network)
   const health = useBackendHealth()
   const chat = useChat()
+  const drawer = useBridgeDrawer()
   const modelOn = health.data?.agentChat?.enabled === true
   const [input, setInput] = useState(() => takeAgentPrefill())
   const [thinking, setThinking] = useState(false)
@@ -232,6 +239,31 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     }
   }, [account, network, tokens])
   const symbols = useMemo(() => chatCtx.tokens.map((t) => t.symbol), [chatCtx.tokens])
+  // Every market the Agent can talk about: this network's tokens and the Arc pools (Mainnet data). Used only to read market questions.
+  const board = useMainnetBoard()
+  const marketTokens = useMemo(() => {
+    const seen = new Set(chatCtx.tokens.map((t) => t.symbol.toLowerCase()))
+    return [...chatCtx.tokens, ...(board.data?.markets ?? []).filter((m) => !seen.has(m.symbol.toLowerCase())).map((m) => ({ symbol: m.symbol, name: m.name }))]
+  }, [chatCtx.tokens, board.data])
+  // The last read-only answer as the engine gave it, so "as json" or "make it a table" can show the same data another way.
+  const lastAnswer = useRef<{ a: FormattableAnswer; intent: Intent } | null>(null)
+
+  // A bracket's entry may fill while this page is closed. When it has, offer the take-profit and stop-loss as one OCO order for exactly
+  // the coins it bought. Nothing is sent: the offer is a button that goes through the same readback and signature as any order.
+  const { push: pushMessage } = chat
+  useEffect(() => {
+    if (!account.connected || account.orders.length === 0) return
+    for (const e of loadExits()) {
+      const o = account.orders.find((x) => x.id.toString() === e.orderId)
+      if (!o || o.status === Status.OPEN) continue
+      forgetExit(e.orderId)
+      if (o.status !== Status.EXECUTED || o.amountOut <= 0n) continue // cancelled or expired: there is nothing to protect
+      const t = tokens.find((x) => x.address.toLowerCase() === o.base.toLowerCase())
+      if (!t) continue
+      const bought = toInputString(o.amountOut, t.decimals)
+      pushMessage({ role: 'agent', kind: 'text', text: `Your bracket entry #${e.orderId} filled: you bought ${bought} ${t.symbol}. Place the take-profit and the stop-loss now?`, chips: [{ label: 'Place the exits (OCO)', command: exitCommand(e, bought) }] })
+    }
+  }, [account.connected, account.orders, tokens, pushMessage])
 
   const COMMANDS = useMemo(
     () => [
@@ -240,9 +272,15 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       { group: 'DCA', items: [`dca 1 USDC into ${sample} daily for 7 days`] },
       { group: 'Manage', items: ['cancel order 12', 'cancel all orders', 'pause dca 3', 'resume dca 3', 'cancel dca 3', 'cancel all dca'] },
       { group: 'Look up', items: [`price ${sample}`, `holding ${sample}`, `estimate buy 100 USDC of ${sample}`, 'balance', 'orders', 'order 12', 'why order 12', 'dcas', 'tokens', 'status', 'history', 'fees', 'help'] },
+      { group: 'Arc markets', items: ['markets', 'top gainers', 'top losers', 'markets volume', `market ${sample}`, `compare ${sample} ${tokens[1]?.symbol ?? 'WETH'}`] },
+      { group: 'Choose the format', items: ['markets as a table', 'balance as json', 'orders in bullet points', 'top gainers briefly', `buy 10 USDC of ${sample} step by step`, 'as json'] },
       { group: 'Analytics', items: ['pnl', 'volume', 'allocation'] },
+      {
+        group: 'Strategies',
+        items: [`Buy $5 ${sample} if it dips 4%, set take-profit at +12% and stop-loss at -3%`, `TWAP buy $4 ${sample} over 2 hours`, `Scale into $4 ${sample} between $80,000 and $85,000 across 4 limit orders`, `Close 50% of my ${sample} position and move stop-loss to 1500`, 'Bridge 1,000 USDC from Arbitrum'],
+      },
     ],
-    [sample],
+    [sample, tokens],
   )
 
   const push = chat.push
@@ -308,7 +346,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   )
 
   const startAction = useCallback(
-    async (text: string, intent: Intent, lang: Lang, skipGrantCheck = false) => {
+    async (text: string, intent: Intent, lang: Lang, skipGrantCheck = false, format: OutputFormat | null = null) => {
       if (!engine.connected) {
         // The strategy is still understood without a wallet, so show how it was read.
         const view = describeIntent(intent, symbols)
@@ -333,6 +371,8 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
           return
         }
         const id = addProposal(intent, text, plan, gate.autoRun, lang)
+        // "step by step": the same proposal, with its life laid out in order next to the terms.
+        if (format === 'steps' || format === 'bullets') say(executionSteps(plan).map((t, i) => (format === 'steps' ? `${i + 1}. ${t}` : `- ${t}`)).join('\n'))
         if (gate.autoRun) {
           setThinking(false)
           await run(id, plan)
@@ -405,30 +445,44 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     [chat],
   )
 
+  /** Draws an answer in the format asked for (or its own default). The data is the engine's; a format only rearranges it. */
+  const showAnswer = useCallback(
+    (intent: Intent, answer: FormattableAnswer, lang: Lang, lead?: string, format: OutputFormat | null = null) => {
+      const a = applyFormat(answer, format)
+      const after: After = afterFor(intent)
+      const table = a.table ? { head: a.table.head, rows: a.table.rows, page: a.table.page, pages: a.table.pages, total: a.table.total, kind: a.table.kind } : undefined
+      const chips = chipsAfter(after, lang, { symbol: 'token' in intent ? intent.token : undefined, page: table?.page, pages: table?.pages })
+      const spoken = a.spoken && !table ? a.spoken : table ? [tr(lang, 'spokenTable', { count: table.rows.length, total: table.total, page: table.page, pages: table.pages }), a.spoken].filter(Boolean).join(' ') : a.lines.length ? [a.text, ...a.lines.slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('. ') : (format ? a.spoken : undefined)
+      say([lead, a.text].filter(Boolean).join('\n'), { lines: a.lines.length ? a.lines : undefined, table, report: a.report, note: a.note, chips, spoken })
+    },
+    [say],
+  )
+
   const answerReadOnly = useCallback(
-    async (intent: Intent, lang: Lang, lead?: string) => {
+    async (intent: Intent, lang: Lang, lead?: string, format: OutputFormat | null = null) => {
       setThinking(true)
       try {
         const a = await engine.answer(intent, lang)
-        const after: After = afterFor(intent)
-        const table = a.table ? { head: a.table.head, rows: a.table.rows, page: a.table.page, pages: a.table.pages, total: a.table.total, kind: a.table.kind } : undefined
-        const chips = chipsAfter(after, lang, { symbol: 'token' in intent ? intent.token : undefined, page: table?.page, pages: table?.pages })
-        const spoken = a.spoken && !table ? a.spoken : table ? [tr(lang, 'spokenTable', { count: table.rows.length, total: table.total, page: table.page, pages: table.pages }), a.spoken].filter(Boolean).join(' ') : a.lines.length ? [a.text, ...a.lines.slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('. ') : undefined
-        say([lead, a.text].filter(Boolean).join('\n'), { lines: a.lines.length ? a.lines : undefined, table, report: a.report, note: a.note, chips, spoken })
+        lastAnswer.current = { a, intent }
+        showAnswer(intent, a, lang, lead, format)
       } finally {
         setThinking(false)
       }
     },
-    [engine, say],
+    [engine, showAnswer],
   )
 
   const submit = useCallback(
     async (raw: string, opts: { display?: string; voice?: boolean } = {}) => {
-      const text = raw.trim()
-      if (!text || thinking) return
+      const original = raw.trim()
+      if (!original || thinking) return
+      // "as a table", "in bullets", "as json", "briefly", "step by step": the wording is taken out, so the rest is read as an ordinary request,
+      // and the answer is shown that way afterwards.
+      const fx = extractFormat(original)
+      const text = fx.text || original
       setInput('')
       if (inputRef.current) inputRef.current.style.height = ''
-      const shown = (opts.display ?? text).trim()
+      const shown = (opts.display ?? original).trim()
       const lang = detectLanguage(shown)
       setLastLang(lang)
       langRef.current = lang
@@ -436,6 +490,11 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       // Only the button signs. A "yes" that came from the microphone is explained, not obeyed.
       if (YES.test(text)) return void (opts.voice ? say(tr(lang, 'voiceConfirm')) : await confirmLatest(lang))
       if (NO.test(text)) return cancelLatest(lang)
+      if (fx.reformatLast) {
+        const last = lastAnswer.current
+        if (!last) return void say('There is no earlier answer to show another way yet. Ask for something first, for example "markets" or "balance", then say "as a table" or "as json".', { chips: chipsAfter('idle', lang) })
+        return void showAnswer(last.intent, last.a, lang, undefined, fx.format)
+      }
 
       // 1. The strict grammar. 2. A look-up in any supported language. 3. Plain wording, read by fixed rules (free).
       // 4. The operator's optional model. Every action ends in the same place: one command of the grammar, a readback, a wallet signature.
@@ -446,7 +505,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       const strict = parseCommand(text)
       if (strict.ok) intent = canonicalizeIntent(strict.intent, chatCtx.tokens)
       else {
-        const look = readLookup(text, symbols)
+        const look = readMarketLookup(text, marketTokens) ?? readLookup(text, symbols)
         if (look) intent = look
         else {
           const rules = interpretChat(text, chatCtx)
@@ -471,7 +530,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         if (!intent && modelOn) {
           setThinking(true)
           try {
-            const out = await askAgentModelStream(shown, symbols, chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token() }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)))
+            const out = await askAgentModelStream(shown, marketTokens.map((t) => t.symbol), chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token() }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)))
             const p = out.command ? parseCommand(out.command) : null
             const chips: Chip[] = out.suggestions.length ? out.suggestions : chipsAfter('idle', lang)
             if (p?.ok && out.command) {
@@ -507,7 +566,12 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         }
       }
 
-      if (isReadOnly(intent)) return void (await answerReadOnly(intent, lang, lead))
+      // Bringing USDC in only opens the deposit panel; the burn is signed there, in the wallet, on the other chain.
+      if (intent.kind === 'bridge') {
+        drawer.open({ amount: intent.amount ?? undefined, source: intent.source ?? undefined })
+        return void say(`${lead ? lead + '\n' : ''}I opened the deposit panel${intent.amount ? ` with ${intent.amount} USDC` : ''}${intent.source ? ` from ${intent.source}` : ''}. Check the amount and the amount that arrives, then confirm in your wallet. I never send it myself.`, { chips: chipsAfter('idle', lang) })
+      }
+      if (isReadOnly(intent)) return void (await answerReadOnly(intent, lang, lead, fx.format))
 
       // A new action replaces any readback still waiting, so a stray "yes" can only confirm the latest command.
       for (const m of chat.snapshot()) {
@@ -516,9 +580,9 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
           plans.current.delete(m.id)
         }
       }
-      await startAction(source, intent, lang)
+      await startAction(source, intent, lang, false, fx.format)
     },
-    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, modelOn, network.isTestnet, answerReadOnly, startAction],
+    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, marketTokens, modelOn, network.isTestnet, answerReadOnly, showAnswer, startAction, drawer],
   )
 
   // The microphone. The clip becomes text, and the text goes through submit() exactly like typing: same parser, same card, same buttons.
@@ -875,26 +939,25 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         </div>
       </section>
 
-      {/* Right column: permission, voice and commands, filling the height of the chat. */}
-      <aside className="thin-scroll hidden min-h-0 flex-col gap-3 overflow-y-auto pr-1 lg:flex" aria-label="Permission, voice and commands">
-        <PermissionSummary spent={spent} onEdit={() => setPanel('permission')} onReset={() => setSpent(0)} />
-        <section className="shrink-0 rounded-[22px] bg-panel p-4 shadow-card">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">Voice</h2>
-            <Badge tone={voiceOn ? 'up' : 'mute'}>{voiceOn ? 'Microphone on' : 'Microphone off'}</Badge>
-          </div>
-          <div className="mt-1">
-            <Switch checked={!muted} onChange={(v) => setMuted(!v)} label="Speak the agent's replies" hint={canSpeak ? 'Tables are summed up in one sentence.' : 'This browser has no speech output.'} />
-          </div>
-          <p className="mt-1 text-xs text-mute">{voiceOn ? 'Press the microphone beside the box and say it in English, Bangla, Banglish or Hindi. ' : 'Add a Groq key on the backend to turn the microphone on. '}Speech only becomes text: a trade still needs the card and your tap, and a spoken yes never signs.</p>
-        </section>
-        <section className="flex min-h-[260px] flex-1 flex-col rounded-[22px] bg-panel p-4 shadow-card">
-          <h2 className="text-base font-semibold">Commands</h2>
-          <p className="mb-2 mt-0.5 text-xs text-mute">Tap one to put it in the box, change the numbers, then send.</p>
-          <div className="flex-1">
-            <CommandList groups={COMMANDS} onPick={insert} />
-          </div>
-        </section>
+      {/* Right column: one frosted card with two sections (permission and commands). Voice lives in the chat header. It fits the height of the chat, so it never scrolls. */}
+      <aside className="hidden min-h-0 lg:block" aria-label="Permission and commands">
+        <div className="glass flex h-full min-h-0 flex-col overflow-hidden rounded-[28px]">
+          <PermissionSummary spent={spent} onEdit={() => setPanel('permission')} onReset={() => setSpent(0)} />
+          <CommandsCard groups={COMMANDS} onPick={insert} onAll={() => setPanel('commands')} />
+          <section className="shrink-0 border-t border-line/70 px-5 py-4 [@media(max-height:900px)]:hidden" aria-label="How the agent stays safe">
+            <h2 className="flex items-center gap-2.5 text-base font-semibold">
+              <SideIcon>
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              </SideIcon>
+              Always in your hands
+            </h2>
+            <ul className="mt-2.5 space-y-1.5 text-xs leading-relaxed text-mute">
+              <li>Your wallet signs every transaction. The agent never holds keys.</li>
+              <li>Every action is read back with exact amounts, prices and fees first.</li>
+              <li>Speech only becomes text: a trade still needs the card and your tap.</li>
+            </ul>
+          </section>
+        </div>
       </aside>
 
       <Modal open={panel === 'permission'} onClose={() => setPanel(null)} title="Permission and limits">
@@ -914,7 +977,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   )
 }
 
-/** The grouped command examples. Used in the side column and in the phone's Commands sheet. */
+/** The grouped command examples, as a list of groups. Used in the phone's Commands sheet. */
 function CommandList({ groups, onPick }: { groups: { group: string; items: string[] }[]; onPick: (command: string) => void }) {
   return (
     <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
@@ -939,59 +1002,122 @@ function CommandList({ groups, onPick }: { groups: { group: string; items: strin
   )
 }
 
-/** The side column's permission card: the grant at a glance, with Change (edit) and Revoke. The full form opens in a sheet. */
+/** A small rounded tile for a section's icon. */
+function SideIcon({ children }: { children: ReactNode }) {
+  return <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-raised text-ink">{children}</span>
+}
+
+/** The side column's command section: pick a group with one tap, tap a command to put it in the box. The full list opens in a sheet. */
+function CommandsCard({ groups, onPick, onAll }: { groups: { group: string; items: string[] }[]; onPick: (command: string) => void; onAll: () => void }) {
+  const [open, setOpen] = useState(0)
+  const g = groups[Math.min(open, groups.length - 1)]
+  const total = groups.reduce((n, x) => n + x.items.length, 0)
+  return (
+    <section className="flex min-h-0 flex-1 flex-col border-t border-line/70 px-5 py-4" aria-label="Commands">
+      <h2 className="flex items-center gap-2.5 text-base font-semibold">
+        <SideIcon>
+          <TerminalSquare className="h-4 w-4" aria-hidden="true" />
+        </SideIcon>
+        Commands
+      </h2>
+      <p className="mb-2.5 mt-1.5 text-xs text-mute">Tap one to put it in the box, change the numbers, then send.</p>
+      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Command groups">
+        {groups.map((x, i) => (
+          <button
+            key={x.group}
+            role="tab"
+            aria-selected={i === open}
+            onClick={() => setOpen(i)}
+            className={clsx('press min-h-[32px] rounded-full px-3 text-xs font-semibold', i === open ? 'bg-accent text-accent-ink' : 'bg-raised/80 text-ink hover:bg-raised')}
+          >
+            {x.group}
+          </button>
+        ))}
+      </div>
+      <ul className="mt-2.5 min-h-0 flex-1 space-y-1.5 overflow-hidden">
+        {g.items.slice(0, 5).map((c, i) => (
+          <li key={c} className={clsx(i >= 3 && '[@media(max-height:880px)]:hidden', i >= 4 && '[@media(max-height:980px)]:hidden')}>
+            <button onClick={() => onPick(c)} title={c} className="press group flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl bg-raised/70 px-3 py-1.5 text-left hover:bg-raised">
+              <span className="num line-clamp-2 text-xs leading-snug">{c}</span>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-mute group-hover:text-ink" aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button onClick={onAll} className="press mt-2 min-h-[36px] shrink-0 self-start rounded-full px-1 text-xs font-semibold underline underline-offset-2 hover:text-mute">
+        All commands ({total})
+      </button>
+    </section>
+  )
+}
+
+/** The side column's permission section: the grant at a glance, with Edit and Revoke. The full form opens in a sheet. */
 function PermissionSummary({ spent, onEdit, onReset }: { spent: number; onEdit: () => void; onReset: () => void }) {
   const s = useSettings()
   const p = s.agent
   const active = isGrantActive(p, useNowSeconds(10_000) * 1000)
-  const row = (k: string, v: string) => (
-    <div className="flex items-center justify-between gap-3 border-b border-line py-1.5 text-xs last:border-b-0">
-      <span className="text-mute">{k}</span>
-      <span className="num text-right font-semibold">{v}</span>
+  const used = p.dailyLimit > 0 ? Math.min(100, (spent / p.dailyLimit) * 100) : 0
+  const stat = (k: string, v: string) => (
+    <div className="min-w-0 rounded-2xl bg-raised/60 px-3 py-2">
+      <div className="text-[11px] text-mute">{k}</div>
+      <div className="num truncate text-sm font-semibold" title={v}>
+        {v}
+      </div>
     </div>
   )
-  const used = p.dailyLimit > 0 ? Math.min(100, (spent / p.dailyLimit) * 100) : 0
   return (
-    <section className="shrink-0 rounded-[22px] bg-panel p-4 shadow-card">
+    <section className="shrink-0 px-5 py-4" aria-label="Permission">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Permission
+        <h2 className="flex items-center gap-2.5 text-base font-semibold">
+          <SideIcon>
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+          </SideIcon>
+          Permission
         </h2>
         <Badge tone={active ? 'up' : p.granted ? 'down' : 'mute'}>{active ? 'Granted' : p.granted ? 'Expired' : 'Not granted'}</Badge>
       </div>
       {active ? (
         <>
-          <div className="mt-2 rounded-xl border border-line px-3">
-            {row('Until', p.expiresAt ? new Date(p.expiresAt).toLocaleString() : 'You revoke it')}
-            {row('Before running', p.mode === 'auto' ? 'Run inside limits' : 'Ask "is this exact?"')}
-            {row('Largest command', `${p.maxPerCommand} USDC`)}
-            {row('Largest per day', `${p.dailyLimit} USDC`)}
-            {row('Used today', `${spent.toLocaleString(undefined, { maximumFractionDigits: 2 })} USDC`)}
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {stat('Largest command', `${p.maxPerCommand} USDC`)}
+            {stat('Largest per day', `${p.dailyLimit} USDC`)}
+            {stat('Before running', p.mode === 'auto' ? 'Inside limits' : 'Ask me first')}
+            {stat('Until', p.expiresAt ? new Date(p.expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'I revoke it')}
           </div>
-          <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-raised" role="img" aria-label={`${Math.round(used)} percent of today's limit used`}>
-            <div className="h-full rounded-full bg-accent" style={{ width: `${used}%` }} />
+          <div className="mt-3">
+            <div className="mb-1 flex items-baseline justify-between text-xs">
+              <span className="text-mute">Used today</span>
+              <span className="num font-semibold">
+                {spent.toLocaleString(undefined, { maximumFractionDigits: 2 })} of {p.dailyLimit} USDC
+              </span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-raised" role="img" aria-label={`${Math.round(used)} percent of today's limit used`}>
+              <div className="h-full rounded-full bg-accent" style={{ width: `${used}%` }} />
+            </div>
           </div>
-          <div className="mt-3 flex gap-2">
-            <Button className="min-h-[40px] flex-1 text-xs" onClick={onEdit}>
+          <div className="mt-3 flex items-center gap-2">
+            <Button className="min-h-[38px] flex-1 text-xs" onClick={onEdit}>
               <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
             </Button>
-            <Button variant="danger" className="min-h-[40px] flex-1 text-xs" onClick={() => s.setAgent({ ...p, granted: false })}>
+            <Button variant="danger" className="min-h-[38px] flex-1 text-xs" onClick={() => s.setAgent({ ...p, granted: false })}>
               Revoke
             </Button>
+            <button
+              aria-label="Reset today's usage"
+              title="Reset today's usage"
+              className="press grid h-[38px] w-[38px] shrink-0 place-items-center rounded-full bg-raised/80 text-mute hover:text-ink"
+              onClick={() => {
+                localStorage.removeItem('lumarc-agent-usage-v1')
+                onReset()
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           </div>
-          <button
-            className="mt-1.5 min-h-[28px] text-xs font-semibold underline underline-offset-2"
-            onClick={() => {
-              localStorage.removeItem('lumarc-agent-usage-v1')
-              onReset()
-            }}
-          >
-            Reset today's usage
-          </button>
         </>
       ) : (
         <>
-          <p className="mt-2 text-xs text-mute">Grant it once with limits you choose. Until then the agent can explain, look things up and prepare proposals, but it cannot act.</p>
+          <p className="mt-2.5 text-xs leading-relaxed text-mute">Grant it once with limits you choose. Until then the agent can explain, look things up and prepare proposals, but it cannot act.</p>
           <Button variant="primary" className="mt-3 min-h-[44px] w-full" onClick={onEdit}>
             Set up permission
           </Button>
@@ -1059,6 +1185,13 @@ function ConfirmCard({ m, network, symbols, onConfirm, onCancel, onEdit }: { m: 
             </li>
           ))}
         </ul>
+      )}
+
+      {m.state === 'waiting' && (
+        <div className="mt-2 rounded-lg border border-line bg-raised p-2.5 text-xs" data-testid="wallet-prompt">
+          <div className="font-semibold">Your wallet will ask: {walletPrompt(m.plan).headline}</div>
+          <p className="mt-0.5 text-mute">{walletPrompt(m.plan).detail}</p>
+        </div>
       )}
 
       {m.state === 'waiting' && (

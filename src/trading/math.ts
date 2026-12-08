@@ -88,7 +88,8 @@ export const FREQ_SECONDS = { hourly: 3600, daily: 86400, weekly: 604800, monthl
 
 /** Number of buys that fit into a duration at a frequency (at least 1). */
 export function buysForDuration(durationDays: number, intervalSeconds: number): number {
-  return Math.max(1, Math.floor((durationDays * 86400) / intervalSeconds))
+  // Whole seconds first: 2 hours is 0.08333... days, and 0.08333... * 86400 is 7199.99..., which would lose a buy.
+  return Math.max(1, Math.floor(Math.round(durationDays * 86400) / intervalSeconds))
 }
 
 export function averagePrice18(spentQuote: bigint, boughtBase: bigint, baseDecimals: number, quoteDecimals: number): bigint {

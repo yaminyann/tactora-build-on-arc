@@ -64,7 +64,7 @@ try {
   check('the overview carries the business numbers too', await until(async () => /Business/.test(await text()) && /Users/.test(await text()), 20_000))
 
   // ---- Overview and the self-test
-  check('overview shows a health line and the key numbers', await until(async () => /requests/i.test(await text()) && /memory/i.test(await text()) && /(All systems working|problem)/i.test(await text())))
+  check('overview shows a health line and the key numbers', await until(async () => /requests/i.test(await text()) && /memory/i.test(await text()) && /(All systems working|Everything checked is working|problem)/i.test(await text())))
   await clickText('Run self-test')
   check('the self-test runs real checks and lists each one with its time', await until(async () => /Self-test (passed|found problems)/.test(await text()) && /Database read and write/.test(await text()), 60_000))
   const t1 = await text()

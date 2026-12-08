@@ -47,9 +47,12 @@ const ICONS: Record<string, Icon> = {
   ARB: TokenARB,
 }
 
+/** Logos whose branded artwork is white and would vanish on a white card: they are drawn on their dark disc instead. */
+const ON_DISC = new Set(['XRP'])
+
 export function TokenBase({ token, size = 22 }: { token: Pick<TokenInfo, 'symbol'> & { logoURI?: string }; size?: number }) {
   const Known = ICONS[token.symbol]
-  if (Known) return <Known variant="branded" size={size} />
+  if (Known) return <Known variant={ON_DISC.has(token.symbol) ? 'background' : 'branded'} size={size} />
   if (token.logoURI) {
     return <img src={token.logoURI} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" className="rounded-full border border-line bg-raised" style={{ width: size, height: size }} onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
   }

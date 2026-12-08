@@ -122,26 +122,20 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
   const submit = async () => {
     if (!amountIn || !network.ordersAddress) return
     const expiry = Math.floor(Date.now() / 1000) + expiryDays * 86400
-    const ok = await flow.run('Create order', () =>
-      flow.tx.write('Create order', {
-        address: network.ordersAddress!,
-        abi: ordersAbi,
-        functionName: 'createOrder',
-        args: [
-          {
-            base: base.address,
-            side,
-            orderType: KIND_TYPE[kind],
-            amountIn,
-            triggerPrice: kind === 'trailing' ? 0n : (first ?? 0n),
-            limitPrice: needB ? (second ?? 0n) : 0n,
-            trailBps: kind === 'trailing' ? trailBps : 0,
-            maxSlippageBps: slippageBps,
-            expiry,
-          },
-        ],
-      }),
-    )
+    const args = [
+      {
+        base: base.address,
+        side,
+        orderType: KIND_TYPE[kind],
+        amountIn,
+        triggerPrice: kind === 'trailing' ? 0n : (first ?? 0n),
+        limitPrice: needB ? (second ?? 0n) : 0n,
+        trailBps: kind === 'trailing' ? trailBps : 0,
+        maxSlippageBps: slippageBps,
+        expiry,
+      },
+    ] as const
+    const ok = await flow.run('Create order', () => flow.tx.write('Create order', { address: network.ordersAddress!, abi: ordersAbi, functionName: 'createOrder', args }), { functionName: 'createOrder', args })
     if (ok) {
       setConfirm(false)
       setAmount('')
@@ -245,6 +239,7 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
         step={flow.step}
         phase={flow.phase}
         confirmLabel="Create order"
+        gasless={flow.gasless}
         onConfirm={() => void submit()}
       />
     </div>

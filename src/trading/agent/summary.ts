@@ -56,6 +56,24 @@ export function describeIntent(i: Intent, knownSymbols: readonly string[] = []):
       if (i.cap) fields.push(['Skips buys above', i.cap])
       return { label: 'DCA', fields }
     }
+    case 'bracket': {
+      const lvl = (l: { abs: string } | { pct: number }, up: boolean) => ('abs' in l ? l.abs : `${up ? '+' : '-'}${l.pct}% from the entry`)
+      const entry = i.entry.mode === 'market' ? 'Market, now' : i.entry.mode === 'limit' ? `Limit at ${i.entry.price}` : `Limit, ${i.entry.pct}% below the current price`
+      return { label: 'Bracket', fields: [['Order type', 'Bracket'], ['Side', 'Buy'], ['Token', sym(i.token)], ['Spend', `${i.amount} USDC`], ['Entry', entry], ['Take-profit', lvl(i.tp, true)], ['Stop-loss', lvl(i.sl, false)]] }
+    }
+    case 'twap': {
+      const span = (n: number) => (n % 3600 === 0 ? `${n / 3600} h` : n % 60 === 0 ? `${n / 60} min` : `${n} s`)
+      const when = i.spanSeconds !== undefined ? `Over ${span(i.spanSeconds)}` : `${i.buys} buys, one every ${span(i.everySeconds ?? 0)}`
+      return { label: 'TWAP', fields: [['Order type', 'TWAP (DCA buys)'], ['Side', 'Buy'], ['Token', sym(i.token)], ['Total', `${i.total} USDC`], ['Schedule', when]] }
+    }
+    case 'ladder':
+      return { label: 'Ladder', fields: [['Order type', 'Ladder of limit orders'], ['Side', cap(i.side)], ['Token', sym(i.token)], [i.side === 'buy' ? 'Total spend' : 'Total sell', amount(i.amount, i.token)], ['From', i.from], ['To', i.to], ['Orders', String(i.count)]] }
+    case 'reduce':
+      return { label: 'Close part', fields: [['Action', 'Close part of the position'], ['Token', sym(i.token)], ['Sell', amount(i.amount, i.token)], ['New stop-loss', i.stopAt === 'breakeven' ? 'At your break-even' : i.stopAt.abs]] }
+    case 'bridge':
+      return { label: 'Deposit', fields: [['Action', 'Open the deposit panel'], ['Amount', i.amount ? `${i.amount} USDC` : 'You choose'], ['From', i.source ?? 'You choose']] }
+    case 'cancel_all':
+      return i.where ? { label: 'Cancel by price', fields: [['Action', 'Cancel open orders'], ['Type', i.where.type === 'limit' ? 'Limit' : 'Any'], ...(i.where.side ? ([['Side', cap(i.where.side)]] as [string, string][]) : []), ['Priced', `${i.where.relation} ${i.where.price ?? 'the current price'}`], ...(i.where.token ? ([['Token', sym(i.where.token)]] as [string, string][]) : [])] } : { label: 'Cancel all', fields: [['Action', 'Cancel everything open'], ['Scope', i.scope]] }
     case 'cancel_order':
       return { label: 'Cancel order', fields: [['Action', 'Cancel order'], ['Order', `#${i.id}`]] }
     case 'manage_dca':

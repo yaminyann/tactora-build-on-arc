@@ -33,7 +33,7 @@ const count = async () => (await s.c.eval(`document.querySelectorAll('[role=log]
 try {
   await s.go('#/agent', 6000)
   check('the Agent page opens with the connected wallet shown', (await text()).includes(trader.address.slice(0, 6)))
-  const signedIn = await until(async () => (await s.c.eval(`Boolean(sessionStorage.getItem('tactora-chat-session'))`)) as boolean, 30_000)
+  const signedIn = await until(async () => (await s.c.eval(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)) as boolean, 30_000)
   check('one wallet signature opens the conversation', signedIn)
 
   await say('balance')
@@ -64,7 +64,7 @@ try {
   check('leaving for Trade and coming back keeps the conversation (no reload)', (await count()) >= before - 1 && /আমার ব্যালেন্স দেখাও/.test(await text()), `${before} -> ${await count()}`)
 
   // Fill the thread past one page through the API with the session token, then reload.
-  const token = (await s.c.eval(`JSON.parse(sessionStorage.getItem('tactora-chat-session')).token`)) as string
+  const token = (await s.c.eval(`Object.values(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2')))[0].token`)) as string
   const posted = (await s.c.eval(`(async () => { let ok = 0; for (let b = 0; b < 4; b++) { const messages = Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? 'agent' : 'user', content: 'filler ' + (b * 20 + i) })); const r = await fetch('/api/chat', { method: 'POST', headers: { authorization: 'Bearer ' + ${JSON.stringify(token)}, 'content-type': 'application/json' }, body: JSON.stringify({ messages }) }); if (r.ok) ok += 1 } return ok })()`)) as number
   check('80 more messages saved through the API', posted === 4)
 
@@ -73,6 +73,8 @@ try {
   const shown = await count()
   const hasOlder = /Load older messages/.test(await text())
   check('after a full reload the newest 30 messages load, with a button for older ones', hasOlder && shown >= 28 && shown <= 33, `${shown} rows`)
+  // The saved sign-in is reused: the reload did not ask the wallet to sign again (no new challenge was requested).
+  check('after a reload there is no second signature request', ((await s.c.eval(`performance.getEntriesByType('resource').filter((e) => e.name.includes('/auth/user/challenge')).length`)) as number) === 0)
   await s.click('Load older messages')
   await wait(1500)
   const more = await count()

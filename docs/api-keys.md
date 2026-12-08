@@ -18,7 +18,7 @@ Everything below is free or optional. Nothing here is required to run the termin
 The passkey wallet is a Circle Modular Wallet: a smart contract account whose owner is a passkey on the user's device. The private key stays in the device's secure hardware. The app only handles a credential id and a public key.
 
 1. Sign in at <https://console.circle.com> (free developer account).
-2. Open **Keys**, then **Client Keys**, and create a Client Key. Copy it when it is shown. It starts with `TEST_API_KEY:` for testnet or `LIVE_API_KEY:` for mainnet. Testnet keys do not work on mainnet.
+2. Open **Keys**, then **Client Keys**, and create a Client Key. Copy it when it is shown. It starts with `TEST_` (the older console shows `TEST_CLIENT_KEY:`) for testnet or `LIVE_` for mainnet. Circle refuses a test key on mainnet (and the passkey dialog says so before anything is created): Mainnet needs a live key. The Passkey Domain must be the exact host the site runs on.
 3. Set the **Passkey Domain** in the Console to the exact host your site runs on, for example `localhost` while developing and `app.example.com` in production. A passkey is bound to its domain: a passkey created on `localhost` does not work on your production host, and a wrong domain gives the error "This passkey belongs to a different website address".
 4. Put the key in the environment:
 

@@ -653,6 +653,132 @@ export function didYouMean(text: string): string | null {
   return parseCommand(candidate).ok ? candidate : null
 }
 
+// ---------- strategies in plain words ----------
+
+const CHAINS = ['arbitrum', 'base', 'optimism', 'op', 'ethereum', 'polygon', 'sepolia']
+const UNITS = new Set(['minute', 'minutes', 'min', 'mins', 'hour', 'hours', 'hr', 'hrs', 'day', 'days', 'week', 'weeks'])
+
+/** The first number (or percentage) after `keyword`, skipping small words: "take profit at +12%" gives "12%", "stop loss at 2900" gives "2900". */
+function levelAfter(words: string[], keyword: string): string | null {
+  const i = words.indexOf(keyword)
+  if (i < 0) return null
+  for (let j = i + 1; j < Math.min(words.length, i + 5); j++) {
+    if (/^\d+(?:\.\d+)?%?$/.test(words[j])) return words[j]
+    if (['at', 'of', 'to', 'plus', 'minus', 'up', 'down', 'by', 'around', 'near', 'usdc'].includes(words[j])) continue
+    break
+  }
+  return null
+}
+
+/** "2 hours", "4 hours": the number and unit that follow `keyword`, as the text the command grammar reads. "every hour" has an implied one. */
+function spanAfter(words: string[], keyword: string): string | null {
+  const i = words.indexOf(keyword)
+  if (i < 0) return null
+  const a = words[i + 1]
+  const b = words[i + 2]
+  if (a && /^\d+(?:\.\d+)?$/.test(a) && b && UNITS.has(b)) return `${a} ${b}`
+  if (a && UNITS.has(a)) return `1 ${a}`
+  return null
+}
+
+/**
+ * The multi-order strategies, from plain wording to one command of the grammar: a bracket, a TWAP, a ladder, closing part of a position
+ * with the stop moved to break-even, cancelling by price, and bringing USDC in from another chain. Each returns a command that the strict
+ * parser then reads back with every number, so nothing here is trusted: it only saves the trader from learning the grammar.
+ */
+function composeStrategy(raw: string, ctx: ChatContext): ChatResult | null {
+  const text = prep(raw)
+  const words = text.split(' ').filter(Boolean)
+  const slots = readSlots(raw, ctx.tokens)
+  const sym = slots.token?.symbol
+  const q = ctx.quote
+  const usdc = slots.usdc
+  const done = (command: string, note: string): ChatResult => ({ kind: 'command', command, note })
+  const has = (re: RegExp) => re.test(text)
+
+  // Bring USDC in from another chain (and, if asked, the order that follows once it has arrived)
+  if (has(/\b(bridge|deposit|bring|move|transfer)\b/) && has(/\bfrom\b/) && CHAINS.some((c) => words.includes(c))) {
+    const chain = CHAINS.find((c) => words.includes(c)) as string
+    const amount = usdc ?? slots.words.map(Number).find((n) => Number.isFinite(n) && n > 0) ?? null
+    const command = `bridge ${amount ?? ''} usdc from ${chain === 'op' ? 'optimism' : chain}`.replace('bridge  usdc', 'bridge')
+    // The chain's name must not be mistaken for a token of the same name ("from Arbitrum" is not "ARB").
+    const rest = readSlots(raw.replace(/\bfrom\s+[a-z]+/i, ' '), ctx.tokens)
+    const bridgeSym = rest.token?.symbol
+    const limit = has(/\blimit\b/) && bridgeSym && rest.prices.length > 0
+    const after = limit ? `limit buy ${bridgeSym} ${amount ?? 100} ${q} at ${rest.prices[rest.prices.length - 1]}` : null
+    return {
+      kind: 'reply',
+      text: `I can open the deposit for you${amount ? ` with ${amount} ${q} from ${chain}` : ''}. The deposit is signed in your wallet on that chain and takes seconds on Fast or about 15 to 20 minutes on Standard.${after ? ' Funds are not on Arc until it lands, so the limit order below is ready to run once they are.' : ''}`,
+      suggestions: [
+        { label: `Deposit ${amount ?? ''} ${q} from ${chain}`.replace('  ', ' '), command, why: 'Opens the deposit panel with these values filled in. Nothing is sent until you confirm in your wallet.', mode: 'run' },
+        ...(after ? [{ label: 'Then: the limit buy', command: after, why: 'Put in the box now, run it after the USDC has arrived.', mode: 'fill' as const }] : []),
+      ],
+    }
+  }
+
+  // Cancel by price: "cancel all open limit orders below the current price"
+  if (has(/\bcancel\b/) && has(/\borders?\b/) && (words.includes('below') || words.includes('above')) && has(/\b(market|current|price|now)\b/)) {
+    const rel = words.includes('below') ? 'below' : 'above'
+    return done(`cancel ${has(/\blimit\b/) ? 'limit ' : ''}${words.includes('buy') ? 'buy ' : words.includes('sell') ? 'sell ' : ''}orders ${rel} market${sym ? ` ${sym}` : ''}`, `I read that as cancelling your open ${has(/\blimit\b/) ? 'limit ' : ''}orders priced ${rel} the current price${sym ? ` for ${sym}` : ''}. The card lists exactly which ones.`)
+  }
+
+  // Close part of a position and move the stop to break-even
+  const toBreakeven = has(/\b(breakeven|break even|entry|cost)\b/)
+  const stopAtPrice = levelAfter(words, 'stoploss')
+  const stopPrice = stopAtPrice && !stopAtPrice.endsWith('%') ? stopAtPrice : null
+  if (sym && has(/\bstop/) && (toBreakeven ? has(/\b(close|reduce|trim|sell|take off)\b/) : has(/\b(close|reduce|trim|take off)\b/) && stopPrice !== null)) {
+    const part = slots.all ? 'all' : slots.half ? '50%' : slots.pcts[0] !== undefined ? `${slots.pcts[0]}%` : slots.tokenAmount !== null ? fmtAmount(slots.tokenAmount) : null
+    if (!part) return ask(`How much of your ${sym} should I close? For example: close 50% of ${sym} and move stop to breakeven`, `close 50% of ${sym} and move stop to breakeven`)
+    if (!toBreakeven && stopPrice !== null) return done(`close ${part} of ${sym} sl ${stopPrice}`, `I read that as closing ${part === 'all' ? 'all' : part} of your ${sym} and replacing your stop with one at ${stopPrice}.`)
+    return done(`close ${part} of ${sym} and move stop to breakeven`, `I read that as closing ${part === 'all' ? 'all' : part} of your ${sym} and replacing your stop with one at your break-even price (what you paid on average). Break-even comes from your trade history; if it cannot be worked out I will say so.`)
+  }
+
+  // Bracket: "buy $2,000 ETH if it dips 4%, take profit +12%, stop loss -3%"
+  if (sym && usdc !== null && has(/\b(buy|long|get|enter)\b/) && words.includes('takeprofit') && words.includes('stoploss')) {
+    const tp = levelAfter(words, 'takeprofit')
+    const sl = levelAfter(words, 'stoploss')
+    if (!tp || !sl) return ask('Give both exits as a price or a percentage, for example: take profit +12% and stop loss -3%.')
+    const dipAt = words.findIndex((w) => ['dip', 'dips', 'drop', 'drops', 'fall', 'falls', 'dropped'].includes(w))
+    const dipPct = dipAt >= 0 ? words.slice(dipAt, dipAt + 4).find((w) => /^\d+(?:\.\d+)?%$/.test(w)) : undefined
+    const atPrice = dipPct ? undefined : s_priceAfterAt(words)
+    const entry = dipPct ? `dip ${dipPct}` : atPrice ? `at ${atPrice}` : ''
+    return done(`bracket buy ${usdc} ${q} of ${sym} ${entry} tp ${tp} sl ${sl}`.replace(/\s+/g, ' '), `I read that as a bracket: buy ${usdc} ${q} of ${sym}${dipPct ? ` when it is ${dipPct} lower` : atPrice ? ` at ${atPrice}` : ' now'}, then a take-profit at ${tp.endsWith('%') ? `+${tp} from the entry` : tp} and a stop-loss at ${sl.endsWith('%') ? `-${sl} from the entry` : sl}. The exits are placed once you own the coins, and you confirm them then.`)
+  }
+
+  // TWAP: "TWAP buy $10k ETH over 2 hours", "split $5,000 into 10 equal buys of ARB every 4 hours"
+  if (sym && usdc !== null && (words.includes('twap') || ((words.includes('split') || words.includes('spread')) && (words.includes('buys') || words.includes('over'))))) {
+    const over = spanAfter(words, 'over')
+    const every = spanAfter(words, 'every')
+    const bi = words.indexOf('buys')
+    const buysWord = bi > 0 ? (words[bi - 1] === 'equal' ? words[bi - 2] : words[bi - 1]) : undefined
+    const buys = buysWord && /^\d{1,4}$/.test(buysWord) ? buysWord : undefined
+    if (over) return done(`twap buy ${usdc} ${q} of ${sym} over ${over}`, `I read that as spreading ${usdc} ${q} of ${sym} over ${over}, as DCA buys (the first now, then evenly spaced). The contract spaces buys at least an hour apart; the card shows the exact schedule.`)
+    if (buys && every) return done(`twap buy ${usdc} ${q} of ${sym} ${buys} buys every ${every}`, `I read that as ${buys} equal buys of ${sym} spending ${usdc} ${q} in all, one every ${every}.`)
+    return ask(`Over how long, or how many buys and how often? For example: twap buy ${usdc} ${q} of ${sym} over 2 hours`, `twap buy ${usdc} ${q} of ${sym} over 2 hours`)
+  }
+
+  // Ladder: "scale into $3,000 BTC between $88,000 and $91,000 across 5 limit orders"
+  if (sym && has(/\b(scale|ladder|grid)\b/) && words.includes('between') && has(/\b(orders|rungs|steps)\b/)) {
+    const nums = slots.prices.length >= 2 ? slots.prices : words.slice(words.indexOf('between') + 1).filter((w) => /^\d+(?:\.\d+)?$/.test(w)).map(Number)
+    const lo = nums[0]
+    const hi = nums[1]
+    const oi = words.findIndex((w) => w === 'orders' || w === 'rungs' || w === 'steps')
+    const countWord = oi > 0 ? (words[oi - 1] === 'limit' ? words[oi - 2] : words[oi - 1]) : undefined
+    const count = countWord && /^\d{1,3}$/.test(countWord) ? countWord : undefined
+    const side = has(/\b(sell|out|exit|offload)\b/) ? 'sell' : 'buy'
+    const total = side === 'buy' ? usdc : slots.all ? 'all' : slots.tokenAmount
+    if (lo === undefined || hi === undefined || !count || total === null || total === undefined) return ask(`Give the total, the price range and the number of orders. For example: ladder buy 3000 ${q} of ${sym} from 88000 to 91000 in 5 orders`)
+    return done(`ladder ${side} ${side === 'buy' ? `${total} ${q}` : total} of ${sym} from ${lo} to ${hi} in ${count} orders`, `I read that as ${count} limit ${side} orders of ${sym}, evenly spaced from ${lo} to ${hi}, sharing ${side === 'buy' ? `${total} ${q}` : String(total)} equally. The card lists every rung.`)
+  }
+  return null
+}
+
+function s_priceAfterAt(words: string[]): string | null {
+  const i = words.findIndex((w) => w === 'at' || w === 'falls' || w === 'to')
+  for (let j = i + 1; i >= 0 && j < Math.min(words.length, i + 3); j++) if (/^\d+(?:\.\d+)?$/.test(words[j])) return words[j]
+  return null
+}
+
 const QUESTION_START = /^(what|how|why|when|which|who|explain|tell me|define|difference|is |are |does |do |can i|should i|meaning)/
 /** Bangla written in Latin letters: "keno execute hocche na", "kivabe cancel korbo", "fee koto". */
 const BANGLISH_QUESTION = /\b(keno|kenno|kivabe|kibhabe|kemne|kemon kore|koto|kothay|kon ta|ki kore|ki hoy|kokhon|kno)\b/
@@ -703,6 +829,9 @@ export function interpretChat(text: string, ctx: ChatContext): ChatResult {
     const looksLikeOrder = (slots.usdc !== null || slots.tokenAmount !== null || slots.prices.length > 0) && (has(slots.words, BUY_WORDS) || has(slots.words, SELL_WORDS) || slots.words.includes('dca'))
     if (topic && !looksLikeOrder) return explain(topic)
   }
+
+  const strategy = composeStrategy(raw, ctx)
+  if (strategy) return strategy
 
   const slots = readSlots(raw, ctx.tokens)
   const action = composeAction(slots, ctx, price)

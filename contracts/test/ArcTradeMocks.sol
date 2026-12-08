@@ -3,12 +3,13 @@ pragma solidity ^0.8.20;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ERC20Permit} from "@openzeppelin/contracts/token/ERC20/extensions/ERC20Permit.sol";
 
-/// @dev Plain ERC-20 with configurable decimals and open mint.
-contract MockERC20 is ERC20 {
+/// @dev ERC-20 with configurable decimals, open mint and ERC-2612 permit (like USDC).
+contract MockERC20 is ERC20, ERC20Permit {
     uint8 private immutable _dec;
 
-    constructor(string memory n, string memory s, uint8 d) ERC20(n, s) {
+    constructor(string memory n, string memory s, uint8 d) ERC20(n, s) ERC20Permit(n) {
         _dec = d;
     }
 

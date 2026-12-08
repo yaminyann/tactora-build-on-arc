@@ -4,13 +4,18 @@
  * for its own approval. The plan is built from live data (balances, oracle, quotes) so the confirmation
  * the user reads is the exact thing that will be sent.
  */
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useAccount, usePublicClient } from 'wagmi'
+import { useQueryClient } from '@tanstack/react-query'
 import { erc20Abi, formatUnits, type Address, type Hex } from 'viem'
 import type { NetworkConfig, TokenInfo } from '../networks'
 import { useTokenList } from '../tokens'
 import { useAccountSummary } from '../account'
 import { useTx } from '../tx'
+import { RelayError, useGasless } from '../gasless'
+import { rememberExit } from './pendingExits'
+import { breakevenPrice18 } from './strategies'
+import { matchesWhere, planBracket, planLadder, planReduce, planTwap, type StrategyDeps } from './strategyPlans'
 import { useSettings } from '../settings'
 import { useProtocolConfig } from '../admin'
 import { activityTable, fetchActivity, type ActivityTable } from '../activity'
@@ -27,6 +32,9 @@ import { DCA_REASON, DCA_STATUS_LABEL, DcaStatus, FREQUENCIES, ORDER_REASON, ORD
 import type { AgentScope } from '../agent-permission'
 import type { Amount, Intent } from './parser'
 import { HELP_LINES } from './parser'
+import { BOARD_KEY, useMainnetBoard, type BoardResponse } from '../markets'
+import { findMarket, highLow, loadMarketBook } from './marketData'
+import { compareAnswer, marketAnswer, marketsAnswer } from './marketAnswers'
 
 export interface RunResult {
   summary: string
@@ -54,7 +62,7 @@ export interface AnswerTable extends ActivityTable {
   page: number
   pages: number
   total: number
-  kind: 'history' | 'fees'
+  kind: 'history' | 'fees' | 'data'
 }
 export type Answer = { lines: [string, string][]; text?: string; table?: AnswerTable; note?: string; report?: ReportData; /** The sentence the voice reads instead of the table or charts. */ spoken?: string }
 
@@ -68,9 +76,13 @@ export function useAgentEngine(network: NetworkConfig) {
   const tx = useTx(network)
   const { slippageBps, expiryDays } = useSettings()
   const tokens = useTokenList(network).tokens
+  const qc = useQueryClient()
+  // On Testnet the Mainnet pool board is read too, so a request for a Mainnet-only token gets a clear answer instead of "unknown token".
+  useMainnetBoard(network.isTestnet)
   const account = useAccountSummary(network)
   const protocol = useProtocolConfig(network)
   const health = useBackendHealth()
+  const gasless = useGasless(network)
   const { data: protocolData, refetch: refetchProtocol } = protocol
   /**
    * The contract's fee settings, read now if they have not arrived yet. null means this contract cannot say (an older version
@@ -91,10 +103,14 @@ export function useAgentEngine(network: NetworkConfig) {
       const hits = all.filter((t) => t.symbol.toLowerCase() === name.toLowerCase())
       if (hits.length === 1) return { token: hits[0] }
       if (hits.length > 1) return { error: `More than one token is called ${name}. Use its contract address:\n${hits.map((t) => `${t.symbol} ${t.address}`).join('\n')}` }
+      if (network.isTestnet) {
+        const known = qc.getQueryData<BoardResponse>(BOARD_KEY)?.markets.find((m) => m.symbol.toLowerCase() === name.toLowerCase())
+        if (known) return { error: `${known.symbol} is an Arc Mainnet market (real data: ${known.priceUsd > 0 ? '$' + known.priceUsd.toPrecision(4) : 'no price'}). It has no token on ${network.label}, so I cannot trade it here and nothing was prepared. Switch the network to Mainnet in the header (real funds), then ask again.` }
+      }
       const sample = all.slice(0, 5).map((t) => t.symbol).join(', ')
       return { error: `I do not know a token called "${name}" on ${network.label}. Tradable here: ${sample}${all.length > 5 ? ', ...' : ''}.` }
     },
-    [network.label, tokens, q.symbol],
+    [network.label, network.isTestnet, tokens, q.symbol, qc],
   )
 
   const balanceOf = useCallback(
@@ -121,6 +137,16 @@ export function useAgentEngine(network: NetworkConfig) {
   )
 
   /** Exact-amount approval, only when the allowance is short. */
+  /** Whether a gasless run covers this escrow: the allowance is already enough, or the token takes a permit. */
+  const gaslessCovers = useCallback(
+    async (token: TokenInfo, orders: Address, amount: bigint): Promise<boolean> => {
+      if (!gasless.ready || !client || !address) return false
+      const have = await client.readContract({ address: token.address, abi: erc20Abi, functionName: 'allowance', args: [address, orders] }).catch(() => 0n)
+      return have >= amount || (await gasless.supportsPermit(token.address))
+    },
+    [gasless, client, address],
+  )
+
   const ensureAllowance = useCallback(
     async (token: TokenInfo, spender: Address, amount: bigint, progress: (m: string) => void, hashes: Hex[]) => {
       if (!client || !address) throw new Error('Connect a wallet first.')
@@ -131,6 +157,39 @@ export function useAgentEngine(network: NetworkConfig) {
       hashes.push(r.transactionHash)
     },
     [client, address, tx],
+  )
+
+  /**
+   * One call to the order contract. Signed and relayed when the gasless route covers it (no approval transaction, no network fee for the
+   * trader), otherwise the approval and the wallet transaction as before. A relayer that is unavailable falls back to the normal route.
+   */
+  const callOrders = useCallback(
+    async (
+      label: string,
+      orders: Address,
+      call: { functionName: string; args: readonly unknown[] },
+      escrow: { token: TokenInfo; amount: bigint } | null,
+      progress: (message: string) => void,
+      hashes: Hex[],
+    ): Promise<void> => {
+      if (gasless.ready && (escrow === null || (await gaslessCovers(escrow.token, orders, escrow.amount)))) {
+        try {
+          progress('Sign in your wallet. This one is gasless: Tactora sends it and pays the network fee.')
+          const allowance = escrow && client && address ? await client.readContract({ address: escrow.token.address, abi: erc20Abi, functionName: 'allowance', args: [address, orders] }).catch(() => 0n) : 0n
+          const receipt = await gasless.run(label, call, escrow ? { token: escrow.token.address, amount: escrow.amount, allowance } : null)
+          hashes.push(receipt.transactionHash)
+          return
+        } catch (e) {
+          if (!(e instanceof RelayError && e.fallback)) throw e
+          progress('The gasless service is not available, so this goes through your wallet.')
+        }
+      }
+      if (escrow) await ensureAllowance(escrow.token, orders, escrow.amount, progress, hashes)
+      progress('Confirm in your wallet…')
+      const receipt = await tx.write(label, { address: orders, abi: ordersAbi, ...call })
+      hashes.push(receipt.transactionHash)
+    },
+    [gasless, gaslessCovers, client, address, ensureAllowance, tx],
   )
 
   // ---------- market swaps ----------
@@ -327,6 +386,7 @@ export function useAgentEngine(network: NetworkConfig) {
         if (min > 0n && valueQuote < min) return fail(`That is below the minimum order size of ${formatToken(min, q.decimals, 6)} ${q.symbol}.`)
       }
 
+      const free = await gaslessCovers(escrow, orders, amountIn)
       const cfg = await protocolNow()
       const orderFees = cfg ? feeBreakdown({ value: valueQuote, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol }) : undefined
       const execPrice = intent.kind === 'stop_limit' ? second : intent.kind === 'oco' ? first : first || now
@@ -349,6 +409,7 @@ export function useAgentEngine(network: NetworkConfig) {
             ['Contract minimum output', `${formatToken(floor, out.decimals, 6)} ${out.symbol}`],
             ['Max slippage', `${(slippageBps / 100).toFixed(2)}%`],
             ['Expires', `${expiryDays} days`],
+            ...(free ? ([['Network fee', 'Paid by Tactora (gasless: you sign, nothing is sent from your wallet)']] as [string, string][]) : []),
           ],
           warnings: [...warnings, 'Your funds are escrowed in the order contract until it fills, you cancel, or it expires. You can cancel at any time.'],
           valueUsdc: usdcNumber(valueQuote, q.decimals),
@@ -357,21 +418,13 @@ export function useAgentEngine(network: NetworkConfig) {
           builtAt: Date.now(),
           run: async (progress) => {
             const hashes: Hex[] = []
-            await ensureAllowance(escrow, orders, amountIn, progress, hashes)
-            progress('Confirm the order in your wallet…')
-            const receipt = await tx.write('Create order', {
-              address: orders,
-              abi: ordersAbi,
-              functionName: 'createOrder',
-              args: [{ base: base.address, side: buy ? Side.BUY : Side.SELL, orderType, amountIn, triggerPrice: intent.kind === 'trailing' ? 0n : first, limitPrice: second, trailBps, maxSlippageBps: slippageBps, expiry }],
-            })
-            hashes.push(receipt.transactionHash)
+            await callOrders('Create order', orders, { functionName: 'createOrder', args: [{ base: base.address, side: buy ? Side.BUY : Side.SELL, orderType, amountIn, triggerPrice: intent.kind === 'trailing' ? 0n : first, limitPrice: second, trailBps, maxSlippageBps: slippageBps, expiry }] }, { token: escrow, amount: amountIn }, progress, hashes)
             return { summary: `${label} order created. It runs when a keeper submits it, even with this tab closed.`, hashes }
           },
         },
       }
     },
-    [address, resolveToken, ordersReady, q, resolveAmount, client, slippageBps, expiryDays, ensureAllowance, tx, protocolNow],
+    [address, resolveToken, ordersReady, q, resolveAmount, client, slippageBps, expiryDays, callOrders, gaslessCovers, protocolNow],
   )
 
   // ---------- DCA ----------
@@ -394,6 +447,7 @@ export function useAgentEngine(network: NetworkConfig) {
       const cap = intent.cap ? parsePrice18(intent.cap) : 0n
       if (intent.cap && !cap) return fail('The price cap is not valid.')
 
+      const free = await gaslessCovers(q, ready.orders, total)
       const cfg = await protocolNow()
       const dcaFees = cfg ? feeBreakdown({ value: perBuy, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol }) : undefined
       return {
@@ -409,6 +463,7 @@ export function useAgentEngine(network: NetworkConfig) {
             ['Budget escrowed now', `${formatToken(total, q.decimals, 6)} ${q.symbol}`],
             ['Price cap', cap ? `${formatPrice18(cap)} ${q.symbol}` : 'None'],
             ['Max slippage per buy', `${(slippageBps / 100).toFixed(2)}%`],
+            ...(free ? ([['Network fee', 'Paid by Tactora (gasless: you sign, nothing is sent from your wallet)']] as [string, string][]) : []),
           ],
           warnings: ['The whole budget is escrowed in the order contract now. Each buy runs when a keeper submits it. You can pause, resume or cancel and withdraw the rest at any time.'],
           valueUsdc: usdcNumber(total, q.decimals),
@@ -416,16 +471,13 @@ export function useAgentEngine(network: NetworkConfig) {
           builtAt: Date.now(),
           run: async (progress) => {
             const hashes: Hex[] = []
-            await ensureAllowance(q, ready.orders, total, progress, hashes)
-            progress('Confirm the plan in your wallet…')
-            const receipt = await tx.write('Create DCA plan', { address: ready.orders, abi: ordersAbi, functionName: 'createDca', args: [base.address, perBuy, buys, interval, 0, slippageBps, cap ?? 0n] })
-            hashes.push(receipt.transactionHash)
+            await callOrders('Create DCA plan', ready.orders, { functionName: 'createDca', args: [base.address, perBuy, buys, interval, 0, slippageBps, cap ?? 0n] }, { token: q, amount: total }, progress, hashes)
             return { summary: `DCA plan created: ${buys} buys of ${formatToken(perBuy, q.decimals, 6)} ${q.symbol}.`, hashes }
           },
         },
       }
     },
-    [address, resolveToken, ordersReady, q, balanceOf, slippageBps, ensureAllowance, tx, protocolNow],
+    [address, resolveToken, ordersReady, q, balanceOf, slippageBps, callOrders, gaslessCovers, protocolNow],
   )
 
   // ---------- manage ----------
@@ -452,9 +504,9 @@ export function useAgentEngine(network: NetworkConfig) {
             valueUsdc: 0,
             builtAt: Date.now(),
             run: async (progress) => {
-              progress('Confirm in your wallet…')
-              const r = await tx.write('Cancel order', { address: orders, abi: ordersAbi, functionName: 'cancelOrder', args: [BigInt(intent.id)] })
-              return { summary: `Order #${intent.id} cancelled and refunded.`, hashes: [r.transactionHash] }
+              const hashes: Hex[] = []
+              await callOrders('Cancel order', orders, { functionName: 'cancelOrder', args: [BigInt(intent.id)] }, null, progress, hashes)
+              return { summary: `Order #${intent.id} cancelled and refunded.`, hashes }
             },
           },
         }
@@ -479,14 +531,14 @@ export function useAgentEngine(network: NetworkConfig) {
           valueUsdc: 0,
           builtAt: Date.now(),
           run: async (progress) => {
-            progress('Confirm in your wallet…')
-            const r = await tx.write(`${intent.action} DCA`, { address: orders, abi: ordersAbi, functionName: fn, args: [BigInt(intent.id)] })
-            return { summary: `DCA plan #${intent.id} ${intent.action === 'cancel' ? 'cancelled' : intent.action === 'pause' ? 'paused' : 'resumed'}.`, hashes: [r.transactionHash] }
+            const hashes: Hex[] = []
+            await callOrders(`${intent.action} DCA`, orders, { functionName: fn, args: [BigInt(intent.id)] }, null, progress, hashes)
+            return { summary: `DCA plan #${intent.id} ${intent.action === 'cancel' ? 'cancelled' : intent.action === 'pause' ? 'paused' : 'resumed'}.`, hashes }
           },
         },
       }
     },
-    [address, network.ordersAddress, network.label, tokens, account.orders, account.dcas, q, tx],
+    [address, network.ordersAddress, network.label, tokens, account.orders, account.dcas, q, callOrders],
   )
 
   /** Cancels every open order and/or live DCA plan, one wallet confirmation per item. The escrow of each returns to the wallet. */
@@ -495,10 +547,18 @@ export function useAgentEngine(network: NetworkConfig) {
       if (!address) return fail('Connect your wallet first.')
       if (!network.ordersAddress) return fail(`There is no order contract on ${network.label}.`)
       const orders = network.ordersAddress
-      const openOrders = intent.scope === 'dca' ? [] : account.orders.filter((o) => o.status === Status.OPEN)
+      const w = intent.where
+      const wantedPrice = w?.price ? parsePrice18(w.price) : null
+      const symbolFor = (a: string) => tokens.find((x) => x.address.toLowerCase() === a.toLowerCase())?.symbol
+      const refFor = (a: string): bigint | null => {
+        if (wantedPrice) return wantedPrice
+        const o = account.prices[a.toLowerCase()]
+        return o?.status === 'ok' ? o.price18 : null
+      }
+      const openOrders = intent.scope === 'dca' ? [] : account.orders.filter((o) => o.status === Status.OPEN && (!w || matchesWhere(o, w, refFor(o.base), symbolFor(o.base))))
       const livePlans = intent.scope === 'orders' ? [] : account.dcas.filter((d) => d.status === DcaStatus.ACTIVE || d.status === DcaStatus.PAUSED)
       const count = openOrders.length + livePlans.length
-      if (count === 0) return fail('You have nothing open to cancel.')
+      if (count === 0) return fail(w ? `No open ${w.type === 'limit' ? 'limit ' : ''}orders are priced ${w.relation} ${w.price ? w.price : 'the current price'}${w.token ? ` for ${w.token}` : ''}.` : 'You have nothing open to cancel.')
       if (count > 25) return fail(`That is ${count} items, and each needs its own wallet confirmation. Cancel them in smaller groups, for example "cancel order 12".`)
       const refund = livePlans.reduce((a, d) => a + d.budgetRemaining, 0n)
       const symbolOf = (a: string) => tokens.find((x) => x.address.toLowerCase() === a.toLowerCase())?.symbol ?? 'token'
@@ -506,7 +566,7 @@ export function useAgentEngine(network: NetworkConfig) {
         ok: true,
         plan: {
           scope: 'manage',
-          title: 'Cancel everything open',
+          title: w ? `Cancel ${w.type === 'limit' ? 'limit ' : ''}orders ${w.relation} ${w.price ?? 'market'}` : 'Cancel everything open',
           lines: [
             ['Action', `Cancel ${openOrders.length} order${openOrders.length === 1 ? '' : 's'} and ${livePlans.length} DCA plan${livePlans.length === 1 ? '' : 's'}`],
             ...openOrders.slice(0, 8).map((o): [string, string] => [`Order #${o.id}`, `${ORDER_TYPE_LABEL[o.orderType]} ${o.side === Side.BUY ? 'buy' : 'sell'} ${symbolOf(o.base)}`]),
@@ -520,21 +580,60 @@ export function useAgentEngine(network: NetworkConfig) {
             const hashes: Hex[] = []
             let n = 0
             for (const o of openOrders) {
-              progress(`Confirm cancel ${++n} of ${count} in your wallet…`)
-              const r = await tx.write('Cancel order', { address: orders, abi: ordersAbi, functionName: 'cancelOrder', args: [o.id] })
-              hashes.push(r.transactionHash)
+              progress(`Cancel ${++n} of ${count}…`)
+              await callOrders('Cancel order', orders, { functionName: 'cancelOrder', args: [o.id] }, null, progress, hashes)
             }
             for (const d of livePlans) {
-              progress(`Confirm cancel ${++n} of ${count} in your wallet…`)
-              const r = await tx.write('Cancel DCA', { address: orders, abi: ordersAbi, functionName: 'cancelDca', args: [d.id] })
-              hashes.push(r.transactionHash)
+              progress(`Cancel ${++n} of ${count}…`)
+              await callOrders('Cancel DCA', orders, { functionName: 'cancelDca', args: [d.id] }, null, progress, hashes)
             }
             return { summary: `Cancelled ${count} item${count === 1 ? '' : 's'} and refunded the escrow.`, hashes }
           },
         },
       }
     },
-    [address, network.ordersAddress, network.label, account.orders, account.dcas, tokens, q, tx],
+    [address, network.ordersAddress, network.label, account.orders, account.dcas, account.prices, tokens, q, callOrders],
+  )
+
+  // ---------- strategies: bracket, TWAP, ladder, close part and move the stop ----------
+  const strategyDeps = useMemo<StrategyDeps>(
+    () => ({
+      quote: q,
+      address,
+      slippageBps,
+      expiryDays,
+      resolveToken,
+      resolveAmount,
+      balanceOf,
+      ordersReady,
+      gaslessCovers,
+      callOrders,
+      limits: async () => {
+        const cfg = await protocolNow()
+        let minOrder = cfg?.minOrderQuote ?? 0n
+        if (!cfg && client && network.ordersAddress) minOrder = await client.readContract({ address: network.ordersAddress, abi: ordersAbi, functionName: 'minOrderQuote' }).catch(() => 0n)
+        return { minInterval: cfg?.minDcaInterval ?? 3600, maxBuys: cfg?.maxDcaBuys ?? 520, minOrder }
+      },
+      planSwap,
+      openOrders: () => account.orders,
+      breakeven: async (base) => {
+        if (!address) return null
+        try {
+          const pnl = await fetchPnl(network.chainId, address)
+          const pos = pnl.positions.find((p) => p.base.toLowerCase() === base.address.toLowerCase())
+          return pos ? breakevenPrice18(BigInt(pos.qty), BigInt(pos.cost), base.decimals, q.decimals) : null
+        } catch {
+          return null
+        }
+      },
+      lastOrderId: async (orders) => {
+        if (!client || !address) return null
+        const ids = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'getOrderIds', args: [address] }).catch(() => [] as readonly bigint[])
+        return ids.length > 0 ? ids[ids.length - 1] : null
+      },
+      rememberExit,
+    }),
+    [q, address, slippageBps, expiryDays, resolveToken, resolveAmount, balanceOf, ordersReady, gaslessCovers, callOrders, protocolNow, client, network.ordersAddress, network.chainId, planSwap, account.orders],
   )
 
   const buildPlan = useCallback(
@@ -556,11 +655,19 @@ export function useAgentEngine(network: NetworkConfig) {
           return planManage(intent)
         case 'cancel_all':
           return planCancelAll(intent)
+        case 'bracket':
+          return planBracket(intent, strategyDeps)
+        case 'twap':
+          return planTwap(intent, strategyDeps)
+        case 'ladder':
+          return planLadder(intent, strategyDeps)
+        case 'reduce':
+          return planReduce(intent, strategyDeps)
         default:
           return fail('That is not an action.')
       }
     },
-    [planSwap, planOrder, planDca, planManage, planCancelAll],
+    [planSwap, planOrder, planDca, planManage, planCancelAll, strategyDeps],
   )
 
   /** Read-only commands: answered at once, nothing to confirm. */
@@ -589,7 +696,12 @@ export function useAgentEngine(network: NetworkConfig) {
       }
       if (intent.kind === 'price') {
         const r = resolveToken(intent.token)
-        if ('error' in r) return { lines: [], text: r.error }
+        if ('error' in r) {
+          // Not tradable here, but it may be a market on Arc: answer with its real market data instead of a dead end.
+          const book = await loadMarketBook(qc, network)
+          const row = findMarket(book.rows, intent.token, network)
+          return row ? marketAnswer(row, await highLow(row), network) : { lines: [], text: r.error }
+        }
         const lines: [string, string][] = []
         if (client && network.ordersAddress) {
           const o = await readOracle(client, network.ordersAddress, r.token.address)
@@ -714,6 +826,20 @@ export function useAgentEngine(network: NetworkConfig) {
           return { lines: [], text: tr(lang, 'estimateDown') }
         }
       }
+      if (intent.kind === 'markets' || intent.kind === 'market' || intent.kind === 'compare') {
+        const book = await loadMarketBook(qc, network)
+        if (book.rows.length === 0) return { lines: [], text: 'I cannot read Arc market data right now. I will not guess prices, so please try again in a moment.' }
+        if (intent.kind === 'markets') return marketsAnswer(book.rows, intent.view, network)
+        const miss = (w: string) => ({ lines: [] as [string, string][], text: `I do not see a market called "${w}" on Arc. Say "markets" to list the ones with a pool.` })
+        const a = findMarket(book.rows, intent.kind === 'market' ? intent.token : intent.a, network)
+        if (!a) return miss(intent.kind === 'market' ? intent.token : intent.a)
+        if (intent.kind === 'market') return marketAnswer(a, await highLow(a), network)
+        const b = findMarket(book.rows, intent.b, network)
+        if (!b) return miss(intent.b)
+        if (a.key === b.key) return { lines: [], text: 'That is the same market twice. Name two different tokens to compare.' }
+        const [hlA, hlB] = await Promise.all([highLow(a), highLow(b)])
+        return compareAnswer(a, b, hlA, hlB, network)
+      }
       if (intent.kind === 'pnl' || intent.kind === 'volume' || intent.kind === 'allocation') {
         if (!address) return { lines: [], text: tr(lang, 'connectHistory') }
         const ctx: ReportContext = { lang, tokens, quote: q, prices: Object.fromEntries(Object.entries(account.prices).map(([k, v]) => [k, v?.status === 'ok' ? v.price18 : undefined])) }
@@ -763,7 +889,7 @@ export function useAgentEngine(network: NetworkConfig) {
       }
       return { lines: [] }
     },
-    [address, account, q, network, tokens, client, resolveToken, resolveAmount, slippageBps, health.data],
+    [address, account, q, network, tokens, client, resolveToken, resolveAmount, slippageBps, health.data, qc],
   )
 
   return { buildPlan, answer, connected: Boolean(address), busy: tx.busy }

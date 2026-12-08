@@ -36,6 +36,11 @@ abstract contract ArcTradeOrdersTestBase is Test {
     address internal bob = makeAddr("bob");
     address internal keeper = makeAddr("keeper");
 
+    /// @dev The trusted forwarder the orders contract is built with. None by default; the forwarder tests override it.
+    function _forwarder() internal virtual returns (address) {
+        return address(0);
+    }
+
     function setUp() public virtual {
         vm.warp(1_700_000_000);
         usdc = new MockERC20("USDC", "USDC", 6);
@@ -45,7 +50,7 @@ abstract contract ArcTradeOrdersTestBase is Test {
         btcFeed = new MockAggregator(8, 60_000e8);
         ethFeed = new MockAggregator(8, 3_000e8);
         dex = new MockSwapTarget();
-        arc = new ArcTradeOrders(owner, address(usdc), DELAY);
+        arc = new ArcTradeOrders(owner, address(usdc), DELAY, _forwarder());
 
         bytes32 a = _queueToken(address(usdc), address(usdcFeed));
         bytes32 b = _queueToken(address(wbtc), address(btcFeed));

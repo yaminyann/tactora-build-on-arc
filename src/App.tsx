@@ -4,9 +4,12 @@ import { Toaster } from 'sonner'
 import { NETWORKS } from '@/trading/networks'
 import { SettingsProvider, useSettings } from '@/trading/settings'
 import { Header } from '@/components/Header'
+import { BridgePage } from '@/components/Bridge'
+import { BridgeDrawer, BridgeDrawerProvider } from '@/components/BridgeDrawer'
 import { BottomNav } from '@/components/BottomNav'
 import { Footer } from '@/components/Footer'
 import { Terminal } from '@/components/Terminal'
+import { MarketsPage } from '@/components/Markets'
 import { Dashboard } from '@/components/Dashboard'
 import { AdminGate } from '@/components/AdminGate'
 import { AgentStation } from '@/components/AgentStation'
@@ -36,6 +39,8 @@ function Shell() {
   }, [page, setPage])
 
   const showLanding = page === 'home' && !isConnected
+  // The Bridge is one card that fits the window: the page itself does not scroll and there is no footer under it.
+  const fitWindow = page === 'bridge'
 
   // The admin is a full page of its own: no app header, footer or bottom bar, and its own scrolling.
   if (page === 'admin') {
@@ -55,19 +60,22 @@ function Shell() {
         Skip to content
       </a>
       <Header network={network} />
-      <main id="main" className={`w-full px-3 pt-2 sm:px-6 lg:px-8 ${isConnected ? 'pb-28 md:pb-8' : 'pb-6'}`}>
-        <PageFade key={page} pageKey={page}>
+      <main id="main" className={fitWindow ? 'h-[calc(100dvh-4rem)] w-full overflow-hidden px-3 pb-[5.5rem] sm:px-6 md:h-[calc(100dvh-76px)] md:pb-3 lg:px-8' : `w-full px-3 pt-2 sm:px-6 lg:px-8 ${isConnected ? 'pb-28 md:pb-8' : 'pb-6'}`}>
+        <PageFade key={page} pageKey={page} className={fitWindow ? 'h-full' : undefined}>
             <ErrorBoundary resetKey={page}>
               {page === 'home' && (reconnecting ? <Skeleton className="h-[60vh]" /> : showLanding ? <Landing /> : null)}
+              {page === 'markets' && <MarketsPage network={network} />}
               {page === 'trade' && <Terminal network={network} />}
               {page === 'dashboard' && <Dashboard network={network} />}
               {page === 'agent' && <AgentStation network={network} />}
+              {page === 'bridge' && <BridgePage network={network} />}
               {page === 'settings' && <SettingsPage network={network} />}
             </ErrorBoundary>
         </PageFade>
       </main>
-      {!isConnected && <Footer />}
+      {!isConnected && !fitWindow && <Footer />}
       <BottomNav />
+      <BridgeDrawer network={network} />
       {toasts !== 'off' && <Toaster position={toastPosition} offset={toastPosition === 'top-center' ? 64 : 76} duration={5000} theme={theme} />}
     </div>
   )
@@ -77,7 +85,9 @@ export default function App() {
   return (
     <SettingsProvider>
       <ConnectDialogProvider>
-        <Shell />
+        <BridgeDrawerProvider>
+          <Shell />
+        </BridgeDrawerProvider>
       </ConnectDialogProvider>
     </SettingsProvider>
   )

@@ -58,7 +58,7 @@ const typeSay = async (message: string) => {
 try {
   await s.go('#/agent', 7000)
   await s.c.eval(`window.__spoken = []; window.speechSynthesis.speak = (u) => { window.__spoken.push(u.text); }; window.speechSynthesis.cancel = () => {}; true`)
-  check('the signed-in thread is open', await until(async () => (await s.c.eval(`Boolean(sessionStorage.getItem('tactora-chat-session'))`)) as boolean, 30_000))
+  check('the signed-in thread is open', await until(async () => (await s.c.eval(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)) as boolean, 30_000))
 
   // 1. Mic -> text -> normal answer. Muted by default, so nothing is spoken.
   const mutedAtStart = await text()
@@ -96,7 +96,7 @@ try {
   check('mute again stops speech', await click('Mute the agent voice'))
 
   // 5. Saved as text with a voice flag, no audio anywhere.
-  const token = (await s.c.eval(`JSON.parse(sessionStorage.getItem('tactora-chat-session')).token`)) as string
+  const token = (await s.c.eval(`Object.values(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2')))[0].token`)) as string
   const saved = (await s.c.eval(`(async () => { const r = await fetch('/api/chat?limit=50', { headers: { authorization: 'Bearer ' + ${JSON.stringify(token)} } }); return await r.json() })()`)) as { messages: { role: string; content: string; metadata: Record<string, unknown> }[] }
   const voiced = saved.messages.filter((m) => m.role === 'user' && m.metadata.voice === true)
   check('voice messages are saved as text with a voice flag', voiced.length >= 3 && voiced.some((m) => m.content === 'balance'), `${voiced.length} voice messages`)

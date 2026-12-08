@@ -19,6 +19,17 @@ describe('networks run side by side', () => {
     expect(deployTxFor('arc', env)).toBe(TX)
   })
 
+  test('the documented mainnet names are read: VITE_ORDERS_ADDRESS_ARC_MAINNET and VITE_ORDERS_DEPLOY_TX_ARC_MAINNET', () => {
+    // docker-compose, the docs and the web app all use these. The keeper and the indexer used to look only for the shorter name.
+    const env = { VITE_ORDERS_ADDRESS_ARC_TESTNET: A, VITE_ORDERS_ADDRESS_ARC_MAINNET: B, VITE_ORDERS_DEPLOY_TX_ARC_MAINNET: TX }
+    expect(ordersAddressFor('arc', env)).toBe(B)
+    expect(deployTxFor('arc', env)).toBe(TX)
+    expect(ordersAddressFor('arc-testnet', env)).toBe(A)
+    // When both are set, the documented one wins; the testnet never reads a mainnet name.
+    expect(ordersAddressFor('arc', { VITE_ORDERS_ADDRESS_ARC_MAINNET: B, VITE_ORDERS_ADDRESS_ARC: A })).toBe(B)
+    expect(ordersAddressFor('arc-testnet', { VITE_ORDERS_ADDRESS_ARC_MAINNET: B, VITE_ORDERS_ADDRESS_ARC: A })).toBeUndefined()
+  })
+
   test('changing the mainnet contract leaves the testnet settings untouched', () => {
     const before = { VITE_ORDERS_ADDRESS_ARC_TESTNET: A, VITE_ORDERS_ADDRESS_ARC: undefined }
     const after = { ...before, VITE_ORDERS_ADDRESS_ARC: B }

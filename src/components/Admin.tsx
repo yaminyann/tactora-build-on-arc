@@ -1,8 +1,11 @@
 import { useState } from 'react'
 import { useAccount } from 'wagmi'
 import { ExternalLink, ShieldAlert } from 'lucide-react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAddress, parseUnits } from 'viem'
+import { usePublicClient } from 'wagmi'
+import { bridgeReceiverAbi } from '@/trading/bridgeReceiverAbi'
+import { useBridgeReceiver } from '@/trading/bridge'
 import { buildTxExplorerUrl } from '@/onchain-facts'
 import type { NetworkConfig } from '@/trading/networks'
 import { ordersAbi } from '@/trading/ordersAbi'
@@ -88,7 +91,78 @@ export function Admin({ network }: { network: NetworkConfig }) {
         <ProtocolSection network={network} s={s} busy={tx.busy} run={run} />
       </div>
       <ConfigSection network={network} s={s} busy={tx.busy} run={run} />
+      <BridgeFeeSection network={network} tx={tx} />
     </div>
+  )
+}
+
+/**
+ * The bridge's platform fee. It lives in the bridge receiver contract as a setting of that contract's owner (0 to 1%, a ceiling fixed in
+ * the code), so changing it is one transaction and needs no redeploy and no new build: the app reads it from the chain.
+ */
+function BridgeFeeSection({ network, tx }: { network: NetworkConfig; tx: ReturnType<typeof useTx> }) {
+  const { address } = useAccount()
+  const qc = useQueryClient()
+  const receiver = useBridgeReceiver(network)
+  const client = usePublicClient({ chainId: network.chainId })
+  const addr = receiver.data?.address
+  const info = useQuery({
+    queryKey: ['bridge-receiver-info', addr],
+    enabled: Boolean(client && addr),
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const [owner, treasury, max] = await Promise.all([
+        client!.readContract({ address: addr!, abi: bridgeReceiverAbi, functionName: 'owner' }),
+        client!.readContract({ address: addr!, abi: bridgeReceiverAbi, functionName: 'treasury' }),
+        client!.readContract({ address: addr!, abi: bridgeReceiverAbi, functionName: 'MAX_FEE_BPS' }),
+      ])
+      return { owner, treasury, max: Number(max) }
+    },
+  })
+  const [fee, setFee] = useState('')
+  const [treasury, setTreasury] = useState('')
+  if (!addr) return null
+  const max = info.data?.max ?? 100
+  const pct = Number(fee)
+  const feeOk = fee !== '' && Number.isFinite(pct) && pct >= 0 && pct <= max / 100 && Math.abs(pct * 100 - Math.round(pct * 100)) < 1e-9
+  const isOwner = Boolean(address && info.data && address.toLowerCase() === info.data.owner.toLowerCase())
+  const send = async (label: string, functionName: string, args: readonly unknown[]) => {
+    try {
+      await tx.write(label, { address: addr, abi: bridgeReceiverAbi, functionName, args })
+      void qc.invalidateQueries({ queryKey: ['bridge-receiver'] })
+      void qc.invalidateQueries({ queryKey: ['bridge-receiver-info'] })
+    } catch {
+      /* the transaction hook already showed the error */
+    }
+  }
+  return (
+    <Section title="Bridge fee" hint="The platform fee on CCTP deposits, taken in USDC by the bridge receiver. It changes in one transaction, with no redeploy. A deposit is never charged more than the fee its sender was shown.">
+      <div className="mb-3 divide-y divide-line rounded-lg border border-line px-3">
+        <Row label="Receiver" value={<AddressLink network={network} address={addr} />} />
+        <Row label="Fee now" value={`${(receiver.data!.feeBps / 100).toFixed(2)}%`} />
+        <Row label="Ceiling (in the code)" value={`${(max / 100).toFixed(2)}%`} />
+        <Row label="Treasury" value={info.data ? <AddressLink network={network} address={info.data.treasury} /> : '...'} />
+        <Row label="Owner" value={info.data ? <AddressLink network={network} address={info.data.owner} /> : '...'} />
+      </div>
+      {isOwner ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <Field label={`New fee (0 to ${(max / 100).toFixed(2)} %)`} placeholder="0.10" value={fee} onChange={(e) => setFee(e.target.value)} right="%" error={fee !== '' && !feeOk ? `0 to ${(max / 100).toFixed(2)}, two decimals at most` : null} />
+            <Button variant="primary" className="mt-2 w-full" disabled={tx.busy || !feeOk} onClick={() => void send('Set bridge fee', 'setFeeBps', [Math.round(pct * 100)])}>
+              Set fee
+            </Button>
+          </div>
+          <div>
+            <Field label="Treasury address" placeholder="0x..." value={treasury} onChange={(e) => setTreasury(e.target.value.trim())} error={treasury !== '' && !isAddress(treasury) ? 'Not an address' : null} />
+            <Button variant="ghost" className="mt-2 w-full" disabled={tx.busy || !isAddress(treasury)} onClick={() => void send('Set bridge treasury', 'setTreasury', [treasury])}>
+              Set treasury
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-mute">{info.data ? `Only the receiver's owner (${shortAddr(info.data.owner)}) can change the fee. Connect that wallet.` : 'Reading the receiver...'}</p>
+      )}
+    </Section>
   )
 }
 

@@ -16,7 +16,7 @@ contract ArcTradeOrdersFuzzTest is ArcTradeOrdersTestBase {
         MockERC20 b = new MockERC20("b", "b", bd);
         MockAggregator f1 = new MockAggregator(8, 1e8);
         MockAggregator f2 = new MockAggregator(8, 2e8);
-        a = new ArcTradeOrders(owner, address(q), 1 hours);
+        a = new ArcTradeOrders(owner, address(q), 1 hours, address(0));
         vm.startPrank(owner);
         bytes32 x = a.queueTokenConfig(address(q), address(f1), STALE);
         bytes32 y = a.queueTokenConfig(address(b), address(f2), STALE);

@@ -76,7 +76,7 @@ try {
     await shot('contract')
     t = await text()
     check('contract tab: a platform admin who is not the contract owner is told to connect the owner wallet', /Owner wallet required/.test(t) || /Order contract/.test(t))
-    await s.click('Platform')
+    await s.click('Statistics')
     await wait(3500)
     await shot('platform')
     check('platform tab opens', /Total volume|indexer|Orders filled|Daily volume/i.test(await text()))

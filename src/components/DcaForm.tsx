@@ -36,14 +36,8 @@ export function DcaForm({ ctx }: { ctx: TradeCtx }) {
 
   const submit = async () => {
     if (perBuy === null || !network.ordersAddress) return
-    const ok = await flow.run('Create DCA plan', () =>
-      flow.tx.write('Create DCA plan', {
-        address: network.ordersAddress!,
-        abi: ordersAbi,
-        functionName: 'createDca',
-        args: [base.address, perBuy, numBuys, interval, 0, slippageBps, capPrice ?? 0n],
-      }),
-    )
+    const args = [base.address, perBuy, numBuys, interval, 0, slippageBps, capPrice ?? 0n] as const
+    const ok = await flow.run('Create DCA plan', () => flow.tx.write('Create DCA plan', { address: network.ordersAddress!, abi: ordersAbi, functionName: 'createDca', args }), { functionName: 'createDca', args })
     if (ok) {
       setConfirm(false)
       setAmount('')
@@ -105,6 +99,7 @@ export function DcaForm({ ctx }: { ctx: TradeCtx }) {
         step={flow.step}
         phase={flow.phase}
         confirmLabel="Create plan"
+        gasless={flow.gasless}
         onConfirm={() => void submit()}
       />
     </div>

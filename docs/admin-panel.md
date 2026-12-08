@@ -4,7 +4,7 @@
 
 **A full page of its own.** The admin has no app header, footer or bottom bar. A thin top bar holds the status pill ("All working" or how many problems; it opens the Overview), the **Mainnet / Testnet switch** (every number follows it), the signed-in wallet, a link back to the app and Sign out. Below it are a navigation column (a scrolling row of pills on a phone) and one screen. The page itself never scrolls: the navigation and the screen scroll on their own, with a reserved scrollbar gutter, so nothing jumps when a list grows.
 
-**Every screen has its own address:** `#/admin/overview`, `#/admin/users`, `#/admin/stats`, `#/admin/logs`, `#/admin/agent`, `#/admin/models`, `#/admin/voice`, `#/admin/workers`, `#/admin/keys`, `#/admin/contract`, and one wallet at `#/admin/users/0x...`. They can be linked, reloaded and reached with the back button. The old `#/admin/platform` opens Statistics.
+**Every screen has its own address:** `#/admin/overview`, `#/admin/users`, `#/admin/stats`, `#/admin/bridge`, `#/admin/logs`, `#/admin/agent`, `#/admin/models`, `#/admin/voice`, `#/admin/workers`, `#/admin/keys`, `#/admin/contract`, and one wallet at `#/admin/users/0x...`. They can be linked, reloaded and reached with the back button. The old `#/admin/platform` opens Statistics.
 
 | Tab | What it is for |
 | --- | --- |
@@ -17,7 +17,8 @@
 | Users | Every wallet that has used the platform: totals (users, active and new in 7 days), a list **sorted** (most volume, recently active, newest, most orders and DCA, most swaps) and **searched** by address, paged by the server. Open a wallet for its own page (below). |
 | Statistics | Volume, revenue and the fee wallet, orders, DCA and swaps, a daily volume chart (7, 30 or 90 days), latest activity (each wallet links to its page) and orders by type. |
 | API keys | Model, speech and quote keys: set, replace, remove. Values are never shown again. |
-| Contract | The owner's contract controls (the owner wallet signs every change). |
+| Bridge | The CCTP bridge: every deposit the receiver contract has finished and the fee each one paid (read from the chain, not estimated), volume, fees earned, depositors, deposits by fee level, a daily chart (7, 30 or 90 days), the receiver's settings (fee now, the 1% ceiling, treasury, owner, USDC it holds, which should be 0), Circle's live Fast fee per source chain and the relayer that mints for travellers. `GET /admin/bridge?network=&days=`; the ledger starts at the receiver's deployment transaction (`VITE_BRIDGE_RECEIVER_DEPLOY_TX_*`) and is kept in `DATA_DIR/bridge-ledger-<chain>.json`. |
+| Contract | The owner's contract controls (the owner wallet signs every change), including the bridge fee: one transaction, no redeploy. |
 
 ## One wallet
 

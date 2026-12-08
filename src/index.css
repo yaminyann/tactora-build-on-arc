@@ -5,7 +5,7 @@
 /*
  * Tactora design tokens (see DESIGN.md). The look is a soft glass terminal on a lavender and peach wash:
  * white cards, near-black pills, big quiet numbers, mint and butter candles.
- * Light is the default theme. Dark keeps the same shapes on the logo's near-black violet.
+ * Light is the default theme. Dark keeps the same shapes on neutral obsidian and slate surfaces with an indigo accent.
  * Tokens are space-separated RGB so Tailwind can add opacity. The accent pair is set at runtime from Settings.
  */
 :root {
@@ -33,25 +33,26 @@
 }
 
 .dark {
-  --bg: 10 8 20;
-  --panel: 23 20 43;
-  --panel2: 34 30 58;
-  --line: 48 43 78;
-  --control: 112 106 148;
-  --fg: 240 238 250;
-  --muted: 156 151 184;
-  --accent: 240 238 250;
-  --accent-fg: 17 14 36;
-  --brand: 193 138 255;
-  --ring: 193 138 255;
+  /* Obsidian and slate: neutral, slightly cool, three clear surface steps (page, card, raised) and a crisp hairline. */
+  --bg: 8 9 12; /* page: obsidian */
+  --panel: 16 18 23; /* cards */
+  --panel2: 26 29 36; /* chips, inputs, raised and hover */
+  --line: 40 44 54; /* 1px hairlines */
+  --control: 102 110 128; /* borders of controls that need to be found (3.6:1 on a card) */
+  --fg: 237 240 246;
+  --muted: 148 157 173; /* 6.8:1 on a card */
+  --accent: 237 240 246; /* near-white pill, flips from the light theme's near-black */
+  --accent-fg: 10 12 16;
+  --brand: 143 153 255; /* soft indigo for small links and marks */
+  --ring: 143 153 255;
   --shadow: 0 0 0;
-  --up: 74 222 128;
-  --down: 255 107 125;
-  --warn: 251 191 36;
+  --up: 52 211 153;
+  --down: 248 113 129;
+  --warn: 245 185 66;
   --candle-up: 62 199 165;
   --candle-down: 247 209 103;
-  --pill-up: 22 54 48;
-  --pill-down: 66 28 36;
+  --pill-up: 14 46 38;
+  --pill-down: 58 24 32;
   color-scheme: dark;
 }
 
@@ -111,9 +112,11 @@ svg.lucide {
   background-attachment: fixed;
 }
 .dark .app-bg {
+  /* One faint indigo glow in a corner and a slate one opposite; the rest is flat obsidian, so cards carry the hierarchy. */
   background:
-    radial-gradient(60% 55% at 88% 6%, rgba(120, 70, 200, 0.2) 0%, transparent 62%),
-    linear-gradient(160deg, #14102a 0%, #110e22 60%, #130f26 100%);
+    radial-gradient(55% 45% at 90% 0%, rgba(99, 112, 255, 0.1) 0%, transparent 65%),
+    radial-gradient(50% 40% at 4% 0%, rgba(120, 140, 180, 0.07) 0%, transparent 65%),
+    linear-gradient(180deg, #0b0d12 0%, #08090c 55%, #07080b 100%);
   background-attachment: fixed;
 }
 /* Frosted panel that holds white cards. */
@@ -125,9 +128,11 @@ svg.lucide {
   box-shadow: 0 20px 50px -30px rgba(90, 90, 140, 0.35);
 }
 .dark .glass {
-  background: rgba(34, 30, 58, 0.5);
+  background: rgba(20, 23, 30, 0.66);
   border-color: rgba(255, 255, 255, 0.07);
-  box-shadow: 0 20px 50px -30px rgba(0, 0, 0, 0.6);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 24px 50px -30px rgba(0, 0, 0, 0.7);
 }
 
 /* Keyboard focus is always visible. Inputs draw theirs on their wrapper (see Field). */
@@ -208,6 +213,22 @@ html[data-density='compact'] td,
 html[data-density='compact'] th {
   padding-top: 0.3rem;
   padding-bottom: 0.3rem;
+}
+
+/* The ticker tape on the Markets page: two copies of the list slide left by exactly one copy, so the loop has no seam. */
+@keyframes ticker-slide {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+.anim-ticker {
+  animation: ticker-slide var(--ticker-s, 60s) linear infinite;
+}
+.anim-ticker:hover {
+  animation-play-state: paused;
 }
 
 /* Settings > Motion. Reduced drops the demo loop and entrances. Off removes every transition. */

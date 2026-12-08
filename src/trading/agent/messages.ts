@@ -31,7 +31,7 @@ export interface TableData {
   page: number
   pages: number
   total: number
-  kind: 'history' | 'fees'
+  kind: 'history' | 'fees' | 'data'
 }
 
 /** The part of a plan that can be drawn again later. The function that runs it is not part of this. */
@@ -185,7 +185,7 @@ export function fromStored(s: StoredMessage): Msg {
     const t = md.table
     const table: TableData | undefined =
       isObj(t) && Array.isArray(t.head) && Array.isArray(t.rows)
-        ? { head: strArr(t.head), rows: t.rows.filter(Array.isArray).map((r) => strArr(r)), page: Number(t.page) || 1, pages: Number(t.pages) || 1, total: Number(t.total) || 0, kind: t.kind === 'fees' ? 'fees' : 'history' }
+        ? { head: strArr(t.head), rows: t.rows.filter(Array.isArray).map((r) => strArr(r)), page: Number(t.page) || 1, pages: Number(t.pages) || 1, total: Number(t.total) || 0, kind: t.kind === 'fees' ? 'fees' : t.kind === 'data' ? 'data' : 'history' }
         : undefined
     const sugg = Array.isArray(md.suggestions) ? (md.suggestions.filter((x): x is Suggestion => isObj(x) && isStr(x.label) && isStr(x.command) && isStr(x.why) && (x.mode === 'run' || x.mode === 'fill'))) : undefined
     return {

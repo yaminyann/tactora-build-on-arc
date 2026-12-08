@@ -36,6 +36,15 @@ x-backend-env: &backend-env
   VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
   VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}
   VITE_ORDERS_DEPLOY_TX_ARC_MAINNET: ${VITE_ORDERS_DEPLOY_TX_ARC_MAINNET:-}
+  # The ArcForwarder each order contract trusts (gasless orders). Public; the relayer key is only on the api service below.
+  VITE_FORWARDER_ADDRESS_ARC_TESTNET: ${VITE_FORWARDER_ADDRESS_ARC_TESTNET:-}
+  VITE_FORWARDER_ADDRESS_ARC_MAINNET: ${VITE_FORWARDER_ADDRESS_ARC_MAINNET:-}
+  # The bridge receiver that takes the platform fee on CCTP deposits (public; the owner changes the fee on chain, no redeploy).
+  VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET: ${VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET:-}
+  VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET: ${VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET:-}
+  # Where the admin Bridge ledger starts reading the receiver's events.
+  VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET: ${VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET:-}
+  VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET: ${VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET:-}
   ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
   # Quote providers (the keeper uses them too)
   GATEWAY_PROVIDERS: ${GATEWAY_PROVIDERS:-0x,kyber,test-router,test-router-b}
@@ -150,6 +159,12 @@ services:
       # Wallets allowed into /admin (signature sign-in). Put the contract owner here too.
       PLATFORM_ADMIN_ADDRESSES: ${PLATFORM_ADMIN_ADDRESSES:-}
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
+      # Gasless relayer: one wallet per network, separate from the keeper and the owner, holding only gas money (docs/gasless.md).
+      RELAYER_PRIVATE_KEY_ARC_TESTNET: ${RELAYER_PRIVATE_KEY_ARC_TESTNET:-}
+      RELAYER_PRIVATE_KEY_ARC: ${RELAYER_PRIVATE_KEY_ARC:-}
+      RELAY_ENABLED: ${RELAY_ENABLED:-}
+      RELAY_DAILY_TX: ${RELAY_DAILY_TX:-}
+      RELAY_PER_WALLET_HOURLY: ${RELAY_PER_WALLET_HOURLY:-}
       # Agent chat model. The admin picks provider and model in the app; these only supply the keys.
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
@@ -158,8 +173,21 @@ services:
       AGENT_LLM_MODEL: ${AGENT_LLM_MODEL:-}
       AGENT_LLM_API_KEY: ${AGENT_LLM_API_KEY:-}
       AGENT_LLM_DAILY_CALLS: ${AGENT_LLM_DAILY_CALLS:-2000}
-      # Free market data (DexScreener, GeckoTerminal) needs no key. Keep under GeckoTerminal's limit.
+      # Agent voice (speech to text). Off while there is no key; GROQ_API_KEY can also be saved from the admin API keys tab.
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      AGENT_STT_PROVIDER: ${AGENT_STT_PROVIDER:-}
+      AGENT_STT_URL: ${AGENT_STT_URL:-}
+      AGENT_STT_MODEL: ${AGENT_STT_MODEL:-}
+      AGENT_STT_DAILY_CALLS: ${AGENT_STT_DAILY_CALLS:-500}
+      AGENT_STT_MAX_SECONDS: ${AGENT_STT_MAX_SECONDS:-60}
+      # Free market data (DexScreener, GeckoTerminal) needs no key. Keep under GeckoTerminal's limit (about 30 a minute): the Markets
+      # page, the sparklines and the Trade chart share this budget, and the chart always keeps 8 of it.
       GECKO_CALLS_PER_MIN: ${GECKO_CALLS_PER_MIN:-24}
+      # Agent sign-in lasts this many hours (empty = 168, seven days). Sessions are kept in the api-data volume.
+      USER_SESSION_TTL_HOURS: ${USER_SESSION_TTL_HOURS:-}
+      # Per-client rate limits are multiplied by this (2 doubles every limit). Long-lived streams close after this many idle seconds.
+      RATE_LIMIT_SCALE: ${RATE_LIMIT_SCALE:-1}
+      HTTP_IDLE_TIMEOUT_S: ${HTTP_IDLE_TIMEOUT_S:-90}
       # Platform fee on browser market swaps (0 = off, max 100 = 1%). Needs a recipient address when > 0.
       PLATFORM_FEE_BPS: ${PLATFORM_FEE_BPS:-0}
       PLATFORM_FEE_RECIPIENT: ${PLATFORM_FEE_RECIPIENT:-}
@@ -230,6 +258,7 @@ services:
       VITE_CIRCLE_CLIENT_KEY: ${VITE_CIRCLE_CLIENT_KEY:-}
       VITE_CIRCLE_CLIENT_URL: ${VITE_CIRCLE_CLIENT_URL:-}
       VITE_CIRCLE_SPONSOR_GAS: ${VITE_CIRCLE_SPONSOR_GAS:-}
+      VITE_WALLETCONNECT_PROJECT_ID: ${VITE_WALLETCONNECT_PROJECT_ID:-}
       VITE_SOCIAL_X: ${VITE_SOCIAL_X:-}
       VITE_SOCIAL_DISCORD: ${VITE_SOCIAL_DISCORD:-}
       VITE_SOCIAL_TELEGRAM: ${VITE_SOCIAL_TELEGRAM:-}

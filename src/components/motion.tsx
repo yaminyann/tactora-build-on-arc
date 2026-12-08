@@ -33,14 +33,14 @@ export function Reveal({ children, delay = 0, y = 22, className, as = 'div' }: {
  * Fades a page in when it mounts, and starts every page at the top. There is no exit animation: the old page is
  * replaced at once, so the document never collapses to a blank screen while the scroll position is still deep.
  */
-export function PageFade({ children, pageKey }: { children: ReactNode; pageKey: string }) {
+export function PageFade({ children, pageKey, className }: { children: ReactNode; pageKey: string; className?: string }) {
   const { animate } = useSettings()
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior })
   }, [pageKey])
-  if (!animate) return <div key={pageKey}>{children}</div>
+  if (!animate) return <div key={pageKey} className={className}>{children}</div>
   return (
-    <motion.div key={pageKey} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.22, ease: 'easeOut' }}>
+    <motion.div key={pageKey} className={className} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.22, ease: 'easeOut' }}>
       {children}
     </motion.div>
   )

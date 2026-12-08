@@ -30,7 +30,7 @@ contract TestnetHarnessTest is Test {
         usdc.setMinter(address(router));
         tbtc.setMinter(address(router));
 
-        orders = new ArcTradeOrders(address(this), address(usdc), 1 hours);
+        orders = new ArcTradeOrders(address(this), address(usdc), 1 hours, address(0));
         bytes32 a = orders.queueTokenConfig(address(usdc), address(usdcFeed), 172_800);
         bytes32 b = orders.queueTokenConfig(address(tbtc), address(btcFeed), 172_800);
         bytes32 c = orders.queueSwapTarget(address(router), true);

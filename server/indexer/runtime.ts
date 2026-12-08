@@ -10,7 +10,7 @@
  */
 import { parseEventLogs, type Address, type Hex, type PublicClient } from 'viem'
 import { arc, arcTestnet } from 'viem/chains'
-import { deployTxFor, NETS, ordersAddressFor, parseNetKey, type NetKey } from '../networks'
+import { deployTxFor, envNamesFor, NETS, ordersAddressFor, parseNetKey, type NetKey } from '../networks'
 import { publicClientFor } from '../rpc'
 import { redactSecrets } from '../security'
 import { alerter } from '../alerts'
@@ -135,7 +135,7 @@ async function prepare(net: NetKey, own = true): Promise<Prepared | null> {
     return null
   }
   if (!contract) {
-    return fail(`Orders contract address is not configured for ${NETS[net].label} (VITE_ORDERS_ADDRESS_${NETS[net].suffix}).`)
+    return fail(`Orders contract address is not configured for ${NETS[net].label} (${envNamesFor('VITE_ORDERS_ADDRESS', net)[0]}).`)
   }
   try {
     const client = publicClientFor(chain.id)

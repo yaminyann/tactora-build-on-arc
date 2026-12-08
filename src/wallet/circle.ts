@@ -6,7 +6,8 @@
  *
  * Notes on safety:
  *  - The private key stays in the device's secure hardware. The page only ever sees a credential id and a public key.
- *  - That credential is kept in sessionStorage (this tab only), not localStorage. A new tab asks for a fingerprint again.
+ *  - The credential (an id and a public key, nothing secret) is kept in localStorage so a reload, a new tab or a later visit
+ *    reconnects without asking again. Disconnecting removes it. It cannot sign by itself.
  *  - Every transaction still needs the fingerprint: the account cannot sign anything without a prompt on the device.
  */
 import { createPublicClient } from 'viem'
@@ -41,6 +42,13 @@ export function circleConfig(env: Record<string, string | undefined> = runtimeEn
 
 export const circleEnabled = circleConfig() !== null
 
+/** Circle refuses a test Client Key on a mainnet (and a live one on a testnet), so the wallet cannot be created there. */
+export function circleKeyMatchesChain(chainId: number, env: Record<string, string | undefined> = runtimeEnv): boolean {
+  const key = circleConfig(env)?.clientKey ?? ''
+  if (chainId === arcTestnet.id) return !/^LIVE_(CLIENT|API)_KEY:/i.test(key)
+  return !/^TEST_(CLIENT|API)_KEY:/i.test(key)
+}
+
 /**
  * Whether Circle's Gas Station pays the network fee. Testnet: yes by default. Mainnet: no by default, because a
  * paymaster policy must exist in the Circle Console first (error 155509 otherwise). Set VITE_CIRCLE_SPONSOR_GAS to
@@ -57,11 +65,18 @@ const SESSION_KEY = 'lumarc-passkey-credential-v1'
 
 let memory: P256Credential | null = null
 
-/** The signed-in passkey for this tab, if any. */
+/** The signed-in passkey, if any. Kept across reloads and tabs; an older tab-only copy is moved over once. */
 export function getSessionCredential(): P256Credential | null {
   if (memory) return memory
   try {
-    const raw = sessionStorage.getItem(SESSION_KEY)
+    let raw = localStorage.getItem(SESSION_KEY)
+    if (!raw) {
+      raw = sessionStorage.getItem(SESSION_KEY)
+      if (raw) {
+        localStorage.setItem(SESSION_KEY, raw)
+        sessionStorage.removeItem(SESSION_KEY)
+      }
+    }
     if (!raw) return null
     const parsed = JSON.parse(raw) as P256Credential
     if (typeof parsed?.id !== 'string' || typeof parsed?.publicKey !== 'string') return null
@@ -75,8 +90,11 @@ export function getSessionCredential(): P256Credential | null {
 export function setSessionCredential(c: P256Credential | null): void {
   memory = c
   try {
-    if (c) sessionStorage.setItem(SESSION_KEY, JSON.stringify(c))
-    else sessionStorage.removeItem(SESSION_KEY)
+    if (c) localStorage.setItem(SESSION_KEY, JSON.stringify(c))
+    else {
+      localStorage.removeItem(SESSION_KEY)
+      sessionStorage.removeItem(SESSION_KEY)
+    }
   } catch {
     // Storage can be blocked: the credential still works for this page load.
   }
@@ -147,4 +165,37 @@ export function createCircleProvider(initialChainId: number, rpcUrls: Record<num
     },
   }
   return new CirclePasskeyProvider(deps, initialChainId)
+}
+
+// ---------------------------------------------------------------- the name given to a passkey wallet
+
+const NAMES_KEY = 'lumarc-passkey-names-v1'
+
+function readNames(): Record<string, string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NAMES_KEY) ?? '{}') as unknown
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {}
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === 'string' && v.length > 0 && v.length <= 40) out[k] = v
+    return out
+  } catch {
+    return {}
+  }
+}
+
+/** Remembers the name a person gave their passkey wallet, by credential id, so this device can show it again after a reload or a sign-in. */
+export function rememberPasskeyName(credentialId: string, name: string): void {
+  const clean = name.replace(/\s+/g, ' ').trim().slice(0, 40)
+  if (!clean) return
+  try {
+    localStorage.setItem(NAMES_KEY, JSON.stringify({ ...readNames(), [credentialId]: clean }))
+  } catch {
+    /* the name is only a label */
+  }
+}
+
+/** The name of the signed-in passkey wallet, or null when it is unknown (a passkey made on another device, or no passkey). */
+export function currentPasskeyName(): string | null {
+  const c = getSessionCredential()
+  return c ? (readNames()[c.id] ?? null) : null
 }

@@ -60,7 +60,7 @@ const hover = async (groupLabel: string, fraction: number) =>
 try {
   await s.go('#/agent', 7000)
   await s.c.eval(`(() => { const real = window.fetch.bind(window); window.fetch = (u, i) => String(u).includes('/api/pnl') ? Promise.resolve(new Response(${JSON.stringify(JSON.stringify(fake))}, { status: 200, headers: { 'content-type': 'application/json' } })) : real(u, i); return true })()`)
-  check('the signed-in thread is open', await until(async () => (await s.c.eval(`Boolean(sessionStorage.getItem('tactora-chat-session'))`)) as boolean, 30_000))
+  check('the signed-in thread is open', await until(async () => (await s.c.eval(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)) as boolean, 30_000))
 
   // 1. PnL: KPI cards, a curve with a hover readout, bars per token.
   await say('pnl')
@@ -103,9 +103,9 @@ try {
   await wait(8000)
   check('after a reload the saved reports are drawn again from stored data', (await count('[role=group][aria-label^="Realized PnL"] svg path')) >= 2 && (await count('[role=group][aria-label^="Daily volume"] svg rect')) === 10)
 
-  // 6. The right column scrolls.
-  const col = (await s.c.eval(`(() => { const a = document.querySelector('aside[aria-label="Permission, voice and commands"]'); if (!a) return null; const cs = getComputedStyle(a); a.scrollTop = 120; return { overflowY: cs.overflowY, scrollable: a.scrollHeight > a.clientHeight, moved: a.scrollTop }})()`)) as { overflowY: string; scrollable: boolean; moved: number } | null
-  check('the right column is scrollable (overflow auto, content taller than the column, scrollTop moves)', col !== null && col.overflowY === 'auto' && col.scrollable && col.moved > 0, JSON.stringify(col))
+  // 6. The right column is one card that fits the chat's height: two or three sections, nothing cut off, no scrollbar.
+  const col = (await s.c.eval(`(() => { const a = document.querySelector('aside[aria-label="Permission and commands"]'); if (!a) return null; const card = a.firstElementChild; const heads = [...a.querySelectorAll('h2')].map((h) => h.textContent.trim()); const last = a.querySelector('section[aria-label=Commands]').getBoundingClientRect(); const c = card.getBoundingClientRect(); return { heads, fits: card.scrollHeight <= card.clientHeight + 1, inside: last.bottom <= c.bottom + 1, scrollbar: getComputedStyle(a).overflowY === 'auto' || getComputedStyle(a).overflowY === 'scroll' } })()`)) as { heads: string[]; fits: boolean; inside: boolean; scrollbar: boolean } | null
+  check('the right column is one card with Permission and Commands (Voice lives in the chat header), fits the chat height and has no scrollbar', col !== null && col.heads.join().startsWith('Permission,Commands') && col.fits && col.inside && !col.scrollbar, JSON.stringify(col))
   await s.shot('verify-agent-report')
 } finally {
   await s.close()

@@ -16,9 +16,11 @@ import { Skeleton } from './ui'
 export function usePageLinks(): { id: Page; label: string }[] {
   const { isConnected } = useAccount()
   const links: { id: Page; label: string }[] = [
+    { id: 'markets', label: 'Markets' },
     { id: 'trade', label: 'Trade' },
     { id: 'dashboard', label: 'Dashboard' },
     { id: 'agent', label: 'Agent' },
+    { id: 'bridge', label: 'Bridge' },
   ]
   // The landing page is for visitors. Once a wallet is connected the app opens on Trade.
   return isConnected ? links : [{ id: 'home', label: 'Home' }, ...links]
@@ -61,7 +63,7 @@ export function Header({ network }: { network: NetworkConfig }) {
         </button>
 
         {/* The page links sit in the middle of the bar, like tabs on a pill. */}
-        <nav className="hidden items-center gap-1 md:flex xl:absolute xl:left-1/2 xl:-translate-x-1/2" aria-label="Pages">
+        <nav className="hidden items-center gap-1 md:flex 2xl:absolute 2xl:left-1/2 2xl:-translate-x-1/2" aria-label="Pages">
           {nav.map((p) => {
             const active = s.page === p.id
             return (

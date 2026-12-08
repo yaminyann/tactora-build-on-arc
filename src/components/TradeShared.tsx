@@ -1,10 +1,11 @@
 import { useCallback, useState, type ReactNode } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { erc20Abi, type Address } from 'viem'
-import { CheckCircle2, Circle, Loader2 } from 'lucide-react'
+import { CheckCircle2, Circle, Loader2, Zap } from 'lucide-react'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import type { OracleState } from '@/trading/hooks'
 import { useAllowance } from '@/trading/hooks'
+import { RelayError, useGasless } from '@/trading/gasless'
 import { useTx } from '@/trading/tx'
 import { Button, Modal, Notice, Row } from './ui'
 
@@ -20,17 +21,40 @@ export interface TradeCtx {
   expiryDays: number
 }
 
-/** Approve (exact amount, only when needed) then run the action. */
+/**
+ * Approve (exact amount, only when needed) then run the action. When the gasless route is available and covers the escrow (the
+ * allowance is already enough, or the token takes a permit), `gaslessCall` is signed instead and the relayer sends it: no approval
+ * transaction and no network fee for the trader. If the relayer is unavailable the normal route below runs as before.
+ */
 export function useEscrowFlow(network: NetworkConfig, token: TokenInfo, owner: Address | undefined, spender: Address | undefined, amount: bigint | null) {
   const tx = useTx(network)
   const qc = useQueryClient()
+  const gasless = useGasless(network)
   const allowance = useAllowance(network, token.address, owner, spender)
   const needsApproval = Boolean(spender) && amount !== null && (allowance.data ?? 0n) < amount
   const [step, setStep] = useState<'idle' | 'approve' | 'action'>('idle')
+  const [gPhase, setGPhase] = useState<'idle' | 'wallet' | 'confirming'>('idle')
+  const permitOk = useQuery({ queryKey: ['permit-ok', network.key, token.address, owner], enabled: gasless.ready && needsApproval && Boolean(owner), staleTime: 300_000, retry: false, queryFn: () => gasless.supportsPermit(token.address) })
+  const viaGasless = gasless.ready && amount !== null && Boolean(spender) && (!needsApproval || permitOk.data === true)
 
   const run = useCallback(
-    async (label: string, action: () => Promise<unknown>) => {
+    async (label: string, action: () => Promise<unknown>, gaslessCall?: { functionName: string; args: readonly unknown[] }) => {
       if (amount === null) return false
+      if (viaGasless && gaslessCall) {
+        try {
+          setStep('action')
+          await gasless.run(label, gaslessCall, { token: token.address, amount, allowance: allowance.data ?? 0n }, setGPhase)
+          void qc.invalidateQueries()
+          return true
+        } catch (e) {
+          // The relayer being unavailable is not the trader's problem: carry on with the normal route below.
+          if (!(e instanceof RelayError && e.fallback)) {
+            setStep('idle')
+            setGPhase('idle')
+            return false
+          }
+        }
+      }
       try {
         if (needsApproval && spender) {
           setStep('approve')
@@ -44,13 +68,14 @@ export function useEscrowFlow(network: NetworkConfig, token: TokenInfo, owner: A
         return false
       } finally {
         setStep('idle')
+        setGPhase('idle')
         void label
       }
     },
-    [spender, amount, needsApproval, tx, token, qc],
+    [spender, amount, needsApproval, tx, token, qc, viaGasless, gasless, allowance.data],
   )
 
-  return { run, needsApproval, step, phase: tx.phase, busy: step !== 'idle', tx }
+  return { run, needsApproval, gasless: viaGasless, step, phase: step === 'action' && gPhase !== 'idle' ? gPhase : tx.phase, busy: step !== 'idle', tx }
 }
 
 export function ConfirmModal({
@@ -65,6 +90,7 @@ export function ConfirmModal({
   phase,
   confirmLabel,
   onConfirm,
+  gasless,
 }: {
   open: boolean
   onClose: () => void
@@ -77,15 +103,26 @@ export function ConfirmModal({
   phase: 'idle' | 'wallet' | 'confirming'
   confirmLabel: string
   onConfirm: () => void
+  /** The relayer sends this one: signatures instead of transactions, and no network fee for the trader. */
+  gasless?: boolean
 }) {
   const busy = step !== 'idle'
   const steps = [
-    ...(needsApproval ? [{ id: 'approve', label: `Approve ${tokenSymbol} (exact amount)` }] : []),
+    ...(needsApproval && !gasless ? [{ id: 'approve', label: `Approve ${tokenSymbol} (exact amount)` }] : []),
     { id: 'action', label: confirmLabel },
   ]
   const activeIdx = steps.findIndex((s) => s.id === step)
   return (
     <Modal open={open} onClose={() => !busy && onClose()} title={title}>
+      {gasless && (
+        <div className="mb-3 flex items-start gap-2.5 rounded-xl border border-line bg-raised/60 px-3.5 py-3 text-xs">
+          <Zap className="mt-0.5 h-4 w-4 shrink-0 text-up" aria-hidden="true" />
+          <div>
+            <div className="text-sm font-semibold">Gasless</div>
+            <p className="mt-0.5 text-mute">You sign{needsApproval ? ' twice (the approval, then the order)' : ''}. Tactora sends the transaction and pays the network fee. Your funds move only as signed here.</p>
+          </div>
+        </div>
+      )}
       <div className="divide-y divide-line rounded-lg border border-line px-3">
         {rows.map(([k, v]) => (
           <Row key={k} label={k} value={v} />
@@ -109,7 +146,7 @@ export function ConfirmModal({
               {done ? <CheckCircle2 className="h-4 w-4 text-up" /> : active ? <Loader2 className="h-4 w-4 animate-spin" /> : <Circle className="h-4 w-4 text-mute" />}
               <span className={active ? 'text-ink' : 'text-mute'}>
                 {s.label}
-                {active && (phase === 'wallet' ? ' - confirm in wallet' : phase === 'confirming' ? ' - waiting for confirmation' : '')}
+                {active && (phase === 'wallet' ? (gasless ? ' - sign in your wallet' : ' - confirm in wallet') : phase === 'confirming' ? ' - waiting for confirmation' : '')}
               </span>
             </li>
           )
@@ -120,7 +157,7 @@ export function ConfirmModal({
           Cancel
         </Button>
         <Button variant="primary" className="flex-1" onClick={onConfirm} loading={busy}>
-          {busy ? 'Working...' : 'Confirm'}
+          {busy ? 'Working...' : gasless ? 'Sign (gasless)' : 'Confirm'}
         </Button>
       </div>
     </Modal>

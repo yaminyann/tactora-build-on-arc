@@ -8,6 +8,7 @@ import { useDcas, useExecutionLogs, useNowSeconds, useOracle, useOrders } from '
 import { useLocalTrades } from '@/trading/localTrades'
 import { useServerSwaps } from '@/trading/history'
 import { activityTable, useActivity } from '@/trading/activity'
+import { RelayError, useGasless } from '@/trading/gasless'
 import { useTx } from '@/trading/tx'
 import { ordersAbi } from '@/trading/ordersAbi'
 import { averagePrice18, formatPrice18, formatToken } from '@/trading/math'
@@ -66,6 +67,8 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
   const serverSwaps = useServerSwaps(network.chainId, address)
   const activity = useActivity(network.chainId, address, pageNo)
   const tx = useTx(network)
+  const gasless = useGasless(network)
+  const [gaslessBusy, setGaslessBusy] = useState(false)
   const qc = useQueryClient()
 
   const all = useMemo(() => [...(orders.data ?? [])].sort((a, b) => Number(b.id - a.id)), [orders.data])
@@ -75,6 +78,19 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
   const act = async (label: string, functionName: string, id: bigint) => {
     if (!network.ordersAddress) return
     try {
+      // Cancel, pause and resume can be signed instead of sent: the relayer pays the gas. If it is unavailable, send it normally.
+      if (gasless.ready && ['cancelOrder', 'cancelDca', 'pauseDca', 'resumeDca'].includes(functionName)) {
+        setGaslessBusy(true)
+        try {
+          await gasless.run(label, { functionName, args: [id] })
+          void qc.invalidateQueries()
+          return
+        } catch (e) {
+          if (!(e instanceof RelayError && e.fallback)) return
+        } finally {
+          setGaslessBusy(false)
+        }
+      }
       await tx.write(label, { address: network.ordersAddress, abi: ordersAbi, functionName, args: [id] })
       void qc.invalidateQueries()
     } catch {
@@ -120,7 +136,7 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
             <OpenOrdersTable
               network={network}
               orders={all.filter((o) => o.status === Status.OPEN)}
-              busy={tx.busy}
+              busy={tx.busy || gaslessBusy}
               onCancel={(id) => void act('Cancel order', 'cancelOrder', id)}
               onExpire={(id) => void act('Refund expired order', 'expireOrder', id)}
             />
@@ -248,7 +264,7 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
         body = <PositionsTable network={network} orders={all} dcas={dcaList} fees={logList} />
         break
       case 'dca':
-        body = <DcaTable network={network} dcas={dcaList} busy={tx.busy} onAction={(fn, id) => void act(fn === 'pauseDca' ? 'Pause plan' : fn === 'resumeDca' ? 'Resume plan' : 'Cancel plan', fn, id)} />
+        body = <DcaTable network={network} dcas={dcaList} busy={tx.busy || gaslessBusy} onAction={(fn, id) => void act(fn === 'pauseDca' ? 'Pause plan' : fn === 'resumeDca' ? 'Resume plan' : 'Cancel plan', fn, id)} />
         break
     }
   }

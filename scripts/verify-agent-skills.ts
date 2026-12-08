@@ -40,7 +40,7 @@ const asks = async (message: string, expected: RegExp, ms = 40_000) => {
 
 try {
   await s.go('#/agent', 6000)
-  check('one wallet signature opens the conversation', await until(async () => (await s.c.eval(`Boolean(sessionStorage.getItem('tactora-chat-session'))`)) as boolean, 30_000))
+  check('one wallet signature opens the conversation', await until(async () => (await s.c.eval(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)) as boolean, 30_000))
 
   check('tokens: the tradable tokens are listed', await asks('tokens', /tokens you can trade on/i))
   check('status: the system status is shown from the backend', await asks('status', /System status[\s\S]*Backend/i))
