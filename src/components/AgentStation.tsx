@@ -939,24 +939,24 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         </div>
       </section>
 
-      {/* Right column: one frosted card with three quiet sections. It fits the height of the chat, so it never scrolls. */}
-      <aside className="hidden min-h-0 lg:block" aria-label="Permission, voice and commands">
+      {/* Right column: one frosted card with two sections (permission and commands). Voice lives in the chat header. It fits the height of the chat, so it never scrolls. */}
+      <aside className="hidden min-h-0 lg:block" aria-label="Permission and commands">
         <div className="glass flex h-full min-h-0 flex-col overflow-hidden rounded-[28px]">
           <PermissionSummary spent={spent} onEdit={() => setPanel('permission')} onReset={() => setSpent(0)} />
-          <section className="shrink-0 border-t border-line/70 px-5 py-4" aria-label="Voice">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2.5 text-base font-semibold">
-                <SideIcon>
-                  <Mic className="h-4 w-4" aria-hidden="true" />
-                </SideIcon>
-                Voice
-              </h2>
-              <Badge tone={voiceOn ? 'up' : 'mute'}>{voiceOn ? 'Microphone on' : 'Microphone off'}</Badge>
-            </div>
-            <Switch checked={!muted} onChange={(v) => setMuted(!v)} label="Speak the agent's replies" hint={canSpeak ? 'Tables are summed up in one sentence.' : 'This browser has no speech output.'} />
-            <p className="text-xs leading-relaxed text-mute">{voiceOn ? 'Press the microphone beside the box and speak. ' : 'A Groq key on the backend turns the microphone on. '}Speech only becomes text: a trade still needs the card and your tap.</p>
-          </section>
           <CommandsCard groups={COMMANDS} onPick={insert} onAll={() => setPanel('commands')} />
+          <section className="shrink-0 border-t border-line/70 px-5 py-4 [@media(max-height:900px)]:hidden" aria-label="How the agent stays safe">
+            <h2 className="flex items-center gap-2.5 text-base font-semibold">
+              <SideIcon>
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              </SideIcon>
+              Always in your hands
+            </h2>
+            <ul className="mt-2.5 space-y-1.5 text-xs leading-relaxed text-mute">
+              <li>Your wallet signs every transaction. The agent never holds keys.</li>
+              <li>Every action is read back with exact amounts, prices and fees first.</li>
+              <li>Speech only becomes text: a trade still needs the card and your tap.</li>
+            </ul>
+          </section>
         </div>
       </aside>
 
@@ -1036,7 +1036,7 @@ function CommandsCard({ groups, onPick, onAll }: { groups: { group: string; item
       </div>
       <ul className="mt-2.5 min-h-0 flex-1 space-y-1.5 overflow-hidden">
         {g.items.slice(0, 5).map((c, i) => (
-          <li key={c} className={clsx(i >= 3 && '[@media(max-height:820px)]:hidden')}>
+          <li key={c} className={clsx(i >= 3 && '[@media(max-height:880px)]:hidden', i >= 4 && '[@media(max-height:980px)]:hidden')}>
             <button onClick={() => onPick(c)} title={c} className="press group flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl bg-raised/70 px-3 py-1.5 text-left hover:bg-raised">
               <span className="num line-clamp-2 text-xs leading-snug">{c}</span>
               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-mute group-hover:text-ink" aria-hidden="true" />

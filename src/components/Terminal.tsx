@@ -94,7 +94,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
       </div>
 
       {/* Two independent columns, so neither leaves a hole under the shorter one. On phones both dissolve into one list that shows a pane at a time. */}
-      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_390px] lg:items-start">
+      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_clamp(390px,31vw,620px)] lg:items-start">
         <div className="contents lg:block lg:min-w-0 lg:space-y-4">
           <div className={clsx('order-2 min-w-0', only('chart'))}>
             <Panel glass className="p-4 sm:p-6">

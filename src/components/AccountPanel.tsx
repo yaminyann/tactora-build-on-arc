@@ -4,12 +4,22 @@ import type { NetworkConfig } from '@/trading/networks'
 import { useAccountSummary } from '@/trading/account'
 import { useSettings } from '@/trading/settings'
 import { formatToken } from '@/trading/math'
-import { Panel, Row, Skeleton } from './ui'
+import { clsx } from 'clsx'
+import { Panel, Skeleton } from './ui'
 import { TokenBase } from './TokenIcon'
 import { useBridgeDrawer } from './BridgeDrawer'
 
 /** Below this much free USDC the deposit button becomes the main action of the box. */
 const LOW_USDC = 10n
+
+function Tile({ label, value, tone }: { label: string; value: string; tone?: 'up' | 'down' }) {
+  return (
+    <div className="min-w-0 rounded-2xl bg-panel px-3.5 py-2.5 shadow-card">
+      <div className="truncate text-[11px] text-mute">{label}</div>
+      <div className={clsx('num sensitive mt-0.5 truncate text-sm font-semibold', tone === 'up' && 'text-up', tone === 'down' && 'text-down')}>{value}</div>
+    </div>
+  )
+}
 
 /** Compact account box beside the order form: value, free and escrowed USDC, PnL and what you hold. */
 export function AccountPanel({ network }: { network: NetworkConfig }) {
@@ -40,11 +50,11 @@ export function AccountPanel({ network }: { network: NetworkConfig }) {
         <>
           <div className="num sensitive text-[32px] font-medium leading-tight tracking-tight">{usd(a.total)}</div>
           <div className="mb-2 text-[11px] text-mute">Account value{a.unpriced ? ` (${a.unpriced} unpriced token left out)` : ''}</div>
-          <div className="sensitive divide-y divide-line/60">
-            <Row label="Available" value={usd(a.available)} />
-            <Row label="In orders" value={usd(a.locked)} />
-            <Row label="Realized PnL" value={usd(a.realized)} tone={a.realized > 0n ? 'up' : a.realized < 0n ? 'down' : undefined} />
-            <Row label="Unrealized PnL" value={usd(a.unrealized)} tone={a.unrealized > 0n ? 'up' : a.unrealized < 0n ? 'down' : undefined} />
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <Tile label="Available" value={usd(a.available)} />
+            <Tile label="In orders" value={usd(a.locked)} />
+            <Tile label="Realized PnL" value={usd(a.realized)} tone={a.realized > 0n ? 'up' : a.realized < 0n ? 'down' : undefined} />
+            <Tile label="Unrealized PnL" value={usd(a.unrealized)} tone={a.unrealized > 0n ? 'up' : a.unrealized < 0n ? 'down' : undefined} />
           </div>
           {held.length > 0 && (
             <ul className="mt-3 space-y-2 border-t border-line/60 pt-3">
@@ -60,14 +70,15 @@ export function AccountPanel({ network }: { network: NetworkConfig }) {
         </>
       )}
 
+      <div className={clsx('mt-4 grid gap-2 empty:hidden', a.connected && network.isTestnet ? 'sm:grid-cols-2' : 'grid-cols-1')}>
       {a.connected && (
         // The quick way to bring USDC in without leaving the chart. It is the main button when the balance is low, a quiet link otherwise.
         <button
           onClick={() => bridge.open()}
           className={
             a.available < LOW_USDC * 10n ** BigInt(q.decimals)
-              ? 'press mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-accent text-sm font-semibold text-accent-ink hover:opacity-90'
-              : 'press mt-4 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-panel text-sm font-semibold shadow-card hover:bg-raised'
+              ? 'press flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-accent text-sm font-semibold text-accent-ink hover:opacity-90'
+              : 'press flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-panel text-sm font-semibold shadow-card hover:bg-raised'
           }
         >
           <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
@@ -76,10 +87,11 @@ export function AccountPanel({ network }: { network: NetworkConfig }) {
       )}
 
       {network.isTestnet && (
-        <a href="https://faucet.circle.com" target="_blank" rel="noopener noreferrer" className="press mt-4 flex min-h-[48px] items-center justify-center gap-1.5 rounded-full bg-panel text-sm font-semibold shadow-card hover:bg-raised">
+        <a href="https://faucet.circle.com" target="_blank" rel="noopener noreferrer" className="press flex min-h-[48px] items-center justify-center gap-1.5 rounded-full bg-panel text-sm font-semibold shadow-card hover:bg-raised">
           Get test USDC <ExternalLink className="h-3 w-3" />
         </a>
       )}
+      </div>
     </Panel>
   )
 }

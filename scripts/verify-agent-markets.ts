@@ -43,12 +43,13 @@ try {
   // ---------------------------------------------------------------- the Markets page
   await ev(`localStorage.setItem('lumarc-settings-v2', JSON.stringify({ ...JSON.parse(localStorage.getItem('lumarc-settings-v2') || '{}'), networkKey: 'arc-testnet' })); true`)
   await s.go('#/markets', 6000)
-  check('the Markets page opens with its title', await until(async () => /Markets\n/.test(await body()) || /Spot volume/i.test(await body()), 15_000))
+  check('the Markets page opens with its title', await until(async () => /Markets\n/.test(await body()) || /Deepest liquidity/i.test(await body()), 15_000))
   check('the table fills with Arc markets', await until(async () => (await ev<number>(`document.querySelectorAll('tbody tr').length`)) >= 5, 30_000))
   check('Testnet says where the data comes from', /Test tokens follow a live Coinbase reference price/.test(await body()))
   check('Mainnet-only markets carry the Mainnet data mark', (await ev<number>(`[...document.querySelectorAll('tbody tr')].filter((r) => /Mainnet data/.test(r.innerText)).length`)) > 0)
-  check('the summary cards are there', /Trending pairs/.test(await body()) && /Top movers/.test(await body()) && /Spot volume \(24h\)/.test(await body()))
-  check('the volume chart is drawn from real hourly data', await until(async () => (await ev<number>(`document.querySelectorAll('svg[aria-label^="Hourly volume"] path').length`)) >= 2, 30_000))
+  check('the summary cards are there', await until(async () => { const b = await body(); return /Trending pairs/.test(b) && /Top movers/.test(b) && /Deepest liquidity/.test(b) }, 30_000))
+  check('the liquidity card lists five markets with a pool size', await until(async () => (await ev<number>(`(() => { const h = [...document.querySelectorAll('h2')].find((x) => /Deepest liquidity/.test(x.textContent)); return h?.parentElement?.parentElement?.querySelectorAll('ol > li').length ?? 0 })()`)) === 5, 30_000))
+  check('the Favorites tab keeps its count on one line', (await ev<boolean>(`[...document.querySelectorAll('[role=tab]')].filter((t) => /^Favorites/.test(t.textContent)).every((t) => t.getBoundingClientRect().height < 50)`)) === true)
   check('the ticker tape runs along the bottom', (await ev<number>(`document.querySelectorAll('[aria-label="Live prices"] li').length`)) >= 4)
   check('sparklines load for the visible rows', await until(async () => (await ev<number>(`document.querySelectorAll('tbody tr svg').length`)) >= 3, 60_000))
 

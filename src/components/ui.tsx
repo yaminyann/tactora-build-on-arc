@@ -78,7 +78,7 @@ export function Segmented<T extends string | number>({
           disabled={o.disabled}
           onClick={() => onChange(o.id)}
           className={clsx(
-            'min-h-[38px] flex-1 rounded-full px-4 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-40',
+            'min-h-[38px] flex-1 whitespace-nowrap rounded-full px-4 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-40',
             o.id === value ? 'bg-accent text-accent-ink shadow-hard-sm' : clsx('hover:bg-panel/60', tone?.(o.id) ?? 'text-ink'),
           )}
         >

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { useAccount, useSwitchChain } from 'wagmi'
 import { clsx } from 'clsx'
-import { ArrowDown, ArrowUp, ArrowUpRight, CandlestickChart, ChevronsUpDown, Search, Star, TriangleAlert } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpRight, ChevronsUpDown, Search, Star, TriangleAlert } from 'lucide-react'
 import { arc } from 'viem/chains'
 import type { NetworkConfig } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
@@ -16,7 +16,6 @@ import {
   priceText,
   rowsFromBoard,
   rowsFromTestnet,
-  coverageText,
   SOURCE_NAMES,
   sortRows,
   tabRows,
@@ -28,14 +27,10 @@ import {
   useRowSpark,
   useSlashFocus,
   useTestnetStats,
-  useVolumeTrend,
-  type ActivityResponse,
-  type BoardResponse,
   type MarketRow,
   type MarketTab,
   type SortKey,
   type SortState,
-  type TrendResponse,
 } from '@/trading/markets'
 import { Badge, Button, Empty, Modal, Notice, Panel, Segmented, Skeleton } from './ui'
 import { Pager } from './Pager'
@@ -98,7 +93,7 @@ function Pair({ row, network, size = 30, short }: { row: MarketRow; network: Net
 
 // ------------------------------------------------------------------------------------------ the three summary cards
 
-function MiniList({ rows, onPick, network, empty }: { rows: MarketRow[]; onPick: (r: MarketRow) => void; network: NetworkConfig; empty: string }) {
+function MiniList({ rows, onPick, network, empty, metric }: { rows: MarketRow[]; onPick: (r: MarketRow) => void; network: NetworkConfig; empty: string; metric?: 'liquidity' }) {
   if (rows.length === 0) return <p className="px-2 py-8 text-center text-sm text-mute">{empty}</p>
   return (
     <ol className="divide-y divide-line">
@@ -109,8 +104,17 @@ function MiniList({ rows, onPick, network, empty }: { rows: MarketRow[]; onPick:
             <span className="min-w-0 flex-1">
               <Pair row={r} network={network} size={26} short />
             </span>
-            <span className="num text-sm font-medium">${priceText(r.price)}</span>
-            <span className={clsx('num w-[64px] text-right text-sm font-semibold', tone(r.change24hPct))}>{changeText(r.change24hPct)}</span>
+            {metric === 'liquidity' ? (
+              <span className="flex flex-col items-end leading-tight">
+                <span className="num text-sm font-semibold">{compactUsd(r.liquidityUsd ?? 0)}</span>
+                <span className="text-[11px] text-mute">liquidity</span>
+              </span>
+            ) : (
+              <>
+                <span className="num text-sm font-medium">${priceText(r.price)}</span>
+                <span className={clsx('num w-[64px] text-right text-sm font-semibold', tone(r.change24hPct))}>{changeText(r.change24hPct)}</span>
+              </>
+            )}
           </button>
         </li>
       ))}
@@ -126,145 +130,6 @@ function CardHead({ title, children }: { title: string; children?: React.ReactNo
     </div>
   )
 }
-
-/** Hourly volume of the busiest pools as a filled line. Move over it (or focus it and use the arrow keys) for the exact figure. */
-function TrendChart({ trend }: { trend: TrendResponse }) {
-  const W = 400
-  const H = 110
-  const [hover, setHover] = useState<number | null>(null)
-  const v = trend.volumeUsd
-  if (v.length < 2) return <p className="px-4 py-10 text-center text-sm text-mute">No hourly volume is available yet.</p>
-  const hi = Math.max(...v) || 1
-  const x = (i: number) => (i / (v.length - 1)) * W
-  const y = (n: number) => 6 + (1 - n / hi) * (H - 14)
-  const line = v.map((n, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)} ${y(n).toFixed(1)}`).join(' ')
-  const area = `${line} L${W} ${H} L0 ${H} Z`
-  const move = (clientX: number, rect: DOMRect) => setHover(Math.max(0, Math.min(v.length - 1, Math.round(((clientX - rect.left) / rect.width) * (v.length - 1)))))
-  const at = hover !== null ? hover : null
-  return (
-    <div className="relative px-1">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="h-[120px] w-full touch-none"
-        preserveAspectRatio="none"
-        role="img"
-        tabIndex={0}
-        aria-label={`Hourly volume over the last ${v.length} hours`}
-        onPointerMove={(e) => move(e.clientX, e.currentTarget.getBoundingClientRect())}
-        onPointerLeave={() => setHover(null)}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') setHover((h) => Math.max(0, (h ?? v.length) - 1))
-          if (e.key === 'ArrowRight') setHover((h) => Math.min(v.length - 1, (h ?? -1) + 1))
-        }}
-        onBlur={() => setHover(null)}
-      >
-        <defs>
-          <linearGradient id="vol-fill" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="rgb(var(--candle-up))" stopOpacity="0.35" />
-            <stop offset="100%" stopColor="rgb(var(--candle-up))" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <path d={area} fill="url(#vol-fill)" />
-        <path d={line} fill="none" stroke="rgb(var(--candle-up))" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-        {at !== null && <line x1={x(at)} x2={x(at)} y1="0" y2={H} stroke="rgb(var(--muted))" strokeWidth="1" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />}
-      </svg>
-      {at !== null && (
-        <div className="pointer-events-none absolute top-0 rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs shadow-card" style={{ left: `${(at / (v.length - 1)) * 100}%`, transform: at > v.length * 0.6 ? 'translateX(-105%)' : 'translateX(6%)' }} role="status">
-          <div className="text-mute">{new Date(trend.times[at] * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</div>
-          <div className="num font-semibold">{compactUsd(v[at])}</div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-// ------------------------------------------------------------------------------------------ the volume card
-
-const SLICES = ['bg-ink', 'bg-ink/70', 'bg-ink/50', 'bg-ink/35', 'bg-ink/20', 'bg-line']
-
-const pct1 = (f: number) => `${(f * 100).toFixed(f < 0.1 ? 1 : 0)}%`
-
-/**
- * Trading on Arc in the last 24 hours, with what the figure is made of. The headline is the whole chain (every pool the network list
- * knows, so a pool of a token this page does not list still counts); when that source cannot answer, it falls back to the listed markets
- * only and says so. Under it: active pools, liquidity, how the busiest pools split the volume, and the hourly line of the top pools.
- */
-function SpotVolumeCard({ activity, activityLoading, board, trend, trendLoading }: { activity: ActivityResponse | undefined; activityLoading: boolean; board: BoardResponse | undefined; trend: TrendResponse | undefined; trendLoading: boolean }) {
-  const total = activity?.totalVolume24hUsd ?? board?.totalVolume24hUsd ?? null
-  const source = activity ? SOURCE_NAMES[activity.source] : board ? SOURCE_NAMES[board.source ?? 'dexscreener'] : null
-  const basis = activity ? coverageText(activity) : board ? `the deepest pool of each of ${board.markets.length} listed tokens` : null
-  const slices = activity?.shares ?? []
-  return (
-    <div className="rounded-[20px] bg-panel pb-4 shadow-card">
-      <CardHead title="Spot volume (24h)">
-        <Badge tone="mute">Arc Mainnet</Badge>
-      </CardHead>
-      <div className="px-4">
-        <div className="num text-3xl font-semibold leading-tight">{total === null ? (activityLoading ? <Skeleton className="h-8 w-28" /> : <span className="text-mute">-</span>) : compactUsd(total)}</div>
-        {trend?.changePct != null && (
-          <div className={clsx('num mt-0.5 text-xs font-semibold', tone(trend.changePct))}>
-            {trend.changePct >= 0 ? '↗' : '↘'} {Math.abs(trend.changePct * 100).toFixed(1)}% <span className="font-normal text-mute">last 12h vs the 12h before</span>
-          </div>
-        )}
-        {basis && source && (
-          <p className="mt-1 text-xs leading-snug text-mute">
-            {activity ? 'Counted over' : 'Listed markets only: counted over'} {basis}. Source: {source}.
-          </p>
-        )}
-        {!activity && !activityLoading && board && (
-          <p className="mt-1 text-xs leading-snug text-mute">The whole-chain figure is unavailable right now, so this is the listed markets only and may be lower than the true total.</p>
-        )}
-      </div>
-
-      {activity && (
-        <>
-          <dl className="mt-3 grid grid-cols-3 gap-2 px-4 text-xs">
-            <div className="min-w-0 rounded-xl bg-raised px-2.5 py-2">
-              <dt className="truncate text-mute">Active pools</dt>
-              <dd className="num mt-0.5 text-sm font-semibold">{activity.activePools}</dd>
-            </div>
-            <div className="min-w-0 rounded-xl bg-raised px-2.5 py-2">
-              <dt className="truncate text-mute">Liquidity</dt>
-              <dd className="num mt-0.5 text-sm font-semibold">{compactUsd(activity.totalLiquidityUsd)}</dd>
-            </div>
-            <div className="min-w-0 rounded-xl bg-raised px-2.5 py-2">
-              <dt className="truncate text-mute">Listed markets</dt>
-              <dd className="num mt-0.5 text-sm font-semibold">{compactUsd(activity.trackedVolume24hUsd)}</dd>
-            </div>
-          </dl>
-          {slices.length > 0 && (
-            <div className="mt-3 px-4">
-              <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-raised" role="img" aria-label={`Share of volume: ${slices.map((s) => `${s.label} ${pct1(s.share)}`).join(', ')}`}>
-                {slices.map((s, i) => (
-                  <span key={s.label} className={SLICES[Math.min(i, SLICES.length - 1)]} style={{ width: `${Math.max(0.5, s.share * 100)}%` }} />
-                ))}
-              </div>
-              <ul className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-                {slices.map((s, i) => (
-                  <li key={s.label} className="flex min-w-0 items-center gap-1.5">
-                    <span className={clsx('h-2 w-2 shrink-0 rounded-full', SLICES[Math.min(i, SLICES.length - 1)])} aria-hidden="true" />
-                    <span className="truncate text-mute">{s.label}</span>
-                    <span className="num ml-auto font-medium">{pct1(s.share)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </>
-      )}
-
-      <div className="mt-3">
-        {trendLoading ? <Skeleton className="mx-4 h-[96px]" /> : trend ? <TrendChart trend={trend} /> : <p className="px-4 py-6 text-center text-xs text-mute">The hourly chart is unavailable right now.</p>}
-        {trend && trend.pools.length > 0 && (
-          <p className="px-4 pt-1 text-[11px] leading-snug text-mute">
-            Hourly volume of the {trend.pools.length} busiest listed pools{trend.sharePct !== null ? `, ${(trend.sharePct * 100).toFixed(0)}% of the listed markets` : ''}.
-          </p>
-        )}
-      </div>
-    </div>
-  )
-}
-
 // ------------------------------------------------------------------------------------------ the table
 
 const COLUMNS: { key: SortKey; label: string; cls: string; align: 'left' | 'right' }[] = [
@@ -349,7 +214,6 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
   const { switchChainAsync } = useSwitchChain()
   const board = useMainnetBoard()
   const test = useTestnetStats(network)
-  const trend = useVolumeTrend(true)
   const activity = useChainActivity()
   const { favorites, toggle } = useFavorites()
 
@@ -396,58 +260,64 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
     if (isConnected) await switchChainAsync({ chainId: arc.id }).catch(() => undefined)
   }
 
-  const totalVolume = activity.data?.totalVolume24hUsd ?? board.data?.totalVolume24hUsd ?? null
   const volumeRows = trending(rows, leaders === 'volume' ? 'volume' : 'new', 5, nativeSource(network))
   const moversRows = movers(rows, side)
+  const liquidRows = sortRows(rows.filter((r) => r.liquidityUsd !== null), { key: 'liquidity', dir: 'desc' }).slice(0, 5)
   const onMainnet = !network.isTestnet
 
   return (
     <div className="mx-auto w-full max-w-[1500px] space-y-4 pb-14">
-      <Panel glass className="p-5 sm:p-7">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="flex min-w-0 items-start gap-4">
-            <span className="relative hidden h-14 w-14 shrink-0 place-items-center rounded-2xl bg-accent text-accent-ink shadow-card sm:grid" aria-hidden="true">
-              <CandlestickChart className="h-7 w-7" />
-              <span className="absolute -right-1 -top-1 h-3.5 w-3.5 rounded-full border-2 border-panel bg-[rgb(var(--candle-up))] motion-safe:animate-pulse" />
+      <section className="relative isolate overflow-hidden rounded-[28px] bg-[#6f6f6f] shadow-card" aria-labelledby="markets-title">
+        <img
+          src="/markets-hero.webp"
+          srcSet="/markets-hero-sm.webp 800w, /markets-hero.webp 1600w"
+          sizes="(min-width: 1024px) 1500px, 100vw"
+          alt=""
+          aria-hidden="true"
+          width={1600}
+          height={531}
+          fetchPriority="high"
+          className="absolute inset-0 -z-20 h-full w-full select-none object-cover object-[78%_center]"
+          draggable={false}
+        />
+        <div className="absolute inset-0 -z-10 bg-gradient-to-r from-black/80 via-black/50 to-transparent sm:via-black/35" aria-hidden="true" />
+        <div className="flex min-h-[220px] flex-col justify-between gap-6 p-5 text-white sm:min-h-[260px] sm:p-8">
+          <div className="max-w-lg">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-xs font-medium backdrop-blur-md">
+              <span className="h-1.5 w-1.5 rounded-full bg-[rgb(var(--candle-up))] motion-safe:animate-pulse" aria-hidden="true" />
+              Live on Arc
+              <span className="font-normal text-white/70">{activity.data ? `${SOURCE_NAMES[activity.data.source]} · ${new Date(activity.data.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : 'pool data'}</span>
             </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <h1 className="text-3xl sm:text-4xl">Markets</h1>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-panel px-2.5 py-1 text-xs font-medium shadow-card">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[rgb(var(--candle-up))] motion-safe:animate-pulse" aria-hidden="true" />
-                  Live
-                  <span className="font-normal text-mute">{activity.data ? `${SOURCE_NAMES[activity.data.source]} · ${new Date(activity.data.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : 'Arc pools'}</span>
-                </span>
-              </div>
-              <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-mute">
-                Tokens on Arc with a real market: price, volume and liquidity from their own pools. Press <kbd className="rounded-md bg-raised px-1.5 py-0.5 text-xs">/</kbd> to search.
-              </p>
-            </div>
+            <h1 id="markets-title" className="mt-3 text-4xl text-white sm:text-5xl">Markets</h1>
+            <p className="mt-2 text-sm leading-relaxed text-white/80 sm:text-base">
+              Every token with a real pool on Arc, in one place. Compare, pick a coin and trade it from your own wallet. Press <kbd className="rounded-md bg-white/20 px-1.5 py-0.5 text-xs">/</kbd> to search.
+            </p>
+            <p className="mt-3 text-xs text-white/75">
+              Non-custodial · Real pool data only · <span className="num">{rows.length || (loading ? '...' : 0)}</span> markets
+            </p>
           </div>
-          <dl className="flex flex-wrap gap-2 text-sm">
-            <div className="rounded-2xl bg-panel px-4 py-2.5 shadow-card">
-              <dt className="text-xs text-mute">24h volume {network.isTestnet && '(Arc Mainnet)'}</dt>
-              <dd className="num mt-0.5 text-lg font-semibold">{totalVolume === null ? <Skeleton className="h-5 w-20" /> : compactUsd(totalVolume)}</dd>
-            </div>
-            <div className="rounded-2xl bg-panel px-4 py-2.5 shadow-card">
-              <dt className="text-xs text-mute">Active pools</dt>
-              <dd className="num mt-0.5 text-lg font-semibold">{activity.data ? activity.data.activePools : <Skeleton className="h-5 w-10" />}</dd>
-            </div>
-            <div className="rounded-2xl bg-panel px-4 py-2.5 shadow-card">
-              <dt className="text-xs text-mute">Markets</dt>
-              <dd className="num mt-0.5 text-lg font-semibold">{rows.length || (loading ? '...' : 0)}</dd>
-            </div>
-          </dl>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button type="button" onClick={() => s.setPage('trade')} className="press inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-black shadow-card hover:bg-white/90">
+              Open Trade <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button type="button" onClick={() => s.setPage('agent')} className="press inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white/15 px-5 text-sm font-semibold text-white backdrop-blur-md hover:bg-white/25">
+              Ask the Agent
+            </button>
+          </div>
         </div>
+      </section>
+
+      {(network.isTestnet || board.isError) && (
+      <Panel glass className="space-y-3 p-4 sm:p-5">
         {network.isTestnet && (
-          <div className="mt-4">
+          <div>
             <Notice tone="info" title="Arc Testnet">
               Test tokens follow a live Coinbase reference price. Testnet has no pools of its own, so markets that exist only on Arc Mainnet are listed with their real Mainnet numbers and a Mainnet data mark. They cannot be traded here: choosing one asks you to switch networks first.
             </Notice>
           </div>
         )}
         {board.isError && (
-          <div className="mt-4">
+          <div>
             <Notice tone="warn" title="Mainnet market data is unavailable">
               {onMainnet ? 'No prices can be shown right now.' : 'Testnet prices still show; Mainnet-only markets are missing.'}{' '}
               <button className="font-semibold underline" onClick={() => void board.refetch()}>
@@ -457,10 +327,11 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
           </div>
         )}
       </Panel>
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Panel glass className="min-w-0 p-2">
-          <div className="rounded-[20px] bg-panel pb-2 shadow-card">
+          <div className="h-full rounded-[20px] bg-panel pb-2 shadow-card">
             <CardHead title="Trending pairs">
               <Segmented value={leaders} onChange={setLeaders} options={[{ id: 'volume', label: 'Volume' }, { id: 'new', label: 'New' }]} className="[&_button]:min-h-[32px] [&_button]:px-3 [&_button]:text-xs" />
             </CardHead>
@@ -468,7 +339,7 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
           </div>
         </Panel>
         <Panel glass className="min-w-0 p-2">
-          <div className="rounded-[20px] bg-panel pb-2 shadow-card">
+          <div className="h-full rounded-[20px] bg-panel pb-2 shadow-card">
             <CardHead title="Top movers">
               <Segmented value={side} onChange={setSide} options={[{ id: 'gainers', label: 'Gainers' }, { id: 'losers', label: 'Losers' }]} className="[&_button]:min-h-[32px] [&_button]:px-3 [&_button]:text-xs" />
             </CardHead>
@@ -476,7 +347,12 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
           </div>
         </Panel>
         <Panel glass className="min-w-0 p-2">
-          <SpotVolumeCard activity={activity.data} activityLoading={activity.isLoading} board={board.data} trend={trend.data} trendLoading={trend.isLoading} />
+          <div className="h-full rounded-[20px] bg-panel pb-2 shadow-card">
+            <CardHead title="Deepest liquidity">
+              <Badge tone="mute">Pool size</Badge>
+            </CardHead>
+            {loading ? <Skeleton className="m-3 h-48" /> : <MiniList rows={liquidRows} onPick={onTrade} network={network} metric="liquidity" empty="No pool liquidity is known yet." />}
+          </div>
         </Panel>
       </div>
 

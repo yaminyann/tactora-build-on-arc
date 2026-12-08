@@ -5,11 +5,10 @@ estimated. A figure that is not available is shown as a dash.
 
 ## What is on the page
 
-- Hero with the summed 24h spot volume and the number of markets.
-- Trending pairs (Volume or New) and Top movers (Gainers or Losers), short lists that open the trade.
-- Spot volume (24h): the trading of the **whole chain** in 24 hours (see "Spot volume" below), with the source and what it was counted
-  over written under the figure, active pools, liquidity, how the busiest pools split the volume, and an hourly chart of the busiest
-  listed pools with the change of the last 12 hours against the 12 before.
+- Hero: a brand banner (`public/markets-hero.webp`, made from `brand/tactora-header-ui.png`) with the title, a Live badge naming the data
+  source, and two buttons (Open Trade, Ask the Agent). It shows no figures of its own.
+- Three equal cards: Trending pairs (Volume or New), Top movers (Gainers or Losers) and Deepest liquidity (the five markets with the
+  biggest pools, from the same rows as the table). Each row opens the trade.
 - The market table: favorites star, last price, 24h high and low, 24h volume, 24h change, a sparkline, and a Trade button. Tabs Top,
   Favorites, New, Gainers, Losers; every sortable column; `/` focuses the filter box; paged.
 - A live price tape along the bottom (`MarketTicker.tsx`).
@@ -49,7 +48,10 @@ To grow past one process: put Redis-backed caching in front of `/market/*` (the 
 more than one api replica (they share the cache), or use a paid GeckoTerminal/CoinGecko key for a higher limit. The listed-token list
 is the other limit: markets of tokens outside the KyberSwap registry count toward the chain volume but have no row (they cannot be traded here).
 
-## Spot volume
+## Spot volume (route only)
+
+The page no longer draws a Spot volume card: a single whole-chain figure needs more sources than the free ones give. The route stays (the
+hero's Live badge reads its source and time) and may feed a future card.
 
 `GET /market/activity?chainId=5042` returns the headline of the card: `totalVolume24hUsd`, `totalLiquidityUsd`, `activePools`, `pools`,
 `shares` (the five busiest pools and "Other pools" as fractions of the total), `trackedVolume24hUsd` (the table's markets, each token's deepest pool),
