@@ -91,6 +91,23 @@ export function OverviewTab({ token, network, go }: { token: string; network: Ne
         </div>
       </section>
       <BusinessRow token={token} network={network} go={go} />
+      <Card title="Wallets and coin data" hint="Passkey sign-ins and the two market services, last 24 hours. Open a tile for the detail." className="p-3 sm:p-4">
+        <StatGrid cols={3}>
+          <button type="button" onClick={() => go('wallets')} className="press min-w-0 rounded-2xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--ring))]">
+            <Stat
+              label="Passkey steps"
+              value={o.passkey ? (o.passkey.total === 0 ? 'None yet' : `${o.passkey.total - o.passkey.failed} of ${o.passkey.total} worked`) : '-'}
+              tone={o.passkey && o.passkey.total >= 5 && o.passkey.failed / o.passkey.total >= 0.6 ? 'warn' : undefined}
+              sub="sign-ups and sign-ins, reported by the app"
+            />
+          </button>
+          {o.sources.map((src) => (
+            <button key={src.id} type="button" onClick={() => go('markets')} className="press min-w-0 rounded-2xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--ring))]">
+              <Stat label={src.id === 'dexscreener' ? 'DexScreener' : 'GeckoTerminal'} value={`${src.calls.toLocaleString()} calls`} tone={src.calls >= 10 && src.failures / src.calls >= 0.5 ? 'warn' : undefined} sub={`${src.failures} failed${src.rateLimited ? `, ${src.rateLimited} rate limited` : ''} since start`} />
+            </button>
+          ))}
+        </StatGrid>
+      </Card>
       {clear.isSuccess && <p className="text-xs font-semibold text-up">Caches cleared ({clear.data.cleared} entries). The next request reads fresh data.</p>}
       {test.isError && <Notice tone="error" title="The self-test could not run">{errText(test.error)}</Notice>}
 

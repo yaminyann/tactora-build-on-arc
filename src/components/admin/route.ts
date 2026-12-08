@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 /** Every admin screen has its own address: #/admin/users, #/admin/stats, #/admin/users/0x... so a screen can be linked, reloaded and reached with the back button. */
-export const ADMIN_TABS = ['overview', 'users', 'stats', 'bridge', 'logs', 'agent', 'models', 'voice', 'workers', 'keys', 'contract'] as const
+export const ADMIN_TABS = ['overview', 'users', 'stats', 'bridge', 'wallets', 'markets', 'logs', 'agent', 'models', 'voice', 'workers', 'keys', 'contract'] as const
 export type AdminTab = (typeof ADMIN_TABS)[number]
 
 export interface AdminRoute {

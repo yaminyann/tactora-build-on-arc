@@ -114,6 +114,11 @@ export function inShard(id: bigint, shardIndex: number, shardCount: number): boo
 }
 
 /** Exponential backoff per key. A key is skipped until its `until` time passes. */
+/** Growing pause with jitter (attempt 1 waits about `base`, doubling to `max`), so restarting workers do not hit an RPC in the same instant. */
+export function retryDelay(attempt: number, base = 1_000, max = 60_000, rand: () => number = Math.random): number {
+  return Math.min(max, base * 2 ** Math.max(0, attempt - 1)) + Math.floor(rand() * Math.min(base, 5_000))
+}
+
 export class Backoff {
   private state = new Map<string, { fails: number; until: number }>()
 
@@ -140,6 +145,13 @@ export class Backoff {
 
   get size(): number {
     return this.state.size
+  }
+
+  /** Items that keep failing, worst first: what an operator should look at ("Attention needed"). */
+  stuck(minFails = 3, now = Date.now(), limit = 20): { key: string; fails: number; retryInMs: number }[] {
+    const out: { key: string; fails: number; retryInMs: number }[] = []
+    for (const [key, v] of this.state) if (v.fails >= minFails) out.push({ key, fails: v.fails, retryInMs: Math.max(0, v.until - now) })
+    return out.sort((a, b) => b.fails - a.fails).slice(0, limit)
   }
 }
 

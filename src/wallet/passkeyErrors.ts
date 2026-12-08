@@ -46,7 +46,7 @@ export function passkeyErrorMessage(e: unknown): string {
   if (code === 155507 || /155507/.test(all)) return 'Circle does not support passkey wallets on this network.'
   if (code === 155512 || /155512/.test(all)) return 'Circle could not find the owner of this passkey wallet. Try "Sign in" again, or create a new wallet.'
   if (/401|403|unauthor|client key|invalid credentials|invalid api key/i.test(all)) {
-    return 'Circle rejected the Client Key. The operator must check VITE_CIRCLE_CLIENT_KEY (a LIVE_API_KEY: key on mainnet), and that this site is the Passkey Domain in the Circle Console.'
+    return 'Circle rejected the Client Key. The operator must check VITE_CIRCLE_CLIENT_KEY (a LIVE_ key on mainnet) and that this site is both the Allowed Domain of the key and the Passkey Domain Name in the Circle Console.'
   }
   if (/failed to fetch|networkerror|load failed/i.test(all)) {
     return 'Could not reach Circle. If this keeps happening the operator must check the Client Key and the Passkey Domain in the Circle Console (a blocked request looks like this in the browser).'
@@ -57,4 +57,27 @@ export function passkeyErrorMessage(e: unknown): string {
     return `Circle returned an error${code !== null ? ` (${code})` : ''}${reason ? `: ${reason}` : ''}. The operator can find the cause in the Circle Console (Client Key, Passkey Domain, Gas Station policy).`
   }
   return (message.split('Details:')[0].trim() || 'Could not use the passkey. Try again.').slice(0, 200)
+}
+
+/**
+ * The same failure as a short fixed code, for the operator's count of why passkey steps fail. It never carries Circle's text or anything
+ * the person typed: only one word from this list leaves the browser.
+ */
+export type PasskeyErrorCode = 'cancelled' | 'exists' | 'domain' | 'unsupported' | 'mainnet_policy' | 'key_mismatch' | 'chain_unsupported' | 'owner_not_found' | 'key_rejected' | 'network' | 'circle_error' | 'other'
+
+export function passkeyErrorCode(e: unknown): PasskeyErrorCode {
+  const { name, message, details, code } = pick(e)
+  const all = `${message} ${details}`
+  if (name === 'NotAllowedError') return 'cancelled'
+  if (name === 'InvalidStateError') return 'exists'
+  if (name === 'SecurityError') return 'domain'
+  if (name === 'NotSupportedError') return 'unsupported'
+  if (code === 155509 || /155509|paymaster policy/i.test(all)) return 'mainnet_policy'
+  if (/TEST_API key cannot be used|LIVE_API key cannot be used/i.test(all)) return 'key_mismatch'
+  if (code === 155507 || /155507/.test(all)) return 'chain_unsupported'
+  if (code === 155512 || /155512/.test(all)) return 'owner_not_found'
+  if (/401|403|unauthor|client key|invalid credentials|invalid api key/i.test(all)) return 'key_rejected'
+  if (/failed to fetch|networkerror|load failed/i.test(all)) return 'network'
+  if (/unknown rpc error/i.test(message)) return 'circle_error'
+  return 'other'
 }

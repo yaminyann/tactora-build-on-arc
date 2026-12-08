@@ -11,7 +11,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Db } from './indexer/db'
 
-export type EventKind = 'chat' | 'voice' | 'test' | 'admin' | 'error'
+export type EventKind = 'chat' | 'voice' | 'test' | 'admin' | 'error' | 'wallet'
 
 export interface AgentEvent {
   id: string
@@ -70,7 +70,7 @@ interface Row {
 const toEvent = (r: Row): AgentEvent => ({
   id: r.id,
   at: Number(r.at),
-  kind: (['chat', 'voice', 'test', 'admin', 'error'].includes(r.kind) ? r.kind : 'error') as EventKind,
+  kind: (['chat', 'voice', 'test', 'admin', 'error', 'wallet'].includes(r.kind) ? r.kind : 'error') as EventKind,
   wallet: r.wallet,
   ok: Number(r.ok) === 1 || r.ok === true,
   ms: r.ms === null ? null : Number(r.ms),
@@ -101,7 +101,7 @@ export interface EventPage {
   pages: number
 }
 
-const KINDS = new Set(['chat', 'voice', 'test', 'admin', 'error'])
+const KINDS = new Set(['chat', 'voice', 'test', 'admin', 'error', 'wallet'])
 
 /** Newest first. Every condition is a bound value, so nothing typed in the admin panel is ever part of the SQL text. */
 export async function queryEvents(db: Db, q: EventQuery = {}): Promise<EventPage> {
@@ -140,10 +140,10 @@ export interface EventStats {
 
 /** Totals since `sinceMs`, per kind and per model. One grouped read each, so it stays cheap on a big table. */
 export async function eventStats(db: Db, sinceMs: number): Promise<EventStats> {
-  const kinds = (await db`select kind, count(*) as n, sum(case when ok = 1 then 0 else 1 end) as failed, avg(ms) as avg_ms from agent_events where at >= ${sinceMs} group by kind`) as { kind: string; n: number | string; failed: number | string | null; avg_ms: number | string | null }[]
+  const kinds = (await db`select kind, count(*) as n, sum(case when ok = 1 then 0 else 1 end) as failed, avg(ms) as avg_ms from agent_events where at >= ${sinceMs} and kind <> 'wallet' group by kind`) as { kind: string; n: number | string; failed: number | string | null; avg_ms: number | string | null }[]
   const models = (await db`select provider, model, count(*) as n, sum(case when ok = 1 then 0 else 1 end) as failed, avg(ms) as avg_ms, sum(coalesce(tokens_in, 0)) as tin, sum(coalesce(tokens_out, 0)) as tout
     from agent_events where at >= ${sinceMs} and kind in ('chat', 'test') and model is not null group by provider, model order by n desc`) as { provider: string; model: string; n: number | string; failed: number | string | null; avg_ms: number | string | null; tin: number | string | null; tout: number | string | null }[]
-  const w = (await db`select count(distinct wallet) as n from agent_events where at >= ${sinceMs} and wallet is not null`) as { n: number | string }[]
+  const w = (await db`select count(distinct wallet) as n from agent_events where at >= ${sinceMs} and wallet is not null and kind <> 'wallet'`) as { n: number | string }[]
   return {
     sinceMs,
     byKind: Object.fromEntries(kinds.map((k) => [k.kind, { total: Number(k.n), failed: Number(k.failed ?? 0), avgMs: k.avg_ms === null ? null : Math.round(Number(k.avg_ms)) }])),
@@ -162,7 +162,7 @@ export async function pruneEvents(db: Db, now = Date.now()): Promise<number> {
 export async function walletEventStats(db: Db, wallet: string, sinceMs: number): Promise<{ total: number; failed: number; byKind: Record<string, number>; avgMs: number | null; lastAt: number | null }> {
   const w = wallet.toLowerCase()
   if (!WALLET.test(w)) throw new Error('invalid wallet address')
-  const kinds = (await db`select kind, count(*) as n, sum(case when ok = 1 then 0 else 1 end) as failed, avg(ms) as avg_ms, max(at) as last_at from agent_events where wallet = ${w} and at >= ${sinceMs} group by kind`) as { kind: string; n: number | string; failed: number | string | null; avg_ms: number | string | null; last_at: number | string | null }[]
+  const kinds = (await db`select kind, count(*) as n, sum(case when ok = 1 then 0 else 1 end) as failed, avg(ms) as avg_ms, max(at) as last_at from agent_events where wallet = ${w} and at >= ${sinceMs} and kind <> 'wallet' group by kind`) as { kind: string; n: number | string; failed: number | string | null; avg_ms: number | string | null; last_at: number | string | null }[]
   let total = 0
   let failed = 0
   let weighted = 0

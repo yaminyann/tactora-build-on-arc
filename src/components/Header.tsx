@@ -26,7 +26,7 @@ export function usePageLinks(): { id: Page; label: string }[] {
   return isConnected ? links : [{ id: 'home', label: 'Home' }, ...links]
 }
 
-const iconBtn = 'press grid h-11 w-11 place-items-center rounded-full bg-panel text-ink shadow-card hover:bg-raised'
+const iconBtn = 'press grid h-10 w-10 place-items-center md:h-9 md:w-9 rounded-full bg-panel text-ink shadow-card hover:bg-raised'
 
 export function Header({ network }: { network: NetworkConfig }) {
   const s = useSettings()
@@ -56,9 +56,9 @@ export function Header({ network }: { network: NetworkConfig }) {
   const balanceText = balances.isLoading ? null : `${formatToken(usdc ?? 0n, network.quote.decimals, 2)} USDC`
 
   return (
-    <header className="sticky top-0 z-40 bg-white/30 backdrop-blur-xl dark:bg-black/25">
-      <div className="relative flex h-16 w-full items-center gap-2 px-3 sm:px-6 md:h-[76px] md:gap-4 lg:px-8">
-        <button onClick={() => go(isConnected ? 'trade' : 'home')} aria-label={`${BRAND.name}, ${isConnected ? 'open Trade' : 'home'}`} className="flex min-h-[44px] shrink-0 items-center rounded-full pr-1">
+    <header className="sticky top-0 z-40 bg-white/30 pt-[env(safe-area-inset-top)] backdrop-blur-xl dark:bg-black/25">
+      <div className="relative flex h-14 w-full items-center gap-2 px-3 sm:px-6 md:gap-3 lg:px-8">
+        <button onClick={() => go(isConnected ? 'trade' : 'home')} aria-label={`${BRAND.name}, ${isConnected ? 'open Trade' : 'home'}`} className="flex min-h-[40px] shrink-0 items-center rounded-full pr-1">
           <Logo size={28} />
         </button>
 
@@ -71,7 +71,7 @@ export function Header({ network }: { network: NetworkConfig }) {
                 key={p.id}
                 onClick={() => go(p.id)}
                 aria-current={active ? 'page' : undefined}
-                className={clsx('min-h-[40px] rounded-full px-3 text-sm font-semibold lg:px-4', active ? 'bg-panel text-ink shadow-card' : 'text-mute hover:bg-white/50 hover:text-ink dark:hover:bg-white/10')}
+                className={clsx('min-h-[36px] rounded-full px-3 text-sm font-semibold lg:px-4', active ? 'bg-panel text-ink shadow-card' : 'text-mute hover:bg-white/50 hover:text-ink dark:hover:bg-white/10')}
               >
                 {p.label}
               </button>
@@ -81,18 +81,18 @@ export function Header({ network }: { network: NetworkConfig }) {
 
         <div className="ml-auto flex min-w-0 items-center gap-2">
           {isConnected && (
-            <div className="num sensitive hidden h-11 items-center rounded-full bg-panel px-4 text-xs font-semibold shadow-card xl:flex" title="USDC balance (also your gas balance on Arc)">
+            <div className="num sensitive hidden h-9 items-center rounded-full bg-panel px-3.5 text-xs font-semibold shadow-card xl:flex" title="USDC balance (also your gas balance on Arc)">
               {balanceText ?? <Skeleton className="h-3 w-14" />}
             </div>
           )}
 
           {wrongChain && (
-            <button onClick={() => switchChain({ chainId: network.chainId })} disabled={isPending} className="press h-11 whitespace-nowrap rounded-full bg-down px-4 text-xs font-semibold text-white">
+            <button onClick={() => switchChain({ chainId: network.chainId })} disabled={isPending} className="press h-9 whitespace-nowrap rounded-full bg-down px-3.5 text-xs font-semibold text-white">
               Switch network
             </button>
           )}
 
-          <ConnectWalletButton className="h-11 px-4 text-xs sm:px-5" />
+          <ConnectWalletButton className="h-10 px-4 text-xs md:h-9" />
 
           <div className="relative">
             <label className="sr-only" htmlFor="network">
@@ -102,7 +102,7 @@ export function Header({ network }: { network: NetworkConfig }) {
               id="network"
               value={s.networkKey}
               onChange={(e) => s.setNetworkKey(e.target.value as typeof s.networkKey)}
-              className="h-11 cursor-pointer appearance-none rounded-full bg-panel py-0 pl-8 pr-8 text-xs font-semibold text-ink shadow-card hover:bg-raised"
+              className="h-10 cursor-pointer appearance-none rounded-full bg-panel py-0 pl-8 pr-8 md:h-9 text-xs font-semibold text-ink shadow-card hover:bg-raised"
             >
               {NETWORK_LIST.map((n) => (
                 <option key={n.key} value={n.key}>
@@ -133,7 +133,7 @@ export function Header({ network }: { network: NetworkConfig }) {
 
       {menu && (
         <>
-          <div className="fixed inset-0 top-16 z-30 bg-black/30 lg:hidden" onClick={() => setMenu(false)} aria-hidden="true" />
+          <div className="fixed inset-0 top-14 z-30 bg-black/30 lg:hidden" onClick={() => setMenu(false)} aria-hidden="true" />
           <div id="mobile-menu" ref={menuRef} className="absolute inset-x-3 top-full z-40 rounded-[26px] bg-panel p-3 shadow-hard-lg lg:hidden">
             <div className="mx-auto max-w-md space-y-1">
               {isConnected && (

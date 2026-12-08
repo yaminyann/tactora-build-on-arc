@@ -138,7 +138,7 @@ async function buildAccount(credential: P256Credential, chainId: number): Promis
 }
 
 /** The provider the wagmi connector hands out. One account per chain, created on demand from the signed-in credential. */
-export function createCircleProvider(initialChainId: number, rpcUrls: Record<number, string>): CirclePasskeyProvider {
+export function createCircleProvider(initialChainId: number, rpcUrls: Record<number, string[]>): CirclePasskeyProvider {
   const accounts = new Map<number, Promise<CircleAccountHandle>>()
   const deps: CircleProviderDeps = {
     supportedChains: CIRCLE_CHAIN_IDS,
@@ -156,12 +156,27 @@ export function createCircleProvider(initialChainId: number, rpcUrls: Record<num
       return p
     },
     rpc: async (chainId, method, params) => {
-      const url = rpcUrls[chainId]
-      if (!url) throw new Error(`No RPC endpoint for chain ${chainId}.`)
-      const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
-      const json = (await res.json()) as { result?: unknown; error?: { message?: string } }
-      if (json.error) throw new Error(json.error.message ?? 'RPC error')
-      return json.result
+      const urls = rpcUrls[chainId] ?? []
+      if (urls.length === 0) throw new Error(`No RPC endpoint for chain ${chainId}.`)
+      // Try each endpoint in turn: a rate limit, a dropped connection or a non-JSON answer moves on to the next one. A real JSON-RPC
+      // error (a revert, a bad call) is the answer and is returned as it is.
+      let last: unknown = new Error('RPC unavailable')
+      for (const url of urls) {
+        try {
+          const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(12_000) })
+          if (res.status === 429 || res.status >= 500) throw new Error(`RPC answered ${res.status}`)
+          const json = (await res.json()) as { result?: unknown; error?: { message?: string; code?: number } }
+          if (json.error) {
+            if (json.error.code === -32005 || /rate|limit|too many/i.test(json.error.message ?? '')) throw new Error(json.error.message ?? 'RPC rate limited')
+            throw Object.assign(new Error(json.error.message ?? 'RPC error'), { final: true })
+          }
+          return json.result
+        } catch (e) {
+          if ((e as { final?: boolean }).final) throw e
+          last = e
+        }
+      }
+      throw last instanceof Error ? last : new Error('RPC unavailable')
     },
   }
   return new CirclePasskeyProvider(deps, initialChainId)
@@ -198,4 +213,70 @@ export function rememberPasskeyName(credentialId: string, name: string): void {
 export function currentPasskeyName(): string | null {
   const c = getSessionCredential()
   return c ? (readNames()[c.id] ?? null) : null
+}
+
+// ---------------------------------------------------------------- is this site allowed to use the Client Key?
+
+/** True when a passkey bound to `rpId` can be used on `host`: the same host, or a sub-domain of it. This is the browser's own WebAuthn rule. */
+export function rpIdMatchesHost(rpId: string, host: string): boolean {
+  const r = rpId.trim().toLowerCase()
+  const h = host.trim().toLowerCase()
+  return r.length > 0 && (h === r || h.endsWith(`.${r}`))
+}
+
+export type PasskeyDomainCheck =
+  | { ok: true; rpId: string; host: string }
+  /** `rejected`: Circle does not accept this address for the Client Key. `domain`: Circle accepts it, but its passkeys belong to another domain, so the browser will refuse them. `unreachable`: no answer (offline, blocked); not conclusive. */
+  | { ok: false; reason: 'rejected' | 'domain' | 'unreachable'; host: string; rpId?: string }
+
+const domainChecks = new Map<string, Promise<PasskeyDomainCheck>>()
+
+/**
+ * Asks Circle (read only: it asks for sign-in options and creates nothing) whether this site may use the Client Key and which domain its passkeys
+ * belong to. Both failures that look alike to a person ("not allowed" in the browser, or a 401 from Circle) are told apart here, before anyone
+ * taps a button, with the exact setting to change. The answer is kept for the life of the page.
+ */
+export function checkPasskeyDomain(host: string = typeof window === 'undefined' ? '' : window.location.hostname, fetcher: (input: string, init?: RequestInit) => Promise<Response> = (input, init) => fetch(input, init), env: Record<string, string | undefined> = runtimeEnv): Promise<PasskeyDomainCheck> {
+  const cfg = circleConfig(env)
+  if (!cfg || !host) return Promise.resolve({ ok: false, reason: 'unreachable', host })
+  const cacheKey = `${cfg.clientUrl}|${host}`
+  const hit = domainChecks.get(cacheKey)
+  if (hit) return hit
+  const run = (async (): Promise<PasskeyDomainCheck> => {
+    try {
+      const res = await fetcher(cfg.clientUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.clientKey}`, 'X-AppInfo': `platform=web;version=1.0.16;uri=${host}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 'domain-check', method: 'rp_getLoginOptions', params: [] }),
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (res.status === 401 || res.status === 403) return { ok: false, reason: 'rejected', host }
+      const body = (await res.json()) as { result?: { rpId?: unknown }; error?: { code?: number } }
+      if (body.error?.code === -32600) return { ok: false, reason: 'rejected', host }
+      const rpId = typeof body.result?.rpId === 'string' ? body.result.rpId : null
+      if (!rpId) return { ok: false, reason: 'unreachable', host }
+      return rpIdMatchesHost(rpId, host) ? { ok: true, rpId, host } : { ok: false, reason: 'domain', host, rpId }
+    } catch {
+      return { ok: false, reason: 'unreachable', host }
+    }
+  })()
+  domainChecks.set(cacheKey, run)
+  // An inconclusive answer must not stick: the next look asks again.
+  void run.then((r) => !r.ok && r.reason === 'unreachable' && domainChecks.delete(cacheKey))
+  return run
+}
+
+/** The words for a failed domain check: what is wrong and the one setting that fixes it. Null when there is nothing to say. */
+export function passkeyDomainMessage(c: PasskeyDomainCheck): { title: string; body: string } | null {
+  if (c.ok || c.reason === 'unreachable') return null
+  if (c.reason === 'rejected') {
+    return {
+      title: 'Circle does not accept this website address',
+      body: `Circle refused this Client Key for ${c.host}. The operator must set the key's Allowed Domain to ${c.host} (and the Passkey Domain Name to the same value) in the Circle Console, under API and Client Keys. The two must match exactly. Browser wallets work meanwhile.`,
+    }
+  }
+  return {
+    title: 'Passkeys belong to a different address',
+    body: `This Client Key allows ${c.host} but makes passkeys for ${c.rpId}, and a browser only lets a passkey work on its own address, so creating or using one here would fail. The operator must make the key's Allowed Domain and the Passkey Domain Name the same value (${c.rpId} for the live site) in the Circle Console. Browser wallets work meanwhile.`,
+  }
 }

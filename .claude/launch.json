@@ -12,6 +12,18 @@
       "runtimeExecutable": "C:/Users/Yamin/.bun/bin/bun.exe",
       "runtimeArgs": ["server/index.ts"],
       "port": 3001
+    },
+    {
+      "name": "web-v4",
+      "runtimeExecutable": "C:/Users/Yamin/.bun/bin/bun.exe",
+      "runtimeArgs": ["--env-file=.env.v4", "--bun", "run", "vite", "--port", "5173", "--strictPort"],
+      "port": 5173
+    },
+    {
+      "name": "api-v4",
+      "runtimeExecutable": "C:/Users/Yamin/.bun/bin/bun.exe",
+      "runtimeArgs": ["--env-file=.env.v4", "server/index.ts"],
+      "port": 3001
     }
   ]
 }

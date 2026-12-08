@@ -6,7 +6,7 @@ import { Notice } from '../ui'
 import { Card, errText, PagedTable, Pill, SearchBox, Select, Stat, StatGrid, type Column, type Tone } from './ui'
 
 const tone = (e: EventDto): Tone => (e.ok ? 'up' : 'down')
-const KIND_LABEL: Record<EventDto['kind'], string> = { chat: 'Chat model', voice: 'Voice', test: 'Test', admin: 'Admin action', error: 'Error' }
+const KIND_LABEL: Record<EventDto['kind'], string> = { chat: 'Chat model', voice: 'Voice', test: 'Test', admin: 'Admin action', error: 'Error', wallet: 'Wallet' }
 
 /** The Agent event log: model calls, voice clips, tests and admin actions, one row each. Paged on the server. */
 export function EventLog({ token, kinds, title, hint, defaultKind }: { token: string; kinds?: EventDto['kind'][]; title: string; hint?: string; defaultKind?: EventDto['kind'] | 'all' }) {
@@ -19,7 +19,7 @@ export function EventLog({ token, kinds, title, hint, defaultKind }: { token: st
   if (ok !== 'all') params.set('ok', ok)
   if (wallet) params.set('wallet', wallet)
   const q = useAdminGet<Paged<EventDto>>(token, `/admin/events?${params.toString()}`, { refetchMs: 15_000 })
-  const allowed = kinds ?? (['chat', 'voice', 'test', 'admin', 'error'] as EventDto['kind'][])
+  const allowed = kinds ?? (['chat', 'voice', 'test', 'admin', 'error', 'wallet'] as EventDto['kind'][])
 
   const columns: Column<EventDto>[] = [
     { head: 'When', cell: (e) => <span title={fmtDateTime(Math.floor(e.at / 1000))}>{ago(e.at)}</span> },

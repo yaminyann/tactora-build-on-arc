@@ -52,6 +52,22 @@ const POOL_RE = /^0x(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>
 
+/** What the admin panel shows about one upstream service: how often it answered, how often it did not, and how fast. */
+export interface SourceHealth {
+  id: 'dexscreener' | 'geckoterminal'
+  calls: number
+  failures: number
+  /** Answers with status 429 (the free tier's limit): a rising number means the budget is too high or the cache too short. */
+  rateLimited: number
+  lastOkAt: number | null
+  lastErrorAt: number | null
+  lastError: string | null
+  lastMs: number | null
+  avgMs: number | null
+}
+
+const blankHealth = (id: SourceHealth['id']): SourceHealth & { totalMs: number; timed: number } => ({ id, calls: 0, failures: 0, rateLimited: 0, lastOkAt: null, lastErrorAt: null, lastError: null, lastMs: null, avgMs: null, totalMs: 0, timed: 0 })
+
 interface RawPair {
   chainId?: string
   dexId?: string
@@ -328,12 +344,41 @@ export class DexData {
   private inflight = new Map<string, Promise<unknown>>()
   private geckoCalls: number[] = []
   private readonly doFetch: Fetch
+  private readonly health_ = { dexscreener: blankHealth('dexscreener'), geckoterminal: blankHealth('geckoterminal') }
   private readonly now: () => number
   private readonly geckoPerMinute: number
   private readonly poolTtl: number
 
   constructor(opts: DexDataOptions = {}) {
-    this.doFetch = opts.fetchFn ?? ((input, init) => fetch(input, init))
+    const raw: Fetch = opts.fetchFn ?? ((input, init) => fetch(input, init))
+    // Every upstream call goes through here so the admin panel can say how each service is doing. The answer itself is passed on untouched.
+    this.doFetch = async (input, init) => {
+      const id: SourceHealth['id'] = input.startsWith(GECKO) ? 'geckoterminal' : 'dexscreener'
+      const h = this.health_[id]
+      const started = this.now()
+      h.calls += 1
+      try {
+        const res = await raw(input, init)
+        const ms = Math.max(0, this.now() - started)
+        h.lastMs = ms
+        h.totalMs += ms
+        h.timed += 1
+        h.avgMs = Math.round(h.totalMs / h.timed)
+        if (res.ok) h.lastOkAt = this.now()
+        else {
+          h.failures += 1
+          if (res.status === 429) h.rateLimited += 1
+          h.lastErrorAt = this.now()
+          h.lastError = `answered ${res.status}`
+        }
+        return res
+      } catch (e) {
+        h.failures += 1
+        h.lastErrorAt = this.now()
+        h.lastError = e instanceof Error ? e.message.slice(0, 120) : 'failed'
+        throw e
+      }
+    }
     this.now = opts.now ?? (() => Date.now())
     this.geckoPerMinute = Math.max(1, opts.geckoPerMinute ?? 24)
     this.poolTtl = opts.poolTtlMs ?? 60_000
@@ -341,6 +386,18 @@ export class DexData {
 
   supports(chainId: number): boolean {
     return chainId in CHAIN_SLUGS
+  }
+
+  /** Per-service counters since the process started, the Gecko call budget now, and how much each cache holds. For the admin panel. */
+  health(): { sources: SourceHealth[]; gecko: { perMinute: number; usedLastMinute: number }; caches: { pools: number; markets: number; networkPools: number; candles: number } } {
+    const t = this.now()
+    const used = this.geckoCalls.filter((x) => t - x < 60_000).length
+    const strip = ({ totalMs: _a, timed: _b, ...rest }: SourceHealth & { totalMs: number; timed: number }): SourceHealth => rest
+    return {
+      sources: [strip(this.health_.dexscreener), strip(this.health_.geckoterminal)],
+      gecko: { perMinute: this.geckoPerMinute, usedLastMinute: used },
+      caches: { pools: this.pools.size, markets: this.tops.size, networkPools: this.netPools.size, candles: this.candleCache.size },
+    }
   }
 
   private share<T>(key: string, load: () => Promise<T>): Promise<T> {
