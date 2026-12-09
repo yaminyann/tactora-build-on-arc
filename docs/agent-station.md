@@ -239,3 +239,18 @@ After that, commands inside the permission do not ask for permission again. The 
 ## Extending it
 
 Add a phrase to `parser.ts` and a test, add the intent to `engine.ts` (`buildPlan` for actions, `answer` for lookups), and give the plan a `scope`. A model could later propose commands as plain text for the same parser, so it could never bypass the readback, the limits or the wallet.
+
+## Understanding plain wording
+
+How the Agent turns what a trader types into one command, in order, each step free until the model:
+
+1. The strict grammar (`parser.ts`). A plain swap that still carries a price level or a schedule ("sell all eth at 3500", "buy 5 usdc of btc every day for 10 days") is not kept as a market order: `refineStrict` lets the fixed rules read the whole sentence, so it becomes a limit, stop, take-profit or DCA command, or a question.
+2. Look-ups in any language (`readLookup`, `readMarketLookup`), then the fixed rules (`interpretChat`). Both go through `normalizeForRules` (`lang.ts`): Bangla, Banglish, Hindi and Hinglish words for buy, sell, all, half, coins (ইথার, বিটকয়েন, बिटकॉइन), prices and schedules, words for numbers ("one hundred", "ten"), "a quarter", "2.5k", `100usdc`, common typos, "swap 40 usdc to eth", "convert 1 eth to usdc", "put 25 dollars into sol", "between 85000 and 120000". Coin names live in `tokenWords.ts`.
+3. A short answer continues a question: when the Agent asked for a missing detail ("How much USDC?"), "100 usdc", "half", "sol" or "5 usdc daily for 7 days" is joined to the sentence that started the request (`mergeFollowUp`). A new buy or sell, a command word or a question is never taken as an answer.
+4. The optional model, last. If the command it writes is refused by the parser, it is shown the parser's reason once and asked again (`rejectedCommand`, `repairOnce` in `server/agent-chat.ts`); a second refusal ends with the reply, never another call.
+
+Everything still ends in one command of the grammar, a readback and the wallet's signature.
+
+### Measuring it
+
+`tests/fixtures/agent-phrases.ts` holds the phrases (English, Bangla, Banglish, Hindi, Hinglish, typos, things that must not become a command) with the expected command. `tests/agent-understanding.test.ts` scores the fixed rules without a model: all 129 tuned phrases, a second held-out list of 54 written after the tuning (it must stay at 90% or more, it is 100% today), and the follow-up answers. Add the phrase a trader got wrong to the list first, then fix the rule. `scripts/eval-agent-model.ts` runs the same lists through a chat model (`OPENROUTER_API_KEY=... bun run scripts/eval-agent-model.ts <model id> ...`) and prints accuracy and tokens, so a model is chosen by score and cost. Browser check of the real page: `scripts/verify-agent-understanding.ts`.

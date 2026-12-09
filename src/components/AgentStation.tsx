@@ -13,7 +13,7 @@ import { parseOnchainError } from '@/trading/tx'
 import { isReadOnly, parseCommand, type Intent } from '@/trading/agent/parser'
 import { describeIntent } from '@/trading/agent/summary'
 import { takeAgentPrefill } from '@/trading/agent/prefill'
-import { canonicalizeIntent, didYouMean, interpretChat, startsWithCommandWord, type ChatContext, type Suggestion } from '@/trading/agent/chat'
+import { canonicalizeIntent, didYouMean, interpretChat, mergeFollowUp, refineStrict, startsWithCommandWord, type ChatContext, type Suggestion } from '@/trading/agent/chat'
 import { askAgentModelStream } from '@/trading/agent/llm'
 import { useAgentEngine, type Plan } from '@/trading/agent/engine'
 import { detectLanguage, readLookup, tr, type Lang } from '@/trading/agent/lang'
@@ -345,6 +345,8 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   }, [chatCtx.tokens, board.data])
   // The last read-only answer as the engine gave it, so "as json" or "make it a table" can show the same data another way.
   const lastAnswer = useRef<{ a: FormattableAnswer; intent: Intent } | null>(null)
+  // The sentence that started a request the Agent asked a question about, so a short answer ("100 usdc", "half") continues it.
+  const askedAbout = useRef<string | null>(null)
 
   // Strategies: saved rules (this browser, this network), the live data they are judged against, and the runner that turns them into the
   // same readback and wallet signature as any command.
@@ -683,6 +685,22 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       let lead: string | undefined
       let modelNote = ''
       const strict = parseCommand(text)
+      const asked = askedAbout.current
+      askedAbout.current = null
+      if (asked) {
+        const joined = mergeFollowUp(asked, text)
+        const more = joined ? interpretChat(joined, chatCtx) : null
+        if (joined && more?.kind === 'reply' && more.asks) {
+          askedAbout.current = joined
+          return void say(more.text, { suggestions: more.suggestions?.length ? more.suggestions : undefined, chips: chipsAfter('idle', lang) })
+        }
+        const parsed = more?.kind === 'command' ? parseCommand(more.command) : null
+        if (more?.kind === 'command' && parsed?.ok) {
+          say(more.note)
+          await startAction(more.command, parsed.intent, lang, false, fx.format)
+          return
+        }
+      }
       // A sentence with several rules ("buy if it dips 5%, take profit 12%, stop 4%", "every day for 30 days, only below 3000") is a strategy.
       // The strict grammar would read part of it as one plain order, so a strategy is tried first. Commands that are already multi-rule
       // (dca, bracket, twap, ladder, protective orders) stay with their own parsers.
@@ -691,13 +709,25 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         if (prop?.kind === 'proposal') return void offerStrategy(prop)
         if (prop?.kind === 'error' && !strict.ok) return void say(prop.message, { tone: 'error', chips: chipsAfter('error', lang) })
       }
-      if (strict.ok) intent = canonicalizeIntent(strict.intent, chatCtx.tokens)
-      else {
+      if (strict.ok) {
+        // "sell all eth at 3500" or "buy 5 usdc of btc every day for 10 days" is a plain swap to the strict grammar, which drops the rest.
+        // The fixed rules read the whole sentence: they give the limit, stop or DCA command, or ask for what is missing.
+        const fuller = refineStrict(text, strict.intent, chatCtx)
+        if (fuller?.kind === 'reply') askedAbout.current = fuller.asks ? text : null
+        if (fuller?.kind === 'reply') return void say(fuller.text, { suggestions: fuller.suggestions?.length ? fuller.suggestions : undefined, chips: chipsAfter('idle', lang) })
+        const fuller2 = fuller?.kind === 'command' ? parseCommand(fuller.command) : null
+        if (fuller?.kind === 'command' && fuller2?.ok) {
+          intent = fuller2.intent
+          source = fuller.command
+          say(fuller.note)
+        } else intent = canonicalizeIntent(strict.intent, chatCtx.tokens)
+      } else {
         const look = readMarketLookup(text, marketTokens) ?? readLookup(text, symbols)
         if (look) intent = look
         else {
           const rules = interpretChat(text, chatCtx)
           if (rules.kind === 'reply') {
+            askedAbout.current = rules.asks ? text : null
             const body = lang !== 'en' && !modelOn ? `${rules.text}\n\n${tr(lang, 'modelOff')}` : rules.text
             return void say(body, { suggestions: rules.suggestions?.length ? rules.suggestions : undefined, chips: chipsAfter('idle', lang) })
           }
