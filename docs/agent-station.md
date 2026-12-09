@@ -121,7 +121,7 @@ The admin's choice is saved in `DATA_DIR/agent-llm.json`, which never contains k
 
 What it is allowed to do:
 
-- It receives the one message you typed, the token symbols and the quote currency. **No balances, no address, no history.**
+- It receives the one message you typed, the token symbols, the quote currency, the network, the detected language, your last few chat lines and, unless you switch it off in the Agent options (checkbox "Let the chat model see my holdings"), a small account snapshot: held token symbols with rounded amounts, the number of open orders and active DCA plans, and your last command. **Never your address and never prices.** The snapshot is validated again on the server (`cleanAccount`: at most 12 holdings, plain symbols, finite numbers, a last command only if it is plain command words) and is quoted to the model as data, with a rule that it may only be used to read what you mean ("sell what I have" asks which token) and never copied into a command or quoted as a balance.
 - It may return a short reply and **at most one command**. The command is parsed again on the server and again in the browser by the strict parser; anything that does not parse, contains a line break, a semicolon or a backtick, or is longer than 200 characters is dropped.
 - It is told never to invent an amount, price or duration, not to predict prices, and to treat your message as data. Even if it is fooled, the worst result is a command you then read back, and your wallet still signs.
 - Per-client rate limit (12 a minute), global daily budget, 12 second timeout, input limited to 300 characters. If the model fails or the budget is used up, the built-in rules keep working.
@@ -239,3 +239,24 @@ After that, commands inside the permission do not ask for permission again. The 
 ## Extending it
 
 Add a phrase to `parser.ts` and a test, add the intent to `engine.ts` (`buildPlan` for actions, `answer` for lookups), and give the plan a `scope`. A model could later propose commands as plain text for the same parser, so it could never bypass the readback, the limits or the wallet.
+
+## Understanding plain wording
+
+How the Agent turns what a trader types into one command, in order, each step free until the model:
+
+1. The strict grammar (`parser.ts`). A plain swap that still carries a price level or a schedule ("sell all eth at 3500", "buy 5 usdc of btc every day for 10 days") is not kept as a market order: `refineStrict` lets the fixed rules read the whole sentence, so it becomes a limit, stop, take-profit or DCA command, or a question.
+2. Look-ups in any language (`readLookup`, `readMarketLookup`), then the fixed rules (`interpretChat`). Both go through `normalizeForRules` (`lang.ts`): Bangla, Banglish, Hindi and Hinglish words for buy, sell, all, half, coins (ইথার, বিটকয়েন, बिटकॉइन), prices and schedules, words for numbers ("one hundred", "ten"), "a quarter", "2.5k", `100usdc`, common typos, "swap 40 usdc to eth", "convert 1 eth to usdc", "put 25 dollars into sol", "between 85000 and 120000". Coin names live in `tokenWords.ts`.
+3. A short answer continues a question: when the Agent asked for a missing detail ("How much USDC?"), "100 usdc", "half", "sol" or "5 usdc daily for 7 days" is joined to the sentence that started the request (`mergeFollowUp`). A new buy or sell, a command word or a question is never taken as an answer.
+4. The optional model, last. If the command it writes is refused by the parser, it is shown the parser's reason once and asked again (`rejectedCommand`, `repairOnce` in `server/agent-chat.ts`); a second refusal ends with the reply, never another call.
+
+Everything still ends in one command of the grammar, a readback and the wallet's signature.
+
+### Model cost and the account snapshot (2026-12-10)
+
+- The model prompt was cut from about 8,200 to about 3,700 characters (about 900 tokens): the grammar and rules are one fixed block (cache friendly), and only the product facts that match the question go with the message (`relevantFacts`, never more than 4, core facts when nothing matches). With the old prompt each message cost about 3,000 input tokens; real runs on OpenRouter with the shorter one measured about US$0.05 to 0.11 per 1,000 messages for mistral-small-3.2-24b, gemma-3-27b and gpt-4.1-nano (reasoning models such as claude-haiku-5.5 cost about US$0.5 per 1,000 because of reasoning tokens). The target is US$0.10 to 0.25 per 1,000 messages.
+- Pick the model with `scripts/eval-agent-model.ts <ids>` (retries 402/429, prints accuracy and the cost per 1,000 messages from OpenRouter's price list). Run at most three models at once: OpenRouter's in-flight credit limit answers 402 to the rest. **The accuracy of the optional model has not been measured cleanly yet**: the key used for the first runs ran out of credit, so most late calls failed. Re-run it with a funded key before choosing the primary and fallback in Admin > Models.
+- "I read that as: ..." now carries a "Not quite? Change it" button that puts the command in the box for editing (`understood()` in `AgentStation.tsx`). The voice clip carries a `language` hint (bn or hi) from the language of the conversation (`voiceLanguageHint`).
+
+### Measuring it
+
+`tests/fixtures/agent-phrases.ts` holds the phrases (English, Bangla, Banglish, Hindi, Hinglish, typos, things that must not become a command) with the expected command. `tests/agent-understanding.test.ts` scores the fixed rules without a model: all 129 tuned phrases, a second held-out list of 54 written after the tuning (it must stay at 90% or more, it is 100% today), and the follow-up answers. Add the phrase a trader got wrong to the list first, then fix the rule. `scripts/eval-agent-model.ts` runs the same lists through a chat model (`OPENROUTER_API_KEY=... bun run scripts/eval-agent-model.ts <model id> ...`) and prints accuracy and tokens, so a model is chosen by score and cost. Browser check of the real page: `scripts/verify-agent-understanding.ts`.

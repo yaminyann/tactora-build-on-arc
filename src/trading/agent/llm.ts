@@ -5,8 +5,9 @@
  * strict parser before it is used.
  *
  * What is sent: the one message, the token symbols, the quote currency, the network, the detected language
- * and the last few turns of the conversation (at most 10, each cut to 300 characters). No balances, no prices,
- * no address. A signed-in wallet's history is read by the server from its own database instead, so it cannot be forged.
+ * and the last few turns of the conversation (at most 10, each cut to 300 characters). With the trader's consent
+ * (Agent options, on by default) also a small account snapshot: held token symbols with rounded amounts, the number
+ * of open orders and DCA plans, and the last command. Never the address, never prices. A signed-in wallet's history is read by the server from its own database instead, so it cannot be forged.
  */
 import { parseCommand } from './parser'
 import type { Lang } from './lang'
@@ -22,6 +23,16 @@ export interface ModelContext {
   history?: { role: 'user' | 'agent'; content: string }[]
   /** The wallet sign-in token, when there is one: the server then uses the saved conversation as the context. */
   token?: string | null
+  /** Symbols, rounded amounts and counts only; left out when the trader switched sharing off. */
+  account?: AccountSnapshot
+}
+
+export interface AccountSnapshot {
+  holdings: { symbol: string; amount: number }[]
+  freeQuote?: number
+  openOrders: number
+  activeDca: number
+  lastCommand?: string
 }
 
 export async function askAgentModel(text: string, tokens: string[], quote: string, network?: 'arc-testnet' | 'arc', ctx: ModelContext = {}, signal?: AbortSignal): Promise<ModelAnswer> {
@@ -29,7 +40,7 @@ export async function askAgentModel(text: string, tokens: string[], quote: strin
   const res = await fetch('/api/agent-chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(ctx.token ? { authorization: `Bearer ${ctx.token}` } : {}) },
-    body: JSON.stringify({ text: text.slice(0, 300), tokens: tokens.slice(0, 80), quote, network, language: ctx.language, history }),
+    body: JSON.stringify({ text: text.slice(0, 300), tokens: tokens.slice(0, 80), quote, network, language: ctx.language, history, account: ctx.account }),
     signal: signal ?? AbortSignal.timeout(20_000),
   })
   if (!res.ok) {
@@ -88,7 +99,7 @@ export async function askAgentModelStream(text: string, tokens: string[], quote:
   const res = await fetch('/api/agent-chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...(ctx.token ? { authorization: `Bearer ${ctx.token}` } : {}) },
-    body: JSON.stringify({ text: text.slice(0, 300), tokens: tokens.slice(0, 80), quote, network, language: ctx.language, history }),
+    body: JSON.stringify({ text: text.slice(0, 300), tokens: tokens.slice(0, 80), quote, network, language: ctx.language, history, account: ctx.account }),
     signal: signal ?? AbortSignal.timeout(40_000),
   })
   if (!res.ok) throw await failure(res)

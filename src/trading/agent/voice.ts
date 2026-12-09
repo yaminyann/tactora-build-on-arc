@@ -96,9 +96,21 @@ export interface Transcription {
   text: string
 }
 
-export async function transcribeClip(clip: Blob, symbols: string[], signal?: AbortSignal): Promise<Transcription> {
+/**
+ * The language to tell the speech service, from the language the conversation is in. Whisper has no Banglish or Hinglish, so those
+ * map to Bangla and Hindi (the text comes back in Bangla or Devanagari script, which the fixed rules read). English or unknown gets no
+ * hint, so the service detects it. A wrong hint only matters when someone switches language mid-conversation.
+ */
+export function voiceLanguageHint(lang: string): 'bn' | 'hi' | undefined {
+  if (lang === 'bn' || lang === 'banglish') return 'bn'
+  if (lang === 'hi' || lang === 'hinglish') return 'hi'
+  return undefined
+}
+
+export async function transcribeClip(clip: Blob, symbols: string[], language?: 'bn' | 'hi', signal?: AbortSignal): Promise<Transcription> {
   const type = clip.type || 'audio/webm'
-  const res = await fetch(`/api/agent/transcribe?symbols=${encodeURIComponent(symbols.slice(0, 20).join(','))}`, { method: 'POST', headers: { 'content-type': type }, body: clip, signal: signal ?? AbortSignal.timeout(30_000) })
+  const hint = language ? `&language=${language}` : ''
+  const res = await fetch(`/api/agent/transcribe?symbols=${encodeURIComponent(symbols.slice(0, 20).join(','))}${hint}`, { method: 'POST', headers: { 'content-type': type }, body: clip, signal: signal ?? AbortSignal.timeout(30_000) })
   if (!res.ok) {
     let message = 'The speech service did not answer.'
     try {

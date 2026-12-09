@@ -10,6 +10,7 @@
  * A phrase with no translation falls back to English, so a missing entry never shows a blank.
  */
 import type { Intent } from './parser'
+import { resolveTokenWord } from './tokenWords'
 
 export type Lang = 'en' | 'bn' | 'banglish' | 'hi' | 'hinglish'
 
@@ -59,30 +60,113 @@ const WORDS: [RegExp, string][] = [
   // quote currency
   [/(ডলার|ইউএসডিসি)/g, ' usdc '],
   [/(डॉलर|यूएसडीसी)/g, ' usdc '],
+  // more ways to say buy and sell
+  [/(কিনতে চাই|কিনবো|কিনে নাও|কিনে দাও)/g, ' buy '],
+  [/(বেচে দাও|বেচে দিন|বেচো|বিক্রি করো|বিক্রি করব|বিক্রি করবো|বিক্রি করুন)/g, ' sell '],
+  [/(खरीद लो|खरीदना है|खरीदनी है)/g, ' buy '],
+  [/(बेच दो|बेच दें|बेच दूं|बेचना है)/g, ' sell '],
+  [/\b(kinechi|kinchi|kinte chai|kinbo)\b/g, ' buy '],
+  [/\b(khareedna|khareedni|kharidni|kharidna hai|khareedna hai|le lo|lelo)\b/g, ' buy '],
+  [/\b(becho|bechi|bechte|bechbo|bikri koro|bikri kor|bikri kore|bech do|bech de|bechdo|beche (?:dao|dio|do|den|dite))\b/g, ' sell '],
+  [/\bget rid of\b/g, ' sell all '],
+  [/\bunload\b/g, ' sell '],
+  [/\bput\s+(\d+(?:\.\d+)?)\s*(?:usdc|dollars?|bucks?|usd)\s+(?:in|into|on)\b/g, ' buy $1 usdc of '],
+  [/\b(cash out|cash in|offload|liquidate|convert to usdc)\b/g, ' sell '],
+  // all, half, a quarter
+  [/(সবটা|সবগুলো|সব|সম্পূর্ণ|সারা)/g, ' all '],
+  [/(सारा|सारे|सब|पूरा|पूरे)/g, ' all '],
+  [/\b(sob|shob|sobta|sabkuchh|sab|saara|sara|poora|pura|puro|puroi)\b/g, ' all '],
+  [/(অর্ধেক|আধা|আধেক)/g, ' half '],
+  [/(आधा|आधे)/g, ' half '],
+  [/\b(adha|aadha|adhe|ardhek|ordhek|ardhok|aadhe)\b/g, ' half '],
+  [/\b(a quarter|one quarter|quarter)\b/g, ' 25% '],
+  // coins named in other scripts
+  [/(ইথেরিয়াম|ঈথার|ইথার)(?:ের|র|কে)?/g, ' eth '],
+  [/(बिटकॉइन|बिटकोइन|बिटक्वॉइन)/g, ' btc '],
+  [/(বিটকয়েন|বিটকইন|বিটকোইন)(?:ের|র|কে)?/g, ' btc '],
+  [/(সোলানা|सोलाना)(?:র|কে)?/g, ' sol '],
+  [/(ईथर|ईथेरियम)/g, ' eth '],
+  // price and schedule words
+  [/(দাম|মূল্য)/g, ' price '],
+  [/(প্রতিদিন|প্রতি দিন|রোজ|রোজকার)/g, ' every day '],
+  [/(हर दिन|रोज़|रोज|रोजाना)/g, ' every day '],
+  [/\b(proti din|protidin|prottoho|roj|rojana|roz|har din|rozana)\b/g, ' every day '],
+  [/\b(proti shoptaho|prottek shoptaho|har hafte|har hafta|proti soptaho)\b/g, ' every week '],
+  [/(দিন|दिन)/g, ' days '],
+  [/\b(din|dine|diner)\b/g, ' days '],
+  // "when it falls to 2500" in Banglish and Hinglish
+  [/(\d+(?:\.\d+)?)\s*(?:e|te|par|pe)\s+(namle|nemle|nomle|komle|kome|girne par|gire)\b/g, ' drops to $1 '],
+  [/(\d+(?:\.\d+)?)\s*(?:e|te|par|pe)?\s+(barle|bare|uthle|uthe|chadhe|badhe|pouchle|pouche|pohoche)\b/g, ' rises to $1 '],
+  [/(\d+(?:\.\d+)?)\s+(hole|hoile|hoy|hoye|ho to|hone par)\b/g, ' at $1 '],
+  // typos that are common and certain
+  [/\b(byu|buuy|buyy|bbuy|biy|buay)\b/g, ' buy '],
+  [/\b(sel|sll|selll|sells)\b/g, ' sell '],
+  [/\b(wats|whats|wat|waht)\b/g, ' what '],
+  [/\b(swap|exchange|convert|change)\s+(\d+(?:\.\d+)?)\s*usdc\s+(?:to|for|into)\s+/g, ' buy $2 usdc of '],
+  [/\b(?:swap|exchange|convert|change)\s+(\d+(?:\.\d+)?)\s+([a-z][a-z0-9]*)\s+(?:to|for|into)\s+usdc\b/g, ' sell $1 $2 '],
+  [/\b(dollar cost averag\w*|cost averag\w*|average in|average into)\b/g, ' dca '],
 ]
+
+const UNITS: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }
+
+/** "one hundred and fifty" to 150, "two thousand" to 2000, "ten" to 10. Only words that are certainly numbers are read. */
+function numberWords(text: string): string {
+  const words = text.split(' ')
+  const out: string[] = []
+  for (let i = 0; i < words.length; ) {
+    let j = i
+    let total = 0
+    let current = 0
+    let used = 0
+    while (j < words.length) {
+      const w = words[j].toLowerCase()
+      if (w in UNITS) current += UNITS[w]
+      else if (w === 'hundred') current = (current || 1) * 100
+      else if (w === 'thousand') {
+        total += (current || 1) * 1000
+        current = 0
+      } else if (w === 'and' && used > 0 && j + 1 < words.length && (words[j + 1].toLowerCase() in UNITS)) {
+        j += 1
+        continue
+      } else break
+      used += 1
+      j += 1
+    }
+    if (used > 0) {
+      out.push(String(total + current))
+      i = j
+    } else {
+      out.push(words[i])
+      i += 1
+    }
+  }
+  return out.join(' ')
+}
 
 /** Digits to ASCII and known buy, sell and currency words to English, so the normal rules can read the message. */
 export function normalizeForRules(text: string): string {
   let t = text.replace(/[০-৯०-९]/g, (d) => DIGITS[d] ?? d)
   for (const [re, to] of WORDS) t = t.replace(re, to)
+  t = t.replace(/(\d)(usdc|usdt|usd|dollars?|percent|pct|days?|weeks?|months?|hours?)\b/gi, '$1 $2')
+  t = numberWords(t.replace(/\s+/g, ' '))
   return t.replace(/\s+/g, ' ').trim()
 }
 
 const has = (t: string, words: string[]) => words.some((w) => t.includes(w))
 
-const BALANCE = ['balance', 'bal ', 'wallet', 'holdings', 'ব্যালেন্স', 'ব্যালান্স', 'बैलेंस', 'बैलेन्स', 'koto taka', 'kitna paisa', 'kitne paise', 'ki ache', 'কত টাকা', 'কত আছে', 'कितना पैसा', 'कितने पैसे']
+const BALANCE = ['koto usdc', 'kitna usdc', 'paas kitna', 'kache koto', 'how much usdc', 'usdc do i have', 'balance', 'bal ', 'wallet', 'holdings', 'ব্যালেন্স', 'ব্যালান্স', 'बैलेंस', 'बैलेन्स', 'koto taka', 'kitna paisa', 'kitne paise', 'ki ache', 'কত টাকা', 'কত আছে', 'कितना पैसा', 'कितने पैसे']
 const ORDERS = ['my orders', 'open orders', 'orders', 'order list', ' order ', 'অর্ডার', 'অর্ডারগুলো', 'ऑर्डर', 'आर्डर']
-const HISTORY = ['history', 'transactions', 'transaction', 'past trades', 'my trades', 'trade log', 'activity', 'itihash', 'itihas', 'লেনদেন', 'ইতিহাস', 'হিস্ট্রি', 'इतिहास', 'हिस्ट्री', 'लेनदेन']
+const HISTORY = ['i traded', 'everything i traded', 'my trades', 'trades i made', 'history', 'transactions', 'transaction', 'past trades', 'my trades', 'trade log', 'activity', 'itihash', 'itihas', 'লেনদেন', 'ইতিহাস', 'হিস্ট্রি', 'इतिहास', 'हिस्ट्री', 'लेनदेन']
 const FEES = ['fees', 'fee', 'charges', 'charge', 'platform fee', 'kharoch', 'khoroch', 'shulk', 'ফি', 'ফী', 'খরচ', 'চার্জ', 'फीस', 'शुल्क', 'चार्ज']
 const PNL = ['pnl', 'profit', 'loss', 'win rate', 'performance', 'how am i doing', 'labh', 'lav ', 'loksan', 'munafa', 'nuksan', 'লাভ', 'ক্ষতি', 'মুনাফা', 'লস', 'मुनाफ़ा', 'मुनाफा', 'नफा', 'नुकसान', 'फायदा']
 const VOLUME = ['volume', 'turnover', 'ভলিউম', 'वॉल्यूम']
 const ALLOCATION = ['allocation', 'portfolio split', 'my portfolio', 'অ্যালোকেশন', 'अलोकेशन', 'एलोकेशन', 'portfolio']
 const DCAS = ['dca plans', 'my dca', 'dca list', 'dcas', 'dca status', 'dca plan', 'ডিসিএ', 'डीसीए']
-const STATUS = ['system status', 'is it working', 'is everything ok', 'is the keeper', 'keeper status', 'backend status', 'server status', 'everything working', 'health check', 'status', 'সিস্টেম', 'সব ঠিক', 'सिस्टम', 'सब ठीक']
-const TOKENS = ['which tokens', 'what tokens', 'what coins', 'which coins', 'tradable tokens', 'token list', 'list tokens', 'supported tokens', 'what can i trade', 'which tokens can i', 'কোন টোকেন', 'কোন কয়েন', 'কী কী ট্রেড', 'कौन से टोकन', 'कौन सा टोकन', 'कौन से कॉइन', 'koto token', 'kon token', 'kon coin', 'kaun se token', 'kaun sa token', 'kaun se coin']
+const STATUS = ['system ok', 'is the system', 'system working', 'the system', 'system status', 'is it working', 'is everything ok', 'is the keeper', 'keeper status', 'backend status', 'server status', 'everything working', 'health check', 'status', 'সিস্টেম', 'সব ঠিক', 'सिस्टम', 'सब ठीक']
+const TOKENS = ['coins you support', 'tokens you support', 'what do you support', 'supported coins', 'list coins', 'list the coins', 'coins can i buy', 'which tokens', 'what tokens', 'what coins', 'which coins', 'tradable tokens', 'token list', 'list tokens', 'supported tokens', 'what can i trade', 'which tokens can i', 'কোন টোকেন', 'কোন কয়েন', 'কী কী ট্রেড', 'कौन से टोकन', 'कौन सा टोकन', 'कौन से कॉइन', 'koto token', 'kon token', 'kon coin', 'kaun se token', 'kaun sa token', 'kaun se coin']
 const WHY = ['why is my order', 'why did my order', 'why has my order', 'why has not', 'why hasnt', 'why have not', 'why isnt', 'why is it not', 'why not executed', 'why not filled', 'not executed', 'not filled', 'keno execute', 'keno fill', 'execute hoy ni', 'execute hoyni', 'fill hoy ni', 'hocche na', 'hoche na', 'hoy nai', 'hoyni', 'kyun nahi', 'kyu nahi', 'nahi bhara', 'nahi hua', 'execute nahi', 'কেন এক্সিকিউট', 'কেন হচ্ছে না', 'কেন হয়নি', 'क्यों नहीं', 'क्यूँ नहीं', 'नहीं भरा', 'नहीं हुआ']
-const PRICE_WORDS = ['price', 'dam ', 'daam', 'kimat', 'bhav', 'দাম', 'মূল্য', 'কত দাম', 'कीमत', 'भाव', 'दाम', 'क़ीमत']
-const SHOW = ['show', 'see', 'list', 'how much', 'dekhao', 'dekhau', 'dekhan', 'dekhi', 'dikhao', 'dikhaiye', 'dikha', 'batao', 'bataiye', 'koto', 'kitna', 'kitne', 'দেখাও', 'দেখান', 'দেখি', 'কত', 'दिखाओ', 'दिखाइए', 'बताओ', 'बताइए', 'कितना', 'কি কি', 'my ', 'amar', 'amader', 'mera', 'meri', 'আমার', 'मेरा', 'मेरी', 'मेरे']
+const PRICE_WORDS = ['price', 'how much is', 'trading at', 'rate of', 'dam ', 'daam', 'kimat', 'bhav', 'দাম', 'মূল্য', 'কত দাম', 'कीमत', 'भाव', 'दाम', 'क़ीमत']
+const SHOW = ['show', 'what', 'which', 'see', 'list', 'how much', 'dekhao', 'dekhau', 'dekhan', 'dekhi', 'dikhao', 'dikhaiye', 'dikha', 'batao', 'bataiye', 'koto', 'kitna', 'kitne', 'দেখাও', 'দেখান', 'দেখি', 'কত', 'दिखाओ', 'दिखाइए', 'बताओ', 'बताइए', 'कितना', 'কি কি', 'my ', 'amar', 'amader', 'mera', 'meri', 'আমার', 'मेरा', 'मेरी', 'मेरे']
 
 /**
  * A request to read something, in any supported language, as a read-only intent. Returns null for anything else, so only
@@ -92,6 +176,7 @@ const SHOW = ['show', 'see', 'list', 'how much', 'dekhao', 'dekhau', 'dekhan', '
 export function readLookup(raw: string, tokens: string[]): Intent | null {
   const t = ` ${normalizeForRules(raw).toLowerCase()} `
   if (t.length > 160) return null
+  if (/\b(joke|poem|story|song|meme|funny|lol)\b/.test(t)) return null
   // An action word means the user wants to do something, not look something up.
   if (/\b(buy|sell|limit|stop|take profit|dca|oco|trailing|cancel|pause|resume)\b/.test(t.replace(/\b(my dca|dca plans?|dca list|dca status|dcas)\b/g, ' '))) return null
   const asks = has(t, SHOW) || t.trim().split(/\s+/).length <= 3
@@ -112,8 +197,9 @@ export function readLookup(raw: string, tokens: string[]): Intent | null {
   const held = /\b(?:how much|do i have|i have|holding|hold|koto|kitna|kitne)\s+(?:of\s+)?([a-z][a-z0-9]{1,15})\b/.exec(t)
   if (held && tokens.some((x) => x.toLowerCase() === held[1])) return { kind: 'holding', token: held[1] }
   if (has(t, PRICE_WORDS)) {
-    const sym = tokens.find((s) => new RegExp(`(^|[^a-z0-9])${s.toLowerCase()}([^a-z0-9]|$)`).test(t))
-    if (sym) return { kind: 'price', token: sym }
+    const known = tokens.map((symbol) => ({ symbol, name: '' }))
+    const sym = t.split(/[^a-z0-9]+/).map((w) => (w ? resolveTokenWord(w, known) : null)).find(Boolean)
+    if (sym) return { kind: 'price', token: sym.symbol }
     return null
   }
   if (asks && has(t, BALANCE)) return { kind: 'balance' }

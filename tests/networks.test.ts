@@ -55,7 +55,7 @@ describe('networks run side by side', () => {
     expect(loadKeeperKey(env, read, 'arc-testnet').key).toBe(K1)
     expect(loadKeeperKey(env, read, 'arc').key).toBe(K3)
     expect(loadKeeperKey({ KEEPER_PRIVATE_KEY: K1 }, read).key).toBe(K1)
-    expect(loadKeeperKey({}, read, 'arc').error).toContain('missing')
+    expect(loadKeeperKey({}, read, 'arc').error).toContain('not set')
   })
 
   test('workers are named by kind and network, so locks and heartbeats never collide', () => {
