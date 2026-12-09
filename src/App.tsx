@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useAccount } from 'wagmi'
 import { Toaster } from 'sonner'
 import { NETWORKS } from '@/trading/networks'
@@ -26,13 +26,22 @@ function Shell() {
   const { networkKey, page, setPage, toasts, toastPosition, theme } = useSettings()
   const { isConnected, status } = useAccount()
   const network = NETWORKS[networkKey]
-  const reconnecting = status === 'connecting' || status === 'reconnecting'
+  // wagmi stays "reconnecting" until it has tried every connector, and WalletConnect can take a long time to start. A returning
+  // wallet is back within a moment, so wait that long for it and then show the landing page instead of an empty card.
+  const waiting = (status === 'connecting' || status === 'reconnecting') && !isConnected
+  const [gaveUp, setGaveUp] = useState(false)
+  useEffect(() => {
+    if (!waiting) return
+    const t = setTimeout(() => setGaveUp(true), 1500)
+    return () => clearTimeout(t)
+  }, [waiting])
+  const reconnecting = waiting && !gaveUp
   useShortcuts()
   useReportWalletConnected()
 
-  // A connected wallet means the visitor is a user: skip the landing page and open the terminal.
+  // A connected wallet means the visitor is a user: skip the landing page and open the Markets page.
   useEffect(() => {
-    if (page === 'home' && isConnected) setPage('trade', { replace: true })
+    if (page === 'home' && isConnected) setPage('markets', { replace: true })
   }, [page, isConnected, setPage])
 
   // The old platform page is part of the admin now.
