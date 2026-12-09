@@ -73,7 +73,16 @@ export function AdminGate({ network }: { network: NetworkConfig }) {
   const { address, isConnected, status } = useAccount()
   const { setPage } = useSettings()
   const [token, setCredential] = useAdminCredential()
-  const reconnecting = status === 'connecting' || status === 'reconnecting'
+  // wagmi stays "reconnecting" until it has tried every connector (WalletConnect included, which can take a long while to start),
+  // even though the wallet that was used last is already back. Wait only while there is still no account to check.
+  const waiting = (status === 'connecting' || status === 'reconnecting') && !address
+  const [gaveUp, setGaveUp] = useState(false)
+  useEffect(() => {
+    if (!waiting) return
+    const t = setTimeout(() => setGaveUp(true), 1500)
+    return () => clearTimeout(t)
+  }, [waiting])
+  const reconnecting = waiting && !gaveUp
   const admin = usePlatformAdmin(isConnected ? address : undefined)
   const isAdmin = admin.data?.admin === true
 
