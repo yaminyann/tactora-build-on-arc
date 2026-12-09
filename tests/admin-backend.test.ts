@@ -258,6 +258,11 @@ describe('what is wrong right now', () => {
     expect(p.find((x) => x.id === 'redis')!.severity).toBe('error')
     expect(p.find((x) => x.id === 'lag-Arc Testnet')!.severity).toBe('warn')
   })
+  test('a network that waits for its order contract address is a setup step, not a failure', () => {
+    const wait = { enabled: true, running: false, lastError: 'Orders contract address is not configured for Arc Mainnet (VITE_ORDERS_ADDRESS_ARC_MAINNET).' }
+    expect(findProblems({ ...healthy, networks: [{ label: 'Arc Mainnet', keeper: wait, indexer: wait }] })).toEqual([])
+    expect(findProblems({ ...healthy, networks: [{ label: 'Arc Testnet', keeper: { enabled: true, running: false, lastError: 'Keeper private key is not set.' }, indexer: { enabled: true, running: true } }] }).map((x) => x.id)).toEqual(['keeper-Arc Testnet'])
+  })
   test('a keeper that an operator paused is not reported as broken; a model with few calls is not judged', () => {
     const p = findProblems({ ...healthy, networks: [{ label: 'Arc', keeper: { enabled: true, paused: true, running: false }, indexer: { enabled: false } }], llm: { enabled: true, calls: 3, failures: 3 } })
     expect(p).toEqual([])

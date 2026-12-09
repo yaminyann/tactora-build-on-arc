@@ -108,6 +108,13 @@ export class StandbyGate {
   }
 }
 
+/** A private key as pasted: trims spaces and quotes, and adds the 0x that wallets such as MetaMask leave out. Null when it is not 64 hex characters. */
+export function normalizePrivateKey(raw: string | undefined): `0x${string}` | null {
+  const v = (raw ?? '').trim().replace(/^["']|["']$/g, '').trim()
+  const hex = v.replace(/^0x/i, '')
+  return /^[0-9a-fA-F]{64}$/.test(hex) ? (`0x${hex}` as `0x${string}`) : null
+}
+
 /**
  * Loads the keeper key. KEEPER_PRIVATE_KEY_FILE (for example a Docker or Kubernetes secret mount)
  * wins over KEEPER_PRIVATE_KEY so the key never has to sit in the process environment.
@@ -126,7 +133,8 @@ export function loadKeeperKey(env: Record<string, string | undefined> = process.
       return { error: `${fileVar} could not be read.` }
     }
   }
-  const key = raw?.trim()
-  if (!key || !/^0x[0-9a-fA-F]{64}$/.test(key)) return { error: 'Keeper private key is missing or malformed.' }
-  return { key: key as `0x${string}` }
+  const key = normalizePrivateKey(raw)
+  if (!raw?.trim()) return { error: 'Keeper private key is not set.' }
+  if (!key) return { error: 'Keeper private key is malformed: it must be 64 hex characters (with or without 0x).' }
+  return { key }
 }

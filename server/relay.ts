@@ -30,7 +30,7 @@ import { ordersAbi } from '../src/trading/ordersAbi'
 import { bridgeReceiverAbi } from '../src/trading/bridgeReceiverAbi'
 import { CHAIN_NAMES, publicClientFor, resolveRpcUrls, transportFor } from './rpc'
 import { getChain } from '../src/onchain-facts'
-import { applyGasFloor } from './keeper-core'
+import { applyGasFloor, normalizePrivateKey } from './keeper-core'
 import { redactSecrets } from './security'
 import { envNamesFor, NETS, ordersAddressFor, type NetKey } from './networks'
 import { RateLimiter } from './scale'
@@ -67,9 +67,9 @@ export function relayerKeyFor(net: NetKey, env: Env = process.env, read: (p: str
       return { error: `RELAYER_PRIVATE_KEY_FILE_${suffix} could not be read.` }
     }
   }
-  const key = raw?.trim()
-  if (!key) return { error: `RELAYER_PRIVATE_KEY_${suffix} is not set.` }
-  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) return { error: `RELAYER_PRIVATE_KEY_${suffix} is malformed.` }
+  if (!raw?.trim()) return { error: `RELAYER_PRIVATE_KEY_${suffix} is not set.` }
+  const key = normalizePrivateKey(raw)
+  if (!key) return { error: `RELAYER_PRIVATE_KEY_${suffix} is malformed: it must be 64 hex characters (with or without 0x).` }
   return { key: key as Hex }
 }
 
