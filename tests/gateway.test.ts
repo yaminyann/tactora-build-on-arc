@@ -5,7 +5,7 @@ import { normalizeZeroEx } from '../server/gateway/zeroex'
 import type { GatewayQuote, GatewayRequest, ProviderResult, QuoteProvider } from '../server/gateway/types'
 import { Alerter } from '../server/alerts'
 import { renderPrometheus } from '../server/prometheus'
-import { applyGasFloor, expectedFeeUsdc6, gasCostUsdc6, isProfitable, loadKeeperKey, NonceTracker, StandbyGate } from '../server/keeper-core'
+import { applyGasFloor, expectedFeeUsdc6, gasCostUsdc6, isProfitable, loadKeeperKey, NonceTracker, normalizePrivateKey, StandbyGate } from '../server/keeper-core'
 import { resolveRpcUrls } from '../server/rpc'
 
 const USDC = '0x3600000000000000000000000000000000000000'
@@ -301,6 +301,15 @@ describe('keeper core', () => {
     const bad = loadKeeperKey({ KEEPER_PRIVATE_KEY: 'nope' })
     expect(bad.key).toBeUndefined()
     expect(JSON.stringify(bad)).not.toContain('nope')
+  })
+
+  test('a key pasted from a wallet works without 0x, in quotes or with spaces; an empty one says it is not set', () => {
+    const hex = 'ab'.repeat(32)
+    for (const raw of [hex, `0x${hex}`, `  ${hex}
+`, `"${hex}"`, `'0x${hex}'`]) expect(loadKeeperKey({ KEEPER_PRIVATE_KEY: raw }).key).toBe(`0x${hex}` as `0x${string}`)
+    expect(loadKeeperKey({ KEEPER_PRIVATE_KEY: '' }).error).toContain('not set')
+    expect(loadKeeperKey({ KEEPER_PRIVATE_KEY: hex.slice(2) }).error).toContain('64 hex characters')
+    expect(normalizePrivateKey(undefined)).toBeNull()
   })
 })
 

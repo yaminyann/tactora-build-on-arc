@@ -196,12 +196,6 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     return null
   }
   const net = parseNetKey(process.env.KEEPER_NETWORK)
-  const loaded = loadKeeperKey(process.env, undefined, net)
-  if (!loaded.key) {
-    status.lastError = loaded.error ?? 'Keeper private key is missing or malformed.'
-    return null
-  }
-  const pk = loaded.key
   const mainnet = net === 'arc'
   const chain = mainnet ? arc : arcTestnet
   const compassChain = mainnet ? 'Arc' : 'Arc_Testnet'
@@ -211,6 +205,12 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     status.lastError = `Orders contract address is not configured for ${mainnet ? 'Arc mainnet (VITE_ORDERS_ADDRESS_ARC_MAINNET)' : 'Arc Testnet (VITE_ORDERS_ADDRESS_ARC_TESTNET)'}.`
     return null
   }
+  const loaded = loadKeeperKey(process.env, undefined, net)
+  if (!loaded.key) {
+    status.lastError = loaded.error ?? 'Keeper private key is missing or malformed.'
+    return null
+  }
+  const pk = loaded.key
   const role = process.env.KEEPER_ROLE === 'standby' ? 'standby' : 'primary'
   // A standby watches every item; sharding only applies to primaries.
   const shardCount = role === 'standby' ? 1 : envInt('KEEPER_SHARD_COUNT', 1, 1, 256)

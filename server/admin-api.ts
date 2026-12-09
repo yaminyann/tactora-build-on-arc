@@ -122,6 +122,9 @@ export interface Problem {
   message: string
 }
 
+/** A worker that waits for the order contract address of a network has nothing to do yet: that is a setup step, not a failure. */
+const waitsForContract = (w: Record<string, unknown>) => /not configured/i.test(String(w.lastError ?? ''))
+
 /** What is wrong right now, in plain words, from the facts the overview already holds. An empty list means everything checked is fine. */
 export function findProblems(f: {
   database: { ok: boolean; kind?: string } | undefined
@@ -143,9 +146,9 @@ export function findProblems(f: {
   for (const n of f.networks) {
     const k = n.keeper ?? {}
     const i = n.indexer ?? {}
-    if (k.enabled === true && k.paused !== true && k.running !== true) out.push({ id: `keeper-${n.label}`, severity: 'error', message: `${n.label}: the keeper is not running, so orders will not execute.` })
+    if (k.enabled === true && k.paused !== true && k.running !== true && !waitsForContract(k)) out.push({ id: `keeper-${n.label}`, severity: 'error', message: `${n.label}: the keeper is not running, so orders will not execute.` })
     if (typeof k.balanceUsdc === 'number' && k.balanceUsdc >= 0 && k.balanceUsdc < 1) out.push({ id: `keeper-gas-${n.label}`, severity: 'warn', message: `${n.label}: the keeper wallet holds ${k.balanceUsdc.toFixed(2)} USDC, which is low for gas.` })
-    if (i.enabled === true && i.paused !== true && i.running !== true) out.push({ id: `indexer-${n.label}`, severity: 'error', message: `${n.label}: the indexer is not running, so history and reports go stale.` })
+    if (i.enabled === true && i.paused !== true && i.running !== true && !waitsForContract(i)) out.push({ id: `indexer-${n.label}`, severity: 'error', message: `${n.label}: the indexer is not running, so history and reports go stale.` })
     if (typeof i.lagBlocks === 'number' && i.lagBlocks > 200) out.push({ id: `lag-${n.label}`, severity: 'warn', message: `${n.label}: the indexer is ${i.lagBlocks} blocks behind the chain.` })
   }
   if (f.llm.enabled && f.llm.calls >= 5 && f.llm.failures / f.llm.calls >= 0.5) out.push({ id: 'llm-failing', severity: 'error', message: `The chat model failed ${f.llm.failures} of ${f.llm.calls} calls today.` })
@@ -296,13 +299,13 @@ export function createAdminApi(d: AdminDeps) {
       await run(`keeper-${n.chainId}`, `${n.label} keeper`, async () => {
         if (k.running !== true) throw new Error(k.paused === true ? 'paused by an operator' : String(k.lastError ?? 'not running'))
         return `running${typeof k.balanceUsdc === 'number' && k.balanceUsdc >= 0 ? `, wallet ${k.balanceUsdc.toFixed(2)} USDC` : ''}`
-      }, k.enabled === true || k.worker === true ? undefined : 'Keeper is off for this network')
+      }, waitsForContract(k) ? 'Waiting for the order contract address of this network' : k.enabled === true || k.worker === true ? undefined : 'Keeper is off for this network')
       await run(`indexer-${n.chainId}`, `${n.label} indexer`, async () => {
         if (i.running !== true) throw new Error(i.paused === true ? 'paused by an operator' : String(i.lastError ?? 'not running'))
         const lag = typeof i.lagBlocks === 'number' ? i.lagBlocks : null
         if (lag !== null && lag > 200) throw new Error(`${lag} blocks behind`)
         return lag === null ? 'running' : `running, ${lag} blocks behind`
-      }, i.enabled === true || i.worker === true ? undefined : 'Indexer is off for this network')
+      }, waitsForContract(i) ? 'Waiting for the order contract address of this network' : i.enabled === true || i.worker === true ? undefined : 'Indexer is off for this network')
     }
     await run('markets', 'Coin data (Arc pools)', async () => {
       const v = await d.markets(5042)
