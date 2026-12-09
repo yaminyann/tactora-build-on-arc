@@ -50,7 +50,7 @@ USDC is the gas token on Arc. There are two ways to pay:
 
 ## 2. Agent chat model (OpenRouter, Gemini, OpenAI, or your own)
 
-The Agent understands plain wording with built-in rules first, for free, in the browser. Only wording the rules cannot read goes to a model. The model sees only the user's message and token symbols. Whatever it answers must still pass the strict command parser, and every plan is read back and waits for a yes.
+The Agent understands plain wording with built-in rules first, for free, in the browser. Only wording the rules cannot read goes to a model. The model sees the user's message, the token symbols, a few recent chat lines and, unless the trader switches it off, a small snapshot of what they hold (symbols, rounded amounts, order counts, last command), never the address. Whatever it answers must still pass the strict command parser, and every plan is read back and waits for a yes.
 
 The admin chooses the model in the app: **Platform page, Agent chat model**. That needs a platform admin wallet (or `ADMIN_TOKEN`). You can also paste the keys on the same page (see below). There you pick a primary provider and model, and optionally a second one that is used only if the first fails or runs out of quota. Keys are never stored in the browser or in the config file: the page shows which providers have a key on the server and nothing else.
 

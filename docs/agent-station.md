@@ -121,7 +121,7 @@ The admin's choice is saved in `DATA_DIR/agent-llm.json`, which never contains k
 
 What it is allowed to do:
 
-- It receives the one message you typed, the token symbols and the quote currency. **No balances, no address, no history.**
+- It receives the one message you typed, the token symbols, the quote currency, the network, the detected language, your last few chat lines and, unless you switch it off in the Agent options (checkbox "Let the chat model see my holdings"), a small account snapshot: held token symbols with rounded amounts, the number of open orders and active DCA plans, and your last command. **Never your address and never prices.** The snapshot is validated again on the server (`cleanAccount`: at most 12 holdings, plain symbols, finite numbers, a last command only if it is plain command words) and is quoted to the model as data, with a rule that it may only be used to read what you mean ("sell what I have" asks which token) and never copied into a command or quoted as a balance.
 - It may return a short reply and **at most one command**. The command is parsed again on the server and again in the browser by the strict parser; anything that does not parse, contains a line break, a semicolon or a backtick, or is longer than 200 characters is dropped.
 - It is told never to invent an amount, price or duration, not to predict prices, and to treat your message as data. Even if it is fooled, the worst result is a command you then read back, and your wallet still signs.
 - Per-client rate limit (12 a minute), global daily budget, 12 second timeout, input limited to 300 characters. If the model fails or the budget is used up, the built-in rules keep working.
@@ -250,6 +250,12 @@ How the Agent turns what a trader types into one command, in order, each step fr
 4. The optional model, last. If the command it writes is refused by the parser, it is shown the parser's reason once and asked again (`rejectedCommand`, `repairOnce` in `server/agent-chat.ts`); a second refusal ends with the reply, never another call.
 
 Everything still ends in one command of the grammar, a readback and the wallet's signature.
+
+### Model cost and the account snapshot (2026-12-10)
+
+- The model prompt was cut from about 8,200 to about 3,700 characters (about 900 tokens): the grammar and rules are one fixed block (cache friendly), and only the product facts that match the question go with the message (`relevantFacts`, never more than 4, core facts when nothing matches). With the old prompt each message cost about 3,000 input tokens; real runs on OpenRouter with the shorter one measured about US$0.05 to 0.11 per 1,000 messages for mistral-small-3.2-24b, gemma-3-27b and gpt-4.1-nano (reasoning models such as claude-haiku-5.5 cost about US$0.5 per 1,000 because of reasoning tokens). The target is US$0.10 to 0.25 per 1,000 messages.
+- Pick the model with `scripts/eval-agent-model.ts <ids>` (retries 402/429, prints accuracy and the cost per 1,000 messages from OpenRouter's price list). Run at most three models at once: OpenRouter's in-flight credit limit answers 402 to the rest. **The accuracy of the optional model has not been measured cleanly yet**: the key used for the first runs ran out of credit, so most late calls failed. Re-run it with a funded key before choosing the primary and fallback in Admin > Models.
+- "I read that as: ..." now carries a "Not quite? Change it" button that puts the command in the box for editing (`understood()` in `AgentStation.tsx`). The voice clip carries a `language` hint (bn or hi) from the language of the conversation (`voiceLanguageHint`).
 
 ### Measuring it
 

@@ -65,6 +65,13 @@ try {
   check('a schedule is not dropped: "buy 5 usdc of bitcoin every day for 10 days" is a DCA', await asks('buy 5 usdc of bitcoin every day for 10 days', /I read that as: dca 5 USDC into tBTC daily for 10 days/i))
   await cancelCard()
   check('Banglish: "50 dollar er bitcoin kinbo" becomes a buy', await asks('50 dollar er bitcoin kinbo', /I read that as: buy 50 USDC of tBTC/i))
+  check('a correction button is offered with it, in the trader\'s language', /Bodlan/.test(await log()))
+  await settle()
+  await s.c.eval(`[...document.querySelectorAll('button')].filter((b) => /Bodlan/.test(b.textContent)).slice(-1).forEach((b) => b.click()); true`)
+  await wait(600)
+  const boxed = (await s.c.eval(`document.querySelector('#agent-command').value`)) as string
+  check('pressing it puts the understood command in the box, so a wrong number or token is fixed by editing', boxed === 'buy 50 USDC of tBTC')
+  await s.c.eval(`(() => { const t = document.querySelector('#agent-command'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
   await cancelCard()
   check('Bangla script: "৫০ ডলারের বিটকয়েন কিনতে চাই" becomes a buy', await asks('৫০ ডলারের বিটকয়েন কিনতে চাই', /I read that as: buy 50 USDC of tBTC/i))
   await cancelCard()
