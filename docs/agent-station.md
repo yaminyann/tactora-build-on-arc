@@ -143,6 +143,28 @@ One sentence can set up several orders. The chat reads it into one command of th
 
 Arithmetic lives in `src/trading/agent/strategies.ts` (integers only, no floating point), the plans in `strategyPlans.ts`, the reading of plain words in `chat.ts`. Tests: `agent-strategies`, `agent-advanced`, `agent-strategy-chat` and `agent-strategy-plans` (the plans are built against fake chain data, so a wrong sign or a lost unit shows up as a failing test). Browser check: `scripts/verify-agent-strategies.ts` (six prompts, no Confirm pressed, the chain proves nothing was created).
 
+## Strategy history and the database
+
+The Agent page has four parts: Agent Chat, Strategy Builder, Strategy History and Options (the permission and commands column; a tab of its own on phones, beside the chat from the `lg` width). Each panel scrolls inside itself.
+
+Strategy History lists every strategy of the wallet on the chosen network, newest change first, six per page, with a status filter (All, Active, Paused, Draft, Completed, Cancelled, each with its count) and a per-strategy **Activity** log (created, activation requested, activated, paused, resumed, cancelled, completed, orders found on chain, fills, problems).
+
+Where it is kept: in the browser (works with no backend) and, after the wallet has signed in for the chat, in the database (`agent_strategies`, `agent_strategy_logs`, schema v6). On sign-in the account is read and merged by `updatedAt` and anything the account lacks is sent; later changes are sent as they happen, and a dropped network keeps them queued. An id belongs to the first wallet that saved it. Deleting hides a strategy; its log stays. API (wallet session in the `Authorization` header): `GET /api/strategies?chainId=&status=&page=&limit=`, `POST /api/strategies`, `PUT|DELETE /api/strategies/:id`, `GET|POST /api/strategies/logs`. Only data is stored: no key, signature or permission.
+
+## Strategy Studio (Agent page, "Strategy Builder")
+
+The Agent page has a two-way toggle: **Agent Chat** and **Strategy Builder** (the choice is kept for the tab). A strategy is plain data (`src/trading/agent/strategy.ts`) that compiles to the strict command grammar above. It adds no contract feature and never skips the readback or the wallet signature.
+
+- **Schema** (`strategy.ts`, `validateStrategy`): name, summary, pair, entry condition (now, price below or above, % fall or rise from the price at activation, schedule with a price ceiling, ladder), sizing (USDC, % of holding or tokens, max per execution, max total budget), exits and risk (take-profit %, stop-loss %, max slippage %, expiry), execution mode (immediate, scheduled, conditional, escrow; derived from the rules and checked, never trusted) and cooldown. Unknown fields are dropped, numbers are range checked, a buy with exits needs both exits, a DCA needs a schedule and at least 2 runs, a budget must cover the spend, and stop-buy and scheduled sells are refused with the reason.
+- **Sentences** (`strategyNl.ts`): English, Bangla, Banglish, Hindi and Hinglish, by fixed rules (no model). A sentence with several rules ("buy 20 USDC of ETH if it drops 5%, take profit +12%, stop loss -4%", "5 USDC every day for 30 days only below 90000") becomes a **strategy card** in the chat: every rule, the estimated fees, what the wallet will be asked to sign, risk notes and what was assumed. A missing piece gets a question, never a guess. Commands with their own parsers (dca, bracket, twap, ladder, protective orders) stay as they were.
+- **Builder** (`StrategyStudio.tsx`): templates (Dip Hunter, Smart DCA, Breakout / Profit Lock, USDC Accumulator), a "describe it in words" box that refines the same draft, and WHEN / THEN / GUARDRAILS blocks. Empty, negative and text amounts, bad thresholds and an unknown token show an error under the field and keep Save and Activate off. The preview recomputes on every key.
+- **Checks before activation** (`strategyChecks.ts`): no wallet, no contract on the network, no permission or the scope is off, limits per command and per day, balance, the contract's minimum order and DCA limits, a missing price, a ceiling or stop on the wrong side of the price, Settings slippage above the strategy's, high slippage and expiry mismatch (warnings), a duplicate. A block turns Activate off and names the fix; a warning is shown and allowed.
+- **Activation and control** (`useStrategyRunner.ts`, `strategyExec.ts`): Activate builds ONE combined confirmation card (all steps in order, stops at the first failure, never auto-runs whatever the permission mode says); only its Confirm button signs. Levels that depend on "now" are fixed from the oracle price read at that moment. **Pause**: a DCA plan is paused on chain; an order-based strategy cancels its orders (the contract cannot pause an order), returns the funds and keeps the rules, so "Activate again" places them for a fresh review. **Resume** (DCA) and **Cancel and refund** use the same card path. Every action has an in-flight id guard, repeated lifecycle steps are no-ops, and the wallet's orders are re-read before a stop is built.
+- **Saved list** (`strategyStore.ts`): per network in `localStorage` (`tactora-strategies-v1:<chainId>`), grouped Active, Paused, Draft and waiting for approval, Completed and cancelled, with parameters, budget, execution count ("0 of 1 order filled"), the linked order and DCA ids, and Edit, Pause, Resume, Cancel and refund, Duplicate and Delete (two taps). The list follows the chain: fills, cancels and expiries made elsewhere update it. An unsaved builder draft survives a reload and a page change in the tab (`sessionStorage`). Strategies are not stored on the server.
+- **Chat follow-ups**: after a proposal the chips are Activate, Edit in builder, My strategies; after creation My strategies, Pause it, Cancel it. The words `my strategies` and `edit|activate|pause|resume|cancel strategy` act on the newest strategy.
+
+Honest limits: pausing an order-based strategy cancels its orders (see above); Rebalance is a sell then a buy, two swaps on one card; "% change" is measured from the price at activation, not over a time window; a strategy runs only while its orders sit on chain (nothing runs off-chain). Tests: `tests/agent-strategy-builder.test.ts` (91). Browser check: `scripts/verify-agent-strategy.ts` (`LIFECYCLE=1` runs a real 1 USDC strategy on Arc Testnet through Active, Pause, Cancel and refund).
+
 ## Commands
 
 | What | Example |
@@ -203,7 +225,8 @@ After that, commands inside the permission do not ask for permission again. The 
 | `src/trading/agent/parser.ts` | Text to intent. Pure, covered by `tests/agent.test.ts` |
 | `src/trading/agent/engine.ts` | Intent to plan (validation, quotes, oracle) and plan to transactions |
 | `src/trading/agent-permission.ts` | Grant, limits, scopes, daily usage, the gate. Pure, tested |
-| `src/components/AgentStation.tsx` | Chat, confirmation cards, permission panel |
+| `src/components/AgentStation.tsx` | Chat, confirmation cards, permission panel, the Chat / Builder toggle |
+| `src/components/StrategyStudio.tsx`, `src/trading/agent/strategy*.ts`, `useStrategyEnv.ts`, `useStrategyRunner.ts` | Strategy Studio: schema, sentences, store, checks, lifecycle, builder UI |
 | `src/trading/agent/voice.ts`, `server/agent-voice.ts` | Microphone recorder, spoken replies, and the transcription endpoint |
 | `src/trading/agent/lang.ts` | Language detection, other-language look-ups, reply templates (en, bn, banglish, hi, hinglish) |
 | `src/trading/agent/fees.ts` | Fee breakdown and the small-order test for the confirmation card |

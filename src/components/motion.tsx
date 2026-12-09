@@ -40,7 +40,7 @@ export function PageFade({ children, pageKey, className }: { children: ReactNode
   }, [pageKey])
   if (!animate) return <div key={pageKey} className={className}>{children}</div>
   return (
-    <motion.div key={pageKey} className={className} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.22, ease: 'easeOut' }}>
+    <motion.div key={pageKey} className={className} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16, ease: 'easeOut' }}>
       {children}
     </motion.div>
   )

@@ -40,7 +40,7 @@ export async function openDb(url: string = defaultDatabaseUrl()): Promise<Db> {
 }
 
 /** Bump when a migration step is added below. */
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 export async function migrate(db: Db, postgres = false): Promise<void> {
   if (postgres) {
@@ -121,6 +121,32 @@ async function applyMigrations(db: Db): Promise<void> {
   await db`create index if not exists agent_events_at on agent_events (at desc)`
   await db`create index if not exists agent_events_kind_at on agent_events (kind, at desc)`
   await db`create index if not exists agent_events_wallet_at on agent_events (wallet, at desc)`
+  // v6: Strategy Studio. Strategies and their execution log, per wallet and network. A strategy is hidden (removed = 1), never dropped, so its log stays.
+  await db`create table if not exists agent_strategies (
+    id text primary key,
+    wallet_address text not null,
+    chain_id integer not null,
+    status text not null,
+    name text not null,
+    data_json text not null,
+    created_at bigint not null,
+    updated_at bigint not null,
+    removed integer not null default 0
+  )`
+  await db`create index if not exists agent_strategies_wallet on agent_strategies (wallet_address, chain_id, removed, updated_at desc)`
+  await db`create index if not exists agent_strategies_status on agent_strategies (wallet_address, chain_id, status, updated_at desc)`
+  await db`create table if not exists agent_strategy_logs (
+    id text primary key,
+    strategy_id text not null,
+    wallet_address text not null,
+    chain_id integer not null,
+    kind text not null,
+    message text not null,
+    meta_json text not null default '{}',
+    created_at bigint not null
+  )`
+  await db`create index if not exists agent_strategy_logs_strategy on agent_strategy_logs (strategy_id, created_at desc)`
+  await db`create index if not exists agent_strategy_logs_wallet on agent_strategy_logs (wallet_address, chain_id, created_at desc)`
   await db`insert into meta (key, value) values ('schema_version', ${String(SCHEMA_VERSION)}) on conflict (key) do update set value = excluded.value`
 }
 

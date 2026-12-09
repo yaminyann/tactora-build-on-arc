@@ -19,6 +19,7 @@ import { PageFade } from '@/components/motion'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { Skeleton } from '@/components/ui'
 import { useShortcuts } from '@/lib/shortcuts'
+import { useReportWalletConnected } from '@/wallet/report'
 import { ConnectDialogProvider } from '@/wallet/ConnectDialog'
 
 function Shell() {
@@ -27,6 +28,7 @@ function Shell() {
   const network = NETWORKS[networkKey]
   const reconnecting = status === 'connecting' || status === 'reconnecting'
   useShortcuts()
+  useReportWalletConnected()
 
   // A connected wallet means the visitor is a user: skip the landing page and open the terminal.
   useEffect(() => {
@@ -60,7 +62,14 @@ function Shell() {
         Skip to content
       </a>
       <Header network={network} />
-      <main id="main" className={fitWindow ? 'h-[calc(100dvh-4rem)] w-full overflow-hidden px-3 pb-[5.5rem] sm:px-6 md:h-[calc(100dvh-76px)] md:pb-3 lg:px-8' : `w-full px-3 pt-2 sm:px-6 lg:px-8 ${isConnected ? 'pb-28 md:pb-8' : 'pb-6'}`}>
+      <main
+        id="main"
+        className={
+          fitWindow
+            ? 'h-[calc(100dvh-3.5rem-env(safe-area-inset-top))] w-full overflow-hidden px-3 pb-[5.5rem] sm:px-6 md:pb-3 lg:px-8'
+            : `w-full overflow-x-clip px-3 pt-2 sm:px-6 lg:px-8 ${showLanding ? 'pb-6' : 'pb-28 md:pb-6'}`
+        }
+      >
         <PageFade key={page} pageKey={page} className={fitWindow ? 'h-full' : undefined}>
             <ErrorBoundary resetKey={page}>
               {page === 'home' && (reconnecting ? <Skeleton className="h-[60vh]" /> : showLanding ? <Landing /> : null)}
@@ -73,7 +82,8 @@ function Shell() {
             </ErrorBoundary>
         </PageFade>
       </main>
-      {!isConnected && !fitWindow && <Footer />}
+      {/* The footer belongs to the landing page only: every other page is a focused app screen with nothing under it. */}
+      {showLanding && <Footer />}
       <BottomNav />
       <BridgeDrawer network={network} />
       {toasts !== 'off' && <Toaster position={toastPosition} offset={toastPosition === 'top-center' ? 64 : 76} duration={5000} theme={theme} />}

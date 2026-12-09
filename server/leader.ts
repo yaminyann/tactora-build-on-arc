@@ -4,12 +4,14 @@
  * the lock expires and a standby takes over within the TTL. Without Redis every process is its own leader.
  */
 import { randomBytes } from 'node:crypto'
-import { releaseLock, renewLock, tryLock } from './redis'
+import { redis, redisConfigured, releaseLock, renewLock, tryLock } from './redis'
 
 export class LeaderElection {
   private timer: ReturnType<typeof setInterval> | null = null
   private leader = false
   private busy = false
+  /** When the lock was last confirmed ours. During a Redis outage a leader keeps working until a TTL has passed since this. */
+  private confirmedAt = 0
   readonly id = randomBytes(8).toString('hex')
 
   constructor(
@@ -50,11 +52,22 @@ export class LeaderElection {
     if (this.busy) return
     this.busy = true
     try {
-      const now = this.leader ? await renewLock(this.name, this.id, this.ttlMs) : await tryLock(this.name, this.id, this.ttlMs)
+      // Redis not answering is not the same as the lock being taken. A leader that cannot reach Redis keeps going for one TTL (nobody
+      // else can have won the lock in that time, and the lock key would have expired by then anyway), then stands down.
+      const reachable = !redisConfigured() || (await redis()) !== null
+      let now: boolean
+      if (!reachable) now = this.leader && Date.now() - this.confirmedAt < this.ttlMs
+      else {
+        now = this.leader ? await renewLock(this.name, this.id, this.ttlMs) : await tryLock(this.name, this.id, this.ttlMs)
+        if (now) this.confirmedAt = Date.now()
+      }
       if (now !== this.leader) {
         this.leader = now
         this.onChange(now)
       }
+    } catch (e) {
+      // Never let one failed round become an unhandled rejection: the next round tries again.
+      console.error(`[leader:${this.name}] election round failed: ${e instanceof Error ? e.message.slice(0, 160) : 'unknown error'}`)
     } finally {
       this.busy = false
     }

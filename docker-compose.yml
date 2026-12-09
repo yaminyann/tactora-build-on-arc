@@ -17,8 +17,17 @@
 # plain docker compose). Secrets (ADMIN_TOKEN, KEEPER_PRIVATE_KEY, database and Redis passwords, API keys) only reach the
 # containers that need them. Full guide: docs/deployment-coolify.md and docs/mainnet-runbook.md
 
+# Every service: restart on any crash or reboot, a real init process (clean signals, no zombies), time to stop cleanly (a keeper hands
+# its leader lock back on SIGTERM), and log rotation so the disk never fills up (5 files of 10 MB per service).
 x-restart: &restart
   restart: unless-stopped
+  init: true
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
 
 # What the three Bun services share. KEEPER_PRIVATE_KEY is NOT here: only keeper-worker gets it.
 x-backend-env: &backend-env
@@ -61,6 +70,13 @@ x-keeper-env: &keeper-env
   KEEPER_MIN_BALANCE_USDC: ${KEEPER_MIN_BALANCE_USDC:-1}
   # Empty = default (on for mainnet, off for testnet). Set false when the keeper fee is very low and you accept paying the gas.
   KEEPER_REQUIRE_PROFIT: ${KEEPER_REQUIRE_PROFIT:-}
+  # The worker ends itself (and Docker restarts it) when no tick finishes for this long. Not-yet-started work is retried every
+  # WORKER_START_RETRY_MS, doubling up to 5 minutes.
+  WORKER_STALL_MS: ${WORKER_STALL_MS:-180000}
+  WORKER_START_RETRY_MS: ${WORKER_START_RETRY_MS:-15000}
+  KEEPER_BACKOFF_BASE_MS: ${KEEPER_BACKOFF_BASE_MS:-5000}
+  KEEPER_BACKOFF_MAX_MS: ${KEEPER_BACKOFF_MAX_MS:-60000}
+  KEEPER_REFRESH_TEST_FEEDS: ${KEEPER_REFRESH_TEST_FEEDS:-}
 
 x-indexer-env: &indexer-env
   <<: *backend-env
@@ -188,6 +204,8 @@ services:
       # Per-client rate limits are multiplied by this (2 doubles every limit). Long-lived streams close after this many idle seconds.
       RATE_LIMIT_SCALE: ${RATE_LIMIT_SCALE:-1}
       HTTP_IDLE_TIMEOUT_S: ${HTTP_IDLE_TIMEOUT_S:-90}
+      # Largest request body the API reads (a voice clip is the biggest real one).
+      MAX_REQUEST_BODY_BYTES: ${MAX_REQUEST_BODY_BYTES:-4194304}
       # Platform fee on browser market swaps (0 = off, max 100 = 1%). Needs a recipient address when > 0.
       PLATFORM_FEE_BPS: ${PLATFORM_FEE_BPS:-0}
       PLATFORM_FEE_RECIPIENT: ${PLATFORM_FEE_RECIPIENT:-}

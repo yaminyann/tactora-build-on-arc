@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react'
-import { Activity, ArrowDownToLine, BarChart3, Bot, Cpu, FileCode2, KeyRound, LayoutDashboard, LogOut, Mic, ScrollText, Server, Users } from 'lucide-react'
+import { Activity, ArrowDownToLine, BarChart3, Bot, Coins, Cpu, FileCode2, Fingerprint, KeyRound, LayoutDashboard, LogOut, Mic, ScrollText, Server, Users } from 'lucide-react'
 import { clsx } from 'clsx'
 import { NETWORKS, type NetworkConfig, type NetworkKey } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
@@ -11,12 +11,14 @@ import { ApiKeys } from '../Platform'
 import { AgentChatTab } from './AgentChat'
 import { BridgeTab } from './Bridge'
 import { LogsTab } from './Logs'
+import { MarketsTab } from './Markets'
 import { ModelsTab } from './Models'
 import { OverviewTab } from './Overview'
 import { ADMIN_TABS, adminHash, useAdminRoute, type AdminTab } from './route'
 import { StatisticsTab } from './Statistics'
 import { UsersTab } from './Users'
 import { VoiceTab } from './Voice'
+import { WalletsTab } from './Wallets'
 
 const NAV: { group: string; items: { id: AdminTab; label: string; hint: string; icon: typeof Activity }[] }[] = [
   {
@@ -32,6 +34,8 @@ const NAV: { group: string; items: { id: AdminTab; label: string; hint: string; 
       { id: 'users', label: 'Users', hint: 'Every wallet, with its orders, swaps, profit and agent use', icon: Users },
       { id: 'stats', label: 'Statistics', hint: 'Volume, revenue, orders, DCA and swaps', icon: BarChart3 },
       { id: 'bridge', label: 'Bridge', hint: 'Deposits, fees earned and the bridge receiver', icon: ArrowDownToLine },
+      { id: 'wallets', label: 'Wallets', hint: 'Passkey and other wallets: connections, failures, gasless relayers', icon: Fingerprint },
+      { id: 'markets', label: 'Coin data', hint: 'Listed coins, pools, data services and a live check', icon: Coins },
     ],
   },
   {
@@ -122,6 +126,12 @@ export function AdminDashboard({ network, token, address, onSignOut }: { network
       break
     case 'bridge':
       body = <BridgeTab token={token} network={network.key} go={go} />
+      break
+    case 'wallets':
+      body = <WalletsTab token={token} />
+      break
+    case 'markets':
+      body = <MarketsTab token={token} />
       break
     case 'agent':
       body = <AgentChatTab token={token} />

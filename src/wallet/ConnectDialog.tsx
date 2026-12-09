@@ -1,4 +1,5 @@
-import { passkeyErrorMessage } from './passkeyErrors'
+import { passkeyErrorCode, passkeyErrorMessage } from './passkeyErrors'
+import { reportWallet } from './report'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAccount, useConfig, useConnect, useDisconnect, useSwitchChain, type Connector } from 'wagmi'
 import { Check, ChevronRight, Copy, ExternalLink, Fingerprint, Loader2, Wallet, X } from 'lucide-react'
@@ -10,7 +11,7 @@ import { useBalances } from '@/trading/hooks'
 import { formatToken } from '@/trading/math'
 import { NETWORKS } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
-import { circleEnabled, circleKeyMatchesChain, rememberPasskeyName, requestPasskey, setSessionCredential, sponsorGas } from './circle'
+import { checkPasskeyDomain, circleEnabled, circleKeyMatchesChain, passkeyDomainMessage, type PasskeyDomainCheck, rememberPasskeyName, requestPasskey, setSessionCredential, sponsorGas } from './circle'
 import { CIRCLE_CONNECTOR_ID } from './circleConnector'
 import { useWalletName } from './useWalletName'
 import { clearChatSession } from '@/trading/agent/chatStore'
@@ -77,6 +78,16 @@ function PasskeyPanel({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const supported = typeof window !== 'undefined' && 'PublicKeyCredential' in window
   const keyFits = circleKeyMatchesChain(network.chainId)
+  // Asked once when the panel opens (read only): is this address allowed for the Client Key, and are its passkeys for this address?
+  const [domain, setDomain] = useState<PasskeyDomainCheck | null>(null)
+  useEffect(() => {
+    let live = true
+    void checkPasskeyDomain().then((r) => live && setDomain(r))
+    return () => {
+      live = false
+    }
+  }, [])
+  const domainProblem = domain ? passkeyDomainMessage(domain) : null
 
   const passkey = async (mode: 'register' | 'login') => {
     setError(null)
@@ -85,8 +96,10 @@ function PasskeyPanel({ onDone }: { onDone: () => void }) {
       return
     }
     setBusy(mode)
+    const started = Date.now()
     try {
       const credential = await requestPasskey(mode, name)
+      reportWallet({ connector: 'passkey', action: mode, ok: true, ms: Date.now() - started })
       // The name given at creation is what the app shows for this wallet from now on (this device remembers it).
       if (mode === 'register') rememberPasskeyName(credential.id, name.trim())
       setSessionCredential(credential)
@@ -98,6 +111,7 @@ function PasskeyPanel({ onDone }: { onDone: () => void }) {
       setSessionCredential(null)
       // The full error (with Circle's code and reason) is in the console for the operator.
       console.error('[passkey wallet]', e)
+      reportWallet({ connector: 'passkey', action: mode, ok: false, ms: Date.now() - started, error: passkeyErrorCode(e) })
       setError(passkeyErrorMessage(e))
     } finally {
       setBusy(null)
@@ -120,6 +134,10 @@ function PasskeyPanel({ onDone }: { onDone: () => void }) {
         {!keyFits ? (
           <Notice tone="warn" title={network.isTestnet ? 'Passkeys need a test key on Testnet' : 'Passkeys are not set up for Mainnet yet'}>
             {network.isTestnet ? 'This site uses a live Circle key, which Circle accepts on Mainnet only.' : 'This site uses a Circle test key, which works on Testnet only. The operator must add a live Client Key for Mainnet. Switch to Testnet to use the passkey wallet now.'}
+          </Notice>
+        ) : domainProblem ? (
+          <Notice tone="warn" title={domainProblem.title}>
+            {domainProblem.body}
           </Notice>
         ) : !supported ? (
           <Notice tone="warn" title="Passkeys are not available here">

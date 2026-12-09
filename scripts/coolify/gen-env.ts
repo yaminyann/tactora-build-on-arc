@@ -36,6 +36,13 @@ function readLocal(): Record<string, string> {
   return map
 }
 const local = readLocal()
+// The bridge receiver is not tied to an order-contract version, so it may come from the v4 stack file when .env does not have it.
+if (!template && existsSync('.env.v4')) {
+  for (const line of readFileSync('.env.v4', 'utf8').split(String.fromCharCode(10))) {
+    const m = /^(VITE_BRIDGE_RECEIVER_(?:ADDRESS|DEPLOY_TX)_ARC_TESTNET)=(.+)$/.exec(line.trim())
+    if (m && !local[m[1]]) local[m[1]] = m[2]
+  }
+}
 const carry = (k: string, fallback = '') => (template ? fallback : local[k] || fallback)
 
 if (existsSync(out) && !flag('--force') && !template) {
@@ -50,7 +57,7 @@ const secretsKey = secret(32, 'run: openssl rand -hex 32')
 const pgPassword = secret(24, 'run: openssl rand -hex 24')
 const redisPassword = secret(24, 'run: openssl rand -hex 24')
 // One keeper wallet per network, never shared: a leaked or drained testnet key cannot touch mainnet.
-const keepers = { testnet: { key: carry('KEEPER_PRIVATE_KEY_ARC_TESTNET'), address: '' }, mainnet: { key: carry('KEEPER_PRIVATE_KEY_ARC'), address: '' } }
+const keepers = { testnet: { key: carry('KEEPER_PRIVATE_KEY_ARC_TESTNET') || carry('KEEPER_PRIVATE_KEY'), address: '' }, mainnet: { key: carry('KEEPER_PRIVATE_KEY_ARC'), address: '' } }
 if (flag('--new-keeper-key') && !template) {
   keepers.testnet.key = generatePrivateKey()
   keepers.mainnet.key = generatePrivateKey()
@@ -110,15 +117,16 @@ VITE_ORDERS_DEPLOY_TX_ARC_MAINNET=
 VITE_SWAP_TARGETS_ARC=
 
 # ---- Circle passkey wallet (public, read by the web container at start). Off while the key is empty. -------------------------
-# Console > Keys > Client Keys. Testnet keys start with TEST_API_KEY:, mainnet keys with LIVE_API_KEY:. In the Circle Console set the
-# Passkey Domain to your site's host first. The URL is fixed. Mainnet sponsored gas needs a Gas Station policy in the Console.
-VITE_CIRCLE_CLIENT_KEY=
-VITE_CIRCLE_CLIENT_URL=https://modular-sdk.circle.com/v1/rpc/w3s/buidl
+# Console > API and Client Keys. Testnet keys start with TEST_CLIENT_KEY:, mainnet keys with LIVE_CLIENT_KEY:. In the Circle Console the key's
+# Allowed Domain and the Passkey Domain Name must BOTH be your site's host (the same value): the login dialog checks it and says what to change.
+# The URL is fixed. Mainnet sponsored gas needs a Gas Station policy in the Console.
+VITE_CIRCLE_CLIENT_KEY=${carry('VITE_CIRCLE_CLIENT_KEY')}
+VITE_CIRCLE_CLIENT_URL=${carry('VITE_CIRCLE_CLIENT_URL', 'https://modular-sdk.circle.com/v1/rpc/w3s/buidl')}
 VITE_CIRCLE_SPONSOR_GAS=${mainnet ? 'true' : ''}
 
 # ---- WalletConnect (phone wallets by QR code; public, read by the web container at start). Off while empty. ----
 # Free project id from https://cloud.reown.com . Add your site's domain to its allow list.
-VITE_WALLETCONNECT_PROJECT_ID=
+VITE_WALLETCONNECT_PROJECT_ID=${carry('VITE_WALLETCONNECT_PROJECT_ID')}
 
 # ---- Brand links (public, read by the web container at start). A social link shows only when set (https only). ----
 VITE_SOCIAL_X=
@@ -135,6 +143,12 @@ KEEPER_ENABLED=true
 ${keeperNote(keepers.testnet, 'testnet: fund it from the faucet')}KEEPER_PRIVATE_KEY_ARC_TESTNET=${keepers.testnet.key}
 ${keeperNote(keepers.mainnet, 'mainnet: fund it with a few USDC for gas')}KEEPER_PRIVATE_KEY_ARC=${keepers.mainnet.key}
 KEEPER_INTERVAL_MS=5000
+# Self-healing: a worker that cannot start retries from WORKER_START_RETRY_MS (doubling, up to 5 min); a keeper with no finished tick for WORKER_STALL_MS
+# ends itself and Docker restarts it; a failing order backs off from KEEPER_BACKOFF_BASE_MS up to KEEPER_BACKOFF_MAX_MS while the others keep being served.
+WORKER_STALL_MS=180000
+WORKER_START_RETRY_MS=15000
+KEEPER_BACKOFF_BASE_MS=1000
+KEEPER_BACKOFF_MAX_MS=60000
 
 # ---- Gasless orders and the free mint for bridge deposits ----------------------------------------------------------
 # The ArcForwarder that the order contract trusts (public) and the RELAYER wallet that pays the gas for traders. The relayer is a

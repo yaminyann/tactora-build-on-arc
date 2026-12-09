@@ -15,6 +15,10 @@ import { costOfTokens, parseCatalog, queryCatalog, suggest, type CatalogModel, t
 import { transcribe, type VoiceConfig } from './agent-voice'
 import type { SettingsStore } from './admin-settings'
 import { TtlCache } from './scale'
+import type { MarketsView, ProbeResult } from './admin-markets'
+import { sourceProblems } from './admin-markets'
+import type { SourceHealth } from './market/dex'
+import { walletStats } from './wallet-events'
 
 /** How a spoken message is marked in its saved metadata. Passed as a bound value: Bun's SQL returns nothing for a pattern with quotes written into the query text. */
 const VOICE_MARK = '%"voice":true%'
@@ -59,6 +63,14 @@ export interface AdminDeps {
   /** The list if it is already in memory, without fetching. */
   catalogIfCached: () => CatalogModel[] | null
   catalogFetchedAt: () => number | null
+  /** What the Markets page shows for a chain, with the health of the services behind it. */
+  markets: (chainId: number) => Promise<MarketsView>
+  /** Asks every coin data source one question and times it. */
+  probe: () => Promise<ProbeResult[]>
+  /** The two market services' own counters (cheap, in memory): the overview turns failures into problems. */
+  sourceHealth: () => SourceHealth[]
+  /** The gasless relayers and Circle's passkey service: what the wallets screen shows beside the connection numbers. */
+  walletExtras: () => Promise<unknown>
 }
 
 // ---------- event-loop lag: how late a timer fires, a plain sign that the process is overloaded ----------
@@ -121,6 +133,8 @@ export function findProblems(f: {
   logErrors5m: number
   lagMs: number
   budgets: { chatLeft: number; voiceLeft: number }
+  sources?: SourceHealth[]
+  passkey?: { total: number; failed: number }
 }): Problem[] {
   const out: Problem[] = []
   if (!f.chatDbOk) out.push({ id: 'db-chat', severity: 'error', message: 'The conversation database is not reachable, so chats are not being saved.' })
@@ -138,6 +152,8 @@ export function findProblems(f: {
   if (f.voice.enabled && f.voice.calls >= 5 && f.voice.failures / f.voice.calls >= 0.5) out.push({ id: 'voice-failing', severity: 'warn', message: `Voice transcription failed ${f.voice.failures} of ${f.voice.calls} clips today.` })
   if (f.logErrors5m >= 10) out.push({ id: 'log-errors', severity: 'warn', message: `${f.logErrors5m} error lines in the server log in the last 5 minutes.` })
   if (f.lagMs > 250) out.push({ id: 'lag', severity: 'warn', message: `The server is slow to react (${Math.round(f.lagMs)} ms event-loop delay).` })
+  if (f.sources) out.push(...sourceProblems(f.sources))
+  if (f.passkey && f.passkey.total >= 5 && f.passkey.failed / f.passkey.total >= 0.6) out.push({ id: 'passkey-failing', severity: 'warn', message: `Passkey wallet: ${f.passkey.failed} of ${f.passkey.total} sign-ups and sign-ins failed in the last 24 hours. See Wallets for the reasons.` })
   if (f.budgets.chatLeft <= 0) out.push({ id: 'chat-budget', severity: 'warn', message: 'The daily chat model call limit is used up: the model is paused until tomorrow (UTC).' })
   if (f.budgets.voiceLeft <= 0) out.push({ id: 'voice-budget', severity: 'warn', message: 'The daily voice clip limit is used up.' })
   return out
@@ -149,12 +165,14 @@ const intParam = (url: URL, name: string, fallback: number, min: number, max: nu
 }
 
 const LEVELS = new Set(['info', 'warn', 'error'])
-const KINDS = new Set(['chat', 'voice', 'test', 'admin', 'error'])
+const KINDS = new Set(['chat', 'voice', 'test', 'admin', 'error', 'wallet'])
 
 export function createAdminApi(d: AdminDeps) {
   startLagMonitor()
   const chatStats = new TtlCache<unknown>(10_000, 20)
   const threadsCache = new TtlCache<unknown>(5_000, 200)
+  const walletCache = new TtlCache<unknown>(15_000, 20)
+  const marketsCache = new TtlCache<unknown>(20_000, 6)
 
   const record = async (e: NewAgentEvent) => recordEvent(await d.chatDb(), e)
 
@@ -197,6 +215,15 @@ export function createAdminApi(d: AdminDeps) {
     const counts = serverLog.counts()
     const recentErrors = serverLog.query({ level: 'error', limit: 200 }).rows.filter((e) => Date.now() - e.at < 300_000).length
     const networks = Object.values(system.networks ?? {})
+    let passkey: { total: number; failed: number } | undefined
+    if (db && chatDbOk) {
+      try {
+        const w = (await walletCache.get('day', () => walletStats(db, Date.now() - 24 * 3_600_000))) as Awaited<ReturnType<typeof walletStats>>
+        passkey = { total: w.passkey.register.total + w.passkey.login.total, failed: w.passkey.register.failed + w.passkey.login.failed }
+      } catch {
+        passkey = undefined
+      }
+    }
     const problems = findProblems({
       database: system.database,
       chatDbOk,
@@ -207,6 +234,8 @@ export function createAdminApi(d: AdminDeps) {
       logErrors5m: recentErrors,
       lagMs: lagMax,
       budgets: { chatLeft: d.budgets.chat(), voiceLeft: d.budgets.voice() },
+      sources: d.sourceHealth(),
+      passkey,
     })
     return {
       now: Date.now(),
@@ -231,6 +260,8 @@ export function createAdminApi(d: AdminDeps) {
       system: { distributed: system.distributed ?? false, redis: system.redis ?? null, database: system.database ?? null, gateway: system.gateway ?? [], networks: system.networks ?? {} },
       rpc: d.rpcStats(),
       logs: { size: serverLog.size, counts },
+      sources: d.sourceHealth(),
+      passkey: passkey ?? null,
     }
   }
 
@@ -273,6 +304,11 @@ export function createAdminApi(d: AdminDeps) {
         return lag === null ? 'running' : `running, ${lag} blocks behind`
       }, i.enabled === true || i.worker === true ? undefined : 'Indexer is off for this network')
     }
+    await run('markets', 'Coin data (Arc pools)', async () => {
+      const v = await d.markets(5042)
+      if (!v.board) throw new Error(v.errors[0] ?? 'no pool data')
+      return `${v.withPool} of ${v.listed} listed coins have a pool${v.errors.length ? `; ${v.errors[0]}` : ''}`
+    })
     const cfg = d.llmStore.get()
     await run('model', 'Chat model', async () => {
       const probe = await runChain(cfg, { text: 'balance', tokens: ['tBTC'], quote: 'USDC' }, { timeoutMs: 15_000, gate: d.gate })
@@ -429,10 +465,30 @@ export function createAdminApi(d: AdminDeps) {
       }
     }
 
+    if (p === '/admin/markets' && get) {
+      // Coin data as the visitors see it. Pools exist on Arc Mainnet only, so that is the default; a chain with no source answers with a note, not an error.
+      const chainId = intParam(url, 'chainId', 5042, 1, 1_000_000_000)
+      return json(await marketsCache.get(`${chainId}`, () => d.markets(chainId)))
+    }
+    if (p === '/admin/markets/probe' && post) {
+      const results = await d.probe()
+      await record({ kind: 'admin', ok: results.every((r) => r.ok), detail: `${actor}: coin data probe: ${results.filter((r) => !r.ok).map((r) => r.id).join(', ') || 'all answered'}` })
+      return json({ at: Date.now(), results })
+    }
+    if (p === '/admin/wallets' && get) {
+      const db = await d.chatDb()
+      if (!db) return bad('No database is open.', 503)
+      const hours = intParam(url, 'hours', 24 * 7, 1, 24 * 30)
+      const [stats, extras] = await Promise.all([walletCache.get(`stats:${hours}`, () => walletStats(db, Date.now() - hours * 3_600_000)), d.walletExtras()])
+      return json({ hours, ...(stats as object), ...(extras as object), at: Date.now() })
+    }
+
     if (p === '/admin/cache/clear' && post) {
       const cleared = d.clearCaches()
       chatStats.clear()
       threadsCache.clear()
+      walletCache.clear()
+      marketsCache.clear()
       await record({ kind: 'admin', ok: true, detail: `${actor}: cleared ${cleared} cached answers` })
       return json({ ok: true, cleared })
     }

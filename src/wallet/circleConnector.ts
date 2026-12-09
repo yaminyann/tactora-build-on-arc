@@ -10,7 +10,7 @@ export const CIRCLE_CONNECTOR_ID = 'circlePasskey'
  * that (see ConnectDialog) and stores the credential, and this connector then turns it into an account. Without a
  * credential for this tab, connecting fails with a clear message instead of a blank state.
  */
-export function circlePasskey(opts: { rpcUrls: Record<number, string> }) {
+export function circlePasskey(opts: { rpcUrls: Record<number, string[]> }) {
   let provider: CirclePasskeyProvider | undefined
 
   return createConnector<CirclePasskeyProvider>((config) => {

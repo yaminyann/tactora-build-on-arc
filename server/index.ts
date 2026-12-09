@@ -39,7 +39,7 @@ import { alerter } from './alerts'
 import { keeperStatus, startKeeper, type KeeperHandle } from './keeper'
 import { listProviders } from './automation/providers'
 import { metrics, RateLimiter, TtlCache } from './scale'
-import { isOperator, originAllowed, parseList, resolveClientIp } from './security'
+import { isOperator, originAllowed, parseList, redactSecrets, resolveClientIp } from './security'
 import { Relayer, bridgeReceiverFor } from './relay'
 import { BridgeWatcher } from './bridge-watch'
 import { bridgeStatsFor } from './bridge-stats'
@@ -57,6 +57,7 @@ import { isPaused, pushCommand, readHeartbeat, redisConfigured, redisHealthy, re
 import { openDb, type Db } from './indexer/db'
 import { redisSessionStore, redisUserSessionStore } from './session-store'
 import { defaultVerify, UserSessions } from './user-auth'
+import { appendLogs, listLogs, listStrategies, parseChainId, parseLogs, parseStrategyBatch, removeStrategy, saveStrategy, MAX_PAGE as MAX_STRATEGY_PAGE } from './strategy-store'
 import { appendMessages, chatStatsFor, DEFAULT_PAGE, latestMessages, MAX_PAGE, parseNewMessages, recentContext } from './chat-store'
 import { activityAll, activityPage, clampPage, feeEventsFor, historyPage, orderCreations, PAGE_DEFAULT, PAGE_MAX, swapsPage } from './indexer/paged'
 import { decodeActivity, GasLookup, type ActivityRow } from './activity'
@@ -72,6 +73,8 @@ import { cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
 import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './agent-voice'
 import { captureConsole } from './admin-log'
 import { createAdminApi, type VoiceState } from './admin-api'
+import { marketsView, probeSources } from './admin-markets'
+import { parseWalletReport, recordWalletReport } from './wallet-events'
 import { SettingsStore } from './admin-settings'
 import { parseCatalog, type CatalogModel } from './openrouter-catalog'
 import { pruneEvents, recordEvent, walletEventStats, type NewAgentEvent } from './agent-events'
@@ -113,6 +116,8 @@ const limitSpec = {
   login: Math.max(5, Math.round(15 * scale)),
   // Gasless submissions: a few per minute is a trader using the app, more is a script. A per-wallet hourly limit sits inside the relayer.
   relay: Math.max(4, Math.round(12 * scale)),
+  // The app tells the backend which kind of wallet connected (a few per visit).
+  walletEvent: Math.max(6, Math.round(20 * scale)),
 }
 const limits = Object.fromEntries(Object.entries(limitSpec).map(([k, n]) => [k, new RateLimiter(n, 60_000)])) as Record<keyof typeof limitSpec, RateLimiter>
 
@@ -412,6 +417,9 @@ function pageUsers(body: PlatformBody, url: URL) {
 
 const actorOf = (address: string | null | undefined) => (address ? `${address.slice(0, 6)}..${address.slice(-4)}` : 'operator token')
 
+// Circle's passkey service. Without a Client Key it answers 401 or 404, which still shows it can be reached from this server.
+const CIRCLE_PASSKEY_URL = (process.env.VITE_CIRCLE_CLIENT_URL ?? '').trim().replace(/\/+$/, '') || 'https://modular-sdk.circle.com/v1/rpc/w3s/buidl'
+
 const adminApi = createAdminApi({
   chatDb,
   llmStore,
@@ -435,6 +443,19 @@ const adminApi = createAdminApi({
   catalog: loadCatalog,
   catalogIfCached: () => catalogCache?.models ?? null,
   catalogFetchedAt: () => catalogCache?.at ?? null,
+  markets: (chainId) => marketsView(dexData, tokenList, chainId),
+  probe: () => probeSources({ tokens: tokenList, circleUrl: CIRCLE_PASSKEY_URL }),
+  sourceHealth: () => dexData.health().sources,
+  walletExtras: async () => ({
+    relayers: await Promise.all(
+      apiNets.map(async (n) => {
+        const relayer = relayers.get(n) ?? relayers.set(n, new Relayer(n)).get(n)!
+        const st = await relayer.status()
+        return { network: n, label: NETS[n].label, enabled: st.enabled, reason: st.reason, address: st.relayer, balanceUsdc: st.balanceUsdc, usedToday: st.usedToday, dailyCap: st.dailyCap, mintEnabled: st.mint.enabled, forwarder: st.forwarder }
+      }),
+    ),
+    circle: (await probeSources({ circleUrl: CIRCLE_PASSKEY_URL, only: ['circle'] }))[0] ?? null,
+  }),
 })
 
 // The event log keeps 30 days: old rows are removed at start and every six hours.
@@ -457,11 +478,26 @@ function gasLookupFor(chainId: number): GasLookup {
   return g
 }
 
+// A rejected promise nobody awaited is logged (secrets removed) and the API keeps serving; a truly broken process ends so Docker restarts it.
+process.on('unhandledRejection', (r) => console.error(`[api] unhandled rejection: ${redactSecrets(r instanceof Error ? r.message : String(r)).slice(0, 300)}`))
+process.on('uncaughtException', (e) => {
+  console.error(`[api] uncaught exception, exiting so the container restarts: ${redactSecrets(e.message).slice(0, 300)}`)
+  process.exit(1)
+})
+
 const server = Bun.serve({
   port,
   // Bun closes a connection that sends nothing for 10 seconds by default. A language model or a speech service can take longer than
   // that to answer, so the limit is raised (seconds, 255 at most). Streams also send a keep-alive line, see the chat route.
   idleTimeout: Math.min(255, Math.max(10, Math.floor(Number(process.env.HTTP_IDLE_TIMEOUT_S ?? 90)) || 90)),
+  // Bun accepts 128 MB bodies by default. The largest real body is a voice clip (nginx allows 4 MB), so nothing bigger is read at all.
+  maxRequestBodySize: Math.min(32 * 1024 * 1024, Math.max(64 * 1024, Math.floor(Number(process.env.MAX_REQUEST_BODY_BYTES ?? 4 * 1024 * 1024)) || 4 * 1024 * 1024)),
+  // Anything a route did not catch: one plain line for the client, the detail (with secrets removed) only in the server log. Never a stack.
+  error(e) {
+    metrics.http.upstreamErrors += 1
+    console.error(`[api] unhandled error: ${redactSecrets(e instanceof Error ? e.message : String(e)).slice(0, 300)}`)
+    return json({ error: { code: 'INTERNAL', message: 'Something went wrong on our side. Try again in a moment.' } }, 500)
+  },
   async fetch(req, srv) {
     metrics.http.requests += 1
     const url = new URL(req.url)
@@ -472,15 +508,17 @@ const server = Bun.serve({
     const isRpc = rpcMatch !== null
     const isUserAuth = req.method === 'POST' && url.pathname.startsWith('/auth/user/')
     const isChatStore = url.pathname === '/chat'
+    const isStrategyStore = url.pathname === '/strategies' || url.pathname.startsWith('/strategies/')
     const isRelaySubmit = req.method === 'POST' && (url.pathname === '/relay/submit' || url.pathname === '/relay/mint' || url.pathname === '/relay/watch')
+    const isWalletEvent = req.method === 'POST' && url.pathname === '/wallet/event'
     const isLlmAdmin = url.pathname.startsWith('/admin/agent-llm')
     const isAdminPath = url.pathname.startsWith('/admin/')
-    if (req.method !== 'GET' && !isSwapReport && !isChat && !isTranscribe && !isRpc && !isUserAuth && !isChatStore && !isRelaySubmit && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
+    if (req.method !== 'GET' && !isSwapReport && !isChat && !isTranscribe && !isRpc && !isUserAuth && !isChatStore && !isStrategyStore && !isRelaySubmit && !isWalletEvent && !(isAdminPath && (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE'))) {
       return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'GET only (POST /swaps reports a confirmed swap, POST /agent-chat asks the optional chat model)' } }, 405)
     }
 
     const socketIp = srv.requestIP(req)?.address
-    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isTranscribe ? 'voice' : isRpc ? 'rpc' : isRelaySubmit ? 'relay' : isUserAuth ? 'login' : isChatStore ? 'userChat' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
+    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isTranscribe ? 'voice' : isRpc ? 'rpc' : isRelaySubmit ? 'relay' : isWalletEvent ? 'walletEvent' : isUserAuth ? 'login' : isChatStore || isStrategyStore ? 'userChat' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
     const key = resolveClientIp(req.headers.get('x-forwarded-for'), socketIp, trustedHops)
     const verdict = await allowRequest(bucket, key)
     if (!verdict.allowed) {
@@ -524,6 +562,28 @@ const server = Bun.serve({
         platformFee: platform.fee ? { bps: platform.fee.bps, ...(operator ? { recipient: platform.fee.recipient } : {}) } : null,
         ...(operator && platform.problem ? { platformFeeProblem: platform.problem } : {}),
       })
+    }
+
+    if (isWalletEvent) {
+      // The app reports which kind of wallet connected, and for the passkey wallet whether sign-up and sign-in worked. Fixed words only, nothing typed.
+      if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not report wallet events.' } }, 403)
+      let raw = ''
+      try {
+        raw = await req.text()
+      } catch {
+        raw = ''
+      }
+      if (raw.length > 2048) return json({ error: { code: 'INPUT_INVALID', message: 'Report too large.' } }, 413)
+      let body: unknown = null
+      try {
+        body = JSON.parse(raw)
+      } catch {
+        return json({ error: { code: 'INPUT_INVALID', message: 'Body must be JSON.' } }, 400)
+      }
+      const parsed = parseWalletReport(body)
+      if (!parsed.ok) return json({ error: { code: 'INPUT_INVALID', message: parsed.message } }, 400)
+      recordWalletReport(await chatDb(), parsed.event)
+      return json({ ok: true })
     }
 
     if (url.pathname === '/metrics') {
@@ -1090,7 +1150,7 @@ const server = Bun.serve({
       return json({ events, next: events.length === limit ? events[events.length - 1].blockNumber : null })
     }
 
-    if (isUserAuth || isChatStore) {
+    if (isUserAuth || isChatStore || isStrategyStore) {
       if (!originAllowed(req.headers.get('origin'), req.headers.get('referer'), allowedOrigins)) {
         return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the agent conversation.' } }, 403)
       }
@@ -1121,6 +1181,59 @@ const server = Bun.serve({
       if (url.pathname === '/auth/user/logout') {
         await userSessions.logout(bearerToken(req.headers.get('authorization')))
         return json({ ok: true })
+      }
+      if (isStrategyStore) {
+        const who = await userSessions.verify(bearerToken(req.headers.get('authorization')))
+        if (!who) return json({ error: { code: 'SIGN_IN_REQUIRED', message: 'Sign in with your wallet to read or save your strategies.' } }, 401)
+        const db = await chatDb()
+        if (!db) return json({ error: { code: 'STRATEGY_STORAGE_DISABLED', message: 'This backend has no database, so strategies are kept on this device only.' } }, 503)
+        const noStore = { 'cache-control': 'no-store' }
+        const sub = url.pathname.slice('/strategies'.length).replace(/^\//, '')
+        if (sub === 'logs') {
+          if (req.method === 'GET') {
+            const chainId = parseChainId(url.searchParams.get('chainId'))
+            if (chainId === null) return json({ error: { code: 'INPUT_INVALID', message: 'chainId is required.' } }, 400)
+            return json(await listLogs(db, who.address, chainId, { strategyId: url.searchParams.get('strategyId'), page: Number(url.searchParams.get('page')) || 1, limit: clampLimit(url.searchParams.get('limit'), 20, MAX_STRATEGY_PAGE) }), 200, noStore)
+          }
+          if (req.method === 'POST') {
+            const parsed = parseLogs(await readBody())
+            if (!parsed.ok) return json({ error: { code: 'INPUT_INVALID', message: parsed.message } }, 400)
+            return json(await appendLogs(db, who.address, parsed.value.chainId, parsed.value.logs), 201)
+          }
+          return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'GET or POST.' } }, 405)
+        }
+        if (sub === '') {
+          if (req.method === 'GET') {
+            const chainId = parseChainId(url.searchParams.get('chainId'))
+            if (chainId === null) return json({ error: { code: 'INPUT_INVALID', message: 'chainId is required.' } }, 400)
+            return json(await listStrategies(db, who.address, chainId, { status: url.searchParams.get('status'), page: Number(url.searchParams.get('page')) || 1, limit: clampLimit(url.searchParams.get('limit'), 10, MAX_STRATEGY_PAGE) }), 200, noStore)
+          }
+          if (req.method === 'POST') {
+            const parsed = parseStrategyBatch(await readBody(), who.address)
+            if (!parsed.ok) return json({ error: { code: 'INPUT_INVALID', message: parsed.message } }, 400)
+            const results: Record<string, string> = {}
+            for (const s of parsed.value.strategies) results[s.id] = await saveStrategy(db, who.address, s)
+            return json({ results }, 200)
+          }
+          return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'GET or POST.' } }, 405)
+        }
+        if (/^[A-Za-z0-9_-]{6,64}$/.test(sub)) {
+          if (req.method === 'PUT') {
+            const b = await readBody()
+            const parsed = parseStrategyBatch(b && { chainId: b.chainId, strategies: [b.strategy] }, who.address)
+            if (!parsed.ok) return json({ error: { code: 'INPUT_INVALID', message: parsed.message } }, 400)
+            const s = parsed.value.strategies[0]
+            if (s.id !== sub) return json({ error: { code: 'INPUT_INVALID', message: 'The id in the path and in the strategy differ.' } }, 400)
+            const outcome = await saveStrategy(db, who.address, s)
+            return json({ outcome }, outcome === 'foreign' ? 403 : 200)
+          }
+          if (req.method === 'DELETE') {
+            const outcome = await removeStrategy(db, who.address, sub)
+            return json({ outcome }, outcome === 'missing' ? 404 : outcome === 'active' ? 409 : 200)
+          }
+          return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'PUT or DELETE.' } }, 405)
+        }
+        return json({ error: { code: 'NOT_FOUND', message: 'No such strategy route.' } }, 404)
       }
       if (url.pathname === '/chat') {
         const who = await userSessions.verify(bearerToken(req.headers.get('authorization')))
@@ -1199,6 +1312,14 @@ console.log(
   `[api] listening on :${server.port} (providers: ${gateway.status().map((p) => `${p.id}=${p.configured ? 'on' : 'no key'}`).join(', ')}, trusted proxy hops ${trustedHops}, ` +
     `origin gate ${allowedOrigins.length ? 'on' : 'off'}, operator auth ${adminToken ? 'token' : 'loopback only'})`,
 )
+// docker stop sends SIGTERM: stop taking new requests, let the ones in flight finish for a moment, then leave.
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(sig, () => {
+    console.log(`[api] ${sig}: shutting down`)
+    void server.stop()
+    setTimeout(() => process.exit(0), 3_000).unref()
+  })
+}
 if (!adminToken) console.warn('[api] ADMIN_TOKEN is not set: /metrics and detailed /health are limited to direct loopback requests. Set it in production.')
 // Tell operators when a quote provider's breaker opens or closes.
 setInterval(() => {

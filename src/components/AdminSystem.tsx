@@ -28,6 +28,9 @@ interface KeeperInfo extends Worker {
   openOrders: number
   openDcas: number
   backedOff: number
+  attention?: { item: string; fails: number; retryInSec: number }[]
+  startError?: string | null
+  loopRestarts?: number
   balanceUsdc?: number
   instance?: string
 }
@@ -182,6 +185,17 @@ export function SystemSection({ network: current, token }: { network: NetworkCon
           </div>
           {low && <p className="mt-2 text-[11px] text-warn">The keeper wallet is low on {network.quote.symbol}. Top it up so executions keep running.</p>}
           {sk.lastError && <p className="mt-2 text-[11px] text-warn">{sk.lastError}</p>}
+          {sk.startError && !sk.running && <p className="mt-2 text-[11px] text-warn">Not running: {sk.startError}. It tries again by itself.</p>}
+          {(sk.attention ?? []).length > 0 && (
+            <div className="mt-2 rounded-xl bg-raised px-3 py-2 text-[11px]" role="status">
+              <div className="font-semibold text-warn">Attention needed</div>
+              <ul className="mt-1 space-y-0.5">
+                {(sk.attention ?? []).map((a) => (
+                  <li key={a.item}>{a.item}: failed {a.fails} times, next try in {a.retryInSec} s. Other orders are not affected.</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {(sk.notes ?? []).map((n) => (
             <p key={n} className="mt-1 text-[11px] text-mute">{n}</p>
           ))}

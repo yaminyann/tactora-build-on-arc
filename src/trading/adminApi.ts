@@ -94,6 +94,8 @@ export interface OverviewDto {
   }
   rpc: { failovers: number; endpoints: { url: string; requests: number; limited: number; resting: boolean }[] }[]
   logs: { size: number; counts: { info: number; warn: number; error: number } }
+  sources: { id: string; calls: number; failures: number; rateLimited: number }[]
+  passkey: { total: number; failed: number } | null
 }
 
 export interface SelfTestDto {
@@ -105,7 +107,7 @@ export interface SelfTestDto {
 export interface EventDto {
   id: string
   at: number
-  kind: 'chat' | 'voice' | 'test' | 'admin' | 'error'
+  kind: 'chat' | 'voice' | 'test' | 'admin' | 'error' | 'wallet'
   wallet: string | null
   ok: boolean
   ms: number | null

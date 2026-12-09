@@ -53,6 +53,12 @@ interface Status {
   openOrders: number
   openDcas: number
   backedOff: number
+  /** Items that keep failing (an order or DCA plan and how many times): skipped for a while while the rest are served. */
+  attention: { item: string; fails: number; retryInSec: number }[]
+  /** When the tick in progress began (null between ticks). A tick that never ends is a stalled keeper. */
+  tickStartedAt: number | null
+  /** How many times the loop had to be restarted after an unexpected error. */
+  loopRestarts: number
   notes: string[]
 }
 
@@ -69,11 +75,14 @@ const status: Status = {
   openOrders: 0,
   openDcas: 0,
   backedOff: 0,
+  attention: [],
+  tickStartedAt: null,
+  loopRestarts: 0,
   notes: [],
 }
 
 export function keeperStatus(): Status & { balanceUsdc: number } {
-  return { ...status, notes: [...status.notes], balanceUsdc: metrics.keeper.balanceUsdc }
+  return { ...status, notes: [...status.notes], attention: [...status.attention], balanceUsdc: metrics.keeper.balanceUsdc }
 }
 
 /** What a caller can do with a running keeper. */
@@ -293,6 +302,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     while (!stopped) {
       const started = Date.now()
       try {
+        status.tickStartedAt = started
         await tick(ctx)
         if (keepFeedsFresh && started - lastFeedCheck > 10 * 60_000) {
           lastFeedCheck = started
@@ -308,6 +318,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
         status.lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'unknown error'
         metrics.keeper.consecutiveTickErrors += 1
       }
+      status.tickStartedAt = null
       void alerter.set('keeper:ticks', metrics.keeper.consecutiveTickErrors >= 3, `${NETS[net].label} keeper ticks are failing (${metrics.keeper.consecutiveTickErrors} in a row): ${status.lastError ?? ''}`)
       const minBalance = Number(process.env.KEEPER_MIN_BALANCE_USDC ?? 1)
       void alerter.set('keeper:balance', metrics.keeper.balanceUsdc >= 0 && metrics.keeper.balanceUsdc < minBalance, `${NETS[net].label} keeper wallet is low: ${metrics.keeper.balanceUsdc} USDC (minimum ${minBalance}). Fund ${account.address}.`)
@@ -322,6 +333,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
         console.log(`[keeper@${net}] alive: ${ctx.openOrders.size} open orders, ${ctx.openDcas.size} DCA plans, ${metrics.keeper.executed} executed so far, balance ${metrics.keeper.balanceUsdc} USDC`)
       }
       status.backedOff = ctx.backoff.size
+      status.attention = ctx.backoff.stuck(3).map((x) => ({ item: x.key.startsWith('o') ? `order #${x.key.slice(1)}` : x.key.startsWith('d') ? `DCA plan #${x.key.slice(1)}` : x.key, fails: x.fails, retryInSec: Math.ceil(x.retryInMs / 1000) }))
       metrics.keeper.openOrders = ctx.openOrders.size
       metrics.keeper.openDcas = ctx.openDcas.size
       // Sleep the remainder so a slow tick never stacks on the next one.
@@ -331,7 +343,27 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
       await idle(Math.max(0, interval - (Date.now() - started)))
     }
   }
-  void loop()
+  // The loop must never end by itself. An error that escapes one pass is logged, counted, and the loop starts again after a growing,
+  // jittered pause, so a bug in one pass cannot leave a keeper that looks alive and does nothing.
+  const supervise = async () => {
+    let crashes = 0
+    while (!stopped) {
+      const began = Date.now()
+      try {
+        await loop()
+        return
+      } catch (e) {
+        status.tickStartedAt = null
+        status.loopRestarts += 1
+        status.lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'the keeper loop failed'
+        console.error(`[keeper@${net}] loop crashed, restarting: ${status.lastError}`)
+      }
+      // A pass that ran for a minute before failing is not a crash loop: reset the pause.
+      crashes = Date.now() - began > 60_000 ? 1 : crashes + 1
+      await sleep(Math.min(60_000, 1_000 * 2 ** Math.min(crashes, 6)) + Math.floor(Math.random() * 1_000))
+    }
+  }
+  void supervise()
   return {
     stop: () => {
       stopped = true

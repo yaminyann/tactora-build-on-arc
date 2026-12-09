@@ -16,6 +16,7 @@ import type { Suggestion } from './chat'
 import type { PlanFees } from './fees'
 import type { Lang } from './lang'
 import type { BarList, Chart, Kpi, ReportData, Stack } from '../report'
+import { validateStrategy, type Strategy } from './strategy'
 
 export type ConfirmState = 'waiting' | 'running' | 'done' | 'failed' | 'cancelled'
 
@@ -84,6 +85,8 @@ export type Msg =
       note?: string
     }
   | { id: string; role: 'agent'; kind: 'grant'; pending: string | null; open: boolean }
+  /** A strategy read from a sentence (phase proposal) or one just activated (phase created). The live status comes from the saved list, by id. */
+  | { id: string; role: 'agent'; kind: 'strategy'; strategy: Strategy; lang: Lang; phase: 'proposal' | 'created'; quote: string }
 
 /** A message before it has an id. Distributes over the union so each variant keeps its own fields. */
 export type NewMsg = Msg extends infer M ? (M extends { id: string } ? Omit<M, 'id'> : never) : never
@@ -164,6 +167,7 @@ export function toStored(m: Msg): { id: string; role: 'user' | 'agent'; content:
     if (m.chips) metadata.chips = m.chips
     return { id: m.id, role: 'agent', content: m.text || m.linesTitle || '(no text)', metadata }
   }
+  if (m.kind === 'strategy') return { id: m.id, role: 'agent', content: `Strategy: ${m.strategy.name}`.slice(0, 200), metadata: { kind: 'strategy', strategy: m.strategy, lang: m.lang, phase: m.phase, quote: m.quote } }
   return { id: m.id, role: 'agent', content: `Proposal: ${m.plan.title}`, metadata: { kind: 'confirm', command: m.command, plan: m.plan, auto: m.auto, lang: m.lang, note: m.note } }
 }
 
@@ -202,6 +206,13 @@ export function fromStored(s: StoredMessage): Msg {
       note: isStr(md.note) ? md.note : undefined,
       chips: chips(md.chips).length ? chips(md.chips) : undefined,
     }
+  }
+  if (md.kind === 'strategy' && isStr(md.quote)) {
+    // Read back through the same validation as any strategy; a row that no longer passes shows as plain text.
+    const v = validateStrategy(md.strategy, { quote: md.quote, tokens: [] })
+    if (!v.ok) return textOf(s)
+    const lang = (['en', 'bn', 'banglish', 'hi', 'hinglish'] as const).find((l) => l === md.lang) ?? 'en'
+    return { id: s.id, role: 'agent', kind: 'strategy', strategy: v.strategy, lang, phase: md.phase === 'created' ? 'created' : 'proposal', quote: md.quote }
   }
   if (md.kind === 'confirm' && isStr(md.command) && isObj(md.plan)) {
     const parsed = parseCommand(md.command)
@@ -268,6 +279,7 @@ export function contextOf(messages: Msg[], count = 10): { role: 'user' | 'agent'
     if (m.role === 'user') out.push({ role: 'user', content: m.text })
     else if (m.kind === 'text' && m.text) out.push({ role: 'agent', content: m.text })
     else if (m.kind === 'confirm') out.push({ role: 'agent', content: `Proposal: ${m.plan.title} (${m.state})` })
+    else if (m.kind === 'strategy') out.push({ role: 'agent', content: `Strategy ${m.phase}: ${m.strategy.name}` })
   }
   return out.slice(-count)
 }

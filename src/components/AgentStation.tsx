@@ -40,6 +40,16 @@ import {
   type AgentPermission,
   type AgentScope,
 } from '@/trading/agent-permission'
+import { looksLikeStrategy, proposeStrategy, type NlContext, type Proposal } from '@/trading/agent/strategyNl'
+import { validateStrategy, type Strategy } from '@/trading/agent/strategy'
+import { canEdit, duplicate, useStrategies } from '@/trading/agent/strategyStore'
+import { useStrategyEnv } from '@/trading/agent/useStrategyEnv'
+import { useStrategyRunner } from '@/trading/agent/useStrategyRunner'
+import type { Check } from '@/trading/agent/strategyChecks'
+import { StrategyCard, StrategyStudio } from './StrategyStudio'
+import { StrategyHistory } from './StrategyHistory'
+import { safeText } from '@/lib/safeText'
+import { ErrorBoundary } from './ErrorBoundary'
 import { Badge, Button, Field, Modal, Segmented, Switch } from './ui'
 import { Markdown, MarkdownTable } from './Markdown'
 import { Pager } from './Pager'
@@ -169,6 +179,72 @@ function starters(sym: string): { title: string; text: string; run?: boolean }[]
 
 const short = (a: string) => `${a.slice(0, 6)}...${a.slice(-4)}`
 
+type AgentView = 'chat' | 'builder' | 'history' | 'options'
+const VIEW_KEY = 'tactora-agent-view'
+const DRAFT_KEY = 'tactora-strategy-draft'
+
+const readView = (): AgentView => {
+  try {
+    const v = sessionStorage.getItem(VIEW_KEY)
+    return v === 'builder' || v === 'history' || v === 'options' ? v : 'chat'
+  } catch {
+    return 'chat'
+  }
+}
+
+/** The builder's unsaved draft survives a reload and a change of page, in this tab only. Only a draft that still validates is brought back. */
+const readDraft = (chainId: number): Strategy | null => {
+  try {
+    const raw = sessionStorage.getItem(`${DRAFT_KEY}:${chainId}`)
+    if (!raw) return null
+    const v = validateStrategy(JSON.parse(raw), { quote: 'USDC', tokens: [] })
+    return v.ok ? v.strategy : null
+  } catch {
+    return null
+  }
+}
+
+/** What the strategy words of a message mean for the chat, apart from trades. */
+type StrategyControl = 'list' | 'edit' | 'activate' | 'pause' | 'resume' | 'cancel'
+const strategyControl = (t: string): StrategyControl | null => {
+  const x = t.trim().toLowerCase().replace(/[.!?]+$/, '')
+  if (/^(my |show |open |view |list |see )?(my |all |active )?(saved )?strateg(y|ies)( list| studio| builder)?$/.test(x)) return 'list'
+  const m = /^(edit|activate|pause|resume|cancel)( the| this| my| that| last)?( last)? strategy$/.exec(x)
+  return m ? (m[1] as StrategyControl) : null
+}
+
+const VIEW_TABS: { id: AgentView; label: string; short: string; className?: string }[] = [
+  { id: 'chat', label: 'Agent Chat', short: 'Chat' },
+  { id: 'builder', label: 'Strategy Builder', short: 'Builder' },
+  { id: 'history', label: 'Strategy History', short: 'History' },
+  // The permission and commands column sits beside the chat from lg up; on a phone it is its own tab.
+  { id: 'options', label: 'Options', short: 'Options', className: 'lg:hidden' },
+]
+
+/** The four parts of the Agent page. One tab bar, scrollable sideways on a phone, so every part is one tap away. */
+function ViewToggle({ view, onChange }: { view: AgentView; onChange: (v: AgentView) => void }) {
+  return (
+    <div className="thin-scroll -mx-1 max-w-full overflow-x-auto px-1">
+      <div className="flex w-full gap-1 rounded-full bg-raised/80 p-1 sm:inline-flex sm:w-auto" role="tablist" aria-label="Agent sections">
+        {VIEW_TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={view === t.id}
+            data-view={t.id}
+            aria-label={t.label}
+            onClick={() => onChange(t.id)}
+            className={clsx('min-h-[38px] shrink-0 whitespace-nowrap rounded-full flex-1 px-2.5 text-xs font-semibold sm:flex-none sm:px-4 sm:text-[13px]', view === t.id ? 'bg-accent text-accent-ink shadow-hard-sm' : 'text-ink hover:bg-panel/60', t.className)}
+          >
+            <span className="sm:hidden" aria-hidden="true">{t.short}</span>
+            <span className="hidden sm:inline" aria-hidden="true">{t.label}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function AgentStation({ network }: { network: NetworkConfig }) {
   const s = useSettings()
   const engine = useAgentEngine(network)
@@ -182,7 +258,29 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   const [thinking, setThinking] = useState(false)
   const [spent, setSpent] = useState(() => loadSpentToday())
   const [panel, setPanel] = useState<null | 'permission' | 'commands'>(null)
+  const [view, setViewState] = useState<AgentView>(readView)
+  const [draft, setDraftState] = useState<Strategy | null>(() => readDraft(network.chainId))
   const [lastLang, setLastLang] = useState<Lang>('en')
+  const setView = useCallback((v: AgentView) => {
+    setViewState(v)
+    try {
+      sessionStorage.setItem(VIEW_KEY, v)
+    } catch {
+      /* private mode: the choice just is not remembered */
+    }
+  }, [])
+  const setDraft = useCallback(
+    (d: Strategy | null) => {
+      setDraftState(d)
+      try {
+        if (d) sessionStorage.setItem(`${DRAFT_KEY}:${network.chainId}`, JSON.stringify(d))
+        else sessionStorage.removeItem(`${DRAFT_KEY}:${network.chainId}`)
+      } catch {
+        /* the draft just is not remembered */
+      }
+    },
+    [network.chainId],
+  )
   // The model's reply as it is being written. Shown live, then replaced by the saved message when the answer is complete.
   const [streamText, setStreamText] = useState('')
   const [muted, setMuted] = useVoiceMute()
@@ -248,6 +346,20 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   // The last read-only answer as the engine gave it, so "as json" or "make it a table" can show the same data another way.
   const lastAnswer = useRef<{ a: FormattableAnswer; intent: Intent } | null>(null)
 
+  // Strategies: saved rules (this browser, this network), the live data they are judged against, and the runner that turns them into the
+  // same readback and wallet signature as any command.
+  const strat = useStrategies(network.chainId, network.quote.symbol, chat.address ?? undefined)
+  // The wallet signs in once for the chat; the same session then keeps the strategies and their log in the database.
+  const { store: stratStore } = strat
+  const { mode: chatMode, address: chatAddress, token: chatToken } = chat
+  useEffect(() => {
+    if (chatMode === 'cloud' && chatAddress) stratStore.connect({ wallet: chatAddress.toLowerCase(), token: chatToken })
+    else stratStore.connect(null)
+  }, [chatMode, chatAddress, chatToken, stratStore])
+  const focus = useMemo(() => (draft ? [...strat.items, draft] : strat.items), [strat.items, draft])
+  const stratEnv = useStrategyEnv(network, focus)
+  const nlCtx = useMemo<NlContext>(() => ({ tokens: stratEnv.nlTokens, quote: network.quote.symbol, slippagePct: s.slippageBps / 100, expiryDays: s.expiryDays }), [stratEnv.nlTokens, network.quote.symbol, s.slippageBps, s.expiryDays])
+
   // A bracket's entry may fill while this page is closed. When it has, offer the take-profit and stop-loss as one OCO order for exactly
   // the coins it bought. Nothing is sent: the offer is a button that goes through the same readback and signature as any order.
   const { push: pushMessage } = chat
@@ -277,7 +389,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       { group: 'Analytics', items: ['pnl', 'volume', 'allocation'] },
       {
         group: 'Strategies',
-        items: [`Buy $5 ${sample} if it dips 4%, set take-profit at +12% and stop-loss at -3%`, `TWAP buy $4 ${sample} over 2 hours`, `Scale into $4 ${sample} between $80,000 and $85,000 across 4 limit orders`, `Close 50% of my ${sample} position and move stop-loss to 1500`, 'Bridge 1,000 USDC from Arbitrum'],
+        items: [`Buy 20 USDC of ${sample} every day for 30 days, only below 90000, budget 600 USDC`, 'my strategies', `Buy $5 ${sample} if it dips 4%, set take-profit at +12% and stop-loss at -3%`, `TWAP buy $4 ${sample} over 2 hours`, `Scale into $4 ${sample} between $80,000 and $85,000 across 4 limit orders`, `Close 50% of my ${sample} position and move stop-loss to 1500`, 'Bridge 1,000 USDC from Arbitrum'],
       },
     ],
     [sample, tokens],
@@ -326,7 +438,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         if (plan.valueUsdc) setSpent(addSpent(plan.valueUsdc))
         chat.finish(id, { state: 'done', result: { summary: result.summary, hashes: result.hashes } })
       } catch (e) {
-        const msg = e instanceof Error && e.message && !/^(Something|The transaction)/.test(parseOnchainError(e)) ? parseOnchainError(e) : e instanceof Error ? e.message : 'Something went wrong.'
+        const msg = e instanceof Error && e.message && !/^(Something|The transaction)/.test(parseOnchainError(e)) ? parseOnchainError(e) : safeText(e)
         chat.finish(id, { state: 'failed', error: msg })
       } finally {
         plans.current.delete(id)
@@ -343,6 +455,61 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       return id
     },
     [push],
+  )
+
+  const runner = useStrategyRunner({
+    network,
+    engine,
+    chat,
+    store: strat.store,
+    owner: chat.address ?? undefined,
+    env: stratEnv,
+    agent: s.agent,
+    items: strat.items,
+    lang: () => langRef.current,
+    say,
+    addProposal,
+    setThinking,
+  })
+
+  /** Opens a saved strategy in the builder. A strategy whose confirmation was just closed is a draft again, whatever the list says for a moment. */
+  const openInBuilder = useCallback(
+    (st: Strategy) => {
+      setDraft(st.status === 'pending' ? { ...st, status: 'draft' } : st)
+      setView('builder')
+    },
+    [setDraft, setView],
+  )
+
+  /** A strategy read from a sentence is saved as a draft at once (it shows in the list) and offered as a card; nothing is sent. */
+  const offerStrategy = useCallback(
+    (p: Extract<Proposal, { kind: 'proposal' }>) => {
+      strat.store.upsert(p.strategy)
+      push({ role: 'agent', kind: 'strategy', strategy: p.strategy, lang: p.lang, phase: 'proposal', quote: network.quote.symbol })
+      if (!mutedRef.current) speak(`I read that as a strategy: ${p.strategy.name}. Check the rules on the card, then activate it.`, p.lang)
+    },
+    [strat.store, push, network.quote.symbol],
+  )
+
+  /** "my strategies", "pause strategy" ...: the newest strategy in the conversation is the one meant. */
+  const controlStrategy = useCallback(
+    async (what: StrategyControl, lang: Lang) => {
+      if (what === 'list') {
+        setView('builder')
+        return
+      }
+      const latest = [...chat.snapshot()].reverse().find((m): m is Extract<Msg, { kind: 'strategy' }> => m.role === 'agent' && m.kind === 'strategy')
+      const st = latest ? strat.store.get(latest.strategy.id) : undefined
+      if (!st) return void say('There is no strategy in this conversation yet. Describe one, for example: "Buy 20 USDC of ETH if it drops 5%, take profit at +12%, stop loss at -4%", or open the Strategy Builder.', { chips: chipsAfter('idle', lang) })
+      if (what === 'edit') {
+        if (st.status !== 'draft' && st.status !== 'paused') return void say(`"${st.name}" is ${st.status}, so it cannot be edited. Open the builder to make an editable copy.`, { tone: 'error' })
+        return openInBuilder(st)
+      }
+      if (what === 'activate') return void (await runner.activate(st.id))
+      if (what === 'resume') return void (await runner.resume(st.id))
+      return void (await runner.stop(st.id, what))
+    },
+    [chat, strat.store, say, setView, openInBuilder, runner],
   )
 
   const startAction = useCallback(
@@ -399,6 +566,11 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         push({ role: 'agent', kind: 'grant', pending: null, open: true })
         return
       }
+      // A strategy's card is rebuilt from the saved rules, never from the one command the generic path would know.
+      if (Date.now() - plan.builtAt > STALE_MS && runner.strategyOf(waiting.id)) {
+        await runner.refresh(waiting.id)
+        return
+      }
       // A quote older than a minute may no longer be what the user read. Rebuild and ask again.
       if (Date.now() - plan.builtAt > STALE_MS) {
         chat.finish(waiting.id, { state: 'cancelled', note: 'Expired' })
@@ -416,7 +588,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     },
     // waitingProposal only reads the live snapshot, so it is not a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [engine, s.agent, say, push, chat, run, addProposal],
+    [engine, s.agent, say, push, chat, run, addProposal, runner],
   )
 
   const cancelLatest = useCallback(
@@ -434,15 +606,19 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   /** Puts a strategy's command back in the composer so its numbers can be changed. A waiting proposal is dropped. */
   const edit = useCallback(
     (m: ConfirmMsg) => {
+      const sid = runner.strategyOf(m.id)
       if (m.state === 'waiting') {
         chat.finish(m.id, { state: 'cancelled', note: 'Sent back for editing. Nothing was sent.' })
         plans.current.delete(m.id)
       }
+      // The card of a strategy is edited in the builder, where every rule has its own field.
+      const saved = sid ? strat.store.get(sid) : undefined
+      if (saved) return openInBuilder(saved)
       setInput(m.command)
       setPanel(null)
       requestAnimationFrame(() => inputRef.current?.focus())
     },
-    [chat],
+    [chat, runner, strat.store, openInBuilder],
   )
 
   /** Draws an answer in the format asked for (or its own default). The data is the engine's; a format only rearranges it. */
@@ -496,6 +672,10 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         return void showAnswer(last.intent, last.a, lang, undefined, fx.format)
       }
 
+      // Words about the saved strategies themselves: "my strategies", "pause strategy", "edit strategy".
+      const control = strategyControl(text)
+      if (control) return void (await controlStrategy(control, lang))
+
       // 1. The strict grammar. 2. A look-up in any supported language. 3. Plain wording, read by fixed rules (free).
       // 4. The operator's optional model. Every action ends in the same place: one command of the grammar, a readback, a wallet signature.
       let intent: Intent | null = null
@@ -503,6 +683,14 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       let lead: string | undefined
       let modelNote = ''
       const strict = parseCommand(text)
+      // A sentence with several rules ("buy if it dips 5%, take profit 12%, stop 4%", "every day for 30 days, only below 3000") is a strategy.
+      // The strict grammar would read part of it as one plain order, so a strategy is tried first. Commands that are already multi-rule
+      // (dca, bracket, twap, ladder, protective orders) stay with their own parsers.
+      if ((!strict.ok || strict.intent.kind === 'swap' || strict.intent.kind === 'limit') && looksLikeStrategy(text)) {
+        const prop = proposeStrategy(text, nlCtx)
+        if (prop?.kind === 'proposal') return void offerStrategy(prop)
+        if (prop?.kind === 'error' && !strict.ok) return void say(prop.message, { tone: 'error', chips: chipsAfter('error', lang) })
+      }
       if (strict.ok) intent = canonicalizeIntent(strict.intent, chatCtx.tokens)
       else {
         const look = readMarketLookup(text, marketTokens) ?? readLookup(text, symbols)
@@ -582,7 +770,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       }
       await startAction(source, intent, lang, false, fx.format)
     },
-    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, marketTokens, modelOn, network.isTestnet, answerReadOnly, showAnswer, startAction, drawer],
+    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, marketTokens, modelOn, network.isTestnet, answerReadOnly, showAnswer, startAction, drawer, controlStrategy, nlCtx, offerStrategy],
   )
 
   // The microphone. The clip becomes text, and the text goes through submit() exactly like typing: same parser, same card, same buttons.
@@ -635,9 +823,22 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     }
   }
 
+  const onFix = useCallback((c: Check) => {
+    if (c.fix === 'permission') setPanel('permission')
+    else if (c.fix === 'settings') window.location.hash = '#/settings'
+  }, [])
+
+  // Coming back from the builder, the conversation is at its newest message again.
+  useLayoutEffect(() => {
+    if (view !== 'chat') return
+    const el = scroller.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [view])
+
   const insert = (command: string) => {
     setInput(command)
     setPanel(null)
+    if (view !== 'chat') setView('chat') // a command picked on the Options tab is typed into the chat
     requestAnimationFrame(() => {
       const el = inputRef.current
       if (!el) return
@@ -661,19 +862,57 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     if (!last) return chipsAfter('idle', 'en', { symbol: example })
     if (last.role === 'agent' && last.kind === 'text') return last.chips ?? []
     if (last.role === 'agent' && last.kind === 'confirm') return last.state === 'done' ? chipsAfter('done', last.lang) : last.state === 'failed' || last.state === 'cancelled' ? chipsAfter('error', last.lang) : []
+    if (last.role === 'agent' && last.kind === 'strategy') {
+      const st = strat.all.find((x) => x.id === last.strategy.id) ?? last.strategy
+      if (st.status === 'draft') return [{ label: 'Activate', command: 'activate strategy' }, { label: 'Edit in builder', command: 'edit strategy' }, { label: 'My strategies', command: 'my strategies' }]
+      if (st.status === 'active') return [{ label: 'My strategies', command: 'my strategies' }, { label: 'Pause it', command: 'pause strategy' }, { label: 'Cancel it', command: 'cancel strategy' }]
+      if (st.status === 'paused') return [{ label: 'Resume it', command: 'resume strategy' }, { label: 'Edit in builder', command: 'edit strategy' }, { label: 'My strategies', command: 'my strategies' }]
+      return [{ label: 'My strategies', command: 'my strategies' }]
+    }
     return []
-  }, [last, thinking, example])
+  }, [last, thinking, example, strat.all])
 
   const statusBadge = thinking ? <Badge tone="warn">Working</Badge> : <Badge tone="up">Ready</Badge>
   const emptyThread = messages.length === 0 && chat.mode !== 'loading'
   const voiceOn = health.data?.agentVoice?.enabled === true
   const canSpeak = speechSupported()
 
-  const iconBtn = 'press grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/70 bg-panel/80 hover:bg-panel dark:border-white/10'
 
   return (
-    <div className="grid h-[calc(100dvh-11.5rem)] min-h-[480px] w-full gap-3 md:h-[calc(100dvh-7.25rem)] lg:grid-cols-[minmax(0,1fr)_372px]">
-      <section className="glass flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[28px]" aria-label="Agent chat">
+    <div className="grid h-[calc(100dvh-11.5rem)] min-h-[480px] w-full grid-cols-[minmax(0,1fr)] gap-3 md:h-[calc(100dvh-7.25rem)] lg:grid-cols-[minmax(0,1fr)_372px]">
+      {view === 'builder' ? (
+        <ErrorBoundary widget="The Strategy Builder" resetKey={view}>
+        <StrategyStudio
+          network={network}
+          env={stratEnv}
+          items={strat.items}
+          draft={draft}
+          setDraft={setDraft}
+          store={strat.store}
+          runner={runner}
+          nl={nlCtx}
+          toggle={<ViewToggle view={view} onChange={setView} />}
+          onFix={onFix}
+          onShowChat={() => setView('chat')}
+        />
+        </ErrorBoundary>
+      ) : view === 'history' ? (
+        <ErrorBoundary widget="Strategy History" resetKey={view}>
+          <StrategyHistory
+            network={network}
+            items={strat.items}
+            chain={stratEnv.chain}
+            store={strat.store}
+            sync={strat.sync}
+            signedIn={chat.mode === 'cloud'}
+            canStore={Boolean(chat.address)}
+            onSignIn={() => void chat.signIn()}
+            onOpen={(st) => openInBuilder(canEdit(st) ? st : duplicate(st))}
+            toggle={<ViewToggle view={view} onChange={setView} />}
+          />
+        </ErrorBoundary>
+      ) : (
+      <section className={clsx('glass flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[28px]', view === 'options' && 'hidden lg:flex')} aria-label="Agent chat">
         {/* Top bar: who and what state. No delete, no session list: the conversation is one thread per wallet. */}
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/50 px-4 py-3 dark:border-white/10 sm:px-5">
           <div className="flex min-w-0 items-center gap-3">
@@ -703,14 +942,16 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
               {muted ? <VolumeX className="h-4 w-4" aria-hidden="true" /> : <Volume2 className="h-4 w-4" aria-hidden="true" />}
               <span className="hidden sm:inline">{muted ? 'Muted' : 'Voice on'}</span>
             </button>
-            <button onClick={() => setPanel('permission')} aria-label="Permission and limits" title="Permission and limits" className={clsx(iconBtn, 'lg:hidden')}>
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button onClick={() => setPanel('commands')} aria-label="Commands" title="Commands" className={clsx(iconBtn, 'lg:hidden')}>
-              <TerminalSquare className="h-4 w-4" aria-hidden="true" />
-            </button>
           </div>
         </header>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/50 px-4 py-2 dark:border-white/10 sm:px-5">
+          <ViewToggle view={view} onChange={setView} />
+          {strat.items.length > 0 && (
+            <button onClick={() => setView('builder')} className="min-h-[32px] text-xs font-semibold underline underline-offset-2">
+              {strat.items.length} saved {strat.items.length === 1 ? 'strategy' : 'strategies'}
+            </button>
+          )}
+        </div>
 
         {(chat.mode === 'local' || chat.mode === 'needs-sign-in') && chat.address && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/50 bg-panel/50 px-4 py-1.5 text-xs text-mute dark:border-white/10 sm:px-5" role="status">
@@ -841,6 +1082,36 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
               </Bubble>
             )
           }
+          if (m.kind === 'strategy') {
+            const sid = m.strategy.id
+            return (
+              <div key={m.id} className="sm:pl-6">
+                <ErrorBoundary widget="This strategy card">
+                <StrategyCard
+                  strategy={m.strategy}
+                  lang={m.lang}
+                  phase={m.phase}
+                  live={strat.all.find((x) => x.id === sid)}
+                  env={stratEnv}
+                  items={strat.items}
+                  fees={stratEnv.fees}
+                  slippagePct={s.slippageBps / 100}
+                  busy={runner.busy.has(sid)}
+                  onActivate={() => {
+                    // A card that outlived its saved copy (cleared storage, another browser) is saved again from the card first.
+                    if (!strat.store.get(sid)) strat.store.upsert(m.strategy)
+                    void runner.activate(sid)
+                  }}
+                  onEdit={() => openInBuilder(strat.store.get(sid) ?? m.strategy)}
+                  onShowActive={() => setView('builder')}
+                  onPause={() => void runner.stop(sid, 'pause')}
+                  onCancel={() => void runner.stop(sid, 'cancel')}
+                  onFix={onFix}
+                />
+                </ErrorBoundary>
+              </div>
+            )
+          }
           return <ConfirmCard key={m.id} m={m} network={network} symbols={symbols} onConfirm={() => void confirmLatest(m.lang)} onCancel={() => cancelLatest(m.lang)} onEdit={() => edit(m)} />
         })}
 
@@ -938,13 +1209,19 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
           </form>
         </div>
       </section>
+      )}
 
       {/* Right column: one frosted card with two sections (permission and commands). Voice lives in the chat header. It fits the height of the chat, so it never scrolls. */}
-      <aside className="hidden min-h-0 lg:block" aria-label="Permission and commands">
-        <div className="glass flex h-full min-h-0 flex-col overflow-hidden rounded-[28px]">
+      <aside className={clsx('min-h-0 min-w-0', view === 'options' ? 'block' : 'hidden lg:block')} aria-label="Permission and commands">
+        <div className="glass thin-scroll flex h-full min-h-0 flex-col overflow-y-auto rounded-[28px]">
+          {view === 'options' && (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/50 px-4 py-2 dark:border-white/10 lg:hidden">
+              <ViewToggle view={view} onChange={setView} />
+            </div>
+          )}
           <PermissionSummary spent={spent} onEdit={() => setPanel('permission')} onReset={() => setSpent(0)} />
           <CommandsCard groups={COMMANDS} onPick={insert} onAll={() => setPanel('commands')} />
-          <section className="shrink-0 border-t border-line/70 px-5 py-4 [@media(max-height:900px)]:hidden" aria-label="How the agent stays safe">
+          <section className="shrink-0 border-t border-line/70 px-5 py-4" aria-label="How the agent stays safe">
             <h2 className="flex items-center gap-2.5 text-base font-semibold">
               <SideIcon>
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
@@ -1013,7 +1290,7 @@ function CommandsCard({ groups, onPick, onAll }: { groups: { group: string; item
   const g = groups[Math.min(open, groups.length - 1)]
   const total = groups.reduce((n, x) => n + x.items.length, 0)
   return (
-    <section className="flex min-h-0 flex-1 flex-col border-t border-line/70 px-5 py-4" aria-label="Commands">
+    <section className="flex shrink-0 grow flex-col border-t border-line/70 px-5 py-4" aria-label="Commands">
       <h2 className="flex items-center gap-2.5 text-base font-semibold">
         <SideIcon>
           <TerminalSquare className="h-4 w-4" aria-hidden="true" />

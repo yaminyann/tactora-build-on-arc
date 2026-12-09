@@ -892,5 +892,16 @@ export function useAgentEngine(network: NetworkConfig) {
     [address, account, q, network, tokens, client, resolveToken, resolveAmount, slippageBps, health.data, qc],
   )
 
-  return { buildPlan, answer, connected: Boolean(address), busy: tx.busy }
+  /** The contract's oracle price of a token in quote units, read now, or null when it has no feed or cannot be read. Used to fix a strategy's levels. */
+  const oraclePrice = useCallback(
+    async (symbol: string): Promise<number | null> => {
+      const r = resolveToken(symbol)
+      if ('error' in r) return null
+      const ready = await ordersReady(r.token)
+      return 'error' in ready ? null : Number(formatUnits(ready.price18, 18))
+    },
+    [resolveToken, ordersReady],
+  )
+
+  return { buildPlan, answer, oraclePrice, connected: Boolean(address), busy: tx.busy }
 }

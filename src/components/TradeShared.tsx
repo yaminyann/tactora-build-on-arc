@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { erc20Abi, type Address } from 'viem'
 import { CheckCircle2, Circle, Loader2, Zap } from 'lucide-react'
@@ -37,7 +37,10 @@ export function useEscrowFlow(network: NetworkConfig, token: TokenInfo, owner: A
   const permitOk = useQuery({ queryKey: ['permit-ok', network.key, token.address, owner], enabled: gasless.ready && needsApproval && Boolean(owner), staleTime: 300_000, retry: false, queryFn: () => gasless.supportsPermit(token.address) })
   const viaGasless = gasless.ready && amount !== null && Boolean(spender) && (!needsApproval || permitOk.data === true)
 
-  const run = useCallback(
+  // A second tap while the first is still running is ignored, so one click can never become two orders.
+  const inFlight = useRef(false)
+
+  const runOnce = useCallback(
     async (label: string, action: () => Promise<unknown>, gaslessCall?: { functionName: string; args: readonly unknown[] }) => {
       if (amount === null) return false
       if (viaGasless && gaslessCall) {
@@ -73,6 +76,19 @@ export function useEscrowFlow(network: NetworkConfig, token: TokenInfo, owner: A
       }
     },
     [spender, amount, needsApproval, tx, token, qc, viaGasless, gasless, allowance.data],
+  )
+
+  const run = useCallback(
+    async (label: string, action: () => Promise<unknown>, gaslessCall?: { functionName: string; args: readonly unknown[] }) => {
+      if (inFlight.current) return false
+      inFlight.current = true
+      try {
+        return await runOnce(label, action, gaslessCall)
+      } finally {
+        inFlight.current = false
+      }
+    },
+    [runOnce],
   )
 
   return { run, needsApproval, gasless: viaGasless, step, phase: step === 'action' && gPhase !== 'idle' ? gPhase : tx.phase, busy: step !== 'idle', tx }
