@@ -36,6 +36,8 @@ export const MAX_BATCH = 50
 export const MAX_BODY_CHARS = 200_000
 /** Public endpoints refuse log ranges above 10,000 blocks; the proxy refuses them earlier and says so. */
 export const MAX_LOG_RANGE = 10_000
+/** A log filter may name a few contracts, not a list long enough to be a scan. */
+export const MAX_LOG_ADDRESSES = 10
 
 export interface RpcRequestLike {
   jsonrpc?: unknown
@@ -54,7 +56,44 @@ export interface RpcReply {
 export type Forward = (method: string, params: unknown) => Promise<unknown>
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/
-const HEXNUM = /^0x[0-9a-fA-F]+$/
+/** A block number as a hex quantity (up to 64 bits). */
+const HEXNUM = /^0x[0-9a-fA-F]{1,16}$/
+
+/**
+ * The block bounds of a log filter: a number where it is known, null for "the latest block", undefined when a bound is not
+ * something the proxy accepts. Only block numbers, "earliest" and "latest" are accepted: the app sends numbers, and "safe",
+ * "finalized" and "pending" cannot be turned into a range without asking the chain.
+ */
+function logBounds(f: { fromBlock?: unknown; toBlock?: unknown }): { from: bigint | null; to: bigint | null } | undefined {
+  const one = (v: unknown): bigint | null | undefined => {
+    if (v === undefined || v === 'latest') return null
+    if (v === 'earliest') return 0n
+    return typeof v === 'string' && HEXNUM.test(v) ? BigInt(v) : undefined
+  }
+  const from = one(f.fromBlock)
+  const to = one(f.toBlock)
+  return from === undefined || to === undefined ? undefined : { from, to }
+}
+
+const rangeRefusal = { code: -32012, message: `log range is limited to ${MAX_LOG_RANGE} blocks` }
+
+/**
+ * A log query that starts at a known block and runs to the latest one is a range only once the chain head is known. Pure: the
+ * caller reads the head (through the shared cache) and asks. Null when the query is fine or needs no head.
+ */
+export function logRangeAgainstHead(r: RpcRequestLike, head: bigint): { code: number; message: string } | null {
+  if (r.method !== 'eth_getLogs' || !Array.isArray(r.params)) return null
+  const b = logBounds((r.params[0] ?? {}) as { fromBlock?: unknown; toBlock?: unknown })
+  if (!b || b.from === null || b.to !== null) return null
+  return head - b.from > BigInt(MAX_LOG_RANGE) ? rangeRefusal : null
+}
+
+/** True when the answer to "how wide is this log query" depends on the chain head. */
+export function logRangeNeedsHead(r: RpcRequestLike): boolean {
+  if (r.method !== 'eth_getLogs' || !Array.isArray(r.params)) return false
+  const b = logBounds((r.params[0] ?? {}) as { fromBlock?: unknown; toBlock?: unknown })
+  return Boolean(b && b.from !== null && b.to === null)
+}
 
 const fail = (id: unknown, code: number, message: string): RpcReply => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } })
 
@@ -73,11 +112,16 @@ export function refuse(r: RpcRequestLike): { code: number; message: string } | n
   if (r.method === 'eth_getLogs') {
     const f = params[0] as { address?: unknown; fromBlock?: unknown; toBlock?: unknown } | undefined
     if (typeof f !== 'object' || f === null) return { code: -32602, message: 'a filter object is required' }
-    // A log query across every contract is a scan of the chain, not something the app needs.
-    if (f.address === undefined) return { code: -32602, message: 'a log filter needs an address' }
-    if (typeof f.fromBlock === 'string' && typeof f.toBlock === 'string' && HEXNUM.test(f.fromBlock) && HEXNUM.test(f.toBlock)) {
-      if (parseInt(f.toBlock, 16) - parseInt(f.fromBlock, 16) > MAX_LOG_RANGE) return { code: -32012, message: `log range is limited to ${MAX_LOG_RANGE} blocks` }
+    // A log query across every contract is a scan of the chain, not something the app needs. null and an empty list mean "any address".
+    if (f.address === undefined || f.address === null || (Array.isArray(f.address) && f.address.length === 0)) return { code: -32602, message: 'a log filter needs an address' }
+    const addresses = Array.isArray(f.address) ? f.address : [f.address]
+    if (addresses.length > MAX_LOG_ADDRESSES || addresses.some((a) => typeof a !== 'string' || !ADDRESS.test(a))) {
+      return { code: -32602, message: `address must be a contract address or a list of at most ${MAX_LOG_ADDRESSES}` }
     }
+    const b = logBounds(f)
+    if (!b) return { code: -32602, message: 'fromBlock and toBlock must be hex block numbers, "earliest" or "latest"' }
+    // Both ends known: the width is known. An open end ("latest") is checked in RpcProxy once the chain head is known.
+    if (b.from !== null && b.to !== null && b.to - b.from > BigInt(MAX_LOG_RANGE)) return rangeRefusal
   }
   return null
 }
@@ -107,6 +151,15 @@ export class RpcProxy {
     const params = r.params === undefined ? [] : r.params
     const ttl = RPC_METHODS[method]
     try {
+      // "From block N to latest" is as wide as the chain is long. The head comes through the same shared cache as eth_blockNumber,
+      // so a visitor's wide query costs at most one cheap shared read, and it never reaches a provider that would answer it with a plan limit.
+      if (logRangeNeedsHead(r)) {
+        const raw = await this.cacheFor(RPC_METHODS.eth_blockNumber).get('eth_blockNumber[]', () => this.forward('eth_blockNumber', []))
+        if (typeof raw !== 'string' || !HEXNUM.test(raw)) throw new Error('the chain head could not be read to check the log range')
+        const head = BigInt(raw)
+        const wide = logRangeAgainstHead(r, head)
+        if (wide) return fail(r.id, wide.code, wide.message)
+      }
       const result =
         ttl > 0
           ? await this.cacheFor(ttl).get(method + JSON.stringify(params), () => this.forward(method, params))

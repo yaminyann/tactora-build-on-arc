@@ -104,6 +104,8 @@ The app is checked with `tsc` and type-aware oxlint. Server and tests use Bun ty
 
 `tests/redis-deadline.test.ts` points the Redis helpers at a fake server that answers and can be frozen: a frozen Redis gives "not answering" within `REDIS_COMMAND_TIMEOUT_MS`, the connection is dropped, the next calls fail at once, and a new connection works after the pause.
 
+`tests/rpc-proxy.test.ts` also covers the log guard: a wide query is refused before it reaches a provider whether its end is a number, `latest` or missing (the chain head is read once through the shared cache), the edges are exact, bounds that are not numbers or `earliest`/`latest` are refused, and the filter must name at most 10 valid contract addresses.
+
 `tests/preflight-origins.test.ts` covers the preflight's ALLOWED_ORIGINS judgement (`scripts/coolify/origins.ts`): empty is a warning on testnet and a failure once mainnet is configured, entries a browser could never match fail, plain http fails off a local host. The preflight script itself calls two public market APIs and each chain, so it is not run in `bun test`.
 
 `tests/siwe.test.ts` covers which site a sign-in message names (`ALLOWED_ORIGINS` set or empty, Origin, Referer, Host, local hosts matched exactly), the EIP-4361 text read back with viem's parser, and that a signature made over a message naming another site or chain opens no admin session. `tests/admin-signin.integration.test.ts` starts two real backends (list set, list empty) and checks the sign-in routes: the message, the browsers turned away, a full admin sign-in with a real signature, and the agent sign-in.
