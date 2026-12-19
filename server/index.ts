@@ -817,8 +817,8 @@ const server = Bun.serve({
     }
 
     if (url.pathname === '/admin/auth/status') {
-      const a = url.searchParams.get('address')
-      return json({ configured: sessions.configured, admin: validOwner(a) && sessions.isAdmin(a) })
+      // The same answer for every address: whether a wallet is an admin is only learned by signing in as it (see admin-auth.ts challenge()).
+      return json({ configured: sessions.configured })
     }
     if (url.pathname === '/admin/auth/challenge') {
       const a = url.searchParams.get('address')
@@ -826,7 +826,7 @@ const server = Bun.serve({
       const where = signInContext(req, url.searchParams.get('chainId'), true)
       if (!where.ok) return where.res
       const c = await sessions.challengeAsync(a, where.ctx)
-      if (!c.ok) return json({ error: { code: c.code, message: c.message } }, c.code === 'NOT_ADMIN' ? 403 : 400)
+      if (!c.ok) return json({ error: { code: c.code, message: c.message } }, 400)
       return json({ message: c.message, nonce: c.nonce })
     }
     if (url.pathname === '/admin/auth/login' && req.method === 'POST') {
@@ -841,7 +841,7 @@ const server = Bun.serve({
       const where = signInContext(req, null, true)
       if (!where.ok) return where.res
       const r = await sessions.login(body.address, body.nonce, body.signature)
-      if (!r.ok) return json({ error: { code: r.code, message: r.message } }, r.code === 'NOT_ADMIN' ? 403 : 401)
+      if (!r.ok) return json({ error: { code: r.code, message: r.message } }, 401)
       return json({ token: r.token, address: r.address, expiresAt: r.expiresAt })
     }
     if (url.pathname === '/admin/auth/logout' && req.method === 'POST') {

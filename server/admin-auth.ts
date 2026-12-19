@@ -54,9 +54,9 @@ export function challengeMessage(address: string, nonce: string, issuedAtMs: num
 
 export type LoginResult =
   | { ok: true; token: string; address: string; expiresAt: number }
-  | { ok: false; code: 'NOT_ADMIN' | 'CHALLENGE_INVALID' | 'SIGNATURE_INVALID'; message: string }
+  | { ok: false; code: 'CHALLENGE_INVALID' | 'SIGNATURE_INVALID'; message: string }
 
-export type ChallengeResult = { ok: true; message: string; nonce: string } | { ok: false; code: 'NOT_ADMIN' | 'SITE_INVALID'; message: string }
+export type ChallengeResult = { ok: true; message: string; nonce: string } | { ok: false; code: 'SITE_INVALID'; message: string }
 
 /** Where sessions and sign-in challenges are kept when more than one process must agree. */
 export interface SessionStore {
@@ -77,6 +77,8 @@ interface Options {
 }
 
 const MAX_PENDING = 500
+/** What a wallet is told when it cannot sign in, whatever the reason (a wrong signature, or not an admin). */
+export const REFUSED = 'This wallet could not be signed in to the admin.'
 const MAX_SESSIONS = 200
 
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex')
@@ -117,9 +119,12 @@ export class AdminSessions {
     while (this.sessions.size > MAX_SESSIONS) this.sessions.delete(this.sessions.keys().next().value as string)
   }
 
-  /** `ctx` is the site and chain the message names (siwe.ts decides them from the request and the configuration). */
+  /**
+   * `ctx` is the site and chain the message names (siwe.ts decides them from the request and the configuration). A challenge is written for
+   * any address: whether it is an admin is only decided when a signature comes back, and a wallet that is not one gets the same refusal
+   * as a wrong signature, so nobody can ask this server which addresses are admins.
+   */
   challenge(address: string, ctx: SignInContext): ChallengeResult {
-    if (!this.isAdmin(address)) return { ok: false, code: 'NOT_ADMIN', message: 'This wallet is not a platform admin.' }
     this.prune()
     const nonce = randomBytes(16).toString('hex')
     let message: string
@@ -159,7 +164,8 @@ export class AdminSessions {
     } catch {
       return { ok: false, code: 'SIGNATURE_INVALID', message: 'The signature could not be read.' }
     }
-    if (signer !== pending.address || !this.isAdmin(signer)) return { ok: false, code: 'SIGNATURE_INVALID', message: 'The signature does not match this wallet.' }
+    // One answer for a signature that does not match and for a wallet that is not an admin: the two must not be told apart.
+    if (signer !== pending.address || !this.isAdmin(signer)) return { ok: false, code: 'SIGNATURE_INVALID', message: REFUSED }
     this.prune()
     const token = randomBytes(32).toString('hex')
     const expiresAt = this.now() + this.sessionTtl

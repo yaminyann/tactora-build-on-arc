@@ -62,6 +62,8 @@ Lists every key the server can use, where each comes from (saved here, the envir
 
 Sign-in needs a plain wallet: a smart-contract wallet, including the passkey wallet, cannot sign in because its signature cannot be checked without an onchain call.
 
+The server never says whether an address is an admin (M3-3). `GET /admin/auth/status` returns `{ configured }` only and `GET /admin/auth/challenge` writes a message for any address. A wallet that is not on the list is refused at the signature with the same `401 SIGNATURE_INVALID` and the same words as a wrong signature. So any connected wallet that opens `#/admin` sees the sign-in card (a visitor with no wallet is sent home), and the Admin link in the app header shows only for a wallet that has signed in as an admin in this browser before (`localStorage` key `tactora-admin-wallet`, a hint, not a permission).
+
 ### The sign-in message
 
 The wallet signs an EIP-4361 (Sign-In with Ethereum) message, not free text. It names the site (`tactora.xyz wants you to sign in with your Ethereum account`), the checksummed address, the chain, a one-time nonce, when it was issued and when it expires (5 minutes). A wallet that knows the format shows who is asking and warns when that is not the page it is on, which is what stops a look-alike page: the page can fetch a challenge from the real server, but the message it gets names the real site, so the admin sees a mismatch before signing. The warning is the wallet's own, so it is only as good as the wallet; the server cannot see where a message is shown.

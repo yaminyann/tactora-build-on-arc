@@ -79,7 +79,8 @@ const call = async (b: Backend, p: string, init: { method?: string; headers?: Re
   return { status: res.status, body: (await res.json().catch(() => ({}))) as Json }
 }
 const challenge = (b: Backend, headers: Record<string, string> = {}, query = '') => call(b, `/admin/auth/challenge?address=${admin.address}${query}`, { headers })
-const login = (b: Backend, nonce: string, signature: string, headers: Record<string, string> = {}) => call(b, '/admin/auth/login', { method: 'POST', headers, body: { address: admin.address, nonce, signature } })
+const loginAs = (b: Backend, address: string, nonce: string, signature: string, headers: Record<string, string> = {}) => call(b, '/admin/auth/login', { method: 'POST', headers, body: { address, nonce, signature } })
+const login = (b: Backend, nonce: string, signature: string, headers: Record<string, string> = {}) => loginAs(b, admin.address, nonce, signature, headers)
 
 describe('admin sign-in with ALLOWED_ORIGINS set', () => {
   test('the message names the site the browser is on, the checksummed address and the chain', async () => {
@@ -140,10 +141,23 @@ describe('admin sign-in with ALLOWED_ORIGINS set', () => {
     expect(session.body).toMatchObject({ kind: 'wallet', address: admin.address.toLowerCase() })
   })
 
-  test('a wallet that is not an admin gets no challenge', async () => {
-    const r = await call(set, `/admin/auth/challenge?address=${stranger.address}`, { headers: { origin: SITE } })
-    expect(r.status).toBe(403)
-    expect(r.body.error?.code).toBe('NOT_ADMIN')
+  test('a wallet that is not an admin is told nothing: the same challenge, the same refusal as a wrong signature', async () => {
+    const asked = (a: string) => call(set, `/admin/auth/challenge?address=${a}`, { headers: { origin: SITE } })
+    const [mine, theirs] = [await asked(admin.address), await asked(stranger.address)]
+    expect([mine.status, theirs.status]).toEqual([200, 200])
+    expect(Object.keys(theirs.body).sort()).toEqual(Object.keys(mine.body).sort())
+    // The stranger signs its own challenge correctly and is refused exactly as an admin with a bad signature would be.
+    const bad = await login(set, mine.body.nonce ?? '', await admin.signMessage({ message: 'something else' }), { origin: SITE })
+    const refused = await loginAs(set, stranger.address, theirs.body.nonce ?? '', await stranger.signMessage({ message: theirs.body.message ?? '' }), { origin: SITE })
+    expect([bad.status, refused.status]).toEqual([401, 401])
+    expect(refused.body.error).toEqual(bad.body.error)
+  })
+
+  test('the status answers the same for an admin and for anyone else', async () => {
+    const a = await call(set, `/admin/auth/status?address=${admin.address}`)
+    const b = await call(set, `/admin/auth/status?address=${stranger.address}`)
+    expect(a.body).toEqual(b.body)
+    expect(a.body).toEqual({ configured: true })
   })
 
   test('the agent sign-in writes the same kind of message and turns the wrong site away', async () => {

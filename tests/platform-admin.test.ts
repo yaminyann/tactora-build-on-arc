@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { AdminSessions, bearerToken, parseAdminAddresses } from '../server/admin-auth'
+import { AdminSessions, REFUSED, bearerToken, parseAdminAddresses } from '../server/admin-auth'
 import { SecretStore, SECRET_NAMES, validSecretValue } from '../server/secrets'
 import { computePlatformStats, type EventLite, type SwapLite } from '../server/platform-stats'
 
@@ -39,10 +39,19 @@ describe('wallet sign-in', () => {
     expect(s.verify(r.token)).toBeNull()
   })
 
-  test('a wallet that is not listed gets no challenge', () => {
+  test('a wallet that is not listed gets a challenge like any other, and cannot sign in with it', async () => {
     const { s } = make(OTHER)
-    expect(s.challenge(OTHER, SITE)).toMatchObject({ ok: false, code: 'NOT_ADMIN' })
+    const c = s.challenge(OTHER, SITE)
+    expect(c.ok).toBe(true)
     expect(s.isAdmin(OTHER)).toBe(false)
+    if (!c.ok) return
+    const r = await s.login(OTHER, c.nonce, `0x${'11'.repeat(65)}`)
+    expect(r).toMatchObject({ ok: false, code: 'SIGNATURE_INVALID', message: REFUSED })
+    // An admin whose signature does not match gets the very same answer, so the two cannot be told apart.
+    const wrong = make(OTHER).s
+    const c2 = wrong.challenge(ADMIN, SITE)
+    if (!c2.ok) throw new Error('no challenge')
+    expect(await wrong.login(ADMIN, c2.nonce, SIG)).toEqual(r)
   })
 
   test('a signature from a different wallet is refused, and the challenge cannot be tried twice', async () => {
