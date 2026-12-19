@@ -6,6 +6,8 @@
  *                                       API process reads every configured chain from the same database.
  *   INDEXER_INTERVAL_MS=5000            poll interval
  *   INDEXER_START_BLOCK=<n>             first block when there is no cursor (default: the deployment block)
+ *   INDEXER_RESCAN_BLOCKS=120           blocks before the cursor every pass reads again (0 = off). Covers an RPC node that was
+ *                                       behind when it answered for the newest blocks (about a minute on Arc)
  *   DATABASE_URL=sqlite://./data/indexer.db | postgres://...
  */
 import { parseEventLogs, type Address, type Hex, type PublicClient } from 'viem'
@@ -36,9 +38,13 @@ export interface IndexerStatus {
   lastPassAt: number | null
   /** When the indexer last made progress inside a pass (read the head, stored a batch). A stuck pass stops moving this. */
   progressAt: number | null
+  /** Blocks every pass reads again before the cursor (INDEXER_RESCAN_BLOCKS). */
+  rescanBlocks: number
+  /** Events the re-read found that an earlier pass had missed, since this process started. Not zero means an RPC node answered from behind. */
+  lateEvents: number
 }
 
-const status: IndexerStatus = { enabled: false, running: false, chainId: null, contract: null, cursor: null, head: null, lagBlocks: null, indexedEvents: 0, lastRunAt: null, lastError: null, startedAt: null, lastPassAt: null, progressAt: null }
+const status: IndexerStatus = { enabled: false, running: false, chainId: null, contract: null, cursor: null, head: null, lagBlocks: null, indexedEvents: 0, lastRunAt: null, lastError: null, startedAt: null, lastPassAt: null, progressAt: null, rescanBlocks: 0, lateEvents: 0 }
 
 export function indexerStatus(): IndexerStatus {
   return { ...status }
@@ -84,8 +90,18 @@ export function resetIndexerRuntime(): void {
   problems.clear()
   defaultChainId = null
   sharedDb = null
-  Object.assign(status, { enabled: false, running: false, chainId: null, contract: null, cursor: null, head: null, lagBlocks: null, indexedEvents: 0, lastRunAt: null, lastError: null, startedAt: null, lastPassAt: null, progressAt: null })
+  Object.assign(status, { enabled: false, running: false, chainId: null, contract: null, cursor: null, head: null, lagBlocks: null, indexedEvents: 0, lastRunAt: null, lastError: null, startedAt: null, lastPassAt: null, progressAt: null, rescanBlocks: 0, lateEvents: 0 })
 }
+
+/** INDEXER_RESCAN_BLOCKS: a whole number from 0 (off) to 10,000; anything else means the default. */
+export function rescanBlocksFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.INDEXER_RESCAN_BLOCKS
+  if (raw === undefined || raw.trim() === '') return DEFAULT_RESCAN_BLOCKS
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 0 && n <= 10_000 ? n : DEFAULT_RESCAN_BLOCKS
+}
+/** About a minute on Arc, where a block takes about half a second: a lagging node is usually a few blocks behind, and a failover heals within seconds. */
+export const DEFAULT_RESCAN_BLOCKS = 120
 
 export function viemReaders(client: PublicClient): { chain: ChainReader; tx: TxReader } {
   const times = new Map<bigint, number>()
@@ -179,8 +195,10 @@ async function prepare(net: NetKey, own = true, clientOverride?: PublicClient): 
     }
     // Without a deployment block, start from a bounded recent window rather than block 0.
     const startFrom = startBlock ?? (await client.getBlockNumber()) - 50_000n
+    const rescanBlocks = rescanBlocksFromEnv()
+    if (own) status.rescanBlocks = rescanBlocks
     return {
-      cfg: { db, reader: readers.chain, chainId: chain.id, contract, startBlock: startFrom < 0n ? 0n : startFrom },
+      cfg: { db, reader: readers.chain, chainId: chain.id, contract, startBlock: startFrom < 0n ? 0n : startFrom, rescanBlocks },
       interval: Math.max(500, Number(process.env.INDEXER_INTERVAL_MS ?? 5000) || 5000),
     }
   } catch (e) {
@@ -238,6 +256,10 @@ export function runIndexerLoop(cfg: IndexerConfig, d: IndexerLoopDeps): IndexerH
       try {
         const r = await index(watched)
         status.indexedEvents += r.inserted
+        if (r.late) {
+          status.lateEvents += r.late
+          console.warn(`[indexer@${net}] the re-read of blocks ${r.rescanFrom}..${r.from - 1n} found ${r.late} event(s) that an earlier pass had missed: an RPC node answered from behind the head`)
+        }
         status.head = r.head.toString()
         status.cursor = (await cursorOf(cfg))?.toString() ?? null
         status.lagBlocks = status.cursor === null ? null : Number(r.head - BigInt(status.cursor))

@@ -25,7 +25,18 @@ The code uses Bun's SQL client, so one code path runs on both engines:
 
 Each pass reads the chain head, then fetches logs from the cursor in ranges (2,000 blocks to start). If the RPC rejects a range, the range halves until it is accepted. The cursor moves forward after every committed batch. Logs are requested for the contract address only and decoded locally, because a filter listing every event topic exceeded the public testnet RPC's request limit.
 
-The first run starts at the deployment block (from `VITE_ORDERS_DEPLOY_TX_ARC_*`), or `INDEXER_START_BLOCK`, or the last 50,000 blocks if neither is set. Arc has deterministic finality, so there is no reorg handling; do not point this at a chain that can reorg without adding a trailing re-scan window.
+The first run starts at the deployment block (from `VITE_ORDERS_DEPLOY_TX_ARC_*`), or `INDEXER_START_BLOCK`, or the last 50,000 blocks if neither is set. Arc has deterministic finality, so there is no reorg handling; do not point this at a chain that can reorg without a longer re-read window (below).
+
+### Reading the newest blocks again
+
+Arc has no reorgs, but a block can still be missed. The RPC pool answers request by request and fails over when a node errors or is rate limited, so the head can come from one node and `eth_getLogs` from another that is a few blocks behind. Such a node may answer a range that reaches past its own head with what it has, or with nothing, and no error. The cursor then moved past blocks whose logs had never been seen, and nothing read them again.
+
+Every pass now reads again the last `INDEXER_RESCAN_BLOCKS` blocks before the cursor (default 120, about a minute on Arc at roughly two blocks a second; `0` turns it off, the most is 10,000). Inserts are idempotent, so this costs no duplicate rows; it makes the pass's `getLogs` range 120 blocks longer, which is one request either way (the pass already makes one). An event that turns up in the re-read part that was not stored before is counted:
+
+- the indexer status has `lateEvents` (since the process started) and `rescanBlocks`;
+- the log says `the re-read of blocks A..B found N event(s) that an earlier pass had missed: an RPC node answered from behind the head`.
+
+A `lateEvents` that keeps growing means one of the RPC endpoints is often behind: check `rpc-pool` failovers in the admin System tab or the provider. The stored cursor only moves forward, so a failed pass in the middle of the re-read part cannot pull it back. Limits: a node more than the window behind is not covered (the event is then found only by lowering the cursor row in `meta` by hand), and a provider that rejects ranges longer than the window makes each pass halve its range once or twice before it is accepted, as it already does when catching up.
 
 ## Endpoints
 

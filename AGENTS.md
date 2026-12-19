@@ -12,7 +12,7 @@ Non-custodial trading terminal on Arc: market swaps through a quote gateway (0x,
 - Frontend: React 18, Vite, TypeScript, Tailwind (class dark mode, CSS variable tokens in `src/index.css`)
 - Web3: wagmi v2 (injected, WalletConnect and a Circle passkey connector), viem
 - Contracts: Solidity + Foundry in `contracts/`, tests in `contracts/test/` (277 tests in 16 suites on 2026-12-19, run with Foundry v1.7.1)
-- Backend: `server/` (Bun). `bun run server`. Vite proxies `/api` to :3001. Quote gateway in `server/gateway/`, event indexer in `server/indexer/` (SQLite or Postgres via Bun SQL). `bun test`: 1198 pass, 15 skip (Redis and Postgres suites) on 2026-12-19. Docs: start at `docs/README.md`; `docs/features.md`, `docs/architecture.md` and `docs/operations.md` are the current overview, and `docs/implementation-tracker.md` holds open work
+- Backend: `server/` (Bun). `bun run server`. Vite proxies `/api` to :3001. Quote gateway in `server/gateway/`, event indexer in `server/indexer/` (SQLite or Postgres via Bun SQL). `bun test`: 1232 pass, 15 skip (Redis and Postgres suites) on 2026-12-19. Docs: start at `docs/README.md`; `docs/features.md`, `docs/architecture.md` and `docs/operations.md` are the current overview, and `docs/implementation-tracker.md` holds open work
 - Chain: Arc Testnet (5042002) default; Arc mainnet (5042) supported by config
 
 ## Deployed contracts
@@ -72,6 +72,7 @@ Non-custodial trading terminal on Arc: market swaps through a quote gateway (0x,
 - Keeper keeps an in-memory open set, batches reads with Multicall3, caps actions per tick, backs off failing items, supports id sharding (`server/keeper.ts`, helpers in `server/scale.ts`).
 - Backend caches/coalesces `/price` per pair (not per wallet), rate limits per client (`x-forwarded-for` ignored unless `TRUSTED_PROXY_HOPS`), exposes `/metrics` (operator only, Prometheus format available) and sends webhook alerts.
 - Keeper: gateway quotes, profit gate, explicit nonces, standby role, WebSocket wake (`KEEPER_WS_URL`).
+- Restart and takeover: with Redis the keeper leader saves its cursors and open ids (`server/keeper-state.ts`) and a new keeper reads only the ids created since, then re-reads the whole history in the background as a check; the indexer re-reads the last `INDEXER_RESCAN_BLOCKS` (120) blocks every pass so an event a lagging RPC node left out is found (`docs/operations.md` "Restart and takeover", `docs/indexer.md`).
 - Frontend reads use multicall, history logs resume from a stored block, tables paginate.
 - Contract-level scaling ideas (batch execute, paged views) need a new audit; see `docs/operations.md` (Scaling).
 - Docs live in `docs/`; keep them in sync when behaviour changes.

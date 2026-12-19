@@ -90,6 +90,8 @@ x-indexer-env: &indexer-env
   WORKER_HEALTH_PORT: "3002"
   # The indexer ends itself (and Docker restarts it) when it has neither finished a pass nor stored a batch for this long.
   WORKER_STALL_MS: ${WORKER_STALL_MS:-180000}
+  # Blocks before the cursor that every pass reads again, so an event a lagging RPC node left out is found (0 = off). See docs/indexer.md.
+  INDEXER_RESCAN_BLOCKS: ${INDEXER_RESCAN_BLOCKS:-120}
 
 x-keeper: &keeper
   image: ghcr.io/yaminyann/tactora-api:${TACTORA_TAG:-latest}

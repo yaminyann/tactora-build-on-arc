@@ -12,7 +12,7 @@ import { ordersAbi } from '../src/trading/ordersAbi'
 import { migrate } from '../server/indexer/db'
 import { getCursor, type ChainReader, type RawLog } from '../server/indexer/indexer'
 import { stalledReason } from '../server/worker-run'
-import { indexedChainIds, indexerDb, indexerProblem, indexerStallView, indexerStatus, initIndexerReadonly, resetIndexerRuntime, runIndexerLoop, startIndexer, viemReaders, type IndexerHandle, type IndexerLoopDeps } from '../server/indexer/runtime'
+import { indexedChainIds, indexerDb, indexerProblem, indexerStallView, indexerStatus, initIndexerReadonly, rescanBlocksFromEnv, resetIndexerRuntime, runIndexerLoop, startIndexer, viemReaders, type IndexerHandle, type IndexerLoopDeps } from '../server/indexer/runtime'
 
 const CONTRACT = '0x00000000000000000000000000000000000000c1' as Address
 const OWNER = '0x00000000000000000000000000000000000000f1' as Address
@@ -144,6 +144,21 @@ describe('the indexing loop', () => {
     expect(s.indexedEvents).toBeGreaterThanOrEqual(6)
     expect(s.lastRunAt).toBeGreaterThan(0)
     expect(a.calls[0]).toBe('resolve indexer:arc-testnet')
+  })
+
+  test('events the re-read found are counted and logged with the blocks it covered; a pass that found none says nothing', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    let passes = 0
+    // The first two passes each find late events, the rest none.
+    start({ index: async () => (passes++, { from: 101n, to: 120n, inserted: 3, head: 120n, late: passes <= 2 ? passes : 0, rescanFrom: 51n }) })
+    await until(() => passes >= 4)
+    const said = warn.mock.calls.map((c) => String(c[0]))
+    warn.mockRestore()
+    expect(indexerStatus().lateEvents).toBe(3)
+    expect(said).toEqual([
+      '[indexer@arc-testnet] the re-read of blocks 51..100 found 1 event(s) that an earlier pass had missed: an RPC node answered from behind the head',
+      '[indexer@arc-testnet] the re-read of blocks 51..100 found 2 event(s) that an earlier pass had missed: an RPC node answered from behind the head',
+    ])
   })
 
   test('before any block is indexed there is no cursor and no lag', async () => {
@@ -305,6 +320,25 @@ describe('the indexing loop', () => {
   })
 })
 
+describe('INDEXER_RESCAN_BLOCKS', () => {
+  test.each([
+    [undefined, 120],
+    ['', 120],
+    ['  ', 120],
+    ['0', 0],
+    ['1', 1],
+    ['250', 250],
+    ['10000', 10_000],
+    ['10001', 120],
+    ['-1', 120],
+    ['1.5', 120],
+    ['abc', 120],
+    ['1e2', 100],
+  ])('%p means %p blocks', (raw, expected) => {
+    expect(rescanBlocksFromEnv(raw === undefined ? {} : { INDEXER_RESCAN_BLOCKS: raw })).toBe(expected)
+  })
+})
+
 describe('starting the indexer from the environment', () => {
   const saved = { ...process.env }
   let handle: IndexerHandle | null = null
@@ -368,6 +402,40 @@ describe('starting the indexer from the environment', () => {
     expect(indexerDb()?.chainId).toBe(5042002)
     expect(indexerDb(1)).toBeNull()
     expect(indexerProblem('arc-testnet')).toBeNull()
+  })
+
+  test('the re-read is on by default (120 blocks), is set by INDEXER_RESCAN_BLOCKS, and 0 turns it off', async () => {
+    const run = async (value: string | undefined) => {
+      resetIndexerRuntime()
+      if (value === undefined) delete process.env.INDEXER_RESCAN_BLOCKS
+      else process.env.INDEXER_RESCAN_BLOCKS = value
+      const h = await startIndexer({ client: fakeClient(105n).client })
+      h?.stop()
+      return indexerStatus().rescanBlocks
+    }
+    expect(await run(undefined)).toBe(120)
+    expect(await run('40')).toBe(40)
+    expect(await run('0')).toBe(0)
+    expect(await run('nonsense')).toBe(120)
+  })
+
+  test('a node that answered for the newest blocks from behind: the next pass finds the event, and the status says so', async () => {
+    process.env.INDEXER_INTERVAL_MS = '500'
+    process.env.INDEXER_RESCAN_BLOCKS = '30'
+    const f = fakeClient(105n)
+    f.logs = [executedLog(103n, 0, 1n)]
+    // The log node is at block 100: it returns nothing for 101 and up, and no error.
+    const real = f.client.getLogs.bind(f.client)
+    let logsHead = 100n
+    f.client.getLogs = (async (a: { fromBlock: bigint; toBlock: bigint }) => (await real(a as never)).filter((l) => (l as { blockNumber: bigint }).blockNumber <= logsHead)) as never
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    handle = await startIndexer({ client: f.client })
+    await until(() => indexerStatus().cursor === '105')
+    expect(indexerStatus()).toMatchObject({ indexedEvents: 0, lateEvents: 0 })
+    logsHead = 105n
+    await until(() => indexerStatus().lateEvents === 1, 4000)
+    warn.mockRestore()
+    expect(indexerStatus()).toMatchObject({ indexedEvents: 1, lateEvents: 1, cursor: '105', lagBlocks: 0 })
   })
 
   test('without a start block or a deployment it starts 50,000 blocks back, and never before block 0', async () => {

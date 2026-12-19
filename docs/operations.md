@@ -38,7 +38,7 @@ KEEPER_ENABLED=true KEEPER_NETWORK=arc-testnet KEEPER_PRIVATE_KEY=<dedicated key
 | Contract build, sizes, tests | `forge build --sizes`, `forge test` (or `bun run contracts:build`, `bun run contracts:test`) |
 | Regenerate the contract ABI | `bun run scripts/gen-abi.ts` after any contract change |
 
-Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 1198 pass, 15 skip, 0 fail across 74 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
+Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 1232 pass, 15 skip, 0 fail across 74 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
 
 ## Docker and Coolify
 
@@ -199,6 +199,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `INDEXER_ENABLED` | off (Compose: `true`) | Must be `true` for the indexer and the history endpoints to run |
 | `INDEXER_INTERVAL_MS` | `5000` (Compose: `10000`) | Poll interval, at least 500 |
 | `INDEXER_START_BLOCK` | deployment block | First block to scan when there is no cursor |
+| `INDEXER_RESCAN_BLOCKS` | `120` | Blocks before the cursor that every pass reads again (0 to 10,000, `0` is off). Covers an RPC node that answered from behind the head. See [indexer.md](indexer.md) |
 | `TESTNET_DEPLOYER_PRIVATE_KEY` | none | Throwaway Arc Testnet key for the harness scripts (`server/testnet/*`). Never a key that held real funds |
 
 ### RPC selection
