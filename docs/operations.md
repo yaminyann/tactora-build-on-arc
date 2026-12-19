@@ -74,6 +74,22 @@ Images are built by GitHub Actions (`.github/workflows/images.yml`), not on the 
 - `docker compose logs --tail 40 keeper-testnet` shows it became leader, then a line with the number of open orders.
 - `https://<domain>/#/admin`: with a wallet not in `PLATFORM_ADMIN_ADDRESSES` you are redirected; with an admin wallet you sign one message (no gas) and System shows Redis, the database, keeper and indexer with Restart and Pause.
 - On testnet, place a small stop-loss with test tokens (Trade, Testnet tools), move the test price and watch the keeper fill it.
+- `curl -sI https://<domain>/` shows the security headers below, and the browser console on every page shows no "Content Security Policy" error.
+
+### Security headers
+
+The `web` image sends these from `deploy/security-headers.conf` on every response (the app, `/env.js`, `/assets` and the proxied `/api`):
+
+| Header | Value | Why |
+| --- | --- | --- |
+| `Content-Security-Policy` | `script-src 'self'`, no inline script, no eval; `frame-ancestors 'self'`, `base-uri 'self'`, `form-action 'self'`, `object-src 'none'`; styles may be inline (React writes style attributes) and come from Google Fonts; images from any https host (token logos); `connect-src 'self' https: wss:`; frames only for WalletConnect's verify page | An injected script cannot run or load from another site. The Agent session token (7 days) sits in `localStorage`, which any script on the page can read |
+| `Strict-Transport-Security` | `max-age=31536000` | One year, this host only. It takes effect over HTTPS, so it does nothing on `http://localhost`. Once a browser has seen it, plain HTTP for this host is refused for a year |
+| `Permissions-Policy` | `microphone=(self)`, camera, location and payment off | The Agent's voice button needs the microphone on this origin only |
+| `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` | `SAMEORIGIN`, `nosniff`, `strict-origin-when-cross-origin` | Older, kept |
+
+What the policy does **not** do: `connect-src` is open to every https and wss host, because the RPC endpoints are set at run time (`VITE_RPC_URL_*`, the public Arc endpoints, the other chains the bridge reads) and WalletConnect needs its relay. A script that did run could still send data out; `script-src 'self'` is what keeps one from running. Tightening `connect-src` means writing it from the `VITE_*` values at container start (the way `/env.js` is written), which is not done.
+
+Third-party features: the DM Sans font comes from Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`) and the wallet dialog uses WalletConnect (`*.walletconnect.com` and `.org`, over https and wss). To add another host (a new analytics script, a new frame), add it to `deploy/security-headers.conf` and rebuild the web image; the header must stay on one line.
 
 ## Configuration reference
 
@@ -376,4 +392,5 @@ Mainnet steps (owner wallet, contract deploy, timelocked config, env, verificati
 | Transaction never appears | Fee below Arc's 20 gwei floor | Resubmit with a higher max fee |
 | Wallet shows the wrong chain | Wallet on another network | Use the header network switch |
 | Blank page after an env change in development | Vite needs a restart | Restart `bun run dev` |
+| Something on a page is blocked and the console says "violates the following Content Security Policy directive" | A host the policy does not list (a new script, frame or font) | Add it to the matching directive in `deploy/security-headers.conf` (one line), rebuild the `web` image. Do not add `'unsafe-inline'` or `'unsafe-eval'` to `script-src` |
 | Passkey login says the domain is wrong | Circle Console Allowed Domain differs from Passkey Domain Name | Set both to the live host; see [api-keys.md](api-keys.md) |
