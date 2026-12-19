@@ -18,16 +18,18 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path'
 import { recoverMessageAddress, type Hex } from 'viem'
 import type { SessionStore } from './admin-auth'
+import { signInMessage, type SignInContext } from './siwe'
 
-export function userChallengeMessage(address: string, nonce: string, issuedAtMs: number): string {
-  return [
-    'Tactora agent sign-in',
-    '',
-    `This proves you control ${address} so your agent conversation can be kept for you. It is not a transaction and costs nothing.`,
-    '',
-    `Nonce: ${nonce}`,
-    `Issued: ${new Date(issuedAtMs).toISOString()}`,
-  ].join('\n')
+/** EIP-4361, like the admin sign-in (see siwe.ts): the wallet shows which site is asking. */
+export function userChallengeMessage(address: string, nonce: string, issuedAtMs: number, ctx: SignInContext, challengeTtlMs: number): string {
+  return signInMessage({
+    statement: 'Sign in to Tactora so your agent conversation can be kept for you. This is not a transaction and costs nothing.',
+    address,
+    nonce,
+    issuedAtMs,
+    expiresAtMs: issuedAtMs + challengeTtlMs,
+    ctx,
+  })
 }
 
 export type UserLogin = { ok: true; token: string; address: string; expiresAt: number } | { ok: false; code: 'CHALLENGE_INVALID' | 'SIGNATURE_INVALID'; message: string }
@@ -123,12 +125,17 @@ export class UserSessions {
     while (this.sessions.size > MAX_SESSIONS) this.sessions.delete(this.sessions.keys().next().value as string)
   }
 
-  async challenge(address: string): Promise<{ ok: true; message: string; nonce: string } | { ok: false; message: string }> {
+  async challenge(address: string, ctx: SignInContext): Promise<{ ok: true; message: string; nonce: string } | { ok: false; message: string }> {
     if (!ADDRESS.test(address)) return { ok: false, message: 'That is not a wallet address.' }
     this.prune()
     const a = address.toLowerCase()
     const nonce = randomBytes(16).toString('hex')
-    const message = userChallengeMessage(a, nonce, this.now())
+    let message: string
+    try {
+      message = userChallengeMessage(a, nonce, this.now(), ctx, this.challengeTtl)
+    } catch {
+      return { ok: false, message: 'The sign-in message could not be written for this site.' }
+    }
     const rec = { address: a, message, expires: this.now() + this.challengeTtl }
     this.challenges.set(nonce, rec)
     if (this.store) await this.store.putChallenge(nonce, rec, this.challengeTtl)

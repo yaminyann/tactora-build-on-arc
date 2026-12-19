@@ -3,7 +3,7 @@ import { Gateway } from '../server/gateway/gateway'
 import { createKyberProvider, KYBER_ROUTER_DEFAULT, kyberRoute, minOut } from '../server/gateway/kyber'
 import { normalizeZeroEx } from '../server/gateway/zeroex'
 import type { GatewayQuote, GatewayRequest, ProviderResult, QuoteProvider } from '../server/gateway/types'
-import { Alerter } from '../server/alerts'
+import { Alerter, alertPrefix } from '../server/alerts'
 import { renderPrometheus } from '../server/prometheus'
 import { applyGasFloor, expectedFeeUsdc6, gasCostUsdc6, isProfitable, loadKeeperKey, NonceTracker, normalizePrivateKey, StandbyGate } from '../server/keeper-core'
 import { resolveRpcUrls } from '../server/rpc'
@@ -332,6 +332,20 @@ describe('alerts and metrics', () => {
     expect(posts.join()).not.toContain('SECRET')
     expect(await a.resolve('k')).toBe(true)
     expect(await a.resolve('k')).toBe(false)
+  })
+
+  test('an alert starts with [tactora] unless ALERT_PREFIX names another word', async () => {
+    const posts: string[] = []
+    const a = new Alerter('https://hooks.example/x', 1000, async (_u, body) => void posts.push(body), () => {})
+    await a.raise('k', 'down', 0)
+    await a.resolve('k')
+    expect(posts.map((p) => (JSON.parse(p) as { text: string }).text)).toEqual(['[tactora] ALERT k: down', '[tactora] RESOLVED k: recovered'])
+    const old = new Alerter('https://hooks.example/x', 1000, async (_u, body) => void posts.push(body), () => {}, 'arc-terminal')
+    await old.raise('j', 'down', 0)
+    expect((JSON.parse(posts[2]) as { text: string }).text).toBe('[arc-terminal] ALERT j: down')
+    expect(alertPrefix({})).toBe('tactora')
+    expect(alertPrefix({ ALERT_PREFIX: ' prod.eu ' })).toBe('prod.eu')
+    for (const bad of ['', 'two words', 'x'.repeat(33), 'a]\nb', '<b>']) expect(alertPrefix({ ALERT_PREFIX: bad })).toBe('tactora')
   })
 
   test('without a webhook alerts still log and report nothing sent', async () => {

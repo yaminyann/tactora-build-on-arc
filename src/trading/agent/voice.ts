@@ -107,10 +107,11 @@ export function voiceLanguageHint(lang: string): 'bn' | 'hi' | undefined {
   return undefined
 }
 
-export async function transcribeClip(clip: Blob, symbols: string[], language?: 'bn' | 'hi', signal?: AbortSignal): Promise<Transcription> {
+/** `token` is the wallet's chat sign-in, when there is one: the backend counts a clip against that wallet's share of the day (M3-4). */
+export async function transcribeClip(clip: Blob, symbols: string[], language?: 'bn' | 'hi', signal?: AbortSignal, token?: string | null): Promise<Transcription> {
   const type = clip.type || 'audio/webm'
   const hint = language ? `&language=${language}` : ''
-  const res = await fetch(`/api/agent/transcribe?symbols=${encodeURIComponent(symbols.slice(0, 20).join(','))}${hint}`, { method: 'POST', headers: { 'content-type': type }, body: clip, signal: signal ?? AbortSignal.timeout(30_000) })
+  const res = await fetch(`/api/agent/transcribe?symbols=${encodeURIComponent(symbols.slice(0, 20).join(','))}${hint}`, { method: 'POST', headers: { 'content-type': type, ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: clip, signal: signal ?? AbortSignal.timeout(30_000) })
   if (!res.ok) {
     let message = 'The speech service did not answer.'
     try {

@@ -31,9 +31,9 @@ Two kinds of credential open `/admin/*`: the `ADMIN_TOKEN` bearer (break-glass) 
 
 | Route | Purpose |
 | --- | --- |
-| `GET /admin/auth/status?address=` | Public. `{ configured, admin }`: whether that one address is a platform admin. Used to show the Platform link |
-| `GET /admin/auth/challenge?address=` | Public, rate-limited. For an admin address returns `{ message, nonce }` to sign (not a transaction). `403 NOT_ADMIN` for any other address |
-| `POST /admin/auth/login` | Body `{ address, nonce, signature }`. Checks the signature against the stored message and returns `{ token, address, expiresAt }` (8 hours). A challenge works once and expires after 5 minutes |
+| `GET /admin/auth/status` | Public. `{ configured }` only: whether any platform admin is set. The same answer for every caller and every `address`, so nobody can ask which wallets are admins (M3-3) |
+| `GET /admin/auth/challenge?address=&chainId=` | Public, rate-limited. For any address returns `{ message, nonce }`: an EIP-4361 message naming the site, the address and the chain (`chainId` is the wallet's, if it is an Arc chain); whether the address is an admin is not checked here. `403 ORIGIN_NOT_ALLOWED` for a browser on a site that is not in `ALLOWED_ORIGINS`, `403 ORIGIN_NOT_SET` on a public host while `ALLOWED_ORIGINS` is empty ([admin-panel.md](admin-panel.md), The sign-in message) |
+| `POST /admin/auth/login` | Body `{ address, nonce, signature }`. Checks the signature against the stored message and returns `{ token, address, expiresAt }` (8 hours). A wallet that is not an admin and a wallet whose signature does not match get the same `401 SIGNATURE_INVALID` with the same message. A challenge works once and expires after 5 minutes. The same origin check applies (`403`) |
 | `POST /admin/auth/logout` | Ends the session |
 | `GET /admin/session` | `{ kind: 'wallet' or 'token', address, expiresAt }` for a valid credential |
 | `GET /admin/platform/stats?days=30&users=100` | Statistics from the indexer (see [admin-panel.md](admin-panel.md)). `503 INDEXER_DISABLED` without the indexer. Cached 20 s |

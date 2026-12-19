@@ -24,6 +24,25 @@ export function resolveClientIp(forwardedFor: string | null, socketIp: string | 
   return socketIp || 'local'
 }
 
+/**
+ * The part of a client address that one network operator controls, for a limit that must not be dodged by changing address:
+ * an IPv4 address as it is (an IPv4-mapped IPv6 address becomes its IPv4 form), an IPv6 address as its /64, because one subscriber
+ * is normally given a whole /64 and every address inside it is the same client. Anything that is not an IP address ('local') is kept.
+ */
+export function clientNetwork(ip: string): string {
+  const s = ip.trim().toLowerCase().split('%')[0]
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s)
+  if (mapped) return mapped[1]
+  if (!s.includes(':')) return s.slice(0, 64)
+  const halves = s.split('::')
+  if (halves.length > 2) return s.slice(0, 64)
+  const head = halves[0] ? halves[0].split(':') : []
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : []
+  const groups = halves.length === 2 ? [...head, ...Array<string>(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head
+  if (groups.length !== 8 || !groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return s.slice(0, 64)
+  return `${groups.slice(0, 4).map((g) => g.padStart(4, '0')).join(':')}::/64`
+}
+
 function normalizeOrigin(value: string): string {
   return value.trim().replace(/\/+$/, '').toLowerCase()
 }

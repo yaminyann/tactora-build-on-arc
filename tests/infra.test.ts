@@ -5,11 +5,18 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { AdminSessions } from '../server/admin-auth'
+import { DocSync } from '../server/shared-doc'
+import { SharedBudget } from '../server/shared-budget'
 import { LeaderElection } from '../server/leader'
-import { COMMANDS, delKey, getJson, isPaused, lockHolder, popCommand, publishHeartbeat, pushCommand, readHeartbeat, redisHealthy, releaseLock, renewLock, rkey, setJson, setPaused, sharedAllow, takeJson, tryLock } from '../server/redis'
+import { claimKey, COMMANDS, countDown, countOf, countUp, delKey, docFetch, docPublish, docSeed, getJson, isPaused, lockHolder, numberOf, popCommand, publishHeartbeat, pushCommand, raiseTo, readHeartbeat, redis, redisHealthy, releaseLock, renewLock, rkey, setJson, setPaused, sharedAllow, takeJson, tryLock, unclaimKey } from '../server/redis'
+import { Relayer } from '../server/relay'
+import { RedisRelayState } from '../server/relay-state'
+import { fakeChain, RELAY_NOW, relayEnv, relayRequest } from './fixtures/fake-relay-chain'
 import { redisSessionStore } from '../server/session-store'
+import { parseSnapshot, redisSnapshotStore, takeSnapshot } from '../server/keeper-state'
 import { TtlCache } from '../server/scale'
 import { migrate, openDb, SCHEMA_VERSION } from '../server/indexer/db'
+const SITE = { domain: 'tactora.xyz', uri: 'https://tactora.xyz', chainId: 5042002 }
 
 const REDIS = process.env.TEST_REDIS_URL
 const PG = process.env.TEST_DATABASE_URL
@@ -23,6 +30,7 @@ describe.skipIf(!REDIS)('redis', () => {
   })
   afterAll(() => {
     delete process.env.REDIS_URL
+    delete process.env.REDIS_PREFIX
   })
 
   test('answers a ping', async () => {
@@ -54,8 +62,9 @@ describe.skipIf(!REDIS)('redis', () => {
   test('only one of two elections leads, and the other takes over when it stops', async () => {
     const name = `lead-${uniq()}`
     const log: string[] = []
-    const a = new LeaderElection(name, (l) => log.push(`a:${l}`), 900)
-    const b = new LeaderElection(name, (l) => log.push(`b:${l}`), 900)
+    // A lease renews at most once a second (see leader.ts stepMs), so the TTL must outlast one step.
+    const a = new LeaderElection(name, (l) => log.push(`a:${l}`), 3000)
+    const b = new LeaderElection(name, (l) => log.push(`b:${l}`), 3000)
     a.start()
     await wait(150)
     b.start()
@@ -75,6 +84,91 @@ describe.skipIf(!REDIS)('redis', () => {
     for (let i = 0; i < 4; i++) results.push(await sharedAllow('t', who, 3, 5000))
     expect(results.map((r) => r?.allowed)).toEqual([true, true, true, false])
     expect(results[3]?.retryAfter).toBeGreaterThan(0)
+  })
+
+  test('the rate limit counter always has a lifetime, even one written without it, and a window ends', async () => {
+    const who = uniq()
+    const key = rkey('rl', 't2', who)
+    const c = (await redis())!
+    await c.send('SET', [key, '9']) // a counter an older version left without an expiry
+    expect(Number(await c.send('PTTL', [key]))).toBe(-1)
+    expect((await sharedAllow('t2', who, 3, 5000))?.allowed).toBe(false)
+    const ttl = Number(await c.send('PTTL', [key]))
+    expect(ttl).toBeGreaterThan(0)
+    expect(ttl).toBeLessThanOrEqual(5000)
+    const brief = uniq()
+    expect((await sharedAllow('t3', brief, 1, 300))?.allowed).toBe(true)
+    expect((await sharedAllow('t3', brief, 1, 300))?.allowed).toBe(false)
+    await wait(450)
+    expect((await sharedAllow('t3', brief, 1, 300))?.allowed).toBe(true)
+  })
+
+  test('a bounded counter lets exactly its limit through when many ask at once, gives uses back, and never goes below zero', async () => {
+    const key = rkey('t', `c-${uniq()}`)
+    const asked = await Promise.all(Array.from({ length: 30 }, () => countUp(key, 7, 5000)))
+    expect(asked.filter((r) => r?.ok)).toHaveLength(7)
+    expect(await countOf(key)).toBe(7)
+    const full = await countUp(key, 7, 5000)
+    expect(full).toMatchObject({ ok: false, used: 7 })
+    expect(full!.ttlMs).toBeGreaterThan(0)
+    expect(full!.ttlMs).toBeLessThanOrEqual(5000)
+    await countDown(key)
+    expect(await countOf(key)).toBe(6)
+    expect((await countUp(key, 7, 5000))?.ok).toBe(true)
+    for (let i = 0; i < 10; i++) await countDown(key)
+    expect(await countOf(key)).toBe(0)
+    expect(await countOf(rkey('t', `none-${uniq()}`))).toBe(0)
+    const c = (await redis())!
+    expect(Number(await c.send('PTTL', [key]))).toBeGreaterThan(0) // it expires by itself
+  })
+
+  test('a claim has one holder at a time, and only its holder can let it go', async () => {
+    const key = rkey('t', `claim-${uniq()}`)
+    const got = await Promise.all(['a', 'b', 'c', 'd'].map((o) => claimKey(key, o, 5000)))
+    expect(got.filter((g) => g === true)).toHaveLength(1)
+    expect(got.filter((g) => g === false)).toHaveLength(3)
+    const owner = ['a', 'b', 'c', 'd'][got.indexOf(true)]
+    await unclaimKey(key, owner === 'a' ? 'b' : 'a') // not the holder
+    expect(await claimKey(key, 'z', 5000)).toBe(false)
+    await unclaimKey(key, owner)
+    expect(await claimKey(key, 'z', 200)).toBe(true)
+    await wait(350)
+    expect(await claimKey(key, 'y', 5000)).toBe(true) // the first one expired by itself
+  })
+
+  test('a shared number only goes up, and a missing one reads as -1', async () => {
+    const key = rkey('t', `n-${uniq()}`)
+    expect(await numberOf(key)).toBe(-1)
+    await raiseTo(key, 5, 5000)
+    await raiseTo(key, 3, 5000)
+    expect(await numberOf(key)).toBe(5)
+    await raiseTo(key, 12, 5000)
+    expect(await numberOf(key)).toBe(12)
+    await raiseTo(key, 0, 200)
+    await wait(350)
+    expect(await numberOf(key)).toBe(12) // a lower write did not shorten or replace it
+  })
+
+  test('two relayers on one Redis: 20 submits at once are all sent with their own nonce, and the daily limit is the limit', async () => {
+    const net = `n-${uniq()}`
+    const chain = fakeChain({ lag: true })
+    const mk = (extra: Record<string, string> = {}) => new Relayer('arc-testnet', { ...relayEnv, ...extra }, { publicClient: chain.client as never, now: () => RELAY_NOW * 1000, write: chain.write, state: new RedisRelayState(net) })
+    const [a, b] = [mk(), mk()]
+    const out = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).submit(relayRequest(i))))
+    expect(out.filter((o) => o.ok)).toHaveLength(20)
+    expect(chain.rejected).toBe(0)
+    expect([...chain.sent].sort((x, y) => x - y)).toEqual(Array.from({ length: 20 }, (_, i) => i))
+    expect((await a.status()).usedToday).toBe(20)
+    const c = (await redis())!
+    expect(Number(await c.send('EXISTS', [rkey('relay', net, 'send-lock')]))).toBe(0) // the turn was given back
+
+    const capNet = `n-${uniq()}`
+    const chain2 = fakeChain()
+    const mk2 = () => new Relayer('arc-testnet', { ...relayEnv, RELAY_DAILY_TX: '5', RELAY_PER_WALLET_HOURLY: '100' }, { publicClient: chain2.client as never, now: () => RELAY_NOW * 1000, write: chain2.write, state: new RedisRelayState(capNet) })
+    const [c1, c2] = [mk2(), mk2()]
+    const capped = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? c1 : c2).submit(relayRequest(i))))
+    expect(capped.filter((o) => o.ok)).toHaveLength(5)
+    expect(chain2.sent).toHaveLength(5)
   })
 
   test('JSON values expire, and takeJson reads once', async () => {
@@ -128,6 +222,18 @@ describe.skipIf(!REDIS)('redis', () => {
     await m.stop()
   })
 
+  test('the keeper saved state round-trips, and each network and shard has its own', async () => {
+    const shard = { index: 0, count: 1 }
+    const ctx = { chainId: 5042002, address: '0x00000000000000000000000000000000000000c1', shard, orderCursor: 120n, dcaCursor: 9n, openOrders: new Set([4n, 77n]), openDcas: new Set([2n]), retryOrders: new Set<bigint>(), retryDcas: new Set<bigint>() }
+    const store = redisSnapshotStore('arc-testnet', shard)
+    expect(await store.get()).toBeNull()
+    await store.set(takeSnapshot(ctx, Date.now())!)
+    expect(parseSnapshot(await store.get(), ctx)).toMatchObject({ orderCursor: 120n, dcaCursor: 9n, orders: [4n, 77n], dcas: [2n] })
+    expect(await redisSnapshotStore('arc', shard).get()).toBeNull()
+    expect(await redisSnapshotStore('arc-testnet', { index: 0, count: 2 }).get()).toBeNull()
+    expect(await redisSnapshotStore('arc-testnet', { index: 1, count: 1 }).get()).toBeNull()
+  })
+
   test('a shared cache serves the second replica from Redis', async () => {
     const name = `c-${uniq()}`
     let loads = 0
@@ -144,7 +250,7 @@ describe.skipIf(!REDIS)('redis', () => {
     const recover = async () => admin
     const a = new AdminSessions([admin], { store: redisSessionStore, recover })
     const b = new AdminSessions([admin], { store: redisSessionStore, recover })
-    const c = await a.challengeAsync(admin)
+    const c = await a.challengeAsync(admin, SITE)
     if (!c.ok) throw new Error('challenge refused')
     const login = await b.login(admin, c.nonce, '0x' + '11'.repeat(65)) // another replica finishes the sign-in
     if (!login.ok) throw new Error(login.message)
@@ -153,6 +259,64 @@ describe.skipIf(!REDIS)('redis', () => {
     expect((await a.login(admin, c.nonce, '0x' + '11'.repeat(65))).ok).toBe(false)
     await a.logoutAsync(login.token)
     expect(await b.verifyAsync(login.token)).toBeNull()
+  })
+
+  test('a shared document: nothing, then a first copy, then newer copies with a rising revision (M2-5)', async () => {
+    const name = `doc-${uniq()}`
+    expect(await docFetch(name, 0)).toEqual({ rev: 0 })
+    expect(await docPublish(name, 'one')).toBe(1)
+    expect(await docFetch(name, 0)).toEqual({ rev: 1, value: 'one' })
+    expect(await docFetch(name, 1)).toEqual({ rev: 1 })
+    expect(await docPublish(name, 'two')).toBe(2)
+    expect(await docFetch(name, 1)).toEqual({ rev: 2, value: 'two' })
+    // The value keeps spaces, quotes and non-ASCII text exactly.
+    const odd = '{"a": "b c", "d": "\u00e9\u4e2d"}'
+    await docPublish(name, odd)
+    expect((await docFetch(name, 0))?.value).toBe(odd)
+  })
+
+  test('seeding a shared document works for exactly one of many replicas at once and never overwrites a saved copy', async () => {
+    const name = `doc-${uniq()}`
+    const results = await Promise.all(Array.from({ length: 8 }, (_, i) => docSeed(name, `copy-${i}`)))
+    expect(results.filter((r) => r === true)).toHaveLength(1)
+    expect(results.filter((r) => r === false)).toHaveLength(7)
+    const first = await docFetch(name, 0)
+    expect(first?.rev).toBe(1)
+    expect(await docSeed(name, 'late')).toBe(false)
+    expect((await docFetch(name, 0))?.value).toBe(first?.value)
+  })
+
+  test('the daily budget through real Redis: replicas calling at once never pass the day, a wallet or the anonymous share (M2-5)', async () => {
+    const kind = `b${uniq()}`
+    const replicas = [0, 1, 2].map(() => new SharedBudget(kind, 30, { wallet: 0.2, anon: 0.3 }))
+    // 30 a day, a wallet may use 6, callers with no sign-in 9 together. 3 replicas x 20 anonymous calls at the same moment.
+    const anon = await Promise.all(Array.from({ length: 60 }, (_, i) => replicas[i % 3]!.reserve()))
+    expect(anon.filter((v) => v === 'ok')).toHaveLength(9)
+    expect(anon.filter((v) => v === 'anon')).toHaveLength(51)
+    const wallet = await Promise.all(Array.from({ length: 30 }, (_, i) => replicas[i % 3]!.reserve('0xAbC')))
+    expect(wallet.filter((v) => v === 'ok')).toHaveLength(6)
+    // 15 of the 30 are used. Other wallets take the rest; the day then ends for everyone.
+    const rest = await Promise.all(Array.from({ length: 40 }, (_, i) => replicas[i % 3]!.reserve(`0x${i}`)))
+    expect(rest.filter((v) => v === 'ok')).toHaveLength(15)
+    expect(rest.filter((v) => v === 'full')).toHaveLength(25)
+    await replicas[0]!.refresh()
+    expect(replicas[0]!.remaining).toBe(0)
+  })
+
+  test('two replicas through real Redis: a change saved on one is taken by the other, and a removal too', async () => {
+    const name = `doc-${uniq()}`
+    const held = { a: '{"keys":["x"]}', b: null as string | null }
+    const a = new DocSync(name, { read: () => held.a, apply: (v) => void (held.a = v) })
+    const b = new DocSync(name, { read: () => held.b, apply: (v) => void (held.b = v) })
+    await a.sync() // nothing shared: a shares its copy
+    await b.sync() // b takes it
+    expect(held.b).toBe('{"keys":["x"]}')
+    held.a = '{"keys":[]}'
+    a.changed()
+    await wait(100)
+    await b.sync()
+    expect(held.b).toBe('{"keys":[]}')
+    expect(b.revision).toBe(a.revision)
   })
 })
 

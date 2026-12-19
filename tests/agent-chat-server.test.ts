@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { askModel, buildMessages, rejectedCommand, DailyBudget, loadAgentChatConfig, parseAgentChatInput, parseModelOutput, SYSTEM_PROMPT } from '../server/agent-chat'
+import { askModel, budgetMessage, budgetShares, buildMessages, rejectedCommand, DailyBudget, loadAgentChatConfig, parseAgentChatInput, parseModelOutput, SYSTEM_PROMPT } from '../server/agent-chat'
 
 describe('optional chat model: configuration', () => {
   test('off unless both a URL and a model are set', () => {
@@ -17,6 +17,36 @@ describe('optional chat model: configuration', () => {
     expect([b.take(), b.take(), b.take()]).toEqual([true, true, false])
     now = Date.UTC(2026, 10, 13, 0, 1)
     expect(b.take()).toBe(true)
+  })
+  test('the day is reserved per wallet first: a wallet stops at its share, callers with no sign-in at theirs', () => {
+    let now = Date.UTC(2026, 10, 12, 10)
+    const b = new DailyBudget(20, () => now, { wallet: 0.1, anon: 0.25 })
+    expect([b.walletCap, b.anonCap]).toEqual([2, 5])
+    expect(Array.from({ length: 6 }, () => b.reserve())).toEqual(['ok', 'ok', 'ok', 'ok', 'ok', 'anon'])
+    // The anonymous callers are turned away but the day is not used up: wallets still get theirs.
+    expect(b.remaining).toBe(15)
+    expect([b.reserve('0xAA'), b.reserve('0xaa'), b.reserve('0xAa')]).toEqual(['ok', 'ok', 'wallet'])
+    expect(b.reserve('0xbb')).toBe('ok')
+    // Wallets are counted by address, whatever the letter case, and a new day starts everyone again.
+    now = Date.UTC(2026, 10, 13, 0, 1)
+    expect([b.reserve(), b.reserve('0xaa')]).toEqual(['ok', 'ok'])
+  })
+  test('the whole day still ends, whoever is asking', () => {
+    const b = new DailyBudget(3, () => Date.UTC(2026, 10, 12), { wallet: 1, anon: 1 })
+    expect([b.reserve('0x1'), b.reserve('0x2'), b.reserve(), b.reserve('0x3')]).toEqual(['ok', 'ok', 'ok', 'full'])
+  })
+  test('the shares come from the percent settings and keep the default for anything unusable', () => {
+    expect(budgetShares({})).toEqual({ wallet: 0.1, anon: 0.25 })
+    expect(budgetShares({ AGENT_BUDGET_WALLET_PERCENT: '50', AGENT_BUDGET_ANON_PERCENT: '5' })).toEqual({ wallet: 0.5, anon: 0.05 })
+    expect(budgetShares({ AGENT_BUDGET_WALLET_PERCENT: '0', AGENT_BUDGET_ANON_PERCENT: 'abc' })).toEqual({ wallet: 0.1, anon: 0.25 })
+    expect(budgetShares({ AGENT_BUDGET_WALLET_PERCENT: '101' }).wallet).toBe(0.1)
+  })
+  test('each refusal says what happened and what still works', () => {
+    expect(budgetMessage('chat', 'full')).toBe('The chat model has reached its daily limit. The built-in rules still work.')
+    expect(budgetMessage('chat', 'wallet')).toContain('This wallet has used its share of the chat model')
+    expect(budgetMessage('chat', 'anon')).toContain('not signed in')
+    expect(budgetMessage('voice', 'full')).toBe('Voice input has reached its daily limit. Typing still works.')
+    expect(budgetMessage('voice', 'anon')).toContain('Sign in with your wallet')
   })
 })
 

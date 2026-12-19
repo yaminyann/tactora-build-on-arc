@@ -1,9 +1,8 @@
 /**
- * Client side of the platform dashboard: the admin credential for this tab, typed backend calls, and the check that
- * decides whether to offer the Platform link. The server decides who is an admin; nothing here grants access.
+ * Client side of the platform dashboard: the admin credential for this tab, typed backend calls, and the memory of which
+ * wallet signed in as an admin here (it decides whether to offer the Admin link). The server decides who is an admin; nothing here grants access.
  */
 import { useCallback, useSyncExternalStore } from 'react'
-import { useQuery } from '@tanstack/react-query'
 
 /** Shared with the contract Admin page, so signing in once serves both. */
 export const ADMIN_CREDENTIAL_KEY = 'arc-terminal-admin-token'
@@ -50,15 +49,34 @@ export async function adminCall<T>(token: string, path: string, init: RequestIni
   return body
 }
 
-/** Is this wallet on the server's platform admin list? Public and harmless: the list is not revealed, only the answer for one address. */
-export function usePlatformAdmin(address: string | undefined) {
-  return useQuery({
-    queryKey: ['platform-admin', address?.toLowerCase()],
-    enabled: Boolean(address),
-    staleTime: 60_000,
-    retry: false,
-    queryFn: () => adminCall<{ configured: boolean; admin: boolean }>('', `/admin/auth/status?address=${address}`),
-  })
+/**
+ * The server never says whether an address is an admin (M3-3): that is only learned by signing in as it. So the Admin link is a
+ * convenience for a wallet that has signed in here before: its address is remembered in this browser and the link shows while the
+ * same wallet is connected. A wrong guess only shows a link to a page that refuses the wallet.
+ */
+export const ADMIN_WALLET_KEY = 'tactora-admin-wallet'
+
+export function rememberAdminWallet(address: string): void {
+  try {
+    localStorage.setItem(ADMIN_WALLET_KEY, address.toLowerCase())
+  } catch {
+    // Storage can be blocked: the link then only shows once the admin page is opened by hand.
+  }
+  window.dispatchEvent(new Event(CHANGE))
+}
+
+const rememberedAdminWallet = (): string => {
+  try {
+    return localStorage.getItem(ADMIN_WALLET_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** True when this connected wallet has signed in as a platform admin in this browser before. */
+export function useKnownAdminWallet(address: string | undefined): boolean {
+  const known = useSyncExternalStore(subscribe, rememberedAdminWallet, () => '')
+  return Boolean(address && known && known === address.toLowerCase())
 }
 
 export interface DayPoint {

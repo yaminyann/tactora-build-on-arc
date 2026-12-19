@@ -42,6 +42,7 @@ import { metrics, RateLimiter, TtlCache } from './scale'
 import { isOperator, originAllowed, parseList, redactSecrets, resolveClientIp } from './security'
 import { Relayer, bridgeReceiverFor } from './relay'
 import { BridgeWatcher } from './bridge-watch'
+import { checkBurn } from './bridge-source'
 import { bridgeStatsFor } from './bridge-stats'
 import { CCTP_ROUTES, IRIS_HOST, parseIris, ARC_DOMAIN, type CctpEnv } from '../src/trading/cctp'
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
@@ -58,6 +59,7 @@ import { factsFrom, startWatchdog, type RelayerFacts } from './watchdog'
 import { openDb, type Db } from './indexer/db'
 import { redisSessionStore, redisUserSessionStore } from './session-store'
 import { defaultVerify, UserSessions } from './user-auth'
+import { signInSite, type SignInContext } from './siwe'
 import { appendLogs, listLogs, listStrategies, parseChainId, parseLogs, parseStrategyBatch, removeStrategy, saveStrategy, MAX_PAGE as MAX_STRATEGY_PAGE } from './strategy-store'
 import { appendMessages, chatStatsFor, DEFAULT_PAGE, latestMessages, MAX_PAGE, parseNewMessages, recentContext } from './chat-store'
 import { activityAll, activityPage, clampPage, feeEventsFor, historyPage, orderCreations, PAGE_DEFAULT, PAGE_MAX, swapsPage } from './indexer/paged'
@@ -70,13 +72,15 @@ import { createTokenList } from './gateway/tokens'
 import { DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
 import { activityFor, buildBoard, sparkFor, trendFor } from './market/board'
 import { parsePlatformFee } from './gateway/fee'
-import { cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
+import { budgetMessage, budgetShares, cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
 import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './agent-voice'
 import { captureConsole } from './admin-log'
 import { createAdminApi, type VoiceState } from './admin-api'
 import { marketsView, probeSources } from './admin-markets'
 import { parseWalletReport, recordWalletReport } from './wallet-events'
 import { SettingsStore } from './admin-settings'
+import { DocSync, type DocHooks } from './shared-doc'
+import { SharedBudget, type Budget } from './shared-budget'
 import { parseCatalog, type CatalogModel } from './openrouter-catalog'
 import { pruneEvents, recordEvent, walletEventStats, type NewAgentEvent } from './agent-events'
 import { candidateTokens, feeWalletTokens, type FeeToken } from './fee-wallet'
@@ -164,8 +168,12 @@ function rpcProxyFor(net: NetKey): RpcProxy {
 // Which chat model is used is the admin's choice, kept in the data directory. Keys come from the environment.
 const llmStore = new LlmConfigStore(`${process.env.DATA_DIR ?? './data'}/agent-llm.json`)
 const llmUsage = new UsageTracker()
-const voiceBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_STT_DAILY_CALLS ?? 500)) || 500))
-const chatBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_LLM_DAILY_CALLS ?? 2000)) || 2000))
+const shares = budgetShares()
+// With Redis the day's counts are shared by every API replica (server/shared-budget.ts, M2-5); without it each process counts its own.
+const dailyBudget = (kind: string, limit: number): Budget => (redisConfigured() ? new SharedBudget(kind, limit, shares) : new DailyBudget(limit, Date.now, shares))
+const voiceBudget = dailyBudget('voice', Math.max(1, Math.floor(Number(process.env.AGENT_STT_DAILY_CALLS ?? 500)) || 500))
+const chatBudget = dailyBudget('chat', Math.max(1, Math.floor(Number(process.env.AGENT_LLM_DAILY_CALLS ?? 2000)) || 2000))
+for (const b of [voiceBudget, chatBudget]) if (b instanceof SharedBudget) setInterval(() => void b.refresh(), 5_000).unref()
 let openRouterModels: { at: number; models: ReturnType<typeof pickCheapModels> } | null = null
 let catalogCache: { at: number; models: CatalogModel[] } | null = null
 /** OpenRouter's whole public model list, parsed and kept for an hour. A failed refresh keeps serving the old list. */
@@ -212,9 +220,23 @@ const userSessions = new UserSessions({
   }),
 })
 console.log(`[api] platform admins: ${adminList.addresses.length}`)
+if (adminList.addresses.length > 0 && allowedOrigins.length === 0) {
+  console.warn('[api] ALLOWED_ORIGINS is empty: the admin wallet sign-in works on a local host only. Set it to your public origin (for example https://tactora.xyz). ADMIN_TOKEN still opens the admin API.')
+}
 // Keys saved from the dashboard (encrypted). A saved key is copied into process.env, so existing code picks it up.
 const secretStore = new SecretStore(`${process.env.DATA_DIR ?? './data'}/secrets.json`, process.env.SECRETS_ENCRYPTION_KEY || undefined)
 if (secretStore.problem) console.warn(`[api] ${secretStore.problem}`)
+// With Redis, a key, the chat model choice or the voice switch saved on one API replica reaches the others within SHARED_SYNC_MS (M2-5).
+if (redisConfigured()) {
+  const share = (name: string, store: { onChange(fn: () => void): void; sharing(): DocHooks }) => {
+    const sync = new DocSync(name, store.sharing())
+    store.onChange(() => sync.changed())
+    void sync.start()
+  }
+  if (secretStore.enabled) share('secrets', secretStore)
+  share('agent-llm', llmStore)
+  share('admin-settings', adminSettings)
+}
 const statsCache = new Map<string, { at: number; body: unknown }>()
 
 const tokenList = createTokenList()
@@ -252,6 +274,17 @@ const apiNets: NetKey[] = monolith
   : NET_KEYS.filter((n) => parseList(process.env.API_NETWORKS ?? NET_KEYS.join(',')).includes(n))
 const defaultNet: NetKey = monolith ? localNet : apiNets.includes(parseNetKey(process.env.VITE_DEFAULT_NETWORK)) ? parseNetKey(process.env.VITE_DEFAULT_NETWORK) : (apiNets[0] ?? 'arc-testnet')
 
+/**
+ * The site and chain a wallet sign-in message names (EIP-4361, see siwe.ts), or the answer to send when the request is refused.
+ * `chain` is what the wallet reported; an unknown or missing chain names the default network, because the chain is only a label.
+ */
+function signInContext(req: Request, chain: unknown, requireConfigured: boolean): { ok: true; ctx: SignInContext } | { ok: false; res: Response } {
+  const site = signInSite(allowedOrigins, { origin: req.headers.get('origin'), referer: req.headers.get('referer'), host: req.headers.get('host') }, { requireConfigured })
+  if (!site.ok) return { ok: false, res: json({ error: { code: site.code, message: site.message } }, 403) }
+  const asked = chain === null || chain === undefined || chain === '' ? NaN : Number(chain)
+  return { ok: true, ctx: { ...site.ctx, chainId: netByChainId(asked) ? asked : NETS[defaultNet].chainId } }
+}
+
 /** The network a request is about: ?network=arc|arc-testnet or ?chainId=<id>; the default network when neither is given. */
 function netOf(url: URL, bodyChainId?: unknown): NetKey | null {
   const byName = url.searchParams.get('network')
@@ -271,6 +304,10 @@ function bridgeWatcherFor(net: NetKey): BridgeWatcher {
     w = new BridgeWatcher({
       env,
       attest: async (domain, tx) => parseIris(await irisMessages(env, domain, tx)),
+      burn: async (domain, tx) => {
+        const route = CCTP_ROUTES.find((r) => r.env === env && r.domain === domain)
+        return route ? checkBurn(route, tx) : 'not_burn'
+      },
       mint: async (message, attestation) => {
         const out = await relayer.mint({ message, attestation })
         return out.ok ? { ok: true } : { ok: false, status: out.status }
@@ -652,7 +689,7 @@ const server = Bun.serve({
         return json({ ok: true, watching: true })
       }
       if (url.pathname === '/relay/mint') {
-        const minted = await relayer.mint(body)
+        const minted = await relayer.mint(body, { ip: key })
         if (!minted.ok) {
           logEvent({ kind: 'error', ok: false, detail: `mint ${net}: ${minted.message}`.slice(0, 200) })
           return json({ error: { code: minted.status === 409 ? 'ALREADY_MINTED' : 'MINT_REFUSED', message: minted.message } }, minted.status)
@@ -660,7 +697,7 @@ const server = Bun.serve({
         logEvent({ kind: 'admin', ok: true, detail: `relay ${net}: minted bridged USDC` })
         return json({ ok: true, hash: minted.hash, recipient: minted.recipient, amount: minted.amount.toString() })
       }
-      const out = await relayer.submit(body)
+      const out = await relayer.submit(body, { ip: key })
       if (!out.ok) {
         logEvent({ kind: 'error', ok: false, detail: `relay ${net}: ${out.message}`.slice(0, 200) })
         return json({ error: { code: out.status === 422 ? 'WOULD_REVERT' : 'RELAY_REFUSED', message: out.message } }, out.status)
@@ -682,12 +719,15 @@ const server = Bun.serve({
       const audio = new Uint8Array(await req.arrayBuffer())
       if (audio.byteLength < 1_000) return json({ text: '', language: null })
       if (audio.byteLength > voice.maxBytes) return json({ error: { code: 'AUDIO_TOO_LARGE', message: `Keep it under ${voice.maxSeconds} seconds.` } }, 413)
-      if (!voiceBudget.take()) return json({ error: { code: 'AGENT_VOICE_BUDGET', message: 'Voice input has reached its daily limit. Typing still works.' } }, 429)
+      // Who is asking comes first: the day's clips are reserved per wallet (a signed-in wallet up to its share, callers with no
+      // sign-in together up to theirs), so an anonymous script cannot use up the day for everyone (M3-4).
       const speaker = await userSessions.verify(bearerToken(req.headers.get('authorization')))
       if (speaker) {
         const w = await allowRequest('voiceWallet', speaker.address)
         if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many voice clips from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
       }
+      const slot = await voiceBudget.reserve(speaker?.address)
+      if (slot !== 'ok') return json({ error: { code: 'AGENT_VOICE_BUDGET', message: budgetMessage('voice', slot) } }, 429)
       const symbols = (url.searchParams.get('symbols') ?? '').split(',').slice(0, 20)
       const heard = Date.now()
       try {
@@ -741,7 +781,8 @@ const server = Bun.serve({
         const w = await allowRequest('chatWallet', who.address)
         if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many questions from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
       }
-      if (!chatBudget.take()) return json({ error: { code: 'AGENT_CHAT_BUDGET', message: 'The chat model has reached its daily limit. The built-in rules still work.' } }, 429)
+      const slot = await chatBudget.reserve(who?.address)
+      if (slot !== 'ok') return json({ error: { code: 'AGENT_CHAT_BUDGET', message: budgetMessage('chat', slot) } }, 429)
 
       const asked = Date.now()
       // Streaming (Accept: text/event-stream): the reply text is sent word by word as the model writes it, then one "done" event with
@@ -802,14 +843,16 @@ const server = Bun.serve({
     }
 
     if (url.pathname === '/admin/auth/status') {
-      const a = url.searchParams.get('address')
-      return json({ configured: sessions.configured, admin: validOwner(a) && sessions.isAdmin(a) })
+      // The same answer for every address: whether a wallet is an admin is only learned by signing in as it (see admin-auth.ts challenge()).
+      return json({ configured: sessions.configured })
     }
     if (url.pathname === '/admin/auth/challenge') {
       const a = url.searchParams.get('address')
       if (!validOwner(a)) return json({ error: { code: 'INPUT_INVALID', message: 'A wallet address is required.' } }, 400)
-      const c = await sessions.challengeAsync(a)
-      if (!c.ok) return json({ error: { code: c.code, message: c.message } }, 403)
+      const where = signInContext(req, url.searchParams.get('chainId'), true)
+      if (!where.ok) return where.res
+      const c = await sessions.challengeAsync(a, where.ctx)
+      if (!c.ok) return json({ error: { code: c.code, message: c.message } }, 400)
       return json({ message: c.message, nonce: c.nonce })
     }
     if (url.pathname === '/admin/auth/login' && req.method === 'POST') {
@@ -820,8 +863,11 @@ const server = Bun.serve({
         return json({ error: { code: 'INPUT_INVALID', message: 'Body must be JSON.' } }, 400)
       }
       if (typeof body.address !== 'string' || typeof body.nonce !== 'string' || typeof body.signature !== 'string') return json({ error: { code: 'INPUT_INVALID', message: 'address, nonce and signature are required.' } }, 400)
+      // A browser on another site cannot finish a sign-in either (the message already names the real site; this is the second lock).
+      const where = signInContext(req, null, true)
+      if (!where.ok) return where.res
       const r = await sessions.login(body.address, body.nonce, body.signature)
-      if (!r.ok) return json({ error: { code: r.code, message: r.message } }, r.code === 'NOT_ADMIN' ? 403 : 401)
+      if (!r.ok) return json({ error: { code: r.code, message: r.message } }, 401)
       return json({ token: r.token, address: r.address, expiresAt: r.expiresAt })
     }
     if (url.pathname === '/admin/auth/logout' && req.method === 'POST') {
@@ -1168,7 +1214,9 @@ const server = Bun.serve({
       if (url.pathname === '/auth/user/challenge') {
         const b = await readBody()
         if (!b || typeof b.address !== 'string') return json({ error: { code: 'INPUT_INVALID', message: 'Body must be { "address": "0x..." }.' } }, 400)
-        const c = await userSessions.challenge(b.address)
+        const where = signInContext(req, b.chainId, false)
+        if (!where.ok) return where.res
+        const c = await userSessions.challenge(b.address, where.ctx)
         if (!c.ok) return json({ error: { code: 'INPUT_INVALID', message: c.message } }, 400)
         return json({ message: c.message, nonce: c.nonce })
       }

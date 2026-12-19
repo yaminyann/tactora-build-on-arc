@@ -27,8 +27,20 @@ ArcTradeOrders      reads the trader from the end of the calldata (only when the
 
 - Forwards only to the configured order contract and only the six calls. Simulates every request first; one that would revert is refused with the reason and costs nothing.
 - Holds no tokens and approves nothing. Its wallet is separate from the keeper's (so nonces never collide) and holds only gas money.
-- Limits: per trader per hour (`RELAY_PER_WALLET_HOURLY`, 30) and per network per day (`RELAY_DAILY_TX`, 500). When it is out of gas money or over its limit, `/api/relay/status` says so and the app quietly uses the normal route.
+- Limits: per trader per hour (`RELAY_PER_WALLET_HOURLY`, 30), per network per UTC day (`RELAY_DAILY_TX`, 500) and per client network per UTC day (`RELAY_PER_IP_DAILY`, a tenth of the daily limit and at least 5: one IPv4 address, or one IPv6 /64, counts as one client, so changing address inside it does not help). The share is counted on transactions that were sent, not on requests, and a request that fails before the chain takes it gives its place back. When it is out of gas money or over a limit, `/api/relay/status` says so and the app quietly uses the normal route (a 429 or 503 is not an error for the trader). Behind a proxy `TRUSTED_PROXY_HOPS` must be right: with 0 every visitor looks like the proxy and shares one network share (the same mistake already gives everyone a 429 on the per-minute limit).
+- Several `api` replicas on one relayer key (see below) behave like one.
 - The app shows a **Gasless** notice and a **Sign (gasless)** button on the confirmation; the Agent's card has a "Network fee: paid by Tactora" line. A setting (Settings, Trading... "Gasless orders") turns it off.
+
+## Several API replicas on one relayer key (`server/relay-state.ts`)
+
+One relayer wallet is one nonce sequence, one gas budget and one daily limit, however many `api` replicas serve requests. With `REDIS_URL` set (the compose stack) the replicas share:
+
+- **The send turn.** One send at a time across all replicas: a Redis lock (`tactora:relay:<network>:send-lock`, 30 s, waited for up to 20 s) held for the nonce read and the broadcast only. Waiting for the receipt happens outside it, so the next send goes while the last confirms. A turn that does not come in time answers 503 ("The relayer is busy", the app uses the normal route).
+- **The nonce.** The next nonce is kept in Redis (`relay:<network>:nonce`, only ever raised) and the sender uses the larger of it and the chain's pending count, so a node that answers from a moment ago cannot make a replica reuse one. A "nonce too low" from the node is retried with the next number.
+- **The counters.** The daily limit, a trader's hourly share and a client network's daily share are single-step counters (a script in `server/redis.ts`: check and count in one step). A place is taken just before the send and given back when nothing was sent, so the limit is exact under load and a failed send costs nothing. The counts also survive a restart.
+- **A claim per bridge burn** (`relay:<network>:claim:mint:<hash of the message>`, 120 s): the browser and the server-side watcher, or two replicas, never submit the same mint; the second is told "being minted right now" (429) and tries later.
+
+Without Redis, or while it does not answer, each call falls back to this process's own memory: sends are still one at a time inside the process and the chain settles any clash between replicas with a retry, but the limits are then per replica. A Redis outage itself shows in `GET /api/health` (`redis.ok`).
 
 ## Settings
 
@@ -37,7 +49,7 @@ ArcTradeOrders      reads the trader from the end of the calldata (only when the
 | `VITE_FORWARDER_ADDRESS_ARC_TESTNET`, `VITE_FORWARDER_ADDRESS_ARC_MAINNET` | server | The ArcForwarder the order contract trusts |
 | `RELAYER_PRIVATE_KEY_ARC_TESTNET`, `RELAYER_PRIVATE_KEY_ARC` (or `..._FILE_<suffix>`) | server only | The relayer wallet. Never the keeper key, never the owner key |
 | `RELAY_ENABLED=false` | server | Switch it off everywhere |
-| `RELAY_DAILY_TX`, `RELAY_PER_WALLET_HOURLY`, `RELAY_MIN_GAS_PRICE_GWEI` | server | Limits and the Arc fee floor (20 gwei) |
+| `RELAY_DAILY_TX`, `RELAY_PER_WALLET_HOURLY`, `RELAY_PER_IP_DAILY`, `RELAY_MIN_GAS_PRICE_GWEI` | server | Limits and the Arc fee floor (20 gwei) |
 
 ## Putting v4 on a network
 

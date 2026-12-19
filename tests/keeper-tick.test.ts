@@ -8,6 +8,7 @@ import { ordersAbi } from '../src/trading/ordersAbi'
 import { keeperStatus, startKeeper, tick, type Ctx, type QuoteSource } from '../server/keeper'
 import { StandbyGate } from '../server/keeper-core'
 import { Backoff, metrics } from '../server/scale'
+import { restoreState, takeSnapshot, type KeeperSnapshot, type SnapshotStore } from '../server/keeper-state'
 
 const CONTRACT = '0x00000000000000000000000000000000000000c1' as Address
 const USDC = '0x3600000000000000000000000000000000000000' as Address
@@ -776,6 +777,302 @@ describe('a standby keeper', () => {
     setSystemTime(new Date('2026-12-19T10:01:31Z'))
     await tick(ctx)
     expect(chain.sent.map((s) => s.fn)).toEqual(['expireOrder'])
+  })
+})
+
+describe('a keeper that must stop', () => {
+  test('one that was stopped before it got to send claims and sends nothing', async () => {
+    const { chain, ctx, locks } = rig({ batch: false, alive: () => false }, true)
+    chain.addOrder(1n)
+    chain.addOrder(2n)
+    await tick(ctx)
+    expect(chain.sent).toEqual([])
+    expect(locks.locked).toEqual([])
+  })
+
+  test('one that is stopped while it claims gives the claims back and sends nothing', async () => {
+    let alive = true
+    const { chain, ctx, locks } = rig({ batch: false, alive: () => alive }, true)
+    const lock = ctx.lockItem!
+    ctx.lockItem = async (k) => {
+      const ok = await lock(k)
+      alive = false
+      return ok
+    }
+    chain.addOrder(1n)
+    await tick(ctx)
+    expect(chain.sent).toEqual([])
+    expect(locks.locked).toEqual(['o1'])
+    expect(locks.unlocked).toEqual(['o1'])
+  })
+
+  test('one that is stopped between two sends does not send the second, and gives its claims back', async () => {
+    const { chain, ctx, locks } = rig({ batch: false }, true)
+    ctx.alive = () => chain.sent.length === 0
+    chain.addOrder(1n)
+    chain.addOrder(2n)
+    await tick(ctx)
+    expect(chain.sent.map((s) => s.args[0])).toHaveLength(1)
+    expect(locks.unlocked.sort()).toEqual(locks.locked.sort())
+  })
+
+  test('one that is still alive sends everything', async () => {
+    const { chain, ctx } = rig({ batch: false, alive: () => true })
+    chain.addOrder(1n)
+    chain.addOrder(2n)
+    await tick(ctx)
+    expect(chain.sent.map((s) => s.fn)).toEqual(['execute', 'execute'])
+  })
+})
+
+describe('a keeper that starts from the saved state', () => {
+  class Store implements SnapshotStore {
+    value: unknown = null
+    get = async () => this.value
+    set = async (v: KeeperSnapshot) => void (this.value = JSON.parse(JSON.stringify(v)))
+  }
+  const reads = (chain: FakeChain, fn: string) => chain.multicalls.filter((f) => f === fn).length
+
+  /** A chain with `total` orders ever created, of which only the ids in `open` are still open. */
+  function history(total: number, open: number[]) {
+    const r = rig()
+    const isOpen = new Set(open)
+    for (let id = 1; id <= total; id++) r.chain.addOrder(BigInt(id), { status: isOpen.has(id) ? OPEN : FILLED }, [false, 0, 0n, 0n])
+    return r
+  }
+
+  test('100,000 orders ever created, 40 open: a restart reads about 300 orders instead of 100,000', async () => {
+    const open = Array.from({ length: 40 }, (_, i) => 99_000 + i * 10)
+    const first = history(100_000, open)
+    await tick(first.ctx)
+    expect(first.ctx.orderCursor).toBe(100_001n)
+    expect(reads(first.chain, 'getOrder')).toBeGreaterThanOrEqual(100_000)
+
+    // The leader saved its state; a new keeper loads it on the same chain.
+    const store = new Store()
+    store.value = JSON.parse(JSON.stringify(takeSnapshot(first.ctx, 1)))
+    const second = rig()
+    second.chain.orders = first.chain.orders
+    second.chain.checks = first.chain.checks
+    second.chain.nextOrderId = first.chain.nextOrderId
+    await restoreState(second.ctx, store, 2, 2)
+    await tick(second.ctx)
+    // 40 open ones refreshed, plus the history check's two multicalls of 100 ids.
+    expect(reads(second.chain, 'getOrder')).toBeLessThanOrEqual(40 + 200)
+    expect([...second.ctx.openOrders].sort((a, b) => Number(a - b))).toEqual(open.map(BigInt))
+    expect(second.ctx.orderCursor).toBe(100_001n)
+  })
+
+  test('orders created since the copy was saved are found from its cursor on', async () => {
+    const a = history(50, [10, 20])
+    await tick(a.ctx)
+    const store = new Store()
+    store.value = JSON.parse(JSON.stringify(takeSnapshot(a.ctx, 1)))
+    // Two more orders appear while no keeper is running.
+    a.chain.addOrder(51n, {}, [false, 0, 0n, 0n])
+    a.chain.addOrder(52n, { status: FILLED }, [false, 0, 0n, 0n])
+    const b = rig()
+    b.chain.orders = a.chain.orders
+    b.chain.checks = a.chain.checks
+    b.chain.nextOrderId = a.chain.nextOrderId
+    await restoreState(b.ctx, store, 2, 0)
+    await tick(b.ctx)
+    expect([...b.ctx.openOrders].sort((x, y) => Number(x - y))).toEqual([10n, 20n, 51n])
+    expect(b.ctx.orderCursor).toBe(53n)
+    // With the history check off, only the new ids and the open ones are read.
+    expect(reads(b.chain, 'getOrder')).toBe(2 + 3)
+  })
+
+  test('an order that closed since the copy was saved is dropped on the first pass, and plans are restored the same way', async () => {
+    const a = history(30, [5, 6])
+    a.chain.addDca(1n, {}, [false, 0, 0n, 0n])
+    a.chain.addDca(2n, { status: 2 }, [false, 0, 0n, 0n])
+    await tick(a.ctx)
+    const store = new Store()
+    store.value = JSON.parse(JSON.stringify(takeSnapshot(a.ctx, 1)))
+    a.chain.orders.get(5n)!.status = FILLED
+    a.chain.dcas.get(1n)!.status = 3
+    const b = rig()
+    Object.assign(b.chain, { orders: a.chain.orders, checks: a.chain.checks, dcas: a.chain.dcas, dcaChecks: a.chain.dcaChecks, nextOrderId: a.chain.nextOrderId, nextDcaId: a.chain.nextDcaId })
+    await restoreState(b.ctx, store, 2, 0)
+    expect([...b.ctx.openOrders].sort()).toEqual([5n, 6n])
+    expect([...b.ctx.openDcas]).toEqual([1n])
+    await tick(b.ctx)
+    expect([...b.ctx.openOrders]).toEqual([6n])
+    expect(b.ctx.openDcas.size).toBe(0)
+  })
+
+  test('the history check finds an open order the saved copy missed, and finishes after reading every id once', async () => {
+    const a = history(1_000, [100, 777])
+    await tick(a.ctx)
+    const store = new Store()
+    const snap = JSON.parse(JSON.stringify(takeSnapshot(a.ctx, 1))) as KeeperSnapshot
+    snap.orders = snap.orders.filter((id) => id !== '777')
+    store.value = snap
+    const b = rig()
+    Object.assign(b.chain, { orders: a.chain.orders, checks: a.chain.checks, nextOrderId: a.chain.nextOrderId })
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    await restoreState(b.ctx, store, 2, 2)
+    expect([...b.ctx.openOrders]).toEqual([100n])
+
+    // 1,000 ids at 2 multicalls of 100 per tick: five ticks.
+    for (let i = 0; i < 4; i++) {
+      await tick(b.ctx)
+      expect(b.ctx.sweep).toBeDefined()
+      expect(keeperStatus().historyCheck?.orders).toBe(`${(i + 1) * 200}/1000`)
+    }
+    expect(b.ctx.openOrders.has(777n)).toBe(true)
+    await tick(b.ctx)
+    expect(b.ctx.sweep).toBeUndefined()
+    expect(keeperStatus().historyCheck).toBeNull()
+    // Every id was read once by the check, and the late find is served like any other open order.
+    expect([...b.ctx.openOrders].sort((x, y) => Number(x - y))).toEqual([100n, 777n])
+    expect(warn.mock.calls.map((c) => String(c[0])).join(' ')).toContain('1 open orders or plans were missing')
+    warn.mockRestore()
+  })
+
+  test('a complete copy ends the check with nothing missed', async () => {
+    const a = history(300, [150])
+    await tick(a.ctx)
+    const store = new Store()
+    store.value = JSON.parse(JSON.stringify(takeSnapshot(a.ctx, 1)))
+    const b = rig()
+    Object.assign(b.chain, { orders: a.chain.orders, checks: a.chain.checks, nextOrderId: a.chain.nextOrderId })
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    await restoreState(b.ctx, store, 2, 50)
+    await tick(b.ctx)
+    expect(b.ctx.sweep).toBeUndefined()
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  test('a plan the copy missed is found by the check too', async () => {
+    const a = rig()
+    a.chain.addDca(1n, {}, [false, 0, 0n, 0n])
+    a.chain.addDca(2n, {}, [false, 0, 0n, 0n])
+    a.chain.addDca(3n, { status: 2 }, [false, 0, 0n, 0n])
+    // A paused plan is still a plan the keeper must watch.
+    a.chain.addDca(4n, { status: 1 }, [false, 0, 0n, 0n])
+    a.chain.addOrder(1n, { status: FILLED }, [false, 0, 0n, 0n])
+    await tick(a.ctx)
+    const store = new Store()
+    const snap = JSON.parse(JSON.stringify(takeSnapshot(a.ctx, 1))) as KeeperSnapshot
+    snap.dcas = ['1']
+    store.value = snap
+    const b = rig()
+    Object.assign(b.chain, { orders: a.chain.orders, checks: a.chain.checks, dcas: a.chain.dcas, dcaChecks: a.chain.dcaChecks, nextOrderId: a.chain.nextOrderId, nextDcaId: a.chain.nextDcaId })
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    await restoreState(b.ctx, store, 2, 1)
+    await tick(b.ctx)
+    expect([...b.ctx.openDcas].sort()).toEqual([1n, 2n, 4n])
+    expect(warn.mock.calls.map((c) => String(c[0])).join(' ')).toContain('2 open orders or plans were missing')
+    warn.mockRestore()
+  })
+
+  test('a saved cursor past the contract (another history) is dropped and everything is read again', async () => {
+    const real = history(20, [3, 4])
+    const store = new Store()
+    store.value = {
+      v: 1,
+      chainId: 5042002,
+      address: CONTRACT,
+      shard: { index: 0, count: 1 },
+      orderCursor: '500',
+      dcaCursor: '1',
+      orders: ['400', '401'],
+      dcas: [],
+      savedAt: 1,
+    }
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    await restoreState(real.ctx, store, 2, 2)
+    expect(real.ctx.orderCursor).toBe(500n)
+    await tick(real.ctx)
+    expect([...real.ctx.openOrders].sort()).toEqual([3n, 4n])
+    expect(real.ctx.orderCursor).toBe(21n)
+    expect(real.ctx.sweep).toBeUndefined()
+    expect(warn.mock.calls.map((c) => String(c[0])).join(' ')).toContain('past the contract')
+    warn.mockRestore()
+  })
+
+  test('a saved plan cursor past the contract is dropped on its own, and the orders keep their saved state', async () => {
+    const a = history(30, [8])
+    a.chain.addDca(1n, {}, [false, 0, 0n, 0n])
+    await tick(a.ctx)
+    const store = new Store()
+    const snap = JSON.parse(JSON.stringify(takeSnapshot(a.ctx, 1))) as KeeperSnapshot
+    snap.dcaCursor = '90'
+    snap.dcas = ['60']
+    store.value = snap
+    const b = rig()
+    Object.assign(b.chain, { orders: a.chain.orders, checks: a.chain.checks, dcas: a.chain.dcas, dcaChecks: a.chain.dcaChecks, nextOrderId: a.chain.nextOrderId, nextDcaId: a.chain.nextDcaId })
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    await restoreState(b.ctx, store, 2, 0)
+    await tick(b.ctx)
+    warn.mockRestore()
+    expect([...b.ctx.openDcas]).toEqual([1n])
+    expect(b.ctx.dcaCursor).toBe(2n)
+    expect([...b.ctx.openOrders]).toEqual([8n])
+    // The order cursor was fine, so the orders were not read again.
+    expect(reads(b.chain, 'getOrder')).toBe(1)
+  })
+
+  test('a node that fails during the history check does not stop the keeper from serving what it knows', async () => {
+    const a = history(400, [10])
+    a.chain.checks.set(10n, [true, 0, 2_000n * 10n ** 18n, 0n])
+    await tick(a.ctx)
+    const store = new Store()
+    store.value = JSON.parse(JSON.stringify(takeSnapshot(a.ctx, 1)))
+    const b = rig({}, true)
+    Object.assign(b.chain, { orders: a.chain.orders, checks: a.chain.checks, nextOrderId: a.chain.nextOrderId })
+    await restoreState(b.ctx, store, 2, 1)
+    const working = b.chain.publicClient.multicall
+    let broken = true
+    // The history check's multicall is the one made only of getOrder calls.
+    b.chain.publicClient.multicall = async (args: { contracts: { functionName: string }[] }) => {
+      if (broken && args.contracts.length > 1 && args.contracts.every((c) => c.functionName === 'getOrder')) throw new Error('rate limited')
+      return working(args)
+    }
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    await tick(b.ctx)
+    // The open order was still seen as ready and sent; the check stayed where it was.
+    expect(b.chain.sent.length).toBeGreaterThan(0)
+    expect(b.ctx.sweep?.order).toBe(1n)
+    expect(warn.mock.calls.map((c) => String(c[0])).join(' ')).toContain('history check paused')
+    broken = false
+    await tick(b.ctx)
+    expect(b.ctx.sweep?.order).toBe(101n)
+    warn.mockRestore()
+  })
+
+  test('an id the check cannot read goes to the retry list instead of blocking it', async () => {
+    const a = history(150, [])
+    await tick(a.ctx)
+    const store = new Store()
+    store.value = JSON.parse(JSON.stringify(takeSnapshot(a.ctx, 1)))
+    const b = rig()
+    Object.assign(b.chain, { orders: a.chain.orders, checks: a.chain.checks, nextOrderId: a.chain.nextOrderId })
+    b.chain.unreadable.add('getOrder:7')
+    await restoreState(b.ctx, store, 2, 1)
+    await tick(b.ctx)
+    expect([...b.ctx.retryOrders]).toEqual([7n])
+    expect(b.ctx.sweep?.order).toBe(101n)
+  })
+
+  test('with several keepers, a keeper restores and checks only the ids of its own shard', async () => {
+    const a = history(60, [4, 5, 6])
+    a.ctx.shard = { index: 1, count: 3 }
+    await tick(a.ctx)
+    expect([...a.ctx.openOrders].sort()).toEqual([4n])
+    const store = new Store()
+    store.value = JSON.parse(JSON.stringify(takeSnapshot(a.ctx, 1)))
+    const b = rig({ shard: { index: 1, count: 3 } })
+    Object.assign(b.chain, { orders: a.chain.orders, checks: a.chain.checks, nextOrderId: a.chain.nextOrderId })
+    await restoreState(b.ctx, store, 2, 50)
+    await tick(b.ctx)
+    expect(reads(b.chain, 'getOrder')).toBe(1 + 20)
+    // A keeper of another shard does not take this copy.
+    const c = rig({ shard: { index: 2, count: 3 } })
+    expect((await restoreState(c.ctx, store, 2, 2)).restored).toBe(false)
   })
 })
 

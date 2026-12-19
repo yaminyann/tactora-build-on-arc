@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useAccount, useSignMessage } from 'wagmi'
 import { useQuery } from '@tanstack/react-query'
-import type { NetworkConfig } from '@/trading/networks'
+import { networkByChainId, type NetworkConfig } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
-import { adminCall, useAdminCredential, usePlatformAdmin } from '@/trading/platform'
+import { adminCall, rememberAdminWallet, useAdminCredential } from '@/trading/platform'
 import { shortAddr } from '@/trading/format'
 import { AdminDashboard } from './admin/Shell'
 import { Button, Panel, Skeleton } from './ui'
@@ -21,7 +21,7 @@ function Waiting() {
 
 /** One wallet signature (no transaction, no gas) turns an admin wallet into an 8 hour session. */
 function SignInCard() {
-  const { address } = useAccount()
+  const { address, chainId } = useAccount()
   const { signMessageAsync } = useSignMessage()
   const [, setCredential] = useAdminCredential()
   const [busy, setBusy] = useState(false)
@@ -32,10 +32,13 @@ function SignInCard() {
     setBusy(true)
     setError(null)
     try {
-      const c = await adminCall<{ message: string; nonce: string }>('', `/admin/auth/challenge?address=${address}`)
+      // The message names the site and the chain (EIP-4361). The chain is the wallet's own when it is one of Arc's, else the server's default.
+      const chain = networkByChainId(chainId) ? `&chainId=${chainId}` : ''
+      const c = await adminCall<{ message: string; nonce: string }>('', `/admin/auth/challenge?address=${address}${chain}`)
       const signature = await signMessageAsync({ message: c.message })
       const r = await adminCall<{ token: string }>('', '/admin/auth/login', { method: 'POST', body: JSON.stringify({ address, nonce: c.nonce, signature }) })
       setCredential(r.token)
+      rememberAdminWallet(address)
     } catch (e) {
       const m = errText(e)
       setError(/reject|denied|cancel/i.test(m) ? 'You cancelled the signature request.' : m)
@@ -65,9 +68,10 @@ function SignInCard() {
 }
 
 /**
- * The only way into the admin. A visitor who is not a connected platform admin is sent to the home page before any
- * admin screen is drawn (the server decides who is an admin; nothing here grants access). An admin who has not signed
- * in yet sees the sign-in card, and only a valid wallet session opens the panel.
+ * The only way into the admin. A visitor with no connected wallet is sent to the home page before any admin screen is
+ * drawn. A connected wallet sees the sign-in card, whoever it is: the server never says whether an address is an admin
+ * (a wallet that is not one is refused at the signature, the same as a wrong signature), and only a valid wallet
+ * session opens the panel. Nothing here grants access.
  */
 export function AdminGate({ network }: { network: NetworkConfig }) {
   const { address, isConnected, status } = useAccount()
@@ -83,17 +87,14 @@ export function AdminGate({ network }: { network: NetworkConfig }) {
     return () => clearTimeout(t)
   }, [waiting])
   const reconnecting = waiting && !gaveUp
-  const admin = usePlatformAdmin(isConnected ? address : undefined)
-  const isAdmin = admin.data?.admin === true
-
-  const denied = !reconnecting && (!isConnected || admin.isError || (admin.isFetched && !isAdmin))
+  const denied = !reconnecting && !isConnected
   useEffect(() => {
     if (denied) setPage('home', { replace: true })
   }, [denied, setPage])
 
   const session = useQuery({
     queryKey: ['admin-session', token],
-    enabled: Boolean(token) && isAdmin,
+    enabled: Boolean(token) && isConnected,
     retry: false,
     staleTime: 30_000,
     queryFn: () => adminCall<{ kind: 'wallet' | 'token'; address: string | null }>(token, '/admin/session'),
@@ -105,7 +106,7 @@ export function AdminGate({ network }: { network: NetworkConfig }) {
     if ((session.isError || wrongWallet) && token) setCredential('')
   }, [session.isError, wrongWallet, token, setCredential])
 
-  if (denied || reconnecting || admin.isLoading || !isAdmin) return <Waiting />
+  if (denied || reconnecting) return <Waiting />
   if (!token) return <SignInCard />
   if (session.isLoading || !session.data || wrongWallet) return <Waiting />
   return (

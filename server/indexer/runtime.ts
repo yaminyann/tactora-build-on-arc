@@ -6,6 +6,8 @@
  *                                       API process reads every configured chain from the same database.
  *   INDEXER_INTERVAL_MS=5000            poll interval
  *   INDEXER_START_BLOCK=<n>             first block when there is no cursor (default: the deployment block)
+ *   INDEXER_RESCAN_BLOCKS=120           blocks before the cursor every pass reads again (0 = off). Covers an RPC node that was
+ *                                       behind when it answered for the newest blocks (about a minute on Arc)
  *   DATABASE_URL=sqlite://./data/indexer.db | postgres://...
  */
 import { parseEventLogs, type Address, type Hex, type PublicClient } from 'viem'
@@ -15,7 +17,7 @@ import { publicClientFor } from '../rpc'
 import { redactSecrets } from '../security'
 import { alerter } from '../alerts'
 import { openDb, type Db } from './db'
-import { getCursor, indexOnce, type ChainReader, type RawLog } from './indexer'
+import { getCursor, indexOnce, type ChainReader, type IndexerConfig, type RawLog } from './indexer'
 import type { TxReader } from './swaps'
 import { ordersAbi } from '../../src/trading/ordersAbi'
 
@@ -30,12 +32,28 @@ export interface IndexerStatus {
   indexedEvents: number
   lastRunAt: number | null
   lastError: string | null
+  /** When the loop started. */
+  startedAt: number | null
+  /** When a pass last ended, with or without an error. */
+  lastPassAt: number | null
+  /** When the indexer last made progress inside a pass (read the head, stored a batch). A stuck pass stops moving this. */
+  progressAt: number | null
+  /** Blocks every pass reads again before the cursor (INDEXER_RESCAN_BLOCKS). */
+  rescanBlocks: number
+  /** Events the re-read found that an earlier pass had missed, since this process started. Not zero means an RPC node answered from behind. */
+  lateEvents: number
 }
 
-const status: IndexerStatus = { enabled: false, running: false, chainId: null, contract: null, cursor: null, head: null, lagBlocks: null, indexedEvents: 0, lastRunAt: null, lastError: null }
+const status: IndexerStatus = { enabled: false, running: false, chainId: null, contract: null, cursor: null, head: null, lagBlocks: null, indexedEvents: 0, lastRunAt: null, lastError: null, startedAt: null, lastPassAt: null, progressAt: null, rescanBlocks: 0, lateEvents: 0 }
 
 export function indexerStatus(): IndexerStatus {
   return { ...status }
+}
+
+/** What the stall check needs: the indexer is stuck when nothing has moved, in a pass or between passes, for too long. */
+export function indexerStallView(): { running: boolean; lastTick: number | null; startedAt: number | null } {
+  const last = Math.max(status.lastPassAt ?? 0, status.progressAt ?? 0)
+  return { running: status.running, lastTick: last > 0 ? last : null, startedAt: status.startedAt }
 }
 
 interface Open {
@@ -65,6 +83,25 @@ export function indexedChainIds(): number[] {
 export function indexerProblem(net: NetKey): string | null {
   return problems.get(net) ?? null
 }
+
+/** Forgets every opened database and recorded problem. For tests, which start the runtime several times in one process. */
+export function resetIndexerRuntime(): void {
+  opened.clear()
+  problems.clear()
+  defaultChainId = null
+  sharedDb = null
+  Object.assign(status, { enabled: false, running: false, chainId: null, contract: null, cursor: null, head: null, lagBlocks: null, indexedEvents: 0, lastRunAt: null, lastError: null, startedAt: null, lastPassAt: null, progressAt: null, rescanBlocks: 0, lateEvents: 0 })
+}
+
+/** INDEXER_RESCAN_BLOCKS: a whole number from 0 (off) to 10,000; anything else means the default. */
+export function rescanBlocksFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.INDEXER_RESCAN_BLOCKS
+  if (raw === undefined || raw.trim() === '') return DEFAULT_RESCAN_BLOCKS
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 0 && n <= 10_000 ? n : DEFAULT_RESCAN_BLOCKS
+}
+/** About a minute on Arc, where a block takes about half a second: a lagging node is usually a few blocks behind, and a failover heals within seconds. */
+export const DEFAULT_RESCAN_BLOCKS = 120
 
 export function viemReaders(client: PublicClient): { chain: ChainReader; tx: TxReader } {
   const times = new Map<bigint, number>()
@@ -110,7 +147,7 @@ export interface IndexerHandle {
 }
 
 interface Prepared {
-  cfg: { db: Db; reader: ChainReader; chainId: number; contract: Address; startBlock: bigint }
+  cfg: IndexerConfig
   interval: number
 }
 
@@ -119,7 +156,7 @@ interface Prepared {
  * process that serves /history while a separate worker does the indexing. Returns null when the indexer is off or
  * cannot be set up (the reason is in the status).
  */
-async function prepare(net: NetKey, own = true): Promise<Prepared | null> {
+async function prepare(net: NetKey, own = true, clientOverride?: PublicClient): Promise<Prepared | null> {
   const enabled = process.env.INDEXER_ENABLED === 'true'
   if (own) {
     status.enabled = enabled
@@ -138,7 +175,7 @@ async function prepare(net: NetKey, own = true): Promise<Prepared | null> {
     return fail(`Orders contract address is not configured for ${NETS[net].label} (${envNamesFor('VITE_ORDERS_ADDRESS', net)[0]}).`)
   }
   try {
-    const client = publicClientFor(chain.id)
+    const client = clientOverride ?? publicClientFor(chain.id)
     const readers = viemReaders(client)
     // One database connection serves every network: rows carry their chain id.
     const db = sharedDb ?? (await openDb())
@@ -158,8 +195,10 @@ async function prepare(net: NetKey, own = true): Promise<Prepared | null> {
     }
     // Without a deployment block, start from a bounded recent window rather than block 0.
     const startFrom = startBlock ?? (await client.getBlockNumber()) - 50_000n
+    const rescanBlocks = rescanBlocksFromEnv()
+    if (own) status.rescanBlocks = rescanBlocks
     return {
-      cfg: { db, reader: readers.chain, chainId: chain.id, contract, startBlock: startFrom < 0n ? 0n : startFrom },
+      cfg: { db, reader: readers.chain, chainId: chain.id, contract, startBlock: startFrom < 0n ? 0n : startFrom, rescanBlocks },
       interval: Math.max(500, Number(process.env.INDEXER_INTERVAL_MS ?? 5000) || 5000),
     }
   } catch (e) {
@@ -177,30 +216,61 @@ export async function initIndexerReadonly(nets: readonly NetKey[]): Promise<NetK
   return ok
 }
 
-/** Starts the indexing loop. The returned handle stops it; start again for a restart. */
-export async function startIndexer(): Promise<IndexerHandle | null> {
+/**
+ * Starts the indexing loop. The returned handle stops it; start again for a restart. `client` replaces the network's RPC client
+ * (tests pass a fake one).
+ */
+export async function startIndexer(opts: { client?: PublicClient } = {}): Promise<IndexerHandle | null> {
   const net = parseNetKey(process.env.INDEXER_NETWORK)
-  const prepared = await prepare(net)
+  const prepared = await prepare(net, true, opts.client)
   if (!prepared) return null
-  const { cfg, interval } = prepared
+  return runIndexerLoop(prepared.cfg, { net, interval: prepared.interval })
+}
+
+export interface IndexerLoopDeps {
+  net: NetKey
+  interval: number
+  index?: typeof indexOnce
+  cursorOf?: typeof getCursor
+  /** Where the failing-indexer alert goes. Default: the process-wide alerter. */
+  alerts?: Pick<typeof alerter, 'raise' | 'resolve'>
+}
+
+/**
+ * One pass after another: index up to the chain head, publish the status, sleep. A pass that throws is recorded (and alerted,
+ * with the message stripped of urls and keys) and the next one runs after the same interval, so a node outage heals itself.
+ */
+export function runIndexerLoop(cfg: IndexerConfig, d: IndexerLoopDeps): IndexerHandle {
+  const { net, interval } = d
+  const index = d.index ?? indexOnce
+  const cursorOf = d.cursorOf ?? getCursor
+  const alerts = d.alerts ?? alerter
   let stopped = false
   let wake: (() => void) | null = null
   status.running = true
+  status.startedAt = Date.now()
+  status.progressAt = status.startedAt
+  const watched: IndexerConfig = { ...cfg, onProgress: () => void (status.progressAt = Date.now()) }
   const loop = async () => {
     while (!stopped) {
       try {
-        const r = await indexOnce(cfg)
+        const r = await index(watched)
         status.indexedEvents += r.inserted
+        if (r.late) {
+          status.lateEvents += r.late
+          console.warn(`[indexer@${net}] the re-read of blocks ${r.rescanFrom}..${r.from - 1n} found ${r.late} event(s) that an earlier pass had missed: an RPC node answered from behind the head`)
+        }
         status.head = r.head.toString()
-        status.cursor = (await getCursor(cfg))?.toString() ?? null
+        status.cursor = (await cursorOf(cfg))?.toString() ?? null
         status.lagBlocks = status.cursor === null ? null : Number(r.head - BigInt(status.cursor))
         status.lastError = null
         status.lastRunAt = Date.now()
-        void alerter.resolve(`indexer:${net}`)
+        void alerts.resolve(`indexer:${net}`)
       } catch (e) {
         status.lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'unknown error'
-        void alerter.raise(`indexer:${net}`, `${NETS[net].label} indexer is failing: ${status.lastError}`)
+        void alerts.raise(`indexer:${net}`, `${NETS[net].label} indexer is failing: ${status.lastError}`)
       }
+      status.lastPassAt = Date.now()
       if (stopped) break
       await new Promise<void>((res) => {
         const t = setTimeout(res, interval)

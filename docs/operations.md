@@ -38,7 +38,7 @@ KEEPER_ENABLED=true KEEPER_NETWORK=arc-testnet KEEPER_PRIVATE_KEY=<dedicated key
 | Contract build, sizes, tests | `forge build --sizes`, `forge test` (or `bun run contracts:build`, `bun run contracts:test`) |
 | Regenerate the contract ABI | `bun run scripts/gen-abi.ts` after any contract change |
 
-Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 997 pass, 14 skip, 0 fail across 65 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
+Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 1301 pass, 20 skip, 0 fail across 75 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
 
 ## Docker and Coolify
 
@@ -74,6 +74,22 @@ Images are built by GitHub Actions (`.github/workflows/images.yml`), not on the 
 - `docker compose logs --tail 40 keeper-testnet` shows it became leader, then a line with the number of open orders.
 - `https://<domain>/#/admin`: with a wallet not in `PLATFORM_ADMIN_ADDRESSES` you are redirected; with an admin wallet you sign one message (no gas) and System shows Redis, the database, keeper and indexer with Restart and Pause.
 - On testnet, place a small stop-loss with test tokens (Trade, Testnet tools), move the test price and watch the keeper fill it.
+- `curl -sI https://<domain>/` shows the security headers below, and the browser console on every page shows no "Content Security Policy" error.
+
+### Security headers
+
+The `web` image sends these from `deploy/security-headers.conf` on every response (the app, `/env.js`, `/assets` and the proxied `/api`):
+
+| Header | Value | Why |
+| --- | --- | --- |
+| `Content-Security-Policy` | `script-src 'self'`, no inline script, no eval; `frame-ancestors 'self'`, `base-uri 'self'`, `form-action 'self'`, `object-src 'none'`; styles may be inline (React writes style attributes) and come from Google Fonts; images from any https host (token logos); `connect-src 'self' https: wss:`; frames only for WalletConnect's verify page | An injected script cannot run or load from another site. The Agent session token (7 days) sits in `localStorage`, which any script on the page can read |
+| `Strict-Transport-Security` | `max-age=31536000` | One year, this host only. It takes effect over HTTPS, so it does nothing on `http://localhost`. Once a browser has seen it, plain HTTP for this host is refused for a year |
+| `Permissions-Policy` | `microphone=(self)`, camera, location and payment off | The Agent's voice button needs the microphone on this origin only |
+| `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` | `SAMEORIGIN`, `nosniff`, `strict-origin-when-cross-origin` | Older, kept |
+
+What the policy does **not** do: `connect-src` is open to every https and wss host, because the RPC endpoints are set at run time (`VITE_RPC_URL_*`, the public Arc endpoints, the other chains the bridge reads) and WalletConnect needs its relay. A script that did run could still send data out; `script-src 'self'` is what keeps one from running. Tightening `connect-src` means writing it from the `VITE_*` values at container start (the way `/env.js` is written), which is not done.
+
+Third-party features: the DM Sans font comes from Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`) and the wallet dialog uses WalletConnect (`*.walletconnect.com` and `.org`, over https and wss). To add another host (a new analytics script, a new frame), add it to `deploy/security-headers.conf` and rebuild the web image; the header must stay on one line.
 
 ## Configuration reference
 
@@ -106,7 +122,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `PLATFORM_ADMIN_ADDRESSES` | none | Wallets that may sign in to `/admin`. Invalid entries are ignored and logged. Not the contract owner |
 | `SECRETS_ENCRYPTION_KEY` | none | 16+ characters. Turns on saving API keys from the admin page, AES-256-GCM in `DATA_DIR/secrets.json`. Losing it means entering the keys again |
 | `DATA_DIR` | `./data` | Folder for `secrets.json`, `agent-llm.json`, `admin-settings.json`, `user-sessions.json`. Compose mounts `api-data` at `/app/data` |
-| `ALLOWED_ORIGINS` | empty | Browser origins allowed to call `/price`, `/quote`, `/wallet/event`. Empty turns the origin gate off. Set it on any public host |
+| `ALLOWED_ORIGINS` | empty | Browser origins allowed to call `/price`, `/quote`, `/wallet/event` and the sign-in routes, and the sites a sign-in message may name. Empty turns the origin gate off and limits the admin wallet sign-in to a local host ([admin-panel.md](admin-panel.md), The sign-in message). Set it on any public host |
 | `TRUSTED_PROXY_HOPS` | `0` (Compose: `2`) | Proxies in front of the API. `0` ignores `x-forwarded-for`. Coolify proxy plus nginx is 2; add 1 behind Cloudflare |
 | `RATE_LIMIT_SCALE` | `1` | Multiplier for per-client rate limits ([backend-api.md](backend-api.md)) |
 | `HTTP_IDLE_TIMEOUT_S` | `90` | Idle connection timeout. Bun defaults to 10, which cuts off streamed model answers. nginx waits 75 s on `/api` |
@@ -123,11 +139,13 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `HISTORY_CACHE_MS`, `PNL_CACHE_MS` | `5000`, `10000` | Shared caches of the trade log and profit-and-loss summary |
 | `USER_SESSION_TTL_HOURS` | `168` | Agent wallet sign-in lifetime |
 | `ALERT_WEBHOOK_URL` | none | Receives `{"text": "..."}` for alerts (deduplicated, secrets redacted). See Alerts below |
+| `ALERT_PREFIX` | `tactora` | The word in square brackets that starts every alert text. Set `arc-terminal` to keep routing rules written for the old text |
 | `WATCHDOG_ENABLED`, `WATCHDOG_INTERVAL_MS` | `true`, `20000` | The watchdog in the API process (minimum interval 5000) |
 | `WATCHDOG_LAG_BLOCKS`, `WATCHDOG_ATTENTION_MIN`, `RELAYER_MIN_BALANCE_USDC` | `200`, `5`, `1` | Indexer lag, failing-item count and relayer balance that alert |
 | `DATABASE_URL` | `sqlite://./data/indexer.db` (Compose: the bundled Postgres) | SQLite file or `postgres://...` |
 | `DATABASE_POOL_MAX` | `10` | Postgres pool size |
 | `REDIS_URL`, `REDIS_PREFIX` | none, `tactora` | Redis enables leader election, shared sessions, shared rate limits and cache |
+| `REDIS_COMMAND_TIMEOUT_MS` | `3000` | A Redis command slower than this counts as Redis not answering: the call returns "no", the connection is dropped and the next call reconnects. Without it a frozen Redis (container stopped, packets dropped) held every caller for ever |
 
 ### Agent chat model and voice (`api` service)
 
@@ -135,12 +153,14 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | --- | --- | --- |
 | `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | none | Provider keys. The admin picks provider and model in the Models tab; the choice is saved in `DATA_DIR/agent-llm.json`. Nothing configured: the Agent uses its built-in rules only |
 | `AGENT_LLM_URL`, `AGENT_LLM_MODEL`, `AGENT_LLM_API_KEY` | none | Custom OpenAI-compatible endpoint, for example local Ollama |
-| `AGENT_LLM_DAILY_CALLS` | `2000` | Global model calls per UTC day, counted per process |
+| `AGENT_LLM_DAILY_CALLS` | `2000` | Global model calls per UTC day, one count for all replicas through Redis |
+| `SHARED_SYNC_MS` | `10000` | How often an API replica looks for a key, model choice or voice switch another replica saved (at least 1000) |
 | `AGENT_LLM_MAX_CONCURRENT`, `AGENT_LLM_QUEUE`, `AGENT_LLM_QUEUE_WAIT_MS` | `16`, `64`, `10000` | Calls at once, how many may wait, how long they wait |
 | `AGENT_LLM_TIMEOUT_MS` | `12000` | Per-call timeout (1000 to 30000) |
 | `GROQ_API_KEY` | none | Turns voice input on. Can be saved from the admin API keys tab |
 | `AGENT_STT_PROVIDER`, `AGENT_STT_URL`, `AGENT_STT_MODEL` | auto | `groq`, `openai` (paid, only when named) or `off`; another Whisper-compatible endpoint and model |
-| `AGENT_STT_DAILY_CALLS`, `AGENT_STT_MAX_SECONDS` | `500`, `60` | Daily clip cap, longest clip |
+| `AGENT_STT_DAILY_CALLS`, `AGENT_STT_MAX_SECONDS` | `500`, `60` | Daily clip cap (one count for all replicas), longest clip |
+| `AGENT_BUDGET_WALLET_PERCENT`, `AGENT_BUDGET_ANON_PERCENT` | `10`, `25` | How the two daily caps above are shared (M3-4): one signed-in wallet may use at most this percent of the day's model calls and clips, and all callers with no sign-in together at most the second percent. A script that never signs in cannot use up the day |
 
 ### Relayer (`api` service, gasless and bridge mint)
 
@@ -149,6 +169,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `RELAYER_PRIVATE_KEY_ARC_TESTNET`, `RELAYER_PRIVATE_KEY_ARC` | none | One wallet per network, separate from the keeper and the owner, holding only gas money. `RELAYER_PRIVATE_KEY_FILE_<suffix>` reads it from a file |
 | `RELAY_ENABLED` | on | `false` turns gasless off everywhere |
 | `RELAY_DAILY_TX`, `RELAY_PER_WALLET_HOURLY` | `500`, `30` | Relayed transactions per network per UTC day, requests per trader per hour |
+| `RELAY_PER_IP_DAILY` | a tenth of `RELAY_DAILY_TX`, at least 5 | Relayed transactions per client network (an IPv4 address or an IPv6 /64) per UTC day: the day's limit cannot be used up from one place. Needs a right `TRUSTED_PROXY_HOPS` behind a proxy |
 | `RELAY_MIN_GAS_PRICE_GWEI` | `20` | Fee floor; Arc drops transactions priced below it |
 
 ### Keeper and indexer workers
@@ -170,15 +191,19 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `KEEPER_BACKOFF_BASE_MS`, `KEEPER_BACKOFF_MAX_MS` | `5000`, `60000` | Per-item retry backoff. Short on purpose: a stop-loss that missed a fill may fill seconds later |
 | `KEEPER_MIN_BALANCE_USDC` | `1` | The keeper alerts below this USDC balance |
 | `KEEPER_ROLE`, `KEEPER_STANDBY_GRACE_MS` | `primary`, `90000` | `standby` acts only on items that stayed actionable for the grace period |
-| `KEEPER_SHARD_INDEX`, `KEEPER_SHARD_COUNT` | `0`, `1` | Id sharding inside one process. Not usable with split workers, see [Scaling](#scaling) |
+| `KEEPER_SHARD_INDEX`, `KEEPER_SHARD_COUNT` | `0`, `1` | Id sharding inside one `ROLE=all` process. **A keeper worker refuses to start with a count above 1** (it reports why in `/healthz` `startError` and the admin Workers tab), see [Scaling](#scaling) |
 | `KEEPER_PARAMS_TTL_MS`, `KEEPER_BALANCE_TTL_MS` | `30000`, `30000` | How long contract parameters and the wallet balance are reused between ticks |
+| `KEEPER_STATE_SNAPSHOT` | on when `REDIS_URL` is set | `false` stops the keeper saving and loading its open set, so every start reads every id from 1 |
+| `KEEPER_STATE_SAVE_MS` | `30000` | How often the saved copy is written (5,000 to 3,600,000). An unchanged copy is rewritten every 6 hours |
+| `KEEPER_HISTORY_CHECK_PER_TICK` | `2` | After a restore: multicalls of 100 ids per tick that re-read the whole history (0 to 50, `0` turns it off) |
 | `KEEPER_REFRESH_TEST_FEEDS` | on for testnet | `false` stops the keeper re-stamping stale test feeds |
 | `KEEPER_REPLICAS`, `INDEXER_REPLICAS` | `1` | Compose only. `2` gives a hot standby; one leads through the Redis lock |
 | `WORKER_HEALTH_PORT` | `3002` | Port of the worker's `/healthz` |
-| `WORKER_STALL_MS`, `WORKER_START_RETRY_MS` | `180000`, `15000` | No finished tick for this long ends the process (Docker restarts it); first retry pause for work that has not started |
+| `WORKER_STALL_MS`, `WORKER_START_RETRY_MS` | `180000`, `15000` | Keeper: no tick finished, or one tick running, for this long ends the process (Docker restarts it). Indexer: no pass finished and no batch stored for this long. The minimum is 60 s. First retry pause for work that has not started |
 | `INDEXER_ENABLED` | off (Compose: `true`) | Must be `true` for the indexer and the history endpoints to run |
 | `INDEXER_INTERVAL_MS` | `5000` (Compose: `10000`) | Poll interval, at least 500 |
 | `INDEXER_START_BLOCK` | deployment block | First block to scan when there is no cursor |
+| `INDEXER_RESCAN_BLOCKS` | `120` | Blocks before the cursor that every pass reads again (0 to 10,000, `0` is off). Covers an RPC node that answered from behind the head. See [indexer.md](indexer.md) |
 | `TESTNET_DEPLOYER_PRIVATE_KEY` | none | Throwaway Arc Testnet key for the harness scripts (`server/testnet/*`). Never a key that held real funds |
 
 ### RPC selection
@@ -188,6 +213,8 @@ Backend, in order, per chain:
 1. `RPC_URL_Arc_Testnet`, `RPC_URL_Arc`: your provider URL, or several separated by commas. Several form a pool (`server/rpc-pool.ts`): a refused request goes to the next endpoint, the refused one rests with doubling cooldowns, each role starts at a different endpoint, identical reads are merged and "already known" after a failover counts as sent. Recommended for any deployed worker.
 2. The provisioned proxy (`RPC_PROXY_BASE_URL`, `RPC_PROXY_TOKEN`, `RPC_PROXY_CHAINS`) when present. It exists only inside Arc Studio.
 3. The public Arc RPC from the chain facts in `src/onchain-facts.ts`.
+
+The bridge's other chains (Ethereum, Base, ...) are read once per followed deposit, to check that the burn exists (`server/bridge-source.ts`, M3-5). They use the chain's public RPC unless `CCTP_RPC_URL_<ROUTE>` is set (`CCTP_RPC_URL_ETHEREUM_SEPOLIA`, `_BASE_SEPOLIA`, `_ARBITRUM_SEPOLIA`, `_OP_SEPOLIA`, `_ETHEREUM`, `_BASE`, `_ARBITRUM`, `_OPTIMISM`, `_POLYGON`); one URL each, not a pool. A source chain that cannot be asked only delays following a deposit (the browser still finishes it).
 
 Browser: the API's read-only proxy (`POST /api/rpc/<network>`, shared cached answers) first, then `VITE_RPC_URL_ARC_TESTNET` or `VITE_RPC_URL_ARC`, then the public endpoint. Provider URLs can embed an API key: keep them out of `VITE_` variables and out of git. Arc lists four public endpoints per network (Circle, Blockdaemon, dRPC, QuickNode); the plan and limits are in [rpc-scaling.md](rpc-scaling.md). Public endpoint rate limits are not documented by this project: measure before relying on them.
 
@@ -208,7 +235,8 @@ Reading a worker's `/healthz`:
 
 - `"leader": false`: a standby, normal with two replicas.
 - `"degraded": "<reason>"`: the leader cannot run because of a missing key, a missing contract address or `KEEPER_ENABLED` not `true`. A restart would not help, so the container stays up and retries by itself (15 s, doubling to 5 min, with jitter). Fix the variable and run `docker compose up -d keeper-testnet`.
-- HTTP 503 with `"stalled"`: no tick finished for `WORKER_STALL_MS`. The worker ends itself after three looks in a row.
+- HTTP 503 with `"stalled"`: a keeper whose tick has not finished for `WORKER_STALL_MS`, or an indexer that has neither finished a pass nor stored a batch for that long (a long catch-up is fine: every batch counts as movement, and so does a pass that fails, because that one alerts). The count starts when the work started, so a standby that was just elected, a resume or a restart is not judged by an old tick. The worker ends itself after three looks 20 s apart, and Docker starts a new one.
+- A `/healthz` that does not answer at all, with Redis configured: Redis is frozen (the check waits `REDIS_COMMAND_TIMEOUT_MS`, then says 503 "redis does not answer").
 - `"attention": [...]`: orders or DCA plans that keep failing (stale oracle, slippage, balance). They back off alone, appear as Attention needed in the admin System tab, and every other item keeps being served.
 
 ### Alerts
@@ -273,7 +301,7 @@ Tick algorithm:
 5. Act, up to `KEEPER_MAX_ACTIONS_PER_TICK`: maintenance first, then quotes from the gateway with bounded concurrency, take the best-ranked quote whose target the owner allowlisted, simulate by gas estimation, apply the profit gate, send with explicit nonces from the pending count and confirm in parallel. When two or more executions are ready it sends one `executeMany` (v2 and later contracts) and counts which events actually appeared.
 6. Items that fail simulation, lack a route or revert back off per item (`KEEPER_BACKOFF_BASE_MS` to `KEEPER_BACKOFF_MAX_MS`) so they cannot starve healthy ones.
 
-The keeper reads state from the contract, not from event logs. A restart rebuilds its working set from the chain. Order claims (Redis) stop two keepers sending the same fill. Its fee accounting follows contract v3: the flat fee is paid from the USDC output of a sell and from the USDC spend of a buy or DCA purchase, and the keeper quotes the swap after the platform fee. On testnet it also re-stamps stale test feeds every ten minutes. Keys can be mounted as files; KMS or HSM signing is not built.
+The keeper reads state from the contract, not from event logs. With no saved state a start rebuilds its working set from the chain by reading every id from 1; with Redis it continues from a saved copy (next section). Order claims (Redis) stop two keepers sending the same fill. Its fee accounting follows contract v3: the flat fee is paid from the USDC output of a sell and from the USDC spend of a buy or DCA purchase, and the keeper quotes the swap after the platform fee. On testnet it also re-stamps stale test feeds every ten minutes. Keys can be mounted as files; KMS or HSM signing is not built.
 
 Failure handling:
 
@@ -287,6 +315,34 @@ Failure handling:
 | Contract paused | Executions revert; cancel and refund still work |
 
 Anyone can write another keeper: iterate ids, call `checkOrder`, request a route with the contract as taker, check `swapTargets(to)`, simulate, send `execute`, and call `pokeTrailing`, `activateStop` and `expireOrder` when due. Reason codes are in [contract-reference.md](contract-reference.md). Two keepers on different keys may compete: the first confirmed transaction wins and the other reverts at simulation without spending gas.
+
+### Restart and takeover
+
+The set of open orders is only in memory, and the first tick used to read `getOrder` for every id ever created: one multicall per 100 orders, paid again by every restart and by every standby that took over. With 100,000 orders that is about 1,000 multicalls before the first order is looked at.
+
+With `REDIS_URL` set, the leader now writes a copy of its state to the key `keeper-state:<network>:<shard>of<count>` (under the Redis prefix): the two cursors (the first order id and plan id not read yet) and the ids that are open or whose read failed. It writes at most every `KEEPER_STATE_SAVE_MS`, rewrites an unchanged copy only every 6 hours so it does not expire (it lives 30 days), and tries to write once more when it stops (if the process exits first, the copy is at most one interval old). A keeper that starts loads the copy before its first tick and reads only the ids created since. The first tick then costs the open orders plus the new ids, and the log says so:
+
+```
+[keeper@arc] Restored 41 open orders and 3 DCA plans saved 12 s ago; reading only ids from 100001 (orders) and 880 (plans). The old ids are re-read in the background.
+```
+
+Why a saved copy is safe, and what stops it hiding an order:
+
+- An order or plan never becomes open again once it left that state, so any earlier copy lists at least everything that is open now; a stale id is dropped on the first refresh. An old copy only costs more catch-up.
+- A copy is written only when every id below its cursor was read (an id whose read failed is saved as open, to be read again).
+- A copy is used only when it names this chain, this contract address and this shard, and every id in it is valid, below its cursor and in the shard. Anything else is ignored, the keeper reads from id 1 as before, and the log says why (`no saved state used (...)`). A cursor past the contract's own counter (a redeploy, a chain reset) is dropped and read again, with a warning.
+- The copy is not trusted for good. After a restore the keeper re-reads ids 1 up to the copy's cursor, `KEEPER_HISTORY_CHECK_PER_TICK` multicalls of 100 ids per tick, behind its normal work. With the default of 2 and 100,000 orders that is about 500 ticks. Progress is in the keeper status (`historyCheck`, shown in the admin System tab and the heartbeat). When it ends the log says `history check done: N ids re-read, the saved state was complete`. If it found open orders the copy did not have, it logs a warning (`... were missing from the saved state and are now being served`) and serves them. That message means the copy was wrong, which should not happen: report it.
+- A failing node during the check only pauses it (`history check paused`); orders are still served. Without Redis, or with `KEEPER_STATE_SNAPSHOT=false`, nothing is saved or loaded and a start reads every id as before.
+
+Redis in the Compose file runs with `--appendonly yes`, so the copy survives a Redis restart. If Redis is wiped, the next start simply reads the whole history once and writes a new copy.
+
+### Leader lease
+
+Only the holder of the Redis lock `keeper@<network>` (or `indexer@<network>`) works. The lock lasts 30 s and the leader renews it every 10 s. The leader also works on a **lease** that ends 5 s before the lock can: if Redis has not confirmed the lock for 25 s (Redis frozen or unreachable, or the process stalled), the leader stands down on its own timer, stops its work and sends nothing more, even in the middle of a tick (the keeper checks before it claims items and before every send). A standby can only take the lock after it expired, so two workers are never leader at the same moment. The lease counts from when the confirming request was sent, not from the reply. Consequences:
+
+- A Redis outage longer than about 25 s stops all keeping and indexing until Redis is back (about 30 s after it returns). That is the safe choice: a worker that cannot see Redis cannot know that nobody else took over. Short blips (under 25 s) change nothing.
+- A leader that was told to pause or stop is not taken back into leadership by a Redis answer that arrives late.
+- `tests/leader.test.ts` runs three workers through 40 simulated minutes of random cuts, slow links and hung links for many seeds and asserts that two are never leader together.
 
 ## Scaling
 
@@ -303,8 +359,8 @@ Numbers here are design arithmetic, not benchmarks. RPC limits differ by provide
 Rules for replicas:
 
 - **Keeper and indexer**: up to two replicas per network (`KEEPER_REPLICAS=2`, `INDEXER_REPLICAS=2`) as leader plus hot standby. A replica above two adds nothing, because only the lock holder works.
-- **Keeper sharding** (`KEEPER_SHARD_COUNT`, `KEEPER_SHARD_INDEX`) is implemented inside the keeper, but under `server/worker.ts` every replica of a network competes for one lock named `keeper@<network>`, so shards cannot run as separate workers of one network today. Use a standby instead, or run shards as separate `ROLE=all` processes on different keys. Tracked as M1-4.
-- **API**: run one replica until the state listed under "State that is not shared between API replicas" in [architecture.md](architecture.md) is moved to Redis (M1-8, M2-5). The compose file and `AGENTS.md` still say the API is safe to scale: that is true for sessions, rate limits and cache, not for the relayer, bridge watch, model call counter and saved API keys.
+- **Keeper sharding** (`KEEPER_SHARD_COUNT`, `KEEPER_SHARD_INDEX`) works inside the keeper, but under `server/worker.ts` every replica of a network competes for one lock named `keeper@<network>`: only the holder works, so the orders of the other shards would never be executed. Since M1-4 a keeper worker with a shard count above 1 **refuses to start** and says why (`startError` in `/healthz`, the log, the admin Workers tab), instead of silently serving a fraction of the orders. Shards are not offered as workers: each would need its own lock, heartbeat name, key (one wallet cannot send from two processes without nonce clashes) and compose service. Use a standby for availability, and see [rpc-scaling.md](rpc-scaling.md) for the RPC budget. The in-process sharding stays for a `ROLE=all` process, one key per process.
+- **API**: sessions, rate limits, the response cache, the relayer (its counters, send turn and nonce, since M1-8), the day's chat-model calls and voice clips, and what an admin saves (API keys, model choice, voice switch; since M2-5) are shared through Redis, so replicas agree and more than one is fine. What stays per replica is listed in [architecture.md](architecture.md) (State of the API replicas): the followed bridge burns, the admin log and the model usage totals. A change saved on the admin page reaches the other replicas within `SHARED_SYNC_MS`.
 - **Web**: stateless; more replicas are fine.
 
 Capacity worksheet:
@@ -356,6 +412,10 @@ Mainnet steps (owner wallet, contract deploy, timelocked config, env, verificati
 | App loads, "Quote service offline" | `api` unhealthy or `/api` not proxied | Check `api` logs and `/api/health` |
 | Everyone gets 429 | `TRUSTED_PROXY_HOPS=0` behind a proxy, so all users share one address | Set it to the number of proxies (2 on Coolify) |
 | Orders never fill | Keeper off, out of gas, unprofitable, or trigger not met | Admin System tab; fund the keeper; read the order's status text. Testnet: move the test price |
+| Keeper log says `no saved state used` and a start takes minutes on a busy contract | Redis is unreachable, the copy expired or was wiped, or it belongs to another contract or shard | Check Redis; the keeper reads the whole history once and then saves a new copy. Nothing is lost |
+| Keeper log says `were missing from the saved state` | The saved copy lacked open items (a bug, or the key was edited) | The keeper already serves them. Report it with the log line; delete the `keeper-state:*` key to start clean |
+| Gasless says "This network has used its share of gasless transactions today" | One client network (address) used `RELAY_PER_IP_DAILY` sent transactions today, or `TRUSTED_PROXY_HOPS` is too low and every visitor shares one address | Raise `RELAY_PER_IP_DAILY`, or fix `TRUSTED_PROXY_HOPS`. The trader's app already falls back to a normal wallet transaction |
+| Gasless says "The relayer is busy" (503) | Another replica holds the send turn for more than 20 s (a stuck RPC call), or Redis is slow | Check the RPC pool and Redis; the turn is released after 30 s by itself |
 | System shows "No worker reporting" | Worker container down, or it cannot reach Redis or Postgres | `docker compose logs keeper-mainnet` (or the other three workers) |
 | "Owner history needs the indexer" | `INDEXER_ENABLED` is not `true`, or still syncing | Enable it; check indexer lag |
 | Token list empty on mainnet | KyberSwap registry unreachable from the server | Check outbound HTTPS from the container |
@@ -366,4 +426,5 @@ Mainnet steps (owner wallet, contract deploy, timelocked config, env, verificati
 | Transaction never appears | Fee below Arc's 20 gwei floor | Resubmit with a higher max fee |
 | Wallet shows the wrong chain | Wallet on another network | Use the header network switch |
 | Blank page after an env change in development | Vite needs a restart | Restart `bun run dev` |
+| Something on a page is blocked and the console says "violates the following Content Security Policy directive" | A host the policy does not list (a new script, frame or font) | Add it to the matching directive in `deploy/security-headers.conf` (one line), rebuild the `web` image. Do not add `'unsafe-inline'` or `'unsafe-eval'` to `script-src` |
 | Passkey login says the domain is wrong | Circle Console Allowed Domain differs from Passkey Domain Name | Set both to the live host; see [api-keys.md](api-keys.md) |

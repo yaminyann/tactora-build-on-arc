@@ -45,6 +45,233 @@ const LOGS: RawLog[] = [
   log(15, 0, 'DcaCompleted', { id: 3n }),
 ]
 
+describe('indexer progress', () => {
+  test('is reported after the head is read and after each batch is stored, so a long catch-up shows as moving', async () => {
+    const db = await freshDb()
+    let calls = 0
+    const cfg = { db, reader: reader(20n, LOGS), chainId: 5042002, contract: CONTRACT, startBlock: 5n, batch: 5, onProgress: () => void (calls += 1) }
+    await indexOnce(cfg)
+    // The head, then the batches 5-9, 10-14, 15-19 and 20.
+    expect(calls).toBe(5)
+  })
+
+  test('is not reported by a pass that has nothing to do beyond reading the head', async () => {
+    const db = await freshDb()
+    let calls = 0
+    const cfg = { db, reader: reader(4n, []), chainId: 5042002, contract: CONTRACT, startBlock: 5n, onProgress: () => void (calls += 1) }
+    await indexOnce(cfg)
+    expect(calls).toBe(1)
+  })
+})
+
+/**
+ * The RPC pool answers request by request, so the head can come from one node and the logs from another. `logsHead` is how far
+ * the node that answers getLogs has got: it returns what it has up to there and no error for a range that reaches past it.
+ */
+function laggingReader(chain: RawLog[], node: { head: bigint; logsHead: bigint; calls?: { from: bigint; to: bigint }[]; failOnCall?: number }): ChainReader {
+  let n = 0
+  return {
+    getBlockNumber: async () => node.head,
+    getBlockTime: async (b) => 1_700_000_000 + Number(b),
+    getLogs: async ({ fromBlock, toBlock }) => {
+      n += 1
+      node.calls?.push({ from: fromBlock, to: toBlock })
+      if (node.failOnCall === n) throw new Error('rpc down')
+      return chain.filter((l) => l.blockNumber >= fromBlock && l.blockNumber <= toBlock && l.blockNumber <= node.logsHead)
+    },
+  }
+}
+
+describe('a node that answered for the newest blocks from behind the head', () => {
+  const created = (block: number, id: bigint) => log(block, 0, 'OrderCreated', { id, owner: ALICE, base: TBTC })
+  const count = async (db: SQL) => Object.values(await eventCounts(db, 5042002)).reduce((a, b) => a + b, 0)
+  const setup = async (window: number | undefined, chain: RawLog[], node: { head: bigint; logsHead: bigint; calls?: { from: bigint; to: bigint }[]; failOnCall?: number }) => {
+    const db = await freshDb()
+    const cfg = { db, reader: laggingReader(chain, node), chainId: 5042002, contract: CONTRACT, startBlock: 900n, rescanBlocks: window }
+    return { db, cfg }
+  }
+
+  test('without a re-read the event is lost for good: the cursor moved past a block whose logs were never seen', async () => {
+    const chain = [created(950, 1n), created(995, 2n)]
+    const node = { head: 1000n, logsHead: 990n }
+    const { db, cfg } = await setup(undefined, chain, node)
+    await indexOnce(cfg)
+    expect(await getCursor(cfg)).toBe(1000n)
+    expect(await count(db)).toBe(1)
+    // The lagging node catches up. The next pass starts after the cursor and never looks at block 995.
+    node.head = 1010n
+    node.logsHead = 1010n
+    await indexOnce(cfg)
+    expect(await count(db)).toBe(1)
+  })
+
+  test('with a re-read the event turns up on the next pass, once, and is counted as late', async () => {
+    const chain = [created(950, 1n), created(995, 2n)]
+    const node = { head: 1000n, logsHead: 990n }
+    const { db, cfg } = await setup(50, chain, node)
+    const first = await indexOnce(cfg)
+    expect(first).toMatchObject({ inserted: 1, late: 0, rescanFrom: null })
+    node.head = 1010n
+    node.logsHead = 1010n
+    const second = await indexOnce(cfg)
+    expect(second).toMatchObject({ inserted: 1, late: 1, from: 1001n, rescanFrom: 951n, head: 1010n })
+    expect(await count(db)).toBe(2)
+    // A third pass finds nothing new and nothing late, and the rows are not duplicated.
+    const third = await indexOnce(cfg)
+    expect(third).toMatchObject({ inserted: 0, late: 0 })
+    expect(await count(db)).toBe(2)
+  })
+
+  test('an event that is new but not late is not counted as late', async () => {
+    const chain = [created(1005, 3n)]
+    const node = { head: 1000n, logsHead: 1000n }
+    const { cfg } = await setup(50, chain, node)
+    await indexOnce(cfg)
+    node.head = 1010n
+    node.logsHead = 1010n
+    expect(await indexOnce(cfg)).toMatchObject({ inserted: 1, late: 0 })
+  })
+
+  test('the re-read covers exactly the window: the first block of it is read, the block before it is not', async () => {
+    const chain = [created(950, 1n), created(951, 2n)]
+    const node = { head: 1000n, logsHead: 940n }
+    const { db, cfg } = await setup(50, chain, node)
+    await indexOnce(cfg)
+    expect(await count(db)).toBe(0)
+    node.logsHead = 1000n
+    // The cursor is 1000: with 50 blocks the pass reads 951 to 1000.
+    const r = await indexOnce(cfg)
+    expect(r.rescanFrom).toBe(951n)
+    expect(await count(db)).toBe(1)
+    expect(r.late).toBe(1)
+  })
+
+  test('the block at the cursor itself counts as late when it was missed', async () => {
+    const chain = [created(1000, 1n)]
+    const node = { head: 1000n, logsHead: 999n }
+    const { db, cfg } = await setup(10, chain, node)
+    await indexOnce(cfg)
+    expect(await count(db)).toBe(0)
+    node.logsHead = 1000n
+    expect(await indexOnce(cfg)).toMatchObject({ inserted: 1, late: 1 })
+  })
+
+  test('a window of one block reads the block at the head again', async () => {
+    const calls: { from: bigint; to: bigint }[] = []
+    const node = { head: 1000n, logsHead: 1000n, calls }
+    const { cfg } = await setup(1, [], node)
+    await indexOnce(cfg)
+    calls.length = 0
+    await indexOnce(cfg)
+    expect(calls).toEqual([{ from: 1000n, to: 1000n }])
+  })
+
+  test('a pass with nothing new still reads the window once, and stores nothing', async () => {
+    const calls: { from: bigint; to: bigint }[] = []
+    const node = { head: 1000n, logsHead: 1000n, calls }
+    const { cfg } = await setup(30, [], node)
+    await indexOnce(cfg)
+    calls.length = 0
+    const r = await indexOnce(cfg)
+    expect(calls).toEqual([{ from: 971n, to: 1000n }])
+    expect(r).toMatchObject({ inserted: 0, late: 0, from: 1001n, rescanFrom: 971n })
+  })
+
+  test('the first pass reads from the start block and re-reads nothing', async () => {
+    const calls: { from: bigint; to: bigint }[] = []
+    const { cfg } = await setup(500, [], { head: 1000n, logsHead: 1000n, calls })
+    const r = await indexOnce(cfg)
+    expect(calls[0].from).toBe(900n)
+    expect(r.rescanFrom).toBeNull()
+  })
+
+  test('the re-read never goes below the start block', async () => {
+    const calls: { from: bigint; to: bigint }[] = []
+    const node = { head: 920n, logsHead: 920n, calls }
+    const { cfg } = await setup(500, [], node)
+    await indexOnce(cfg)
+    calls.length = 0
+    node.head = 925n
+    const r = await indexOnce(cfg)
+    expect(calls[0].from).toBe(900n)
+    expect(r.rescanFrom).toBe(900n)
+  })
+
+  test('a start block above the cursor changes nothing: the pass goes on from the block after the cursor', async () => {
+    const calls: { from: bigint; to: bigint }[] = []
+    const node = { head: 1000n, logsHead: 1000n, calls }
+    const { db, cfg } = await setup(100, [], node)
+    await indexOnce(cfg)
+    calls.length = 0
+    node.head = 1010n
+    await indexOnce({ ...cfg, startBlock: 1005n })
+    expect(calls[0].from).toBe(1001n)
+    expect(await getCursor({ db, chainId: 5042002, contract: CONTRACT })).toBe(1010n)
+  })
+
+  test('the cursor never moves back, even when a batch of the re-read part is stored and a later batch fails', async () => {
+    const chain = [created(960, 1n)]
+    const node = { head: 1000n, logsHead: 1000n, failOnCall: undefined as number | undefined }
+    const { cfg } = await setup(50, chain, node)
+    await indexOnce(cfg)
+    expect(await getCursor(cfg)).toBe(1000n)
+    node.head = 1020n
+    // Small batches: 951-960 is stored (it is below the cursor), then every call fails, down to a single block.
+    let calls = 0
+    const failing: ChainReader = { ...laggingReader(chain, node), getLogs: async (a) => (++calls >= 2 ? Promise.reject(new Error('rpc down')) : laggingReader(chain, node).getLogs(a)) }
+    await expect(indexOnce({ ...cfg, reader: failing, batch: 10 })).rejects.toThrow('rpc down')
+    expect(await getCursor(cfg)).toBe(1000n)
+  })
+
+  test('a head behind the cursor reads only what is at or before it, and leaves the cursor alone', async () => {
+    const calls: { from: bigint; to: bigint }[] = []
+    const node = { head: 1000n, logsHead: 1000n, calls }
+    const { cfg } = await setup(20, [], node)
+    await indexOnce(cfg)
+    calls.length = 0
+    node.head = 990n
+    const r = await indexOnce(cfg)
+    expect(calls).toEqual([{ from: 981n, to: 990n }])
+    expect(r).toMatchObject({ to: 990n, inserted: 0 })
+    expect(await getCursor(cfg)).toBe(1000n)
+  })
+
+  test('a head more than a window behind the cursor reads nothing', async () => {
+    const calls: { from: bigint; to: bigint }[] = []
+    const node = { head: 1000n, logsHead: 1000n, calls }
+    const { cfg } = await setup(5, [], node)
+    await indexOnce(cfg)
+    calls.length = 0
+    node.head = 990n
+    const r = await indexOnce(cfg)
+    expect(calls).toEqual([])
+    expect(r).toMatchObject({ inserted: 0, late: 0, rescanFrom: null })
+    expect(await getCursor(cfg)).toBe(1000n)
+  })
+
+  test.each([[-5], [Number.NaN], [Number.POSITIVE_INFINITY], [0], [0.4]])('a window of %p blocks means no re-read', async (window) => {
+    const calls: { from: bigint; to: bigint }[] = []
+    const node = { head: 1000n, logsHead: 1000n, calls }
+    const { cfg } = await setup(window, [], node)
+    await indexOnce(cfg)
+    calls.length = 0
+    node.head = 1010n
+    await indexOnce(cfg)
+    expect(calls[0].from).toBe(1001n)
+  })
+
+  test('progress is still reported after the head and after each stored batch', async () => {
+    let n = 0
+    const node = { head: 1000n, logsHead: 1000n }
+    const { cfg } = await setup(30, [], node)
+    await indexOnce(cfg)
+    n = 0
+    await indexOnce({ ...cfg, onProgress: () => void (n += 1) })
+    // The head, then the one batch that re-reads the window.
+    expect(n).toBe(2)
+  })
+})
+
 describe('indexer', () => {
   test('indexes from the start block, stores bigints losslessly, and sets the cursor', async () => {
     const db = await freshDb()

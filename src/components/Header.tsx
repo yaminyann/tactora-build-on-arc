@@ -7,7 +7,7 @@ import { ConnectWalletButton } from '@/wallet/ConnectDialog'
 import { NETWORK_LIST, type NetworkConfig } from '@/trading/networks'
 import { useSettings, type Page } from '@/trading/settings'
 import { useBalances } from '@/trading/hooks'
-import { usePlatformAdmin } from '@/trading/platform'
+import { useKnownAdminWallet } from '@/trading/platform'
 import { formatToken } from '@/trading/math'
 import { Logo } from './Logo'
 import { Skeleton } from './ui'
@@ -35,9 +35,9 @@ export function Header({ network }: { network: NetworkConfig }) {
   const balances = useBalances(network, address)
   const usdc = balances.data?.[network.quote.address.toLowerCase()]
   const wrongChain = isConnected && chainId !== network.chainId
-  // The server decides who is a platform admin; the link is only a convenience for that wallet. The admin page itself
-  // checks again and sends anyone else to the home page.
-  const isPlatformAdmin = Boolean(usePlatformAdmin(address).data?.admin)
+  // The server decides who is a platform admin and never says so for an address: the link is a convenience for a wallet that
+  // has signed in to the admin in this browser before. The admin page asks for a signature again and refuses anyone else.
+  const isPlatformAdmin = useKnownAdminWallet(address)
   const nav = [...usePageLinks().filter((l) => l.id !== 'home'), ...(isPlatformAdmin ? [{ id: 'admin' as Page, label: 'Admin' }] : [])]
 
   const [menu, setMenu] = useState(false)

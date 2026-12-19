@@ -11,7 +11,10 @@
  *     only authority, so submitting it for the trader (who may arrive with no USDC for gas) needs no trust. Only messages for Arc's own
  *     token messenger are accepted. See mint() below.
  *   - Its own wallet is separate from the keeper's (so their nonces never collide) and holds only gas money.
- *   - Spending is bounded: a per-trader rate limit and a daily cap on transactions.
+ *   - Spending is bounded: a per-trader rate limit, a daily cap on transactions, and a daily share per client network, so the cap cannot be
+ *     used up from one place.
+ *   - Several API replicas may run it on one key: the counters, the send turn and the nonce are shared through Redis (server/relay-state.ts).
+ *     Without REDIS_URL they live in this process, which is right for one process only.
  *
  * Settings per network (see server/networks.ts):
  *   VITE_FORWARDER_ADDRESS_ARC_TESTNET | _ARC_MAINNET   the ArcForwarder the orders contract trusts (public, the web app reads it too)
@@ -20,6 +23,8 @@
  *   RELAY_ENABLED=false     turns it off everywhere
  *   RELAY_DAILY_TX          most relayed transactions per network per UTC day (default 500)
  *   RELAY_PER_WALLET_HOURLY most requests per trader per hour (default 30)
+ *   RELAY_PER_IP_DAILY      most relayed transactions per client network (one IPv4 address, or one IPv6 /64) per UTC day
+ *                           (default a tenth of RELAY_DAILY_TX, at least 5)
  *   RELAY_MIN_GAS_PRICE_GWEI  Arc drops transactions priced below its base-fee floor (default 20)
  */
 import fs from 'node:fs'
@@ -31,9 +36,9 @@ import { bridgeReceiverAbi } from '../src/trading/bridgeReceiverAbi'
 import { CHAIN_NAMES, publicClientFor, resolveRpcUrls, transportFor } from './rpc'
 import { getChain } from '../src/onchain-facts'
 import { applyGasFloor, normalizePrivateKey } from './keeper-core'
-import { redactSecrets } from './security'
+import { clientNetwork, redactSecrets } from './security'
 import { envNamesFor, NETS, ordersAddressFor, type NetKey } from './networks'
-import { RateLimiter } from './scale'
+import { RelayBusyError, relayStateFor, type NonceBook, type RelayState, type Reservation } from './relay-state'
 import { ARC_CCTP, ARC_DOMAIN, decodeMessage, messageTransmitterAbi, ZERO_BYTES32, type CctpEnv } from '../src/trading/cctp'
 
 type Env = Record<string, string | undefined>
@@ -196,9 +201,25 @@ export interface RelayStatus {
   mint: { enabled: boolean; reason: string | null }
 }
 
+/** One transaction ready to sign and send: the nonce and the fees are already decided. */
+export interface WriteRequest {
+  account: ReturnType<typeof privateKeyToAccount>
+  address: Address
+  abi: readonly unknown[]
+  functionName: string
+  args: readonly unknown[]
+  nonce: number
+  gas: bigint
+  fees: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }
+}
+
 interface RelayerDeps {
   publicClient?: PublicClient
   now?: () => number
+  /** Where the counters, the send turn and the nonce live. Default: Redis when REDIS_URL is set, this process's memory otherwise. */
+  state?: RelayState
+  /** Signs and sends one transaction. Default: a wallet client on the network's RPC pool. Tests pass their own chain. */
+  write?: (r: WriteRequest) => Promise<Hex>
 }
 
 const envInt = (env: Env, name: string, fallback: number, min: number, max: number) => {
@@ -244,14 +265,38 @@ function friendlyRevert(e: unknown): string {
   return 'The chain would refuse this request, so nothing was sent.'
 }
 
-/** One relayer per network. Sends are queued one at a time so two requests can never share a nonce. */
+/** What the caller knows about a request besides its body. */
+export interface RelayContext {
+  /** The client's address, as the server resolved it (trusted-proxy rules applied). Absent for the server's own calls (the bridge watcher). */
+  ip?: string
+}
+
+type Failure = { ok: false; status: number; message: string }
+type Signer = ReturnType<typeof privateKeyToAccount>
+interface SendTx {
+  address: Address
+  abi: readonly unknown[]
+  functionName: string
+  args: readonly unknown[]
+  gas: bigint
+}
+
+const DAY_WINDOW_MS = 36 * 3_600_000
+const HOUR_MS = 3_600_000
+/** A deposit being minted is held for this long, so the browser and the server-side watcher (or two replicas) never submit it twice. */
+const MINT_CLAIM_MS = 120_000
+
+/**
+ * One relayer per network. Its counters, its send turn and its nonce are shared between API replicas through Redis when REDIS_URL is set
+ * (server/relay-state.ts), so several replicas on one relayer key behave like one: no two sends share a nonce, the daily cap is the cap and
+ * not a multiple of it, and one client cannot use up the cap.
+ */
 export class Relayer {
-  private queue: Promise<unknown> = Promise.resolve()
-  private perWallet: RateLimiter
-  private day = ''
-  private used = 0
+  private readonly perWalletHourly: number
+  private readonly perIpDaily: number
   private readonly dailyCap: number
   private readonly gasFloorWei: bigint
+  private readonly state: RelayState
   readonly net: NetKey
 
   constructor(
@@ -261,22 +306,34 @@ export class Relayer {
   ) {
     this.net = net
     this.dailyCap = envInt(env, 'RELAY_DAILY_TX', 500, 1, 1_000_000)
-    this.perWallet = new RateLimiter(envInt(env, 'RELAY_PER_WALLET_HOURLY', 30, 1, 10_000), 3_600_000)
+    this.perWalletHourly = envInt(env, 'RELAY_PER_WALLET_HOURLY', 30, 1, 10_000)
+    // A tenth of the day by default: one network can never use more than that, so the cap cannot be drained from one place.
+    this.perIpDaily = envInt(env, 'RELAY_PER_IP_DAILY', Math.max(5, Math.ceil(this.dailyCap / 10)), 1, 1_000_000)
     this.gasFloorWei = BigInt(envInt(env, 'RELAY_MIN_GAS_PRICE_GWEI', 20, 0, 10_000)) * 1_000_000_000n
+    this.state = deps.state ?? relayStateFor(net, deps.now)
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)()
+  }
+
+  /** The UTC day, which names the daily counters. */
+  private day(): string {
+    return new Date(this.now()).toISOString().slice(0, 10)
   }
 
   private client(): PublicClient {
     return this.deps.publicClient ?? publicClientFor(NETS[this.net].chainId)
   }
 
-  private account(): { ok: true; account: ReturnType<typeof privateKeyToAccount> } | { ok: false; reason: string } {
+  private account(): { ok: true; account: Signer } | { ok: false; reason: string } {
     if (this.env.RELAY_ENABLED === 'false') return { ok: false, reason: 'Gasless is switched off on this server (RELAY_ENABLED=false).' }
     const k = relayerKeyFor(this.net, this.env)
     if (!k.key) return { ok: false, reason: k.error ?? 'No relayer key.' }
     return { ok: true, account: privateKeyToAccount(k.key) }
   }
 
-  private config(): { ok: true; forwarder: Address; orders: Address; account: ReturnType<typeof privateKeyToAccount> } | { ok: false; reason: string } {
+  private config(): { ok: true; forwarder: Address; orders: Address; account: Signer } | { ok: false; reason: string } {
     if (this.env.RELAY_ENABLED === 'false') return { ok: false, reason: 'Gasless is switched off on this server (RELAY_ENABLED=false).' }
     const orders = ordersAddressFor(this.net, this.env)
     if (!orders) return { ok: false, reason: 'There is no order contract for this network.' }
@@ -287,23 +344,14 @@ export class Relayer {
     return { ok: true, forwarder, orders, account: privateKeyToAccount(k.key) }
   }
 
-  private today(): string {
-    const d = new Date((this.deps.now ?? Date.now)()).toISOString().slice(0, 10)
-    if (d !== this.day) {
-      this.day = d
-      this.used = 0
-    }
-    return d
-  }
-
   async status(): Promise<RelayStatus> {
-    this.today()
+    const used = await this.state.count('day', this.day())
     const c = this.config()
     const acct = this.account()
     const mintOff = (reason: string) => ({ enabled: false, reason })
     let mint: RelayStatus['mint'] = acct.ok ? { enabled: true, reason: null } : mintOff(acct.reason)
-    if (acct.ok && this.used >= this.dailyCap) mint = mintOff('The daily limit of relayed transactions is used up.')
-    const base = { usedToday: this.used, dailyCap: this.dailyCap, mint }
+    if (acct.ok && used >= this.dailyCap) mint = mintOff('The daily limit of relayed transactions is used up.')
+    const base = { usedToday: used, dailyCap: this.dailyCap, mint }
     if (!c.ok) {
       let bal: number | null = null
       if (acct.ok) bal = await this.client().getBalance({ address: acct.account.address }).then((v) => Number(v) / 1e18).catch(() => null)
@@ -318,20 +366,20 @@ export class Relayer {
     }
     // Without gas money the relayer cannot send: say so instead of letting every request fail.
     if (balanceUsdc !== null && balanceUsdc < 0.05) return { enabled: false, reason: 'The relayer wallet is out of gas money.', forwarder: c.forwarder, orders: c.orders, relayer: c.account.address, balanceUsdc, ...base, mint: mintOff('The relayer wallet is out of gas money.') }
-    if (this.used >= this.dailyCap) return { enabled: false, reason: 'The daily limit of gasless transactions is used up. Transactions you send yourself still work.', forwarder: c.forwarder, orders: c.orders, relayer: c.account.address, balanceUsdc, ...base }
+    if (used >= this.dailyCap) return { enabled: false, reason: 'The daily limit of gasless transactions is used up. Transactions you send yourself still work.', forwarder: c.forwarder, orders: c.orders, relayer: c.account.address, balanceUsdc, ...base }
     return { enabled: true, reason: null, forwarder: c.forwarder, orders: c.orders, relayer: c.account.address, balanceUsdc, ...base }
   }
 
   /** Checks, simulates, sends and waits. Returns the transaction hash, or a status and a sentence for the trader. */
-  async submit(body: unknown): Promise<{ ok: true; hash: Hex; action: string } | { ok: false; status: number; message: string }> {
+  async submit(body: unknown, ctx: RelayContext = {}): Promise<{ ok: true; hash: Hex; action: string } | Failure> {
     const c = this.config()
     if (!c.ok) return { ok: false, status: 503, message: c.reason }
-    this.today()
-    if (this.used >= this.dailyCap) return { ok: false, status: 503, message: 'The daily limit of gasless transactions is used up. Send it yourself instead.' }
-    const nowSec = Math.floor((this.deps.now ?? Date.now)() / 1000)
+    const capMessage = 'The daily limit of gasless transactions is used up. Send it yourself instead.'
+    if ((await this.state.count('day', this.day())) >= this.dailyCap) return { ok: false, status: 503, message: capMessage }
+    const nowSec = Math.floor(this.now() / 1000)
     const checked = checkRelayBody(body, c.orders, nowSec)
     if (!checked.ok) return { ok: false, status: checked.status, message: checked.message }
-    if (!this.perWallet.allow(checked.request.from.toLowerCase())) return { ok: false, status: 429, message: 'Too many gasless requests from this wallet. Try again later, or send it yourself.' }
+    if (!(await this.state.reserve('wallet', checked.request.from.toLowerCase(), this.perWalletHourly, HOUR_MS)).ok) return { ok: false, status: 429, message: 'Too many gasless requests from this wallet. Try again later, or send it yourself.' }
 
     const args = [checked.request, checked.signature, checked.permit] as const
     const publicClient = this.client()
@@ -342,23 +390,21 @@ export class Relayer {
     } catch (e) {
       return { ok: false, status: 422, message: friendlyRevert(e) }
     }
-    return this.send(async () => {
-      const hash = await this.broadcast(c.account, publicClient, { address: c.forwarder, abi: forwarderAbi, functionName: 'execute', args, gas })
-      const reverted = await this.revertedAfter(publicClient, hash)
-      if (reverted) return { ok: false as const, status: 502, message: 'The transaction was sent but reverted on chain. Nothing changed.' }
-      return { ok: true as const, hash, action: checked.action }
-    })
+    const sent = await this.dispatch(c.account, publicClient, { address: c.forwarder, abi: forwarderAbi, functionName: 'execute', args, gas }, ctx, capMessage)
+    if (!sent.ok) return sent
+    if (await this.revertedAfter(publicClient, sent.hash)) return { ok: false, status: 502, message: 'The transaction was sent but reverted on chain. Nothing changed.' }
+    return { ok: true, hash: sent.hash, action: checked.action }
   }
 
   /**
    * Submits a Circle attestation on Arc, minting the bridged USDC to the address the burn named. The message must be a burn for this
    * network's own token messenger, addressed to Arc, with no destination caller; the chain checks Circle's signature. Gas is the relayer's.
    */
-  async mint(body: unknown): Promise<{ ok: true; hash: Hex; recipient: Address; amount: bigint } | { ok: false; status: number; message: string }> {
+  async mint(body: unknown, ctx: RelayContext = {}): Promise<{ ok: true; hash: Hex; recipient: Address; amount: bigint } | Failure> {
     const a = this.account()
     if (!a.ok) return { ok: false, status: 503, message: a.reason }
-    this.today()
-    if (this.used >= this.dailyCap) return { ok: false, status: 503, message: 'The daily limit of relayed transactions is used up. Mint it from your own wallet instead.' }
+    const capMessage = 'The daily limit of relayed transactions is used up. Mint it from your own wallet instead.'
+    if ((await this.state.count('day', this.day())) >= this.dailyCap) return { ok: false, status: 503, message: capMessage }
     const b = (body ?? {}) as { message?: unknown; attestation?: unknown }
     const hex = (v: unknown, max: number): Hex | null => (typeof v === 'string' && /^0x([0-9a-fA-F]{2})+$/.test(v) && (v.length - 2) / 2 <= max ? (v as Hex) : null)
     const message = hex(b.message, 2048)
@@ -379,57 +425,117 @@ export class Relayer {
     if (d.mintRecipient === null || d.amount === null || d.amount === 0n) return { ok: false, status: 400, message: 'This message carries no USDC.' }
     if (viaReceiver && (d.mintRecipient.toLowerCase() !== receiver.toLowerCase() || d.hook === null)) return { ok: false, status: 403, message: 'This deposit does not name the Tactora bridge receiver and a recipient.' }
     const payee = viaReceiver && d.hook ? d.hook.to : d.mintRecipient
-    if (!this.perWallet.allow(`mint:${payee.toLowerCase()}`)) return { ok: false, status: 429, message: 'Too many mints for this wallet. Try again later, or mint it from your own wallet.' }
-
-    const publicClient = this.client()
-    const target = viaReceiver && receiver ? { address: receiver, abi: bridgeReceiverAbi, functionName: 'finish' } : { address: arc.messageTransmitter, abi: messageTransmitterAbi, functionName: 'receiveMessage' }
-    let gas: bigint
-    try {
-      gas = await publicClient.estimateContractGas({ ...target, args: [message, attestation], account: a.account } as never)
-    } catch (e) {
-      const text = e instanceof Error ? e.message : String(e)
-      if (/nonce already used/i.test(text)) return { ok: false, status: 409, message: 'This transfer was already minted.' }
-      return { ok: false, status: 422, message: 'Circle\'s attestation was not accepted by the chain, so nothing was sent.' }
-    }
     const recipient = payee
     const amount = d.amount
-    return this.send(async () => {
-      const hash = await this.broadcast(a.account, publicClient, { ...target, args: [message, attestation], gas })
-      const reverted = await this.revertedAfter(publicClient, hash)
-      if (reverted) return { ok: false as const, status: 502, message: 'The mint was sent but reverted on chain. Nothing changed.' }
-      return { ok: true as const, hash, recipient, amount }
-    })
+
+    // One submission of a given burn at a time, across replicas and between the browser and the watcher: the second would only
+    // simulate fine, send, and revert on chain, spending gas for nothing. Taken before the trader's share so a clash costs no quota.
+    const claim = await this.state.claim(`mint:${keccak256(message)}`, MINT_CLAIM_MS)
+    if (!claim) return { ok: false, status: 429, message: 'This transfer is being minted right now. Check again in a moment.' }
+    try {
+      if (!(await this.state.reserve('wallet', `mint:${payee.toLowerCase()}`, this.perWalletHourly, HOUR_MS)).ok) return { ok: false, status: 429, message: 'Too many mints for this wallet. Try again later, or mint it from your own wallet.' }
+
+      const publicClient = this.client()
+      const target = viaReceiver && receiver ? { address: receiver, abi: bridgeReceiverAbi, functionName: 'finish' } : { address: arc.messageTransmitter, abi: messageTransmitterAbi, functionName: 'receiveMessage' }
+      let gas: bigint
+      try {
+        gas = await publicClient.estimateContractGas({ ...target, args: [message, attestation], account: a.account } as never)
+      } catch (e) {
+        const text = e instanceof Error ? e.message : String(e)
+        if (/nonce already used/i.test(text)) return { ok: false, status: 409, message: 'This transfer was already minted.' }
+        return { ok: false, status: 422, message: 'Circle\'s attestation was not accepted by the chain, so nothing was sent.' }
+      }
+      const sent = await this.dispatch(a.account, publicClient, { ...target, args: [message, attestation], gas }, ctx, capMessage)
+      if (!sent.ok) return sent
+      if (await this.revertedAfter(publicClient, sent.hash)) return { ok: false, status: 502, message: 'The mint was sent but reverted on chain. Nothing changed.' }
+      return { ok: true, hash: sent.hash, recipient, amount }
+    } finally {
+      await claim()
+    }
   }
 
-  private nextNonce: number | null = null
+  /**
+   * Takes this transaction's share of the daily limits, then sends it as the only sender. A transaction that could not be sent gives its
+   * share back, so the counters follow what was spent on chain, not what was asked for.
+   */
+  private async dispatch(account: Signer, publicClient: PublicClient, tx: SendTx, ctx: RelayContext, capMessage: string): Promise<{ ok: true; hash: Hex } | Failure> {
+    const slot = await this.takeSlot(ctx.ip, capMessage)
+    if (!slot.ok) return slot
+    try {
+      const fees = await this.fees(publicClient)
+      const hash = await this.state.exclusive((nonces) => this.broadcast(account, publicClient, tx, fees, nonces))
+      return { ok: true, hash }
+    } catch (e) {
+      await slot.release()
+      if (e instanceof RelayBusyError) return { ok: false, status: 503, message: 'The relayer is busy with other requests. Try again in a moment, or send it from your own wallet.' }
+      // The operator sees why; the trader gets a plain sentence.
+      console.warn(`[relay@${this.net}] send failed: ${e instanceof Error ? redactSecrets(e.message).split('\n')[0].slice(0, 200) : 'unknown error'}`)
+      return this.failure(e)
+    }
+  }
+
+  /** One use of the day's transactions, and one of the client network's share of it. The share is taken first, so a network at its limit takes nothing from the day. */
+  private async takeSlot(ip: string | undefined, capMessage: string): Promise<{ ok: true; release(): Promise<void> } | Failure> {
+    const day = this.day()
+    const held: Reservation[] = []
+    const giveBack = async () => {
+      for (const h of held) await h.release()
+    }
+    if (ip) {
+      const share = await this.state.reserve('ip-day', `${day}:${clientNetwork(ip)}`, this.perIpDaily, DAY_WINDOW_MS)
+      if (!share.ok) return { ok: false, status: 429, message: 'This network has used its share of gasless transactions today. Send it yourself, or try again tomorrow.' }
+      held.push(share)
+    }
+    const total = await this.state.reserve('day', day, this.dailyCap, DAY_WINDOW_MS)
+    if (!total.ok) {
+      await giveBack()
+      return { ok: false, status: 503, message: capMessage }
+    }
+    held.push(total)
+    return { ok: true, release: giveBack }
+  }
+
+  private async fees(publicClient: PublicClient) {
+    try {
+      return applyGasFloor(await publicClient.estimateFeesPerGas(), this.gasFloorWei)
+    } catch {
+      return applyGasFloor(undefined, this.gasFloorWei)
+    }
+  }
 
   /**
-   * Sends one transaction from the relayer wallet. The nonce is the larger of what this process has already used and what the chain
-   * reports as pending: a shared or cached RPC answer can lag behind a transaction that was just sent, and a nonce that is too low is
-   * retried once with the next one instead of failing a request that is otherwise fine.
+   * Sends one transaction from the relayer wallet; only ever called while holding the send turn. The nonce is the larger of what the
+   * senders have already used (this process and every other replica, through the shared state) and what the chain reports as pending: a
+   * shared or cached RPC answer can lag behind a transaction that was just sent, and a nonce that is too low is retried with the next one
+   * instead of failing a request that is otherwise fine.
    */
-  private async broadcast(account: ReturnType<typeof privateKeyToAccount>, publicClient: PublicClient, tx: { address: Address; abi: readonly unknown[]; functionName: string; args: readonly unknown[]; gas: bigint }): Promise<Hex> {
-    const chainEntry = CHAIN_NAMES[NETS[this.net].chainId]
-    const wallet = createWalletClient({ account, chain: chainEntry.chain, transport: transportFor(resolveRpcUrls(chainEntry.rpcName, getChain(NETS[this.net].chainId)?.rpcUrls ?? []), `relay:${chainEntry.rpcName}`) })
-    const fees = applyGasFloor(await publicClient.estimateFeesPerGas().catch(() => undefined), this.gasFloorWei)
+  private async broadcast(account: Signer, publicClient: PublicClient, tx: SendTx, fees: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }, nonces: NonceBook): Promise<Hex> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const onChain = await publicClient.getTransactionCount({ address: account.address, blockTag: 'pending' })
-      const nonce = Math.max(this.nextNonce ?? 0, onChain)
+      const nonce = Math.max((await nonces.peek()) ?? 0, onChain)
       try {
-        const hash = await wallet.writeContract({ address: tx.address, abi: tx.abi, functionName: tx.functionName, args: tx.args, account, chain: chainEntry.chain, nonce, gas: (tx.gas * 13n) / 10n, ...fees } as never)
-        this.nextNonce = nonce + 1
-        this.used += 1
+        const hash = await this.write({ ...tx, gas: (tx.gas * 13n) / 10n, account, nonce, fees })
+        await nonces.used(nonce)
         return hash
       } catch (e) {
         const text = e instanceof Error ? e.message : String(e)
         if (attempt < 2 && /nonce/i.test(text) && /(lower|too low|already)/i.test(text)) {
-          this.nextNonce = nonce + 1
+          // Worth seeing: with the turn and the nonce shared this should not happen, so a repeat points at another sender on this key.
+          console.warn(`[relay@${this.net}] nonce ${nonce} was already taken, retrying with the next one`)
+          await nonces.used(nonce)
           continue
         }
         throw e
       }
     }
     throw new Error('the relayer could not send')
+  }
+
+  private write(r: WriteRequest): Promise<Hex> {
+    if (this.deps.write) return this.deps.write(r)
+    const chainEntry = CHAIN_NAMES[NETS[this.net].chainId]
+    const wallet = createWalletClient({ account: r.account, chain: chainEntry.chain, transport: transportFor(resolveRpcUrls(chainEntry.rpcName, getChain(NETS[this.net].chainId)?.rpcUrls ?? []), `relay:${chainEntry.rpcName}`) })
+    return wallet.writeContract({ address: r.address, abi: r.abi, functionName: r.functionName, args: r.args, account: r.account, chain: chainEntry.chain, nonce: r.nonce, gas: r.gas, ...r.fees } as never)
   }
 
   /** True only when the chain confirms the transaction and it reverted. A slow confirmation is not a failure: the caller waits for the receipt itself. */
@@ -441,18 +547,7 @@ export class Relayer {
     }
   }
 
-  /** One send at a time. The nonce is read, used and confirmed inside the same turn. */
-  private send<T>(job: () => Promise<T>): Promise<T | { ok: false; status: number; message: string }> {
-    const run = this.queue.then(job, job)
-    this.queue = run.catch(() => undefined)
-    return run.catch((e: unknown) => {
-      // The operator sees why; the trader gets a plain sentence.
-      console.warn(`[relay@${this.net}] send failed: ${e instanceof Error ? redactSecrets(e.message).split('\n')[0].slice(0, 200) : 'unknown error'}`)
-      return this.failure(e)
-    })
-  }
-
-  private failure(e: unknown): { ok: false; status: number; message: string } {
+  private failure(e: unknown): Failure {
     return { ok: false as const, status: 502, message: e instanceof Error && /timed out|timeout/i.test(e.message) ? 'The network was slow to confirm. Check your orders in a moment before trying again.' : 'The relayer could not send this. Nothing was changed.' }
   }
 }

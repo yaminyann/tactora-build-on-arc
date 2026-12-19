@@ -17,6 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { askModel, askModelStream, type AgentChatConfig, type AgentChatInput, type AgentChatOutput, type TokenUsage } from './agent-chat'
 import { BusyError, ConcurrencyLimit, intFrom } from './limiter'
+import type { DocHooks } from './shared-doc'
 
 export type ProviderId = 'openrouter' | 'openai' | 'gemini' | 'custom'
 
@@ -178,6 +179,9 @@ export function legacyConfig(env: Env = process.env): LlmConfig {
 /** The choice of providers, kept in a small JSON file so it survives a restart. */
 export class LlmConfigStore {
   private cfg: LlmConfig
+  private changed: (() => void) | undefined
+  /** True once an admin's choice exists (a saved file, or one received from another replica). A choice that only follows the environment is not shared. */
+  private explicit = false
 
   constructor(
     private readonly file: string,
@@ -188,7 +192,9 @@ export class LlmConfigStore {
 
   private read(): LlmConfig {
     try {
-      return sanitizeLlmConfig(JSON.parse(fs.readFileSync(this.file, 'utf8')))
+      const saved = sanitizeLlmConfig(JSON.parse(fs.readFileSync(this.file, 'utf8')))
+      this.explicit = true
+      return saved
     } catch {
       return legacyConfig(this.env)
     }
@@ -198,14 +204,30 @@ export class LlmConfigStore {
     return this.cfg
   }
 
-  set(raw: unknown, now = Date.now()): LlmConfig {
-    const next = sanitizeLlmConfig({ ...(typeof raw === 'object' && raw !== null ? raw : {}), updatedAt: now }, now)
+  private save(next: LlmConfig): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true })
     const tmp = `${this.file}.${process.pid}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(next, null, 2))
     fs.renameSync(tmp, this.file)
     this.cfg = next
+    this.explicit = true
+  }
+
+  set(raw: unknown, now = Date.now()): LlmConfig {
+    const next = sanitizeLlmConfig({ ...(typeof raw === 'object' && raw !== null ? raw : {}), updatedAt: now }, now)
+    this.save(next)
+    this.changed?.()
     return next
+  }
+
+  /** Called after every save made here, so the choice can be shared with the other API replicas (server/shared-doc.ts, M2-5). */
+  onChange(fn: () => void): void {
+    this.changed = fn
+  }
+
+  /** The hooks DocSync needs: the choice as text, and how to take a newer one from another replica. */
+  sharing(): DocHooks {
+    return { read: () => (this.explicit ? JSON.stringify(this.cfg) : null), apply: (raw) => this.save(sanitizeLlmConfig(JSON.parse(raw))) }
   }
 }
 

@@ -39,7 +39,7 @@ Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-ke
 | `INDEXER_ENABLED` | `true` (the dashboard and history need it) |
 | `RPC_URL_Arc`, `VITE_RPC_URL_ARC` | Your own RPC provider URLs (comma-separated for failover). The public endpoint rate-limits. The `VITE_` one is public: restrict it to your domain |
 | `TRUSTED_PROXY_HOPS` | `2` behind Coolify's proxy and nginx (add 1 behind Cloudflare) |
-| `ALLOWED_ORIGINS` | Your public origin, for example `https://app.example.com` |
+| `ALLOWED_ORIGINS` | Your public origin, for example `https://app.example.com`. **Required for the admin wallet sign-in**: while it is empty the admin signs in on a local host only. Scheme and host only (`https://tactora.xyz`, no path, no `:443`). The preflight fails on it when mainnet is configured and it is empty, an entry could never match a browser, or an entry is plain http |
 | `DATABASE_URL` | Compose builds it for the bundled Postgres (`pg-data` volume). A plain `bun run server` defaults to SQLite |
 
 **Optional**
@@ -53,7 +53,7 @@ Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-ke
 | `KEEPER_WS_URL`, `KEEPER_ROLE`, `GECKO_CALLS_PER_MIN`, `AGENT_LLM_DAILY_CALLS` | Tuning |
 | `VITE_SOCIAL_*`, `VITE_DOCS_URL`, `VITE_SUPPORT_URL`, `VITE_TERMS_URL`, `VITE_PRIVACY_URL` | Footer links. A social link shows only when set |
 
-In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY_ARC`, `RELAYER_PRIVATE_KEY_ARC`, the database and Redis passwords, `ZEROEX_API_KEY` and the chat model keys as **runtime only**. The images are prebuilt, so `VITE_*` values are read by `web` when it starts and nothing is built on the host. Run **one** `api` container: the relayer, bridge watch and saved API keys hold per-process state (see [architecture.md](architecture.md)).
+In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY_ARC`, `RELAYER_PRIVATE_KEY_ARC`, the database and Redis passwords, `ZEROEX_API_KEY` and the chat model keys as **runtime only**. The images are prebuilt, so `VITE_*` values are read by `web` when it starts and nothing is built on the host. Run **one** `api` container to start: the chat-model call counter, the saved API keys and the followed bridge burns hold per-process state (see [architecture.md](architecture.md)). The relayer (counters, send turn, nonce) is shared through Redis, so a second replica does not collide on nonces or double the daily limit.
 
 ## 4. Verify before you announce
 
@@ -82,7 +82,7 @@ In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY_ARC
 - The swap fee is paid by the aggregator inside the swap. Swap statistics depend on the user's browser reporting the swap; the fee wallet balance is the figure that cannot miss.
 - 21 of the 60 listed tokens have no liquid pool, so they show a quote and no chart. Orders need a price feed for the token on the contract.
 - The passkey wallet needs two fingerprint prompts for an approve-then-order flow, loses access if the passkey is lost without sync, and cannot be a platform admin.
-- Statistics cover one chain at a time. Run one `api` container.
+- Statistics cover one chain at a time (the Mainnet / Testnet switch).
 - **Oracle quality.** Chainlink feeds on Arc have a 24 hour heartbeat and about a 0.5% deviation threshold, so stop-loss and trailing triggers follow a lagging price. A second or low-latency oracle with a deviation guard is not built.
 - **Real aggregator calldata** has not been run through the exact-spend and net-output checks on a fork: `scripts/fork-mainnet-test.ts` exists, but stock anvil cannot move Arc's native-precompile USDC, so it needs Arc's Foundry fork.
 - **Keeper key storage.** Keys are environment variables or mounted files. KMS or HSM signing is not built.

@@ -24,7 +24,7 @@
  * WORKER_HEALTH_PORT (default 3002) serves /healthz for the container health check.
  */
 import { keeperStatus, startKeeper } from './keeper'
-import { indexerStatus, startIndexer } from './indexer/runtime'
+import { indexerStallView, indexerStatus, startIndexer } from './indexer/runtime'
 import { redisConfigured, redisHealthy } from './redis'
 import { parseNetKey, scoped } from './networks'
 import { healthResponse, makeItemClaims, run, safe, StallStrikes, stalledReason, stallLimitMs, type Spec } from './worker-run'
@@ -45,7 +45,7 @@ const spec: Spec =
   role === 'keeper'
     ? {
         name: scoped('keeper', net),
-        start: () => startKeeper(redisConfigured() ? { lockItem: claimItem, unlockItem: releaseItem } : {}),
+        start: () => startKeeper({ singleLeader: true, ...(redisConfigured() ? { lockItem: claimItem, unlockItem: releaseItem } : {}) }),
         status: () => ({ ...keeperStatus(), network: net }),
       }
     : { name: scoped('indexer', net), start: () => startIndexer(), status: () => ({ ...indexerStatus(), network: net }) }
@@ -62,7 +62,7 @@ const worker = await run(spec)
 
 const STALL_MS = stallLimitMs()
 const bootedAt = Date.now()
-const stalled = (): string | null => stalledReason(role, keeperStatus(), Date.now(), STALL_MS, bootedAt)
+const stalled = (): string | null => stalledReason(role, role === 'keeper' ? { ...keeperStatus() } : indexerStallView(), Date.now(), STALL_MS, bootedAt)
 
 // A stalled loop cannot be fixed from inside the process, so after three looks in a row the process ends and Docker starts a fresh one.
 const strikes = new StallStrikes(3)

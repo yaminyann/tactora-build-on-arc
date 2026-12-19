@@ -9,13 +9,18 @@
  *   KEEPER_SHARD_INDEX / KEEPER_SHARD_COUNT   split work across several keeper instances (default 0 / 1)
  *   KEEPER_MAX_ACTIONS_PER_TICK=25    cap on transactions sent per tick
  *   KEEPER_QUOTE_CONCURRENCY=4        parallel 0x quote requests
+ *   KEEPER_STATE_SNAPSHOT=false       do not save or restore the open set (default: on when REDIS_URL is set)
+ *   KEEPER_STATE_SAVE_MS=30000        how often the saved copy is written
+ *   KEEPER_HISTORY_CHECK_PER_TICK=2   after a restore, multicalls per tick that re-read the whole history (0 = off)
  *
  * Scaling model: the keeper keeps an in-memory set of open orders and DCA plans. Each tick it
  * (1) reads only ids it has not seen yet, (2) refreshes the open set with batched Multicall3
  * reads (one eth_call per ~50 orders instead of two per order), (3) acts on at most
  * KEEPER_MAX_ACTIONS_PER_TICK items, and (4) puts failing items on exponential backoff so a
  * stuck order never consumes the budget. State is read directly from the contract (no log
- * scanning), so a restart rebuilds the set from the chain and there is no block-0 backfill.
+ * scanning), so there is no block-0 backfill. A keeper that starts with nothing reads every id
+ * from 1; with Redis the leader saves its cursors and open ids (keeper-state.ts), so a restart or
+ * a takeover reads only what is new and re-checks the old ids in the background.
  */
 import { createPublicClient, createWalletClient, erc20Abi, parseEventLogs, webSocket, type Address, type Hex, type PublicClient } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
@@ -27,9 +32,11 @@ import { resolveRpcUrls, transportFor } from './rpc'
 import { alerter } from './alerts'
 import { applyGasFloor, expectedFeeUsdc6, isProfitable, loadKeeperKey, NonceTracker, StandbyGate, swapAmountAfterPlatformFee, type ProfitPolicy } from './keeper-core'
 import { Backoff, chunk, inShard, mapLimit, metrics } from './scale'
+import { redisSnapshotStore, restoreState, SnapshotSaver, sweepDone, takeSweepSpan, type SnapshotStore, type Sweep } from './keeper-state'
+import { redisConfigured } from './redis'
 import { redactSecrets } from './security'
 import harness from '../src/trading/testnet-harness.json'
-import { NETS, ordersAddressFor, parseNetKey, wsUrlFor } from './networks'
+import { NETS, ordersAddressFor, parseNetKey, wsUrlFor, type NetKey } from './networks'
 
 const OPEN = 0
 const ACTIVE_DCA = 0
@@ -57,8 +64,12 @@ interface Status {
   attention: { item: string; fails: number; retryInSec: number }[]
   /** When the tick in progress began (null between ticks). A tick that never ends is a stalled keeper. */
   tickStartedAt: number | null
+  /** When this run of the keeper started (a standby that was just elected, a resume or a restart). The stall check counts from here, not from an old tick. */
+  startedAt: number | null
   /** How many times the loop had to be restarted after an unexpected error. */
   loopRestarts: number
+  /** After a restore from the saved copy: how far the re-read of the old ids is. Null when none is running. */
+  historyCheck: { read: number; missed: number; orders: string; dcas: string } | null
   notes: string[]
 }
 
@@ -77,12 +88,14 @@ const status: Status = {
   backedOff: 0,
   attention: [],
   tickStartedAt: null,
+  startedAt: null,
   loopRestarts: 0,
+  historyCheck: null,
   notes: [],
 }
 
 export function keeperStatus(): Status & { balanceUsdc: number } {
-  return { ...status, notes: [...status.notes], attention: [...status.attention], balanceUsdc: metrics.keeper.balanceUsdc }
+  return { ...status, notes: [...status.notes], attention: [...status.attention], historyCheck: status.historyCheck ? { ...status.historyCheck } : null, balanceUsdc: metrics.keeper.balanceUsdc }
 }
 
 /** What a caller can do with a running keeper. */
@@ -94,6 +107,13 @@ export interface KeeperOptions {
   /** Tries to claim an item (an order or plan id) for this keeper. False means another keeper holds it right now. */
   lockItem?: (key: string) => Promise<boolean>
   unlockItem?: (key: string) => Promise<void>
+  /** Where the saved copy of the open set lives. Default: Redis when it is configured, else none. */
+  snapshots?: SnapshotStore | null
+  /**
+   * True under server/worker.ts: the replicas of a network share one leader lock, so exactly one keeper works and it must serve every id.
+   * A shard setting (KEEPER_SHARD_COUNT above 1) would leave the other shards' orders unserved, so the keeper refuses to start (M1-4).
+   */
+  singleLeader?: boolean
 }
 
 function envInt(name: string, fallback: number, min: number, max: number): number {
@@ -169,6 +189,10 @@ export interface Ctx {
   batchMax: number
   /** Quote source. Default: the process-wide gateway. */
   quotes?: QuoteSource
+  /** False once this keeper must send nothing more (stopped, paused, or no longer the leader). Checked before the claims and before every send. */
+  alive?: () => boolean
+  /** The re-read of the old ids after a restore from the saved copy (keeper-state.ts). */
+  sweep?: Sweep
 }
 
 /**
@@ -220,6 +244,10 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
   // A standby watches every item; sharding only applies to primaries.
   const shardCount = role === 'standby' ? 1 : envInt('KEEPER_SHARD_COUNT', 1, 1, 256)
   const shardIndex = role === 'standby' ? 0 : envInt('KEEPER_SHARD_INDEX', 0, 0, shardCount - 1)
+  if (opts.singleLeader && shardCount > 1) {
+    status.lastError = `KEEPER_SHARD_COUNT=${shardCount} cannot be used by a keeper worker: the replicas of a network share one leader lock, so only one of them works and the orders of the other ${shardCount - 1} shard(s) would never be executed. Remove KEEPER_SHARD_COUNT (a second replica is a standby, see KEEPER_REPLICAS), or run each shard as its own process with its own key.`
+    return null
+  }
   const transport = transportFor(resolveRpcUrls(compassChain, facts.rpcUrls), `keeper:${compassChain}`)
   const account = privateKeyToAccount(pk as Hex)
   const ctx: Ctx = {
@@ -265,6 +293,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
   status.role = role
   status.shard = ctx.shard
   status.running = true
+  status.startedAt = Date.now()
   if (role === 'standby') status.notes.push(`Standby: acts on an item only after it stayed actionable for ${envInt('KEEPER_STANDBY_GRACE_MS', 90_000, 1000, 3_600_000)} ms.`)
   if (!gateway.supportsChain(chain.id)) {
     status.notes.push('No swap provider supports this chain: only maintenance calls (expire, activate, trail) run, swaps cannot.')
@@ -277,6 +306,90 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
 
   // Event wake: a new order or DCA plan ends the idle sleep early instead of waiting out the interval.
   // Polling stays as the fallback, so a dropped socket only costs latency, never correctness.
+  const wsUrl = wsUrlFor(net)
+  if (wsUrl) status.notes.push('Event wake enabled (WebSocket). Polling remains the fallback.')
+  // Testnet only: the test price feeds go stale after a few hours, and a stale feed makes the contract refuse
+  // every new order. Re-stamping them (price unchanged) is free for users and keeps the testnet usable.
+  const keepFeedsFresh = !mainnet && process.env.KEEPER_REFRESH_TEST_FEEDS !== 'false'
+  const snapshots = opts.snapshots !== undefined ? opts.snapshots : redisConfigured() && process.env.KEEPER_STATE_SNAPSHOT !== 'false' ? redisSnapshotStore(net, ctx.shard) : null
+  const state = snapshots ? stateHooks(snapshots, envInt('KEEPER_STATE_SAVE_MS', 30_000, 5_000, 3_600_000), envInt('KEEPER_HISTORY_CHECK_PER_TICK', 2, 0, 50), net) : {}
+  return runKeeperLoop(ctx, {
+    ...state,
+    net,
+    keeperAddress: account.address,
+    interval,
+    minTickGap,
+    keepFeedsFresh,
+    tick,
+    refreshFeeds: refreshStaleTestFeeds,
+    watch: wsUrl
+      ? (wake) =>
+          startEventWake(ctx, chain, wsUrl, () => {
+            metrics.keeper.wakeups += 1
+            wake()
+          })
+      : undefined,
+    crashPause: crashPauseMs,
+  })
+}
+
+/** The restore and persist steps of the loop for one saved-state store. */
+function stateHooks(store: SnapshotStore, saveEveryMs: number, sweepPerTick: number, net: NetKey): Pick<LoopDeps, 'restore' | 'persist'> {
+  const saver = new SnapshotSaver(store, saveEveryMs)
+  return {
+    restore: async (ctx) => {
+      const t0 = Date.now()
+      const r = await restoreState(ctx, store, t0, sweepPerTick)
+      if (!r.restored) {
+        console.log(`[keeper@${net}] no saved state used (${r.why}): reading every order from id 1`)
+        return
+      }
+      const note = `Restored ${r.orders} open orders and ${r.dcas} DCA plans saved ${Math.round(r.ageMs / 1000)} s ago; reading only ids from ${r.orderCursor} (orders) and ${r.dcaCursor} (plans).`
+      status.notes = status.notes.filter((n) => !n.startsWith('Restored '))
+      status.notes.push(note)
+      console.log(`[keeper@${net}] ${note} The old ids are re-read in the background${ctx.sweep ? '' : ' (off)'}.`)
+    },
+    persist: async (ctx, force) => {
+      await saver.save(ctx, Date.now(), force)
+    },
+  }
+}
+
+/** How long the supervisor waits after a pass of the loop crashed: 2 s, doubling to a minute, plus up to a second of jitter. */
+export function crashPauseMs(crashes: number, rand: () => number = Math.random): number {
+  return Math.min(60_000, 1_000 * 2 ** Math.min(crashes, 6)) + Math.floor(rand() * 1_000)
+}
+
+export interface LoopDeps {
+  net: NetKey
+  /** The keeper wallet, for the low-balance alert. */
+  keeperAddress: Address
+  interval: number
+  minTickGap: number
+  keepFeedsFresh: boolean
+  tick: (ctx: Ctx) => Promise<unknown>
+  refreshFeeds: (ctx: Ctx) => Promise<void>
+  /** Starts the event wake. Calling `wake` ends the idle sleep early. Returns what stops it. */
+  watch?: (wake: () => void) => (() => void) | null
+  /** Pause after a pass of the loop crashed (milliseconds). */
+  crashPause: (crashes: number) => number
+  /** Runs once before the first tick: loads the saved copy of the open set. A failure is logged and the keeper reads the whole history. */
+  restore?: (ctx: Ctx) => Promise<void>
+  /** Runs after each tick and (forced) when the loop stops: writes the saved copy. Throttled by the caller. */
+  persist?: (ctx: Ctx, force: boolean) => Promise<void>
+  /** Where the failing-ticks and low-balance alerts go. Default: the process-wide alerter. */
+  alerts?: Pick<typeof alerter, 'set'>
+}
+
+/**
+ * The keeper's loop and its supervisor, apart from how the context is built, so tests can run it with a fake tick.
+ * Each pass runs `tick`, publishes the status, then sleeps until the interval ends or a wake call. A tick that throws is
+ * counted and the loop goes on. A pass that throws outside a tick (a bug) is counted in `loopRestarts` and restarted after a
+ * growing pause, so a bug in one pass cannot leave a keeper that looks alive and does nothing.
+ */
+export function runKeeperLoop(ctx: Ctx, d: LoopDeps): KeeperHandle {
+  const { net, interval, minTickGap } = d
+  const alerts = d.alerts ?? alerter
   let wakeIdle: (() => void) | null = null
   const idle = (ms: number) =>
     new Promise<void>((resolve) => {
@@ -289,29 +402,25 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
       wakeIdle = done
     })
   let stopped = false
-  let unwatch: (() => void) | null = null
-  const wsUrl = wsUrlFor(net)
-  if (wsUrl) {
-    status.notes.push('Event wake enabled (WebSocket). Polling remains the fallback.')
-    unwatch = startEventWake(ctx, chain, wsUrl, () => {
-      metrics.keeper.wakeups += 1
-      wakeIdle?.()
-    })
-  }
-  // Testnet only: the test price feeds go stale after a few hours, and a stale feed makes the contract refuse
-  // every new order. Re-stamping them (price unchanged) is free for users and keeps the testnet usable.
-  const keepFeedsFresh = !mainnet && process.env.KEEPER_REFRESH_TEST_FEEDS !== 'false'
+  // The tick checks this before it claims and before each send, so a stopped keeper does not finish a round it began as leader.
+  ctx.alive = () => !stopped
+  const unwatch = d.watch ? d.watch(() => wakeIdle?.()) : null
   let lastFeedCheck = 0
   let lastIdleLog = 0
+  let restored = false
   const loop = async () => {
+    if (!restored) {
+      restored = true
+      await d.restore?.(ctx).catch((e: unknown) => console.warn(`[keeper@${net}] could not load the saved state, reading every order: ${e instanceof Error ? redactSecrets(e.message).slice(0, 160) : 'unknown error'}`))
+    }
     while (!stopped) {
       const started = Date.now()
       try {
         status.tickStartedAt = started
-        await tick(ctx)
-        if (keepFeedsFresh && started - lastFeedCheck > 10 * 60_000) {
+        await d.tick(ctx)
+        if (d.keepFeedsFresh && started - lastFeedCheck > 10 * 60_000) {
           lastFeedCheck = started
-          await refreshStaleTestFeeds(ctx).catch((e: unknown) => {
+          await d.refreshFeeds(ctx).catch((e: unknown) => {
             status.notes = status.notes.filter((n) => !n.startsWith('Test feed refresh'))
             status.notes.push(`Test feed refresh failed: ${e instanceof Error ? redactSecrets(e.message).slice(0, 120) : 'unknown error'}`)
           })
@@ -324,14 +433,15 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
         metrics.keeper.consecutiveTickErrors += 1
       }
       status.tickStartedAt = null
-      void alerter.set('keeper:ticks', metrics.keeper.consecutiveTickErrors >= 3, `${NETS[net].label} keeper ticks are failing (${metrics.keeper.consecutiveTickErrors} in a row): ${status.lastError ?? ''}`)
+      void alerts.set('keeper:ticks', metrics.keeper.consecutiveTickErrors >= 3, `${NETS[net].label} keeper ticks are failing (${metrics.keeper.consecutiveTickErrors} in a row): ${status.lastError ?? ''}`)
       const minBalance = Number(process.env.KEEPER_MIN_BALANCE_USDC ?? 1)
-      void alerter.set('keeper:balance', metrics.keeper.balanceUsdc >= 0 && metrics.keeper.balanceUsdc < minBalance, `${NETS[net].label} keeper wallet is low: ${metrics.keeper.balanceUsdc} USDC (minimum ${minBalance}). Fund ${account.address}.`)
+      void alerts.set('keeper:balance', metrics.keeper.balanceUsdc >= 0 && metrics.keeper.balanceUsdc < minBalance, `${NETS[net].label} keeper wallet is low: ${metrics.keeper.balanceUsdc} USDC (minimum ${minBalance}). Fund ${d.keeperAddress}.`)
       metrics.keeper.ticks += 1
       metrics.keeper.lastTickMs = Date.now() - started
       status.lastTick = Date.now()
       status.openOrders = ctx.openOrders.size
       status.openDcas = ctx.openDcas.size
+      void d.persist?.(ctx, false).catch(() => undefined)
       // A quiet keeper is not a broken one: say so now and then, so logs show it is alive and what it is waiting for.
       if (Date.now() - lastIdleLog > 600_000) {
         lastIdleLog = Date.now()
@@ -348,8 +458,6 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
       await idle(Math.max(0, interval - (Date.now() - started)))
     }
   }
-  // The loop must never end by itself. An error that escapes one pass is logged, counted, and the loop starts again after a growing,
-  // jittered pause, so a bug in one pass cannot leave a keeper that looks alive and does nothing.
   const supervise = async () => {
     let crashes = 0
     while (!stopped) {
@@ -365,7 +473,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
       }
       // A pass that ran for a minute before failing is not a crash loop: reset the pause.
       crashes = Date.now() - began > 60_000 ? 1 : crashes + 1
-      await sleep(Math.min(60_000, 1_000 * 2 ** Math.min(crashes, 6)) + Math.floor(Math.random() * 1_000))
+      await sleep(d.crashPause(crashes))
     }
   }
   void supervise()
@@ -379,6 +487,8 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
         /* the socket is already gone */
       }
       wakeIdle?.()
+      // The next leader starts from the freshest copy. If the store is down this simply fails.
+      void d.persist?.(ctx, true).catch(() => undefined)
     },
   }
 }
@@ -407,6 +517,73 @@ async function refreshStaleTestFeeds(ctx: Ctx): Promise<void> {
     if (now - Number(r.result[3]) < TEST_FEED_MAX_AGE_S) continue
     await ctx.wallet.writeContract({ address: feeds[i], abi: feedAbi, functionName: 'refresh', account: ctx.wallet.account, chain: ctx.wallet.chain } as never)
     metrics.keeper.maintenanceCalls += 1
+  }
+}
+
+/** Starts over for one kind of item: the saved cursor was past the contract's own counter. */
+function forgetOrders(ctx: Ctx, kind: 'orders' | 'plans', next: bigint): void {
+  console.warn(`[keeper] the saved cursor for ${kind} is past the contract (next id ${next}): ignoring the saved state and reading from id 1`)
+  if (kind === 'orders') {
+    ctx.orderCursor = 1n
+    ctx.openOrders.clear()
+    ctx.retryOrders.clear()
+  } else {
+    ctx.dcaCursor = 1n
+    ctx.openDcas.clear()
+    ctx.retryDcas.clear()
+  }
+  ctx.sweep = undefined
+  status.historyCheck = null
+}
+
+/**
+ * The background re-read after a restore: a few multicalls per tick over ids 1 up to the cursor the saved copy
+ * started from, adding any open order or plan the copy did not have. It runs behind the normal work and never
+ * throws, so a slow or failing node cannot stop the keeper from serving what it already knows.
+ */
+async function sweepHistory(ctx: Ctx): Promise<void> {
+  const s = ctx.sweep
+  if (!s) return
+  try {
+    for (let n = 0; n < s.perTick && s.order < s.orderEnd; n++) {
+      const { ids, next } = takeSweepSpan(s.order, s.orderEnd, ctx.shard, ORDER_BATCH * 2)
+      const orders = ids.length > 0 ? await multi<OrderLite>(ctx, ids.map((id) => ({ functionName: 'getOrder', args: [id] }))) : []
+      ids.forEach((id, i) => {
+        const o = orders[i]
+        if (!o) ctx.retryOrders.add(id)
+        else if (o.status === OPEN && !ctx.openOrders.has(id)) {
+          ctx.openOrders.add(id)
+          s.missed += 1
+        }
+      })
+      s.read += ids.length
+      s.order = next
+    }
+    for (let n = 0; n < s.perTick && s.dca < s.dcaEnd; n++) {
+      const { ids, next } = takeSweepSpan(s.dca, s.dcaEnd, ctx.shard, ORDER_BATCH * 2)
+      const dcas = ids.length > 0 ? await multi<DcaLite>(ctx, ids.map((id) => ({ functionName: 'getDca', args: [id] }))) : []
+      ids.forEach((id, i) => {
+        const d = dcas[i]
+        if (!d) ctx.retryDcas.add(id)
+        else if (d.status <= PAUSED_DCA && !ctx.openDcas.has(id)) {
+          ctx.openDcas.add(id)
+          s.missed += 1
+        }
+      })
+      s.read += ids.length
+      s.dca = next
+    }
+  } catch (e) {
+    // The same ids are tried again next tick, because the sweep only moves after a read that worked.
+    console.warn(`[keeper] history check paused: ${e instanceof Error ? redactSecrets(e.message).slice(0, 160) : 'unknown error'}`)
+  }
+  if (sweepDone(s)) {
+    if (s.missed > 0) console.warn(`[keeper] history check done: ${s.missed} open orders or plans were missing from the saved state and are now being served`)
+    else console.log(`[keeper] history check done: ${s.read} ids re-read, the saved state was complete`)
+    status.historyCheck = null
+    ctx.sweep = undefined
+  } else {
+    status.historyCheck = { read: s.read, missed: s.missed, orders: `${s.order - 1n}/${s.orderEnd - 1n}`, dcas: `${s.dca - 1n}/${s.dcaEnd - 1n}` }
   }
 }
 
@@ -448,6 +625,10 @@ export async function tick(ctx: Ctx) {
   const now = BigInt(Math.floor(Date.now() / 1000))
   const nowKey = Date.now()
 
+  // A cursor ahead of the contract means the saved state is from another history (a redeploy, a chain reset): read it all again.
+  if (ctx.orderCursor > nextOrderId) forgetOrders(ctx, 'orders', nextOrderId)
+  if (ctx.dcaCursor > nextDcaId) forgetOrders(ctx, 'plans', nextDcaId)
+
   // 1. Discover new ids (only ones in this shard) and keep the still-open ones.
   // A read that failed (RPC hiccup) is retried next tick instead of being skipped for good.
   const newOrderIds: bigint[] = [...ctx.retryOrders]
@@ -475,6 +656,7 @@ export async function tick(ctx: Ctx) {
     })
   }
   ctx.dcaCursor = nextDcaId
+  await sweepHistory(ctx)
 
   const maintenance: { fn: 'expireOrder' | 'activateStop' | 'pokeTrailing'; id: bigint }[] = []
   const candidates: Candidate[] = []
@@ -673,6 +855,10 @@ export async function tick(ctx: Ctx) {
     }
   }
 
+  // A keeper that was stopped while it quoted (it lost the leader lock, was paused or restarted) must not start sending now.
+  const alive = () => ctx.alive?.() ?? true
+  if (!alive()) return
+
   // Claim every order or plan this transaction touches, so a second keeper (a standby that took over, or another
   // instance) never sends the same fill. A claim that cannot be had means someone else is on it: skip, do not penalize.
   const claimed: string[] = []
@@ -706,6 +892,7 @@ export async function tick(ctx: Ctx) {
   const nonce = new NonceTracker(await publicClient.getTransactionCount({ address: ctx.wallet.account!.address, blockTag: 'pending' }))
   const sent: { p: Prepared; hash: Hex }[] = []
   for (const p of prepared) {
+    if (!alive()) break
     try {
       const hash = await ctx.wallet.writeContract({
         address,

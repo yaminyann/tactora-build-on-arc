@@ -9,12 +9,16 @@
  * passkey wallet, does not produce a signature that can be checked without an onchain call, so it is not accepted
  * here. That is deliberate: admin access should sit on a key you control and can store offline.
  *
+ * The message is EIP-4361 (see siwe.ts): it names the site, the address and the chain, so a wallet can show who is asking and a
+ * look-alike page cannot pass off a signature meant for another site.
+ *
  * Sessions live in memory: a restart signs everyone out, which is the safe direction. With a `store` (Redis) they
  * also live there, so several API replicas share them and a restart does not sign admins out. Tokens are stored
  * hashed, never in the clear.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { isAddress, recoverMessageAddress, type Hex } from 'viem'
+import { signInMessage, type SignInContext } from './siwe'
 
 export interface AdminAddresses {
   addresses: string[]
@@ -36,22 +40,23 @@ export function parseAdminAddresses(raw: string | undefined): AdminAddresses {
   return { addresses, problems }
 }
 
-export function challengeMessage(address: string, nonce: string, issuedAtMs: number): string {
-  return [
-    'Tactora platform admin sign-in',
-    '',
-    `This proves you control ${address}. It is not a transaction and costs nothing.`,
-    '',
-    `Nonce: ${nonce}`,
-    `Issued: ${new Date(issuedAtMs).toISOString()}`,
-  ].join('\n')
+export function challengeMessage(address: string, nonce: string, issuedAtMs: number, ctx: SignInContext, challengeTtlMs: number, sessionTtlMs: number): string {
+  const hours = Math.max(1, Math.round(sessionTtlMs / 3_600_000))
+  return signInMessage({
+    statement: `Sign in to the Tactora platform admin. This is not a transaction and costs nothing. The session lasts ${hours} hour${hours === 1 ? '' : 's'}.`,
+    address,
+    nonce,
+    issuedAtMs,
+    expiresAtMs: issuedAtMs + challengeTtlMs,
+    ctx,
+  })
 }
 
 export type LoginResult =
   | { ok: true; token: string; address: string; expiresAt: number }
-  | { ok: false; code: 'NOT_ADMIN' | 'CHALLENGE_INVALID' | 'SIGNATURE_INVALID'; message: string }
+  | { ok: false; code: 'CHALLENGE_INVALID' | 'SIGNATURE_INVALID'; message: string }
 
-export type ChallengeResult = { ok: true; message: string; nonce: string } | { ok: false; code: 'NOT_ADMIN'; message: string }
+export type ChallengeResult = { ok: true; message: string; nonce: string } | { ok: false; code: 'SITE_INVALID'; message: string }
 
 /** Where sessions and sign-in challenges are kept when more than one process must agree. */
 export interface SessionStore {
@@ -72,6 +77,8 @@ interface Options {
 }
 
 const MAX_PENDING = 500
+/** What a wallet is told when it cannot sign in, whatever the reason (a wrong signature, or not an admin). */
+export const REFUSED = 'This wallet could not be signed in to the admin.'
 const MAX_SESSIONS = 200
 
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex')
@@ -112,18 +119,27 @@ export class AdminSessions {
     while (this.sessions.size > MAX_SESSIONS) this.sessions.delete(this.sessions.keys().next().value as string)
   }
 
-  challenge(address: string): ChallengeResult {
-    if (!this.isAdmin(address)) return { ok: false, code: 'NOT_ADMIN', message: 'This wallet is not a platform admin.' }
+  /**
+   * `ctx` is the site and chain the message names (siwe.ts decides them from the request and the configuration). A challenge is written for
+   * any address: whether it is an admin is only decided when a signature comes back, and a wallet that is not one gets the same refusal
+   * as a wrong signature, so nobody can ask this server which addresses are admins.
+   */
+  challenge(address: string, ctx: SignInContext): ChallengeResult {
     this.prune()
     const nonce = randomBytes(16).toString('hex')
-    const message = challengeMessage(address.toLowerCase(), nonce, this.now())
+    let message: string
+    try {
+      message = challengeMessage(address.toLowerCase(), nonce, this.now(), ctx, this.challengeTtl, this.sessionTtl)
+    } catch {
+      return { ok: false, code: 'SITE_INVALID', message: 'The sign-in message could not be written for this site.' }
+    }
     this.challenges.set(nonce, { address: address.toLowerCase(), message, expires: this.now() + this.challengeTtl })
     return { ok: true, message, nonce }
   }
 
   /** Like challenge(), and also records it in the shared store so another replica can finish the sign-in. */
-  async challengeAsync(address: string): Promise<ChallengeResult> {
-    const c = this.challenge(address)
+  async challengeAsync(address: string, ctx: SignInContext): Promise<ChallengeResult> {
+    const c = this.challenge(address, ctx)
     if (c.ok && this.store) {
       const pending = this.challenges.get(c.nonce)
       if (pending) await this.store.putChallenge(c.nonce, pending, this.challengeTtl)
@@ -148,7 +164,8 @@ export class AdminSessions {
     } catch {
       return { ok: false, code: 'SIGNATURE_INVALID', message: 'The signature could not be read.' }
     }
-    if (signer !== pending.address || !this.isAdmin(signer)) return { ok: false, code: 'SIGNATURE_INVALID', message: 'The signature does not match this wallet.' }
+    // One answer for a signature that does not match and for a wallet that is not an admin: the two must not be told apart.
+    if (signer !== pending.address || !this.isAdmin(signer)) return { ok: false, code: 'SIGNATURE_INVALID', message: REFUSED }
     this.prune()
     const token = randomBytes(32).toString('hex')
     const expiresAt = this.now() + this.sessionTtl

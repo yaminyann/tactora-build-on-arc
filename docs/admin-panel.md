@@ -58,9 +58,29 @@ A market swap appears only after the user's browser reports it. The server re-de
 
 ## API keys tab
 
-Lists every key the server can use, where each comes from (saved here, the environment, or not set) and the last four characters of a saved one. Saving needs `SECRETS_ENCRYPTION_KEY`; without it nothing is written. Saved keys are AES-256-GCM encrypted in `DATA_DIR/secrets.json`, never returned by any route, and win over the same key in the environment (removing one brings the environment value back). A change applies to the next request on the replica that handled the save, so run one `api` replica (see [architecture.md](architecture.md)). Back up the `api-data` volume and keep a copy of `SECRETS_ENCRYPTION_KEY`. The Circle Client Key is public and compiled into the web build, so it is not here. Where to get each key: [api-keys.md](api-keys.md).
+Lists every key the server can use, where each comes from (saved here, the environment, or not set) and the last four characters of a saved one. Saving needs `SECRETS_ENCRYPTION_KEY`; without it nothing is written. Saved keys are AES-256-GCM encrypted in `DATA_DIR/secrets.json`, never returned by any route, and win over the same key in the environment (removing one brings the environment value back). With several `api` replicas on one Redis, a saved or removed key reaches the others within `SHARED_SYNC_MS` (10 s; the shared copy is sealed, never the plain key, M2-5). The keeper and indexer workers read their own environment only, so an admin-saved `ZEROEX_API_KEY` reaches the API, not the keeper (see [architecture.md](architecture.md)). Back up the `api-data` volume and keep a copy of `SECRETS_ENCRYPTION_KEY`. The Circle Client Key is public and compiled into the web build, so it is not here. Where to get each key: [api-keys.md](api-keys.md).
 
 Sign-in needs a plain wallet: a smart-contract wallet, including the passkey wallet, cannot sign in because its signature cannot be checked without an onchain call.
+
+The server never says whether an address is an admin (M3-3). `GET /admin/auth/status` returns `{ configured }` only and `GET /admin/auth/challenge` writes a message for any address. A wallet that is not on the list is refused at the signature with the same `401 SIGNATURE_INVALID` and the same words as a wrong signature. So any connected wallet that opens `#/admin` sees the sign-in card (a visitor with no wallet is sent home), and the Admin link in the app header shows only for a wallet that has signed in as an admin in this browser before (`localStorage` key `tactora-admin-wallet`, a hint, not a permission).
+
+### The sign-in message
+
+The wallet signs an EIP-4361 (Sign-In with Ethereum) message, not free text. It names the site (`tactora.xyz wants you to sign in with your Ethereum account`), the checksummed address, the chain, a one-time nonce, when it was issued and when it expires (5 minutes). A wallet that knows the format shows who is asking and warns when that is not the page it is on, which is what stops a look-alike page: the page can fetch a challenge from the real server, but the message it gets names the real site, so the admin sees a mismatch before signing. The warning is the wallet's own, so it is only as good as the wallet; the server cannot see where a message is shown.
+
+The server decides which site a message names, from `ALLOWED_ORIGINS`:
+
+| `ALLOWED_ORIGINS` | Browser origin | Result |
+| --- | --- | --- |
+| `https://tactora.xyz,https://www.tactora.xyz` | one of them | the message names that origin, so the bare domain and www both work |
+| same | any other, including `null` | `403 ORIGIN_NOT_ALLOWED`, for the challenge and for the login |
+| same | none (a script, not a browser) | the message names the first listed origin, never the Host the caller sent |
+| empty | local host only (`localhost`, `*.localhost`, `127.x.x.x`, `::1`) | works, naming that host |
+| empty | anything else | `403 ORIGIN_NOT_SET` with the setting to change |
+
+So **`ALLOWED_ORIGINS` is required for the admin wallet sign-in on a public host**. `ADMIN_TOKEN` still opens the admin API. The API logs a warning at start when admins are listed and the list is empty. The chat (agent) sign-in uses the same message format but does not need the list: with it empty it names the origin that asked.
+
+The chain in the message is the wallet's own when it is Arc Testnet or Arc Mainnet, and the server's default network otherwise. It is a label for the wallet: a session is not tied to one chain, because the admin works on both networks. A signature over a message that names another site or chain opens nothing: the server checks the signature against the message it issued, and a challenge works once. Tests: `tests/siwe.test.ts`, `tests/admin-signin.integration.test.ts` (a real server and a real signature).
 
 ## One wallet
 

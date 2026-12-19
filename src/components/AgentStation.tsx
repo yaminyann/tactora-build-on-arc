@@ -816,7 +816,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     onClip: async (clip) => {
       let heard = ''
       try {
-        heard = (await transcribeClip(clip, symbols, voiceLanguageHint(langRef.current))).text.trim()
+        heard = (await transcribeClip(clip, symbols, voiceLanguageHint(langRef.current), undefined, chat.token())).text.trim()
       } catch (e) {
         say(`${tr(langRef.current, 'voiceFailed')}${e instanceof Error && e.message ? ` (${e.message})` : ''}`, { tone: 'error' })
         return

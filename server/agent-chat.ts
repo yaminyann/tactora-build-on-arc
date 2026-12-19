@@ -90,23 +90,76 @@ export function loadAgentChatConfig(env: Record<string, string | undefined> = pr
   }
 }
 
-/** Counts calls per UTC day so a free tier is never exhausted by one busy hour or one abuser. */
+/** Fractions of one day's calls: what a single wallet may use, and what callers with no sign-in may use together (1 = no extra limit). */
+export interface BudgetShares {
+  wallet?: number
+  anon?: number
+}
+
+/** Why a call was not counted: the whole day is used up, this wallet used its share, or the sign-in-less callers used theirs. */
+export type BudgetVerdict = 'ok' | 'full' | 'wallet' | 'anon'
+
+/** The two shares from AGENT_BUDGET_WALLET_PERCENT (default 10) and AGENT_BUDGET_ANON_PERCENT (default 25); anything unusable keeps the default. */
+export function budgetShares(env: Record<string, string | undefined> = process.env): Required<BudgetShares> {
+  const pct = (v: string | undefined, d: number) => {
+    const n = Number(v)
+    return (Number.isFinite(n) && n >= 1 && n <= 100 ? n : d) / 100
+  }
+  return { wallet: pct(env.AGENT_BUDGET_WALLET_PERCENT, 10), anon: pct(env.AGENT_BUDGET_ANON_PERCENT, 25) }
+}
+
+/** What a caller is told when a call is not counted. */
+export function budgetMessage(kind: 'chat' | 'voice', why: Exclude<BudgetVerdict, 'ok'>): string {
+  const [thing, fallback] = kind === 'chat' ? ['the chat model', 'The built-in rules still work.'] : ['voice input', 'Typing still works.']
+  if (why === 'wallet') return `This wallet has used its share of ${thing} for today. ${fallback}`
+  if (why === 'anon') return `${thing[0].toUpperCase()}${thing.slice(1)} is used up today for visitors who are not signed in. Sign in with your wallet. ${fallback}`
+  return `${thing[0].toUpperCase()}${thing.slice(1)} has reached its daily limit. ${fallback}`
+}
+
+/**
+ * Counts calls per UTC day so a free tier is never exhausted by one busy hour or one abuser. The day's calls are reserved for
+ * signed-in wallets first (M3-4): a wallet may use at most its share, and callers with no sign-in share a smaller allowance, so a
+ * script that never signs in can use up its own allowance only, never the day's whole budget.
+ */
 export class DailyBudget {
   private day = ''
   private used = 0
+  private anonUsed = 0
+  private readonly byWallet = new Map<string, number>()
+  readonly walletCap: number
+  readonly anonCap: number
   constructor(
     private readonly limit: number,
     private readonly now: () => number = Date.now,
-  ) {}
-  take(): boolean {
+    shares: BudgetShares = {},
+  ) {
+    this.walletCap = Math.max(1, Math.floor(limit * (shares.wallet ?? 1)))
+    this.anonCap = Math.max(1, Math.floor(limit * (shares.anon ?? 1)))
+  }
+  /** Counts one call for this wallet (or for a caller with no sign-in when none is given) unless a limit is reached. */
+  reserve(wallet?: string | null): BudgetVerdict {
     const d = new Date(this.now()).toISOString().slice(0, 10)
     if (d !== this.day) {
       this.day = d
       this.used = 0
+      this.anonUsed = 0
+      this.byWallet.clear()
     }
-    if (this.used >= this.limit) return false
+    if (this.used >= this.limit) return 'full'
+    if (wallet) {
+      const key = wallet.toLowerCase()
+      const n = this.byWallet.get(key) ?? 0
+      if (n >= this.walletCap) return 'wallet'
+      this.byWallet.set(key, n + 1)
+    } else {
+      if (this.anonUsed >= this.anonCap) return 'anon'
+      this.anonUsed += 1
+    }
     this.used += 1
-    return true
+    return 'ok'
+  }
+  take(wallet?: string | null): boolean {
+    return this.reserve(wallet) === 'ok'
   }
   get remaining(): number {
     return Math.max(0, this.limit - this.used)
