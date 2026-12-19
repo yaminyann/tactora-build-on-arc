@@ -36,6 +36,7 @@ interface Order {
   maxSlippageBps: number
   amountIn: bigint
   triggerPrice: bigint
+  limitPrice?: bigint
   peakPrice: bigint
 }
 interface Dca {
@@ -44,6 +45,7 @@ interface Dca {
   maxSlippageBps: number
   amountPerBuy: bigint
   budgetRemaining: bigint
+  nextExecution?: number
 }
 type Check = readonly [boolean, number, bigint, bigint]
 
@@ -55,6 +57,7 @@ interface Sent {
   args: readonly unknown[]
   nonce: number
   gas: bigint
+  maxFeePerGas: bigint
 }
 
 /** Just enough of the orders contract and an RPC node for the keeper's reads and sends. */
@@ -76,6 +79,19 @@ class FakeChain {
   /** For executeMany: which ids emit OrderExecuted. Default: all of them. */
   executedIds: (ids: bigint[]) => bigint[] = (ids) => ids
   failSend = false
+  /** The next this many sends are accepted by the node but never mined (until a send with the same nonce and a higher fee). */
+  stickNext = 0
+  /** Transactions the node never mines. */
+  stuck = new Set<Hex>()
+  /** Transactions that were mined, but only after the keeper's first wait ran out. */
+  lateMined = new Set<Hex>()
+  waits: Hex[] = []
+  /** The oracle price of each token (quote per base, 1e18), by lower-case address. A token with none fails to read, like a dead feed. */
+  prices = new Map<string, bigint>()
+  /** How many multicall requests were made (a request carries many calls). */
+  multicallRequests = 0
+  /** `getOrder:3`, `checkDca:2`, ...: every per-item read, in order. */
+  polled: string[] = []
   pendingNonce = 10
   sent: Sent[] = []
   reads: string[] = []
@@ -104,7 +120,12 @@ class FakeChain {
       const v = table.get(id) ?? fallback
       return v === undefined ? fail : ok(v)
     }
+    if (id !== undefined && /^(getOrder|checkOrder|getDca|checkDca)$/.test(c.functionName)) this.polled.push(`${c.functionName}:${id}`)
     switch (c.functionName) {
+      case 'currentPrice': {
+        const p = this.prices.get(String(c.args?.[0]).toLowerCase())
+        return p === undefined ? fail : ok([p, 0n])
+      }
       case 'getOrder':
         return read('getOrder', this.orders)
       case 'checkOrder':
@@ -148,22 +169,36 @@ class FakeChain {
           throw new Error(`unexpected read ${functionName}`)
       }
     },
-    multicall: async ({ contracts }: { contracts: { functionName: string; args?: readonly unknown[] }[] }) => contracts.map((c) => this.answer(c)),
+    multicall: async ({ contracts }: { contracts: { functionName: string; args?: readonly unknown[] }[] }) => {
+      this.multicallRequests += 1
+      return contracts.map((c) => this.answer(c))
+    },
     getGasPrice: async () => 20n * 10n ** 9n,
     estimateContractGas: async ({ functionName, args }: { functionName: string; args: readonly unknown[] }) => this.estimate(functionName, args),
     estimateFeesPerGas: async () => ({ maxFeePerGas: 30n * 10n ** 9n, maxPriorityFeePerGas: 10n ** 9n }),
     getTransactionCount: async () => this.pendingNonce,
-    waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => ({ status: this.receipts.get(hash)?.ok ? 'success' : 'reverted' }),
-    getTransactionReceipt: async ({ hash }: { hash: Hex }) => ({ status: 'success', logs: this.receipts.get(hash)?.logs ?? [] }),
+    waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => {
+      this.waits.push(hash)
+      if (this.stuck.has(hash) || this.lateMined.has(hash)) throw new Error('Timed out while waiting for transaction')
+      return { status: this.receipts.get(hash)?.ok ? 'success' : 'reverted' }
+    },
+    getTransactionReceipt: async ({ hash }: { hash: Hex }) => {
+      if (this.stuck.has(hash)) throw new Error('Transaction receipt not found')
+      return { status: 'success', logs: this.receipts.get(hash)?.logs ?? [] }
+    },
   }
 
   wallet = {
     account: { address: KEEPER },
     chain: undefined,
-    writeContract: async (req: { functionName: string; args: readonly unknown[]; nonce: number; gas: bigint }) => {
+    writeContract: async (req: { functionName: string; args: readonly unknown[]; nonce: number; gas: bigint; maxFeePerGas: bigint }) => {
       if (this.failSend) throw new Error('nonce too low')
-      this.sent.push({ fn: req.functionName, args: req.args, nonce: req.nonce, gas: req.gas })
+      this.sent.push({ fn: req.functionName, args: req.args, nonce: req.nonce, gas: req.gas, maxFeePerGas: req.maxFeePerGas })
       const hash = `0x${(++this.hashes).toString(16).padStart(64, '0')}` as Hex
+      if (this.stickNext > 0) {
+        this.stickNext -= 1
+        this.stuck.add(hash)
+      }
       const ok = this.receiptOk(req.functionName, req.args)
       const logs: unknown[] = []
       if (ok && req.functionName === 'executeMany') {
@@ -259,6 +294,8 @@ function rig(over: Partial<Ctx> = {}, withLocks = false): Rig {
     keeperFlatFee: 0n,
     batch: undefined,
     batchMax: 10,
+    confirmMs: 60_000,
+    replaceBumpPercent: 25,
     quotes: quotes as unknown as QuoteSource,
     ...over,
   }
@@ -374,7 +411,7 @@ describe('executing an order', () => {
     await tick(ctx)
     expect(quotes.requests).toHaveLength(1)
     expect(quotes.requests[0]).toMatchObject({ chainId: 5042002, sellToken: TOKEN, buyToken: USDC, sellAmount: String(10n ** 18n), taker: CONTRACT, slippageBps: 50 })
-    expect(chain.sent).toEqual([{ fn: 'execute', args: [1n, ROUTER, '0xdeadbeef'], nonce: 10, gas: 240_000n }])
+    expect(chain.sent).toEqual([{ fn: 'execute', args: [1n, ROUTER, '0xdeadbeef'], nonce: 10, gas: 240_000n, maxFeePerGas: 30n * 10n ** 9n }])
     expect(diff(before, 'executed')).toBe(1)
     expect(diff(before, 'txSent')).toBe(1)
     expect(ctx.backoff.ready('o1')).toBe(true)
@@ -420,6 +457,85 @@ describe('executing an order', () => {
     expect(diff(before, 'failedExecutions')).toBe(1)
     expect(diff(before, 'txFailed')).toBe(1)
     expect(ctx.backoff.ready('o1')).toBe(false)
+  })
+
+  test('a transaction nobody mines is sent again with the same nonce and a higher fee, and counts as one fill', async () => {
+    const { chain, ctx, locks } = rig({ batch: false }, true)
+    chain.addOrder(1n)
+    chain.stickNext = 1
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent).toHaveLength(2)
+    expect(chain.sent[1]?.nonce).toBe(chain.sent[0]?.nonce)
+    expect(chain.sent[1]?.fn).toBe(chain.sent[0]?.fn)
+    expect(chain.sent[1]?.args).toEqual(chain.sent[0]?.args)
+    // 30 gwei raised by 25%.
+    expect(chain.sent[0]?.maxFeePerGas).toBe(30n * 10n ** 9n)
+    expect(chain.sent[1]?.maxFeePerGas).toBe(3750n * 10n ** 7n)
+    expect(diff(before, 'txReplaced')).toBe(1)
+    expect(diff(before, 'executed')).toBe(1)
+    expect(diff(before, 'failedExecutions')).toBe(0)
+    expect(diff(before, 'txFailed')).toBe(0)
+    expect(ctx.backoff.ready('o1')).toBe(true)
+    expect(locks.unlocked).toEqual(['o1'])
+  })
+
+  test('with replacement switched off a transaction that is not mined is a failure, as before', async () => {
+    const { chain, ctx } = rig({ batch: false, replaceBumpPercent: 0 })
+    chain.addOrder(1n)
+    chain.stickNext = 1
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent).toHaveLength(1)
+    expect(diff(before, 'txReplaced')).toBe(0)
+    expect(diff(before, 'failedExecutions')).toBe(1)
+    expect(ctx.backoff.ready('o1')).toBe(false)
+  })
+
+  test('it is not sent again when the call would no longer succeed (someone else filled the order)', async () => {
+    const { chain, ctx } = rig({ batch: false })
+    chain.addOrder(1n)
+    chain.stickNext = 1
+    let calls = 0
+    chain.estimate = () => {
+      calls += 1
+      if (calls > 1) throw new Error('execution reverted')
+      return 200_000n
+    }
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent).toHaveLength(1)
+    expect(diff(before, 'txReplaced')).toBe(0)
+    expect(diff(before, 'failedExecutions')).toBe(1)
+  })
+
+  test('a transaction that was mined just after the wait is not sent again', async () => {
+    const { chain, ctx } = rig({ batch: false })
+    chain.addOrder(1n)
+    chain.stickNext = 0
+    const origSend = chain.wallet.writeContract
+    chain.wallet.writeContract = async (req) => {
+      const h = await origSend(req)
+      chain.lateMined.add(h)
+      return h
+    }
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent).toHaveLength(1)
+    expect(diff(before, 'txReplaced')).toBe(0)
+    expect(diff(before, 'executed')).toBe(1)
+  })
+
+  test('only one replacement is sent: when that is not mined either the fill counts as failed', async () => {
+    const { chain, ctx } = rig({ batch: false })
+    chain.addOrder(1n)
+    chain.stickNext = 5
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent).toHaveLength(2)
+    expect(diff(before, 'txReplaced')).toBe(1)
+    expect(diff(before, 'executed')).toBe(0)
+    expect(diff(before, 'failedExecutions')).toBe(1)
   })
 
   test('a send that is refused stops the pass, counts a failure and still gives the claims back', async () => {
@@ -640,6 +756,19 @@ describe('executeMany', () => {
     expect(diff(before, 'batches')).toBe(1)
     expect(diff(before, 'executed')).toBe(3)
     expect(diff(before, 'txSent')).toBe(1)
+  })
+
+  test('a batch that was sent again is counted from the receipt of the transaction that was mined', async () => {
+    const { chain, ctx } = rig({ batch: true })
+    chain.addOrder(1n)
+    chain.addOrder(2n)
+    chain.stickNext = 1
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent.map((s) => [s.fn, s.nonce])).toEqual([['executeMany', 10], ['executeMany', 10]])
+    expect(diff(before, 'txReplaced')).toBe(1)
+    expect(diff(before, 'executed')).toBe(2)
+    expect(diff(before, 'failedExecutions')).toBe(0)
   })
 
   test('a member the contract skipped is a failure of that member only', async () => {
@@ -1073,6 +1202,208 @@ describe('a keeper that starts from the saved state', () => {
     // A keeper of another shard does not take this copy.
     const c = rig({ shard: { index: 2, count: 3 } })
     expect((await restoreState(c.ctx, store, 2, 2)).restored).toBe(false)
+  })
+})
+
+describe('reading only the orders that are near their trigger (M2-3)', () => {
+  const WAD = 10n ** 18n
+  const STOP_LOSS = 1
+  const TAKE_PROFIT = 2
+  const OCO = 5
+  const TRAILING = TRAILING_STOP
+  const PRICE = 1000n * WAD
+  const farCheck: Check = [false, 3, PRICE, 0n]
+  const reads = (chain: FakeChain, kind: string) => new Set(chain.polled.filter((p) => p.startsWith(`${kind}:`)).map((p) => Number(p.split(':')[1])))
+  const filtered = (over: Partial<Ctx> = {}) => rig({ batch: false, prefilterBandBps: 50, fullScanMs: 3_600_000, ...over })
+
+  /** A keeper with the filter on: `far` open orders a long way from their trigger and three right next to it, after its first full pass. */
+  async function afterFirstPass(far: number, over: Partial<Ctx> = {}) {
+    const r = filtered(over)
+    r.chain.prices.set(TOKEN.toLowerCase(), PRICE)
+    for (let i = 1; i <= far; i++) r.chain.addOrder(BigInt(i), { orderType: LIMIT, side: SELL, triggerPrice: 2000n * WAD }, farCheck)
+    for (let i = 1; i <= 3; i++) r.chain.addOrder(BigInt(far + i), { orderType: LIMIT, side: SELL, triggerPrice: 1003n * WAD }, farCheck)
+    await tick(r.ctx)
+    r.chain.polled.length = 0
+    r.chain.multicallRequests = 0
+    return r
+  }
+
+  test('requests per tick stay the same when the open orders grow tenfold, because far orders are not read', async () => {
+    const small = await afterFirstPass(50)
+    await tick(small.ctx)
+    const big = await afterFirstPass(500)
+    await tick(big.ctx)
+    expect(big.chain.multicallRequests).toBe(small.chain.multicallRequests)
+    // Only the three orders next to their trigger were read, by both.
+    expect([...reads(big.chain, 'getOrder')].sort((a, b) => a - b)).toEqual([501, 502, 503])
+    expect([...reads(small.chain, 'checkOrder')].sort((a, b) => a - b)).toEqual([51, 52, 53])
+    // Without the filter the same 503 orders cost one request per 50 of them.
+    const off = rig({ batch: false })
+    off.chain.prices.set(TOKEN.toLowerCase(), PRICE)
+    for (let i = 1; i <= 503; i++) off.chain.addOrder(BigInt(i), { orderType: LIMIT, side: SELL, triggerPrice: 2000n * WAD }, farCheck)
+    await tick(off.ctx)
+    off.chain.multicallRequests = 0
+    await tick(off.ctx)
+    expect(off.chain.multicallRequests).toBeGreaterThanOrEqual(11)
+    expect(off.chain.multicallRequests).toBeGreaterThan(big.chain.multicallRequests * 3)
+  })
+
+  test('an order is read again, and executed, in the tick when the price reaches its trigger', async () => {
+    const { chain, ctx } = await afterFirstPass(5)
+    await tick(ctx)
+    expect(chain.polled.filter((p) => p.startsWith('getOrder:1'))).toEqual([])
+    chain.prices.set(TOKEN.toLowerCase(), 2000n * WAD)
+    chain.checks.set(2n, [true, 0, 2000n * WAD, 0n])
+    const before = snap()
+    await tick(ctx)
+    expect(reads(chain, 'getOrder').has(2)).toBe(true)
+    expect(chain.sent.map((s) => [s.fn, s.args[0]])).toEqual([['execute', 2n]])
+    expect(diff(before, 'executed')).toBe(1)
+  })
+
+  test('only orders the trigger rules can rule out are skipped: stop-limit, trailing stop and unknown types are always read', async () => {
+    const { chain, ctx } = filtered()
+    chain.prices.set(TOKEN.toLowerCase(), PRICE)
+    chain.addOrder(1n, { orderType: LIMIT, side: BUY, triggerPrice: 500n * WAD }, farCheck) // buy limit far under
+    chain.addOrder(2n, { orderType: STOP_LOSS, triggerPrice: 500n * WAD }, farCheck)
+    chain.addOrder(3n, { orderType: TAKE_PROFIT, triggerPrice: 2000n * WAD }, farCheck)
+    chain.addOrder(4n, { orderType: OCO, triggerPrice: 500n * WAD, limitPrice: 2000n * WAD }, farCheck)
+    chain.addOrder(5n, { orderType: STOP_LIMIT, triggerPrice: 500n * WAD }, farCheck)
+    chain.addOrder(6n, { orderType: TRAILING, triggerPrice: 0n, peakPrice: PRICE }, farCheck)
+    chain.addOrder(7n, { orderType: 9, triggerPrice: 500n * WAD }, farCheck)
+    chain.addOrder(8n, { orderType: LIMIT, side: SELL, triggerPrice: 998n * WAD }, farCheck) // already past its trigger
+    chain.addOrder(9n, { orderType: STOP_LOSS, triggerPrice: 1002n * WAD }, farCheck) // price is under the stop
+    chain.addOrder(10n, { orderType: TAKE_PROFIT, triggerPrice: 1001n * WAD }, farCheck) // inside the margin
+    chain.addOrder(11n, { orderType: OCO, triggerPrice: 500n * WAD, limitPrice: 999n * WAD }, farCheck) // price is over the target
+    await tick(ctx)
+    chain.polled.length = 0
+    await tick(ctx)
+    expect([...reads(chain, 'getOrder')].sort((a, b) => a - b)).toEqual([5, 6, 7, 8, 9, 10, 11])
+  })
+
+  test('an order is read when its price cannot be read, and when its expiry has passed', async () => {
+    setSystemTime(new Date('2026-12-19T10:00:00Z'))
+    const { chain, ctx } = filtered()
+    chain.prices.set(TOKEN.toLowerCase(), PRICE)
+    chain.addOrder(1n, { orderType: LIMIT, side: SELL, triggerPrice: 2000n * WAD, expiry: nowSec() + 100 }, farCheck)
+    await tick(ctx)
+    chain.polled.length = 0
+    setSystemTime(new Date('2026-12-19T10:00:10Z'))
+    await tick(ctx)
+    expect(chain.polled).toEqual([])
+    // The price feed goes dead: nothing can be ruled out, so the order is read again.
+    chain.prices.clear()
+    setSystemTime(new Date('2026-12-19T10:00:20Z'))
+    await tick(ctx)
+    expect(reads(chain, 'getOrder')).toEqual(new Set([1]))
+    // The expiry passes with the price known and far away: it is read and expired.
+    chain.prices.set(TOKEN.toLowerCase(), PRICE)
+    chain.polled.length = 0
+    chain.orders.set(1n, order({ orderType: LIMIT, side: SELL, triggerPrice: 2000n * WAD, expiry: nowSec() + 100 }))
+    setSystemTime(new Date('2026-12-19T10:00:30Z'))
+    await tick(ctx)
+    expect(chain.polled).toEqual([])
+    setSystemTime(new Date('2026-12-19T10:03:00Z'))
+    await tick(ctx)
+    expect(reads(chain, 'getOrder')).toEqual(new Set([1]))
+    expect(chain.sent.map((s) => s.fn)).toEqual(['expireOrder'])
+  })
+
+  test('a full pass reads everything once in a while, so closed orders leave the set', async () => {
+    setSystemTime(new Date('2026-12-19T10:00:00Z'))
+    const { chain, ctx } = filtered({ fullScanMs: 60_000 })
+    chain.prices.set(TOKEN.toLowerCase(), PRICE)
+    chain.addOrder(1n, { orderType: LIMIT, side: SELL, triggerPrice: 2000n * WAD }, farCheck)
+    await tick(ctx)
+    // Someone cancels it. The keeper does not look until the next full pass.
+    chain.orders.set(1n, order({ status: 2, orderType: LIMIT, side: SELL, triggerPrice: 2000n * WAD }))
+    setSystemTime(new Date('2026-12-19T10:00:30Z'))
+    chain.polled.length = 0
+    await tick(ctx)
+    expect(chain.polled).toEqual([])
+    expect([...ctx.openOrders]).toEqual([1n])
+    setSystemTime(new Date('2026-12-19T10:01:05Z'))
+    await tick(ctx)
+    expect(reads(chain, 'getOrder')).toEqual(new Set([1]))
+    expect([...ctx.openOrders]).toEqual([])
+    expect(ctx.orderMeta?.has(1n)).toBe(false)
+  })
+
+  test('the price is read only for orders the filter could skip', async () => {
+    const { chain, ctx } = filtered()
+    chain.prices.set(TOKEN.toLowerCase(), PRICE)
+    chain.addOrder(1n, { orderType: STOP_LIMIT, triggerPrice: 500n * WAD }, farCheck)
+    chain.addOrder(2n, { orderType: TRAILING, peakPrice: PRICE }, farCheck)
+    await tick(ctx)
+    chain.multicalls.length = 0
+    await tick(ctx)
+    expect(chain.multicalls.filter((n) => n === 'currentPrice')).toEqual([])
+    chain.addOrder(3n, { orderType: LIMIT, side: SELL, triggerPrice: 2000n * WAD }, farCheck)
+    await tick(ctx)
+    chain.multicalls.length = 0
+    await tick(ctx)
+    expect(chain.multicalls.filter((n) => n === 'currentPrice')).toHaveLength(1)
+  })
+
+  test('orders with nothing remembered yet (a restart, or just found) are read until they are known', async () => {
+    const { chain, ctx } = filtered()
+    chain.prices.set(TOKEN.toLowerCase(), PRICE)
+    chain.addOrder(1n, { orderType: LIMIT, side: SELL, triggerPrice: 2000n * WAD }, farCheck)
+    // The first tick finds the order (one read) and reads it to decide what to do (a second).
+    await tick(ctx)
+    await tick(ctx)
+    expect(chain.polled.filter((p) => p === 'getOrder:1')).toHaveLength(2)
+    ctx.orderMeta?.clear()
+    await tick(ctx)
+    expect(chain.polled.filter((p) => p === 'getOrder:1')).toHaveLength(3)
+    await tick(ctx)
+    expect(chain.polled.filter((p) => p === 'getOrder:1')).toHaveLength(3)
+  })
+
+  test('with the filter off every open order is read every tick, as before', async () => {
+    const { chain, ctx } = rig({ batch: false })
+    chain.prices.set(TOKEN.toLowerCase(), PRICE)
+    chain.addOrder(1n, { orderType: LIMIT, side: SELL, triggerPrice: 2000n * WAD }, farCheck)
+    await tick(ctx)
+    await tick(ctx)
+    await tick(ctx)
+    // One read when it is found, then one in each tick.
+    expect(chain.polled.filter((p) => p === 'getOrder:1')).toHaveLength(4)
+    expect(chain.multicalls.includes('currentPrice')).toBe(false)
+  })
+
+  test('the skipped orders are counted, and one price is read per token however many orders it has', async () => {
+    const { chain, ctx } = await afterFirstPass(20)
+    const before = snap()
+    chain.multicalls.length = 0
+    await tick(ctx)
+    expect(diff(before, 'prefilterSkipped')).toBe(20)
+    expect(chain.multicalls.filter((n) => n === 'currentPrice')).toHaveLength(1)
+  })
+
+  test('an active plan is not read until it is due, and a paused plan is read every tick', async () => {
+    setSystemTime(new Date('2026-12-19T10:00:00Z'))
+    const { chain, ctx } = filtered()
+    chain.addDca(1n, { status: 0, nextExecution: nowSec() + 3600 }, [true, 0, 0n, 0n])
+    chain.addDca(2n, { status: 1, nextExecution: nowSec() + 3600 }, [false, 1, 0n, 0n])
+    chain.addDca(3n, { status: 0, nextExecution: nowSec() + 864_000 }, [false, 2, 0n, 0n])
+    await tick(ctx)
+    // The first pass read both and found plan 1 not due: the fake chain does not know the time, so it says "executable" to prove it
+    // is not asked.
+    chain.polled.length = 0
+    chain.sent.length = 0
+    setSystemTime(new Date('2026-12-19T10:10:00Z'))
+    const before = snap()
+    await tick(ctx)
+    expect(reads(chain, 'getDca')).toEqual(new Set([2]))
+    expect(chain.sent).toEqual([])
+    expect(diff(before, 'prefilterSkipped')).toBe(2)
+    // Plan 1 is due and is read. Plan 3 is not due, but this tick is the full pass, which reads everything.
+    setSystemTime(new Date('2026-12-19T11:00:05Z'))
+    chain.polled.length = 0
+    await tick(ctx)
+    expect(reads(chain, 'getDca')).toEqual(new Set([1, 2, 3]))
+    expect(chain.sent.map((s) => [s.fn, s.args[0]])).toEqual([['executeDca', 1n]])
   })
 })
 

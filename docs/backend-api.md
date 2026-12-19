@@ -36,7 +36,7 @@ Two kinds of credential open `/admin/*`: the `ADMIN_TOKEN` bearer (break-glass) 
 | `POST /admin/auth/login` | Body `{ address, nonce, signature }`. Checks the signature against the stored message and returns `{ token, address, expiresAt }` (8 hours). A wallet that is not an admin and a wallet whose signature does not match get the same `401 SIGNATURE_INVALID` with the same message. A challenge works once and expires after 5 minutes. The same origin check applies (`403`) |
 | `POST /admin/auth/logout` | Ends the session |
 | `GET /admin/session` | `{ kind: 'wallet' or 'token', address, expiresAt }` for a valid credential |
-| `GET /admin/platform/stats?days=30&users=100` | Statistics from the indexer (see [admin-panel.md](admin-panel.md)). `503 INDEXER_DISABLED` without the indexer. Cached 20 s |
+| `GET /admin/platform/stats?days=30&users=100` | Statistics from the indexer (see [admin-panel.md](admin-panel.md)): a running total read in pages, so a long history costs a first read once and then about 15 ms. `503 INDEXER_DISABLED` without the indexer. Cached 20 s |
 | `GET /admin/secrets` | Which API keys are set and where from (`admin`, `env`, `none`) plus the last four characters of keys saved here. Never the key |
 | `PUT /admin/secrets/<NAME>` | Body `{ value }`. Saves an encrypted key. `409 SECRETS_DISABLED` without `SECRETS_ENCRYPTION_KEY`. Names: `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `AGENT_LLM_API_KEY`, `ZEROEX_API_KEY` |
 | `DELETE /admin/secrets/<NAME>` | Removes a saved key; the environment value, if any, is used again |

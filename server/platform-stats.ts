@@ -115,193 +115,263 @@ interface Acc {
   lastSeen: number
 }
 
-export function computePlatformStats(
-  events: readonly EventLite[],
-  swaps: readonly SwapLite[],
-  opts: { usdc: string; feeBps: number | null; nowSec: number; days: number; topUsers: number },
-): PlatformStats {
-  const usdc = opts.usdc.toLowerCase()
-  // A chain clock a little ahead of this machine's must not push recent trades out of the window.
-  let latest = opts.nowSec
-  for (const e of events) if (e.blockTime > latest) latest = e.blockTime
-  for (const s of swaps) if (s.blockTime > latest) latest = s.blockTime
-  const nowSec = latest
-  const users = new Map<string, Acc>()
-  const touch = (address: string | null, t: number): Acc | null => {
+/** The recent list is cut back to this many once it has grown to RECENT_TRIM, so it never holds more than a few dozen items. */
+const RECENT_KEEP = 25
+const RECENT_TRIM = 200
+/** The fee wallet check looks at a few dozen tokens, so the sets of tokens seen stop growing at this size. */
+const TOKEN_KEEP = 200
+
+/**
+ * The platform numbers as a running total: events and swaps are added one at a time and the answer is read when it is wanted, so a
+ * history of any length is never held in memory (M2-1). Per-wallet totals, per-day volume and a few counters are all it keeps.
+ *
+ * The rules are the ones the earlier all-in-memory version used. Two things differ by design: an order's side is remembered from its
+ * OrderCreated event (so events must arrive in time order, which the chain guarantees for one order), and with `pruneSides` it is
+ * forgotten again when the order ends, which keeps memory to the open orders. The fee estimate depends on the swap fee rate, so a
+ * running total is only valid for the rate it was built with: change the rate and build a new one.
+ */
+export class PlatformAccumulator {
+  private readonly usdc: string
+  private readonly feeBps: number | null
+  private readonly pruneSides: boolean
+  private readonly users = new Map<string, Acc>()
+  private readonly sideOf = new Map<string, number>()
+  private readonly series = new Map<string, { order: bigint; dca: bigint; swap: bigint; trades: number }>()
+  private readonly orders = { created: 0, filled: 0, cancelled: 0, expired: 0, open: 0, byType: {} as Record<string, number> }
+  private readonly dca = { plans: 0, runs: 0, active: 0 }
+  private dcaCancelled = 0
+  private dcaCompleted = 0
+  private orderVol = 0n
+  private dcaVol = 0n
+  private swapVol = 0n
+  private keeperUsdc = 0n
+  private keeperOther = 0
+  private protocolUsdc = 0n
+  private protocolOther = 0
+  private swapCount = 0
+  private swapsValued = 0
+  private feeEstimate = 0n
+  private feeNotValued = 0
+  private latest = 0
+  private recent: ActivityItem[] = []
+  /** Tokens the platform has seen as the sold side of a swap or as the token of a protocol fee, for the fee wallet's balance check. */
+  readonly swapSellTokens = new Set<string>()
+  readonly feeTokens = new Set<string>()
+
+  constructor(opts: { usdc: string; feeBps: number | null; pruneSides?: boolean }) {
+    this.usdc = opts.usdc.toLowerCase()
+    this.feeBps = opts.feeBps
+    this.pruneSides = opts.pruneSides ?? false
+  }
+
+  /** How many events and swaps this total holds (for the admin status line). */
+  get size(): { events: number; swaps: number; users: number; openOrders: number } {
+    return { events: this.orders.created + this.orders.filled + this.orders.cancelled + this.orders.expired + this.dca.plans + this.dca.runs, swaps: this.swapCount, users: this.users.size, openOrders: this.sideOf.size }
+  }
+
+  private touch(address: string | null, t: number): Acc | null {
     if (!address) return null
     const a = address.toLowerCase()
-    let u = users.get(a)
+    let u = this.users.get(a)
     if (!u) {
       u = { address: a, orders: 0, filled: 0, dcaPlans: 0, dcaRuns: 0, swaps: 0, volume: 0n, firstSeen: t, lastSeen: t }
-      users.set(a, u)
+      this.users.set(a, u)
     }
     if (t < u.firstSeen) u.firstSeen = t
     if (t > u.lastSeen) u.lastSeen = t
     return u
   }
 
-  // Which side each order is on decides which leg is USDC. Created events come before executions in time, not in row order.
-  const sideOf = new Map<string, number>()
-  for (const e of events) {
-    if (e.name !== 'OrderCreated' || e.itemId === null) continue
-    const side = num((e.args.params as { side?: unknown } | undefined)?.side)
-    if (side !== null) sideOf.set(e.itemId, side)
-  }
-
-  const dayStart = nowSec - (nowSec % 86_400) - (opts.days - 1) * 86_400
-  const series = new Map<string, { order: bigint; dca: bigint; swap: bigint; trades: number }>()
-  for (let i = 0; i < opts.days; i++) series.set(dayOf(dayStart + i * 86_400), { order: 0n, dca: 0n, swap: 0n, trades: 0 })
-  const bump = (t: number, kind: 'order' | 'dca' | 'swap', units: bigint) => {
-    const d = series.get(dayOf(t))
-    if (!d) return
+  private bump(t: number, kind: 'order' | 'dca' | 'swap', units: bigint): void {
+    const key = dayOf(t)
+    let d = this.series.get(key)
+    if (!d) {
+      d = { order: 0n, dca: 0n, swap: 0n, trades: 0 }
+      this.series.set(key, d)
+    }
     d[kind] += units
     d.trades += 1
   }
 
-  const orders = { created: 0, filled: 0, cancelled: 0, expired: 0, open: 0, byType: {} as Record<string, number> }
-  const dca = { plans: 0, runs: 0, active: 0 }
-  let dcaCancelled = 0
-  let dcaCompleted = 0
-  let orderVol = 0n
-  let dcaVol = 0n
-  let swapVol = 0n
-  let keeperUsdc = 0n
-  let keeperOther = 0
-  let protocolUsdc = 0n
-  let protocolOther = 0
-  const recent: ActivityItem[] = []
-  const note = (item: ActivityItem) => recent.push(item)
+  private note(item: ActivityItem): void {
+    this.recent.push(item)
+    if (this.recent.length >= RECENT_TRIM) this.recent = this.recent.sort((x, y) => y.time - x.time).slice(0, RECENT_KEEP)
+  }
 
-  for (const e of events) {
-    const u = touch(e.owner, e.blockTime)
+  /** Remembers which side an order is on. Called by addEvent; a caller that adds events out of order can call it for every OrderCreated first. */
+  noteSide(e: EventLite): void {
+    if (e.name !== 'OrderCreated' || e.itemId === null) return
+    const side = num((e.args.params as { side?: unknown } | undefined)?.side)
+    if (side !== null) this.sideOf.set(e.itemId, side)
+  }
+
+  addEvent(e: EventLite): void {
+    if (e.blockTime > this.latest) this.latest = e.blockTime
+    const u = this.touch(e.owner, e.blockTime)
     switch (e.name) {
       case 'OrderCreated': {
-        orders.created += 1
+        this.noteSide(e)
+        this.orders.created += 1
         if (u) u.orders += 1
         const t = num((e.args.params as { orderType?: unknown } | undefined)?.orderType)
         const label = t !== null && ORDER_TYPES[t] ? ORDER_TYPES[t] : 'Other'
-        orders.byType[label] = (orders.byType[label] ?? 0) + 1
-        note({ kind: 'order_created', owner: e.owner, txHash: e.txHash, time: e.blockTime, usdcUnits: null })
+        this.orders.byType[label] = (this.orders.byType[label] ?? 0) + 1
+        this.note({ kind: 'order_created', owner: e.owner, txHash: e.txHash, time: e.blockTime, usdcUnits: null })
         break
       }
       case 'OrderExecuted': {
-        orders.filled += 1
+        this.orders.filled += 1
         if (u) u.filled += 1
-        const side = e.itemId === null ? undefined : sideOf.get(e.itemId)
+        const side = e.itemId === null ? undefined : this.sideOf.get(e.itemId)
+        if (this.pruneSides && e.itemId !== null) this.sideOf.delete(e.itemId)
         const fee = big(e.args.keeperFee)
         let leg: bigint | null = null
         if (side === 0) {
           leg = big(e.args.amountIn)
-          keeperOther += fee > 0n ? 1 : 0
+          this.keeperOther += fee > 0n ? 1 : 0
         } else if (side === 1) {
           leg = big(e.args.net) + fee
-          keeperUsdc += fee
+          this.keeperUsdc += fee
         }
         if (leg !== null) {
-          orderVol += leg
+          this.orderVol += leg
           if (u) u.volume += leg
-          bump(e.blockTime, 'order', leg)
+          this.bump(e.blockTime, 'order', leg)
         }
-        note({ kind: 'order_filled', owner: e.owner, txHash: e.txHash, time: e.blockTime, usdcUnits: leg === null ? null : leg.toString() })
+        this.note({ kind: 'order_filled', owner: e.owner, txHash: e.txHash, time: e.blockTime, usdcUnits: leg === null ? null : leg.toString() })
         break
       }
       case 'KeeperFlatFeePaid':
         // Flat keeper fee, always USDC, paid to the wallet that ran the execution.
-        keeperUsdc += big(e.args.amount)
+        this.keeperUsdc += big(e.args.amount)
         break
       case 'PlatformFeePaid': {
         const amount = big(e.args.amount)
-        if (String(e.args.token ?? '').toLowerCase() === usdc) protocolUsdc += amount
-        else if (amount > 0n) protocolOther += 1
+        const token = String(e.args.token ?? '')
+        if (token && this.feeTokens.size < TOKEN_KEEP) this.feeTokens.add(token)
+        if (token.toLowerCase() === this.usdc) this.protocolUsdc += amount
+        else if (amount > 0n) this.protocolOther += 1
         break
       }
       case 'OrderCancelled':
-        orders.cancelled += 1
+        this.orders.cancelled += 1
+        if (this.pruneSides && e.itemId !== null) this.sideOf.delete(e.itemId)
         break
       case 'OrderExpired':
-        orders.expired += 1
+        this.orders.expired += 1
+        if (this.pruneSides && e.itemId !== null) this.sideOf.delete(e.itemId)
         break
       case 'DcaCreated':
-        dca.plans += 1
+        this.dca.plans += 1
         if (u) u.dcaPlans += 1
-        note({ kind: 'dca_created', owner: e.owner, txHash: e.txHash, time: e.blockTime, usdcUnits: null })
+        this.note({ kind: 'dca_created', owner: e.owner, txHash: e.txHash, time: e.blockTime, usdcUnits: null })
         break
       case 'DcaExecuted': {
-        dca.runs += 1
+        this.dca.runs += 1
         if (u) u.dcaRuns += 1
         const leg = big(e.args.amountIn)
-        dcaVol += leg
+        this.dcaVol += leg
         if (u) u.volume += leg
-        if (big(e.args.keeperFee) > 0n) keeperOther += 1
-        bump(e.blockTime, 'dca', leg)
-        note({ kind: 'dca_run', owner: e.owner, txHash: e.txHash, time: e.blockTime, usdcUnits: leg.toString() })
+        if (big(e.args.keeperFee) > 0n) this.keeperOther += 1
+        this.bump(e.blockTime, 'dca', leg)
+        this.note({ kind: 'dca_run', owner: e.owner, txHash: e.txHash, time: e.blockTime, usdcUnits: leg.toString() })
         break
       }
       case 'DcaCancelled':
-        dcaCancelled += 1
+        this.dcaCancelled += 1
         break
       case 'DcaCompleted':
-        dcaCompleted += 1
+        this.dcaCompleted += 1
         break
     }
   }
 
-  let swapsValued = 0
-  let feeEstimate = 0n
-  let feeNotValued = 0
-  for (const s of swaps) {
-    const u = touch(s.owner, s.blockTime)
+  addSwap(s: SwapLite): void {
+    if (s.blockTime > this.latest) this.latest = s.blockTime
+    this.swapCount += 1
+    const u = this.touch(s.owner, s.blockTime)
     if (u) u.swaps += 1
+    if (s.sellToken && this.swapSellTokens.size < TOKEN_KEEP) this.swapSellTokens.add(s.sellToken)
     let leg: bigint | null = null
-    if (s.sellToken.toLowerCase() === usdc) {
+    if (s.sellToken.toLowerCase() === this.usdc) {
       leg = big(s.sellAmount)
-      if (opts.feeBps) feeEstimate += (leg * BigInt(opts.feeBps)) / 10_000n
-    } else if (s.buyToken.toLowerCase() === usdc) {
+      if (this.feeBps) this.feeEstimate += (leg * BigInt(this.feeBps)) / 10_000n
+    } else if (s.buyToken.toLowerCase() === this.usdc) {
       leg = big(s.buyAmount)
       // Bought with the fee on the output: the stored amount is net, so the fee is net * bps / (1 - bps).
-      if (opts.feeBps) feeEstimate += (leg * BigInt(opts.feeBps)) / BigInt(10_000 - opts.feeBps)
+      if (this.feeBps) this.feeEstimate += (leg * BigInt(this.feeBps)) / BigInt(10_000 - this.feeBps)
     }
     // The fee is only taken in USDC. A swap with no USDC side pays no fee.
-    if (opts.feeBps && leg === null) feeNotValued += 1
+    if (this.feeBps && leg === null) this.feeNotValued += 1
     if (leg !== null) {
-      swapsValued += 1
-      swapVol += leg
+      this.swapsValued += 1
+      this.swapVol += leg
       if (u) u.volume += leg
-      bump(s.blockTime, 'swap', leg)
+      this.bump(s.blockTime, 'swap', leg)
     }
-    note({ kind: 'swap', owner: s.owner, txHash: s.txHash, time: s.blockTime, usdcUnits: leg === null ? null : leg.toString() })
+    this.note({ kind: 'swap', owner: s.owner, txHash: s.txHash, time: s.blockTime, usdcUnits: leg === null ? null : leg.toString() })
   }
 
-  orders.open = Math.max(0, orders.created - orders.filled - orders.cancelled - orders.expired)
-  dca.active = Math.max(0, dca.plans - dcaCancelled - dcaCompleted)
-
-  const weekAgo = nowSec - 7 * 86_400
-  const all = [...users.values()]
-  const topUsers = all
-    .sort((a, b) => (a.volume === b.volume ? b.lastSeen - a.lastSeen : a.volume < b.volume ? 1 : -1))
-    .slice(0, opts.topUsers)
-    .map((u): UserStat => ({ address: u.address, orders: u.orders, filled: u.filled, dcaPlans: u.dcaPlans, dcaRuns: u.dcaRuns, swaps: u.swaps, volumeUnits: u.volume.toString(), firstSeen: u.firstSeen, lastSeen: u.lastSeen }))
-
-  return {
-    decimals: USDC_DECIMALS,
-    users: { total: all.length, active7d: all.filter((u) => u.lastSeen >= weekAgo).length, new7d: all.filter((u) => u.firstSeen >= weekAgo).length },
-    orders,
-    dca,
-    swaps: { count: swaps.length, valued: swapsValued },
-    volumeUnits: { total: (orderVol + dcaVol + swapVol).toString(), orders: orderVol.toString(), dca: dcaVol.toString(), swaps: swapVol.toString() },
-    fees: {
-      swapFeeBps: opts.feeBps,
-      swapFeeEstimateUnits: feeEstimate.toString(),
-      swapsFeeNotValued: feeNotValued,
-      keeperFeeUsdcUnits: keeperUsdc.toString(),
-      keeperFeeOtherTokenCount: keeperOther,
-      protocolFeeUsdcUnits: protocolUsdc.toString(),
-      protocolFeeOtherTokenCount: protocolOther,
-    },
-    days: [...series].map(([date, d]) => ({ date, orderUnits: d.order.toString(), dcaUnits: d.dca.toString(), swapUnits: d.swap.toString(), totalUnits: (d.order + d.dca + d.swap).toString(), trades: d.trades })),
-    topUsers,
-    recent: recent.sort((a, b) => b.time - a.time).slice(0, 25),
+  /** The numbers as of `nowSec`. Cheap to call: it reads the running totals and sorts the wallets once. */
+  result(opts: { nowSec: number; days: number; topUsers: number }): PlatformStats {
+    // A chain clock a little ahead of this machine's must not push recent trades out of the window.
+    const nowSec = Math.max(opts.nowSec, this.latest)
+    const dayStart = nowSec - (nowSec % 86_400) - (opts.days - 1) * 86_400
+    const days: DayPoint[] = []
+    for (let i = 0; i < opts.days; i++) {
+      const date = dayOf(dayStart + i * 86_400)
+      const d = this.series.get(date) ?? { order: 0n, dca: 0n, swap: 0n, trades: 0 }
+      days.push({ date, orderUnits: d.order.toString(), dcaUnits: d.dca.toString(), swapUnits: d.swap.toString(), totalUnits: (d.order + d.dca + d.swap).toString(), trades: d.trades })
+    }
+    const orders = { ...this.orders, byType: { ...this.orders.byType }, open: Math.max(0, this.orders.created - this.orders.filled - this.orders.cancelled - this.orders.expired) }
+    const dca = { ...this.dca, active: Math.max(0, this.dca.plans - this.dcaCancelled - this.dcaCompleted) }
+    const weekAgo = nowSec - 7 * 86_400
+    const all = [...this.users.values()]
+    let active7d = 0
+    let new7d = 0
+    for (const u of all) {
+      if (u.lastSeen >= weekAgo) active7d += 1
+      if (u.firstSeen >= weekAgo) new7d += 1
+    }
+    const topUsers = all
+      .sort((a, b) => (a.volume === b.volume ? b.lastSeen - a.lastSeen : a.volume < b.volume ? 1 : -1))
+      .slice(0, opts.topUsers)
+      .map((u): UserStat => ({ address: u.address, orders: u.orders, filled: u.filled, dcaPlans: u.dcaPlans, dcaRuns: u.dcaRuns, swaps: u.swaps, volumeUnits: u.volume.toString(), firstSeen: u.firstSeen, lastSeen: u.lastSeen }))
+    return {
+      decimals: USDC_DECIMALS,
+      users: { total: all.length, active7d, new7d },
+      orders,
+      dca,
+      swaps: { count: this.swapCount, valued: this.swapsValued },
+      volumeUnits: { total: (this.orderVol + this.dcaVol + this.swapVol).toString(), orders: this.orderVol.toString(), dca: this.dcaVol.toString(), swaps: this.swapVol.toString() },
+      fees: {
+        swapFeeBps: this.feeBps,
+        swapFeeEstimateUnits: this.feeEstimate.toString(),
+        swapsFeeNotValued: this.feeNotValued,
+        keeperFeeUsdcUnits: this.keeperUsdc.toString(),
+        keeperFeeOtherTokenCount: this.keeperOther,
+        protocolFeeUsdcUnits: this.protocolUsdc.toString(),
+        protocolFeeOtherTokenCount: this.protocolOther,
+      },
+      days,
+      topUsers,
+      recent: [...this.recent].sort((a, b) => b.time - a.time).slice(0, RECENT_KEEP),
+    }
   }
+}
+
+/** All the events and swaps at once. The same numbers as feeding them to a PlatformAccumulator, whatever the order of the events. */
+export function computePlatformStats(
+  events: readonly EventLite[],
+  swaps: readonly SwapLite[],
+  opts: { usdc: string; feeBps: number | null; nowSec: number; days: number; topUsers: number },
+): PlatformStats {
+  const acc = new PlatformAccumulator({ usdc: opts.usdc, feeBps: opts.feeBps })
+  // Which side each order is on decides which leg is USDC. Created events come before executions in time, not in row order.
+  for (const e of events) acc.noteSide(e)
+  for (const e of events) acc.addEvent(e)
+  for (const s of swaps) acc.addSwap(s)
+  return acc.result({ nowSec: opts.nowSec, days: opts.days, topUsers: opts.topUsers })
 }
 
 export type UserSort = 'volume' | 'recent' | 'newest' | 'orders' | 'swaps'

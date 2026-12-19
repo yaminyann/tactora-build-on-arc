@@ -52,6 +52,10 @@ All read endpoints return `503 INDEXER_DISABLED` when the indexer is off, and ho
 | `GET /stats` | Cursor, head, lag in blocks, event counts per name, swap count |
 | `POST /swaps` `{ "chainId": 5042002, "hash": "0x.." }` | Report a confirmed market swap |
 
+**Schema.** The tables are built by numbered steps (`MIGRATIONS` in `server/indexer/db.ts`, version kept in `meta`); see "Change the database schema" in [operations.md](operations.md). On Postgres `block_number` and `block_time` are `bigint` since step 8, which the driver returns as text, so every reader converts them with `Number()`; a new query that reads them must do the same.
+
+**Platform statistics.** The admin Statistics page reads events by `(block_time, block_number, log_index)` and swaps by `(block_time, tx_hash)`, 5,000 rows at a time, through the indexes `events_stream` and `swaps_time` (schema version 7). It reads the whole history once and afterwards only the last two hours (`server/platform-feed.ts`, see [admin-panel.md](admin-panel.md)). The first start on a large database creates the two indexes, which took about a second for 1.2 million rows on SQLite (not timed on Postgres, where building an index holds a lock on the table meanwhile).
+
 **Paging.** `page` starts at 1, `limit` defaults to 20 and is at most 50; a page past the end returns the last page. Reads use the indexes on `(owner, block_time desc)` and `(name, block_time desc)` for events and `(owner, block_time desc)` for swaps (schema version 4). Fees come from the `PlatformFeePaid` and `KeeperFlatFeePaid` events of the filling transaction. A transaction that filled several orders cannot be split between them, so those rows report `feeNote: "batched"` with no fee, and a market swap reports `feeNote: "in-price"`. Gas is read from the receipt for the rows on the page and cached; a missing receipt gives `null`.
 
 `GET /health` includes an `indexer` block (cursor, head, `lagBlocks`, last error; the raw error is shown only to operators).
