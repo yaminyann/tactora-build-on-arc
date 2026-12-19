@@ -199,6 +199,8 @@ export const metrics = {
     txFailed: 0,
     /** Transactions sent again with a higher fee because the first was not mined in time. */
     txReplaced: 0,
+    /** Open orders and plans not read in a tick because their trigger or due time is far off (keeper-prefilter.ts). */
+    prefilterSkipped: 0,
     consecutiveTickErrors: 0,
     /** Keeper wallet balance in whole USDC, or -1 until first read. */
     balanceUsdc: -1,

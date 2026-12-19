@@ -36,6 +36,7 @@ import { redisSnapshotStore, restoreState, SnapshotSaver, sweepDone, takeSweepSp
 import { redisConfigured } from './redis'
 import { redactSecrets } from './security'
 import { confirmOrReplace, replaceBumpPercent } from './keeper-send'
+import { dcaNotDue, farFromTrigger, skippableType, type OrderMeta } from './keeper-prefilter'
 import harness from '../src/trading/testnet-harness.json'
 import { NETS, ordersAddressFor, parseNetKey, wsUrlFor, type NetKey } from './networks'
 
@@ -136,6 +137,8 @@ interface OrderLite {
   maxSlippageBps: number
   amountIn: bigint
   triggerPrice: bigint
+  /** Upper target of an OCO order, the limit of a stop-limit. */
+  limitPrice?: bigint
   peakPrice: bigint
 }
 
@@ -145,6 +148,8 @@ interface DcaLite {
   maxSlippageBps: number
   amountPerBuy: bigint
   budgetRemaining: bigint
+  /** When the next run is due (unix seconds). */
+  nextExecution?: number
 }
 
 type Check = readonly [boolean, number, bigint, bigint]
@@ -190,6 +195,17 @@ export interface Ctx {
   batchMax: number
   /** How long to wait for a sent transaction to be mined before looking at it again (ms). */
   confirmMs: number
+  /**
+   * Skip reading open orders whose token price is more than this many bps from their trigger, and plans that are not due yet
+   * (keeper-prefilter.ts, M2-3). Undefined reads every open order every tick.
+   */
+  prefilterBandBps?: number
+  /** With the filter on, every this many ms everything is read once, which also drops closed orders from the set. */
+  fullScanMs?: number
+  lastFullScanAt?: number
+  /** What is known of each open order that cannot change, and when each active plan is next due. Filled as they are read. */
+  orderMeta?: Map<bigint, OrderMeta>
+  dcaNext?: Map<bigint, number>
   /** A transaction still out of a block after that wait is sent again with fees raised by this percent. 0 never replaces. */
   replaceBumpPercent: number
   /** Quote source. Default: the process-wide gateway. */
@@ -293,6 +309,10 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     batch: process.env.KEEPER_USE_BATCH === 'false' ? false : undefined,
     batchMax: envInt('KEEPER_BATCH_MAX', 10, 2, 50),
     confirmMs: envInt('KEEPER_CONFIRM_TIMEOUT_MS', 60_000, 1_000, 600_000),
+    prefilterBandBps: process.env.KEEPER_PREFILTER === 'false' ? undefined : envInt('KEEPER_PREFILTER_BAND_BPS', 50, 0, 5_000),
+    fullScanMs: envInt('KEEPER_FULL_SCAN_MS', 300_000, 10_000, 3_600_000),
+    orderMeta: new Map(),
+    dcaNext: new Map(),
     replaceBumpPercent: replaceBumpPercent(process.env.KEEPER_REPLACE_BUMP_PERCENT),
   }
   status.network = mainnet ? 'arc' : 'arc-testnet'
@@ -534,10 +554,12 @@ function forgetOrders(ctx: Ctx, kind: 'orders' | 'plans', next: bigint): void {
     ctx.orderCursor = 1n
     ctx.openOrders.clear()
     ctx.retryOrders.clear()
+    ctx.orderMeta?.clear()
   } else {
     ctx.dcaCursor = 1n
     ctx.openDcas.clear()
     ctx.retryDcas.clear()
+    ctx.dcaNext?.clear()
   }
   ctx.sweep = undefined
   status.historyCheck = null
@@ -601,6 +623,31 @@ interface Candidate {
   buyToken: Address
   sellAmount: bigint
   slippageBps: number
+}
+
+/**
+ * The oracle price of each token that has an open order the filter could skip: one call per token, however many orders it has.
+ * A price that cannot be read is left out, and the orders of that token are read as usual.
+ */
+async function readPrices(ctx: Ctx): Promise<Map<string, bigint>> {
+  const out = new Map<string, bigint>()
+  const bases = new Set<string>()
+  for (const id of ctx.openOrders) {
+    const m = ctx.orderMeta?.get(id)
+    if (m && skippableType(m.orderType)) bases.add(m.base.toLowerCase())
+  }
+  for (const part of chunk([...bases], ORDER_BATCH * 2)) {
+    try {
+      const res = await multi<readonly [bigint, bigint]>(ctx, part.map((b) => ({ functionName: 'currentPrice', args: [b] })))
+      part.forEach((b, i) => {
+        const r = res[i]
+        if (r && r[0] > 0n) out.set(b, r[0])
+      })
+    } catch {
+      // The reads below will go on as if there were no filter.
+    }
+  }
+  return out
 }
 
 /** One pass: read what changed, decide what is actionable, send the transactions. Exported so tests can drive it with a fake chain. */
@@ -668,11 +715,33 @@ export async function tick(ctx: Ctx) {
   const maintenance: { fn: 'expireOrder' | 'activateStop' | 'pokeTrailing'; id: bigint }[] = []
   const candidates: Candidate[] = []
 
-  // 2. Refresh open orders in batches: [getOrder, checkOrder] per id.
+  // 2. Refresh open orders in batches: [getOrder, checkOrder] per id. With the filter on, an order whose token price is far from its
+  // trigger is not read (see keeper-prefilter.ts); one pass in every fullScanMs reads them all.
+  const band = ctx.prefilterBandBps
+  const filterOn = band !== undefined
+  const fullPass = !filterOn || nowKey - (ctx.lastFullScanAt ?? 0) >= (ctx.fullScanMs ?? 300_000)
+  if (filterOn && fullPass) ctx.lastFullScanAt = nowKey
+  if (filterOn) {
+    ctx.orderMeta ??= new Map()
+    ctx.dcaNext ??= new Map()
+  }
+  const prices = filterOn && !fullPass ? await readPrices(ctx) : null
+  const nowSecNum = Number(now)
   const dueOrders = [...ctx.openOrders].filter((id) => {
     const ready = ctx.backoff.ready(`o${id}`, nowKey)
-    if (!ready) metrics.keeper.skippedBackoff += 1
-    return ready
+    if (!ready) {
+      metrics.keeper.skippedBackoff += 1
+      return false
+    }
+    if (prices && band !== undefined) {
+      const m = ctx.orderMeta?.get(id)
+      const price = m ? prices.get(m.base.toLowerCase()) : undefined
+      if (m && price !== undefined && farFromTrigger(m, price, band, nowSecNum)) {
+        metrics.keeper.prefilterSkipped += 1
+        return false
+      }
+    }
+    return true
   })
   for (const ids of chunk(dueOrders, ORDER_BATCH)) {
     const res = await multi<OrderLite | Check>(ctx, ids.flatMap((id) => [{ functionName: 'getOrder', args: [id] }, { functionName: 'checkOrder', args: [id] }]))
@@ -687,9 +756,11 @@ export async function tick(ctx: Ctx) {
       const [executable, , price18] = checked
       if (o.status !== OPEN) {
         ctx.openOrders.delete(id)
+        ctx.orderMeta?.delete(id)
         ctx.backoff.clear(`o${id}`)
         return
       }
+      ctx.orderMeta?.set(id, { orderType: o.orderType, side: o.side, expiry: o.expiry, triggerPrice: o.triggerPrice, limitPrice: o.limitPrice ?? 0n, base: o.base })
       if (now >= BigInt(o.expiry)) {
         maintenance.push({ fn: 'expireOrder', id })
         return
@@ -706,8 +777,16 @@ export async function tick(ctx: Ctx) {
   // 3. Refresh open DCA plans.
   const dueDcas = [...ctx.openDcas].filter((id) => {
     const ready = ctx.backoff.ready(`d${id}`, nowKey)
-    if (!ready) metrics.keeper.skippedBackoff += 1
-    return ready
+    if (!ready) {
+      metrics.keeper.skippedBackoff += 1
+      return false
+    }
+    const next = filterOn && !fullPass ? ctx.dcaNext?.get(id) : undefined
+    if (next !== undefined && dcaNotDue(next, nowSecNum)) {
+      metrics.keeper.prefilterSkipped += 1
+      return false
+    }
+    return true
   })
   for (const ids of chunk(dueDcas, ORDER_BATCH)) {
     const res = await multi<DcaLite | Check>(ctx, ids.flatMap((id) => [{ functionName: 'getDca', args: [id] }, { functionName: 'checkDca', args: [id] }]))
@@ -721,9 +800,13 @@ export async function tick(ctx: Ctx) {
       const [executable] = checked
       if (d.status > PAUSED_DCA) {
         ctx.openDcas.delete(id)
+        ctx.dcaNext?.delete(id)
         ctx.backoff.clear(`d${id}`)
         return
       }
+      // Only an active plan is skipped until it is due; a paused one is read as before.
+      if (d.status === ACTIVE_DCA && typeof d.nextExecution === 'number') ctx.dcaNext?.set(id, d.nextExecution)
+      else ctx.dcaNext?.delete(id)
       if (d.status !== ACTIVE_DCA || !executable) return
       const amountIn = d.amountPerBuy < d.budgetRemaining ? d.amountPerBuy : d.budgetRemaining
       candidates.push({ fn: 'executeDca', id, sellToken: quoteToken, buyToken: d.base, sellAmount: amountIn, slippageBps: d.maxSlippageBps })

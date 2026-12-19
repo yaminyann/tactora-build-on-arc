@@ -188,6 +188,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `KEEPER_REQUIRE_PROFIT` | `true` on mainnet, `false` on testnet | Skip executions whose expected keeper fee does not cover gas. Empty means the default |
 | `KEEPER_PROFIT_MARGIN_BPS`, `KEEPER_MIN_FEE_USDC_MICRO` | `0`, `0` | Extra margin over break-even; absolute minimum fee in millionths of a USDC |
 | `KEEPER_MIN_GAS_PRICE_GWEI` | `20` | Fee floor |
+| `KEEPER_PREFILTER`, `KEEPER_PREFILTER_BAND_BPS`, `KEEPER_FULL_SCAN_MS` | on, `50`, `300000` | Read only the orders near their trigger and the plans that are due (see "What the keeper reads" under Scaling); `KEEPER_PREFILTER=false` reads every open order every tick. The band is 0 to 5,000 bps; the full pass is 10 s to 1 h |
 | `KEEPER_CONFIRM_TIMEOUT_MS` | `60000` | How long a sent transaction is waited for (1,000 to 600,000) |
 | `KEEPER_REPLACE_BUMP_PERCENT` | `25` | A transaction still not in a block after that wait is sent once more with the same nonce and both fees raised by this percent, if the call would still succeed (10 to 300; `0` never replaces, the earlier behaviour). Counted as `arc_keeper_tx_total{result="replaced"}` |
 | `KEEPER_BACKOFF_BASE_MS`, `KEEPER_BACKOFF_MAX_MS` | `5000`, `60000` | Per-item retry backoff. Short on purpose: a stop-loss that missed a fill may fill seconds later |
@@ -369,12 +370,14 @@ Capacity worksheet:
 
 1. Decide the maximum open orders N and the latency L from trigger to attempt.
 2. Set `KEEPER_INTERVAL_MS` below L and check `keeper.lastTickMs` in `/metrics`.
-3. Reads per tick are about `ceil(N / 50) + 2` multicalls. Compare with your RPC provider's limits (see [rpc-scaling.md](rpc-scaling.md)).
+3. Reads per tick are about `ceil(M / 50) + T + 2` multicalls, where M is the number of open orders and plans that are near their trigger or due (the others are not read, see "What the keeper reads" below) and T is the number of tokens with an open order (one price call per 100 tokens, at least one). With the filter off, M is all of them. Compare with your RPC provider's limits (see [rpc-scaling.md](rpc-scaling.md)).
 4. Estimate peak triggers per tick T. Set `KEEPER_MAX_ACTIONS_PER_TICK` so the cap covers T per interval.
 5. Check that the quote providers' limits cover T quotes per interval plus user price traffic.
 6. Fund each keeper key with enough USDC for the gas of a full burst.
 
-Capacity limits that remain: the keeper scans order ids linearly from 1 on start (M2-2) and reads every open order each tick (M2-3); there is no open-order index by trigger price. These need code changes, and any contract change needs a new audit.
+Capacity limits that remain: the keeper reads every order near its trigger each tick (M2-3; the far ones are skipped), and the first pass after a start reads every open order once; there is no open-order index by trigger price. These need code changes, and any contract change needs a new audit.
+
+**What the keeper reads (M2-3).** Most of an order never changes (type, side, trigger prices, expiry, token), so after the first read the keeper remembers it, reads the oracle price of each token once per tick (`currentPrice`, one call per token whatever the number of orders) and reads an order again only when that price is within `KEEPER_PREFILTER_BAND_BPS` (50 = 0.5%) of its trigger or past it. This is exact, not a delay: the contract's `checkOrder` judges the trigger against the same price, so an order that is skipped would have answered "not triggered", and the contract still decides every execution. Always read: stop-limit and trailing stops (their activation and peak need poking whenever the price moves), orders of a type the keeper does not know, orders past their expiry (so `expireOrder` is sent), and orders whose token price could not be read. An active DCA plan is skipped until 10 s before its next run (that time only moves forward); a paused plan is read every tick. Every `KEEPER_FULL_SCAN_MS` (300 s) one pass reads everything, which also drops cancelled or filled orders from the set: until then the open-order count can include orders closed by their owners. `KEEPER_PREFILTER=false` returns to reading every open order every tick. Skipped items are counted in `arc_keeper_prefilter_skipped_total`.
 
 ## Day-two tasks
 

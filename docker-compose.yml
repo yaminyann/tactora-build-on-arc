@@ -97,6 +97,10 @@ x-keeper-env: &keeper-env
   KEEPER_STATE_SAVE_MS: ${KEEPER_STATE_SAVE_MS:-30000}
   KEEPER_HISTORY_CHECK_PER_TICK: ${KEEPER_HISTORY_CHECK_PER_TICK:-2}
   # A transaction not mined within the wait is sent again with the same nonce and fees raised by this percent (0 = never). See docs/operations.md.
+  # Read only orders near their trigger and plans that are due; a full pass every KEEPER_FULL_SCAN_MS. false reads everything every tick.
+  KEEPER_PREFILTER: ${KEEPER_PREFILTER:-true}
+  KEEPER_PREFILTER_BAND_BPS: ${KEEPER_PREFILTER_BAND_BPS:-50}
+  KEEPER_FULL_SCAN_MS: ${KEEPER_FULL_SCAN_MS:-300000}
   KEEPER_CONFIRM_TIMEOUT_MS: ${KEEPER_CONFIRM_TIMEOUT_MS:-60000}
   KEEPER_REPLACE_BUMP_PERCENT: ${KEEPER_REPLACE_BUMP_PERCENT:-25}
 
