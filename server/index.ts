@@ -79,6 +79,8 @@ import { createAdminApi, type VoiceState } from './admin-api'
 import { marketsView, probeSources } from './admin-markets'
 import { parseWalletReport, recordWalletReport } from './wallet-events'
 import { SettingsStore } from './admin-settings'
+import { DocSync, type DocHooks } from './shared-doc'
+import { SharedBudget, type Budget } from './shared-budget'
 import { parseCatalog, type CatalogModel } from './openrouter-catalog'
 import { pruneEvents, recordEvent, walletEventStats, type NewAgentEvent } from './agent-events'
 import { candidateTokens, feeWalletTokens, type FeeToken } from './fee-wallet'
@@ -167,8 +169,11 @@ function rpcProxyFor(net: NetKey): RpcProxy {
 const llmStore = new LlmConfigStore(`${process.env.DATA_DIR ?? './data'}/agent-llm.json`)
 const llmUsage = new UsageTracker()
 const shares = budgetShares()
-const voiceBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_STT_DAILY_CALLS ?? 500)) || 500), Date.now, shares)
-const chatBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_LLM_DAILY_CALLS ?? 2000)) || 2000), Date.now, shares)
+// With Redis the day's counts are shared by every API replica (server/shared-budget.ts, M2-5); without it each process counts its own.
+const dailyBudget = (kind: string, limit: number): Budget => (redisConfigured() ? new SharedBudget(kind, limit, shares) : new DailyBudget(limit, Date.now, shares))
+const voiceBudget = dailyBudget('voice', Math.max(1, Math.floor(Number(process.env.AGENT_STT_DAILY_CALLS ?? 500)) || 500))
+const chatBudget = dailyBudget('chat', Math.max(1, Math.floor(Number(process.env.AGENT_LLM_DAILY_CALLS ?? 2000)) || 2000))
+for (const b of [voiceBudget, chatBudget]) if (b instanceof SharedBudget) setInterval(() => void b.refresh(), 5_000).unref()
 let openRouterModels: { at: number; models: ReturnType<typeof pickCheapModels> } | null = null
 let catalogCache: { at: number; models: CatalogModel[] } | null = null
 /** OpenRouter's whole public model list, parsed and kept for an hour. A failed refresh keeps serving the old list. */
@@ -221,6 +226,17 @@ if (adminList.addresses.length > 0 && allowedOrigins.length === 0) {
 // Keys saved from the dashboard (encrypted). A saved key is copied into process.env, so existing code picks it up.
 const secretStore = new SecretStore(`${process.env.DATA_DIR ?? './data'}/secrets.json`, process.env.SECRETS_ENCRYPTION_KEY || undefined)
 if (secretStore.problem) console.warn(`[api] ${secretStore.problem}`)
+// With Redis, a key, the chat model choice or the voice switch saved on one API replica reaches the others within SHARED_SYNC_MS (M2-5).
+if (redisConfigured()) {
+  const share = (name: string, store: { onChange(fn: () => void): void; sharing(): DocHooks }) => {
+    const sync = new DocSync(name, store.sharing())
+    store.onChange(() => sync.changed())
+    void sync.start()
+  }
+  if (secretStore.enabled) share('secrets', secretStore)
+  share('agent-llm', llmStore)
+  share('admin-settings', adminSettings)
+}
 const statsCache = new Map<string, { at: number; body: unknown }>()
 
 const tokenList = createTokenList()
@@ -710,7 +726,7 @@ const server = Bun.serve({
         const w = await allowRequest('voiceWallet', speaker.address)
         if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many voice clips from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
       }
-      const slot = voiceBudget.reserve(speaker?.address)
+      const slot = await voiceBudget.reserve(speaker?.address)
       if (slot !== 'ok') return json({ error: { code: 'AGENT_VOICE_BUDGET', message: budgetMessage('voice', slot) } }, 429)
       const symbols = (url.searchParams.get('symbols') ?? '').split(',').slice(0, 20)
       const heard = Date.now()
@@ -765,7 +781,7 @@ const server = Bun.serve({
         const w = await allowRequest('chatWallet', who.address)
         if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many questions from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
       }
-      const slot = chatBudget.reserve(who?.address)
+      const slot = await chatBudget.reserve(who?.address)
       if (slot !== 'ok') return json({ error: { code: 'AGENT_CHAT_BUDGET', message: budgetMessage('chat', slot) } }, 429)
 
       const asked = Date.now()

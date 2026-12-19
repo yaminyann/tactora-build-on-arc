@@ -5,8 +5,10 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { AdminSessions } from '../server/admin-auth'
+import { DocSync } from '../server/shared-doc'
+import { SharedBudget } from '../server/shared-budget'
 import { LeaderElection } from '../server/leader'
-import { claimKey, COMMANDS, countDown, countOf, countUp, delKey, getJson, isPaused, lockHolder, numberOf, popCommand, publishHeartbeat, pushCommand, raiseTo, readHeartbeat, redis, redisHealthy, releaseLock, renewLock, rkey, setJson, setPaused, sharedAllow, takeJson, tryLock, unclaimKey } from '../server/redis'
+import { claimKey, COMMANDS, countDown, countOf, countUp, delKey, docFetch, docPublish, docSeed, getJson, isPaused, lockHolder, numberOf, popCommand, publishHeartbeat, pushCommand, raiseTo, readHeartbeat, redis, redisHealthy, releaseLock, renewLock, rkey, setJson, setPaused, sharedAllow, takeJson, tryLock, unclaimKey } from '../server/redis'
 import { Relayer } from '../server/relay'
 import { RedisRelayState } from '../server/relay-state'
 import { fakeChain, RELAY_NOW, relayEnv, relayRequest } from './fixtures/fake-relay-chain'
@@ -257,6 +259,64 @@ describe.skipIf(!REDIS)('redis', () => {
     expect((await a.login(admin, c.nonce, '0x' + '11'.repeat(65))).ok).toBe(false)
     await a.logoutAsync(login.token)
     expect(await b.verifyAsync(login.token)).toBeNull()
+  })
+
+  test('a shared document: nothing, then a first copy, then newer copies with a rising revision (M2-5)', async () => {
+    const name = `doc-${uniq()}`
+    expect(await docFetch(name, 0)).toEqual({ rev: 0 })
+    expect(await docPublish(name, 'one')).toBe(1)
+    expect(await docFetch(name, 0)).toEqual({ rev: 1, value: 'one' })
+    expect(await docFetch(name, 1)).toEqual({ rev: 1 })
+    expect(await docPublish(name, 'two')).toBe(2)
+    expect(await docFetch(name, 1)).toEqual({ rev: 2, value: 'two' })
+    // The value keeps spaces, quotes and non-ASCII text exactly.
+    const odd = '{"a": "b c", "d": "\u00e9\u4e2d"}'
+    await docPublish(name, odd)
+    expect((await docFetch(name, 0))?.value).toBe(odd)
+  })
+
+  test('seeding a shared document works for exactly one of many replicas at once and never overwrites a saved copy', async () => {
+    const name = `doc-${uniq()}`
+    const results = await Promise.all(Array.from({ length: 8 }, (_, i) => docSeed(name, `copy-${i}`)))
+    expect(results.filter((r) => r === true)).toHaveLength(1)
+    expect(results.filter((r) => r === false)).toHaveLength(7)
+    const first = await docFetch(name, 0)
+    expect(first?.rev).toBe(1)
+    expect(await docSeed(name, 'late')).toBe(false)
+    expect((await docFetch(name, 0))?.value).toBe(first?.value)
+  })
+
+  test('the daily budget through real Redis: replicas calling at once never pass the day, a wallet or the anonymous share (M2-5)', async () => {
+    const kind = `b${uniq()}`
+    const replicas = [0, 1, 2].map(() => new SharedBudget(kind, 30, { wallet: 0.2, anon: 0.3 }))
+    // 30 a day, a wallet may use 6, callers with no sign-in 9 together. 3 replicas x 20 anonymous calls at the same moment.
+    const anon = await Promise.all(Array.from({ length: 60 }, (_, i) => replicas[i % 3]!.reserve()))
+    expect(anon.filter((v) => v === 'ok')).toHaveLength(9)
+    expect(anon.filter((v) => v === 'anon')).toHaveLength(51)
+    const wallet = await Promise.all(Array.from({ length: 30 }, (_, i) => replicas[i % 3]!.reserve('0xAbC')))
+    expect(wallet.filter((v) => v === 'ok')).toHaveLength(6)
+    // 15 of the 30 are used. Other wallets take the rest; the day then ends for everyone.
+    const rest = await Promise.all(Array.from({ length: 40 }, (_, i) => replicas[i % 3]!.reserve(`0x${i}`)))
+    expect(rest.filter((v) => v === 'ok')).toHaveLength(15)
+    expect(rest.filter((v) => v === 'full')).toHaveLength(25)
+    await replicas[0]!.refresh()
+    expect(replicas[0]!.remaining).toBe(0)
+  })
+
+  test('two replicas through real Redis: a change saved on one is taken by the other, and a removal too', async () => {
+    const name = `doc-${uniq()}`
+    const held = { a: '{"keys":["x"]}', b: null as string | null }
+    const a = new DocSync(name, { read: () => held.a, apply: (v) => void (held.a = v) })
+    const b = new DocSync(name, { read: () => held.b, apply: (v) => void (held.b = v) })
+    await a.sync() // nothing shared: a shares its copy
+    await b.sync() // b takes it
+    expect(held.b).toBe('{"keys":["x"]}')
+    held.a = '{"keys":[]}'
+    a.changed()
+    await wait(100)
+    await b.sync()
+    expect(held.b).toBe('{"keys":[]}')
+    expect(b.revision).toBe(a.revision)
   })
 })
 

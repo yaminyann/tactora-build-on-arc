@@ -153,13 +153,14 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | --- | --- | --- |
 | `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | none | Provider keys. The admin picks provider and model in the Models tab; the choice is saved in `DATA_DIR/agent-llm.json`. Nothing configured: the Agent uses its built-in rules only |
 | `AGENT_LLM_URL`, `AGENT_LLM_MODEL`, `AGENT_LLM_API_KEY` | none | Custom OpenAI-compatible endpoint, for example local Ollama |
-| `AGENT_LLM_DAILY_CALLS` | `2000` | Global model calls per UTC day, counted per process |
+| `AGENT_LLM_DAILY_CALLS` | `2000` | Global model calls per UTC day, one count for all replicas through Redis |
+| `SHARED_SYNC_MS` | `10000` | How often an API replica looks for a key, model choice or voice switch another replica saved (at least 1000) |
 | `AGENT_LLM_MAX_CONCURRENT`, `AGENT_LLM_QUEUE`, `AGENT_LLM_QUEUE_WAIT_MS` | `16`, `64`, `10000` | Calls at once, how many may wait, how long they wait |
 | `AGENT_LLM_TIMEOUT_MS` | `12000` | Per-call timeout (1000 to 30000) |
 | `GROQ_API_KEY` | none | Turns voice input on. Can be saved from the admin API keys tab |
 | `AGENT_STT_PROVIDER`, `AGENT_STT_URL`, `AGENT_STT_MODEL` | auto | `groq`, `openai` (paid, only when named) or `off`; another Whisper-compatible endpoint and model |
-| `AGENT_STT_DAILY_CALLS`, `AGENT_STT_MAX_SECONDS` | `500`, `60` | Daily clip cap, longest clip |
-| `AGENT_BUDGET_WALLET_PERCENT`, `AGENT_BUDGET_ANON_PERCENT` | `10`, `25` | How the two daily caps above are shared (M3-4): one signed-in wallet may use at most this percent of the day's model calls and clips, and all callers with no sign-in together at most the second percent. A script that never signs in cannot use up the day; the counts are per process like the caps |
+| `AGENT_STT_DAILY_CALLS`, `AGENT_STT_MAX_SECONDS` | `500`, `60` | Daily clip cap (one count for all replicas), longest clip |
+| `AGENT_BUDGET_WALLET_PERCENT`, `AGENT_BUDGET_ANON_PERCENT` | `10`, `25` | How the two daily caps above are shared (M3-4): one signed-in wallet may use at most this percent of the day's model calls and clips, and all callers with no sign-in together at most the second percent. A script that never signs in cannot use up the day |
 
 ### Relayer (`api` service, gasless and bridge mint)
 
@@ -359,7 +360,7 @@ Rules for replicas:
 
 - **Keeper and indexer**: up to two replicas per network (`KEEPER_REPLICAS=2`, `INDEXER_REPLICAS=2`) as leader plus hot standby. A replica above two adds nothing, because only the lock holder works.
 - **Keeper sharding** (`KEEPER_SHARD_COUNT`, `KEEPER_SHARD_INDEX`) works inside the keeper, but under `server/worker.ts` every replica of a network competes for one lock named `keeper@<network>`: only the holder works, so the orders of the other shards would never be executed. Since M1-4 a keeper worker with a shard count above 1 **refuses to start** and says why (`startError` in `/healthz`, the log, the admin Workers tab), instead of silently serving a fraction of the orders. Shards are not offered as workers: each would need its own lock, heartbeat name, key (one wallet cannot send from two processes without nonce clashes) and compose service. Use a standby for availability, and see [rpc-scaling.md](rpc-scaling.md) for the RPC budget. The in-process sharding stays for a `ROLE=all` process, one key per process.
-- **API**: sessions, rate limits, the response cache and the relayer (its counters, send turn and nonce, since M1-8) are shared through Redis, so those replicas agree. Run one replica until the rest of the state listed under "State that is not shared between API replicas" in [architecture.md](architecture.md) is moved to Redis (M2-5): the chat-model call counter, API keys saved from the admin page and the followed bridge burns are per process.
+- **API**: sessions, rate limits, the response cache, the relayer (its counters, send turn and nonce, since M1-8), the day's chat-model calls and voice clips, and what an admin saves (API keys, model choice, voice switch; since M2-5) are shared through Redis, so replicas agree and more than one is fine. What stays per replica is listed in [architecture.md](architecture.md) (State of the API replicas): the followed bridge burns, the admin log and the model usage totals. A change saved on the admin page reaches the other replicas within `SHARED_SYNC_MS`.
 - **Web**: stateless; more replicas are fine.
 
 Capacity worksheet:

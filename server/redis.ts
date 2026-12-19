@@ -257,6 +257,33 @@ export async function numberOf(key: string): Promise<number | null> {
   return typeof n === 'number' ? n : null
 }
 
+// ---------- shared documents (settings an admin saves, server/shared-doc.ts) ----------
+// A small text document with a revision number, so every API replica can see that another one saved a change. Each script is atomic.
+
+const DOC_PUBLISH = "redis.call('SET', KEYS[1], ARGV[1]) return redis.call('INCR', KEYS[2])"
+const DOC_FETCH =
+  "local rev = tonumber(redis.call('GET', KEYS[2])) or 0 if rev == 0 then return {0} end if rev == tonumber(ARGV[1]) then return {rev} end return {rev, redis.call('GET', KEYS[1])}"
+const DOC_SEED = "if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end redis.call('SET', KEYS[1], ARGV[1]) redis.call('SET', KEYS[2], 1) return 1"
+
+/** Stores the document and raises its revision. Answers the new revision, or null when Redis cannot take it. */
+export async function docPublish(name: string, value: string): Promise<number | null> {
+  const n = await cmd('EVAL', [DOC_PUBLISH, 2, rkey('doc', name), rkey('doc', name, 'rev'), value])
+  return typeof n === 'number' ? n : null
+}
+
+/** `{ rev: 0 }` when nothing is shared, `{ rev }` when `have` is already the latest, `{ rev, value }` when it is not; null when Redis cannot say. */
+export async function docFetch(name: string, have: number): Promise<{ rev: number; value?: string } | null> {
+  const res = await cmd('EVAL', [DOC_FETCH, 2, rkey('doc', name), rkey('doc', name, 'rev'), Math.floor(have)])
+  if (!Array.isArray(res) || typeof res[0] !== 'number') return null
+  return typeof res[1] === 'string' ? { rev: res[0], value: res[1] } : { rev: res[0] }
+}
+
+/** Shares the document only when nothing is shared yet: true shared it, false somebody had, null when Redis cannot say. */
+export async function docSeed(name: string, value: string): Promise<boolean | null> {
+  const n = await cmd('EVAL', [DOC_SEED, 2, rkey('doc', name), rkey('doc', name, 'rev'), value])
+  return typeof n === 'number' ? n === 1 : null
+}
+
 // ---------- heartbeats and commands ----------
 
 export type Component = 'keeper' | 'indexer'

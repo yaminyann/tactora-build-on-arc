@@ -101,17 +101,17 @@ Worker behaviour (`server/worker.ts`, `server/leader.ts`):
 - `SIGTERM` and `SIGINT` stop the work, give the lock back and exit within 10 seconds.
 - Every five seconds a worker publishes a heartbeat that the admin System tab reads. The admin page can pause a component or ask the leader to restart it.
 
-### State that is not shared between API replicas
+### State of the API replicas
 
-Sessions, rate limits and the response cache live in Redis. Since M1-8 so do the relayer's counters (daily cap, a trader's hourly share, a client network's daily share), its send turn and its next nonce (`server/relay-state.ts`, keys `relay:<network>:*`), and a claim on each bridge mint, so two replicas on one relayer key do not reuse a nonce, do not double the cap, and do not mint one deposit twice. Without `REDIS_URL` they stay in the process, which is right for one process only. Reading the code on 2026-12-19 shows what is still per process, so run one `api` replica until these are moved:
+Sessions, rate limits and the response cache live in Redis. Since M1-8 so do the relayer's counters (daily cap, a trader's hourly share, a client network's daily share), its send turn and its next nonce (`server/relay-state.ts`, keys `relay:<network>:*`), and a claim on each bridge mint, so two replicas on one relayer key do not reuse a nonce, do not double the cap, and do not mint one deposit twice. Since M2-5 so do the day's chat-model calls and voice clips (`server/shared-budget.ts`, keys `budget:<kind>:<day>`), and what an admin saves: the API keys, the chat model choice and the voice switch (`server/shared-doc.ts`, keys `doc:<name>`). Without `REDIS_URL` all of it stays in the process, which is right for one process only.
 
 | State | Where | Effect with several replicas |
 | --- | --- | --- |
-| Followed bridge burns | in memory, `server/bridge-watch.ts` | Each replica follows the burns the browser handed to it, and a restart forgets them (the browser hands them over again). A burn two replicas both hold is minted once |
-| Chat-model daily call count | per process, `AGENT_LLM_DAILY_CALLS` | The total can reach N times the setting |
-| API keys saved from the admin page | `DATA_DIR/secrets.json`, copied into one process's `process.env` (`server/secrets.ts`) | Other replicas do not see the change until they restart |
-
-The last two are tracked as M2-5 in [implementation-tracker.md](implementation-tracker.md).
+| Followed bridge burns | in memory, `server/bridge-watch.ts` | Each replica follows the burns the browser handed to it, and a restart forgets them (the browser hands them over again). A burn two replicas both hold is minted once (the claim above) |
+| API keys, model choice and voice switch saved from the admin page | `DATA_DIR/secrets.json`, `agent-llm.json`, `admin-settings.json` on each replica, and one shared copy per document in Redis (keys sealed with `SECRETS_ENCRYPTION_KEY`, never plain) | A save on one replica is taken by the others within `SHARED_SYNC_MS` (default 10 s). A replica that starts takes the shared copy; when Redis has none it shares its own files. A save while Redis is down stays on that replica and is sent when Redis answers |
+| Daily model calls and voice clips | Redis counters per UTC day: the day, each wallet and the callers with no sign-in | One count for every replica. When Redis cannot answer, a replica counts its own calls until it can |
+| Admin log, model usage totals, `/metrics` | in memory | The admin page shows the replica that answers it |
+| Keys saved on the admin page and workers | the keeper and indexer workers read their own environment only | An admin-saved `ZEROEX_API_KEY` reaches the API, not the keeper: set it in the keeper's environment too |
 
 ## Networks
 

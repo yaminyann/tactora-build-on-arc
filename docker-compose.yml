@@ -6,9 +6,9 @@
 # Two images (api and web). The four workers run the api image.
 #   web             nginx: the app on port 80 and /api -> api. Give THIS service your domain in Coolify (port 80).
 #   api             Bun API only (ROLE=api): quote gateway, admin API, history. Sessions, rate limits, the response cache and
-#                   the relayer (counters, send turn, nonce) live in Redis, so replicas agree on them. Still per process:
-#                   the chat-model call counter, API keys saved from the admin page and followed bridge burns
-#                   (docs/architecture.md): run one api until those move (M2-5).
+#                   the relayer (counters, send turn, nonce), the day's model calls and what an admin saves (keys, model
+#                   choice, voice switch) live in Redis too, so replicas agree on them and api may scale. Per replica: followed
+#                   bridge burns, the admin log and model usage totals (docs/architecture.md, State of the API replicas).
 #   keeper-testnet / keeper-mainnet     Bun workers (ROLE=keeper), one per network: send the order and DCA executions. Run 1
 #                   each, or 2 for a hot standby; only the leader (a Redis lock) works and a claim per order stops double fills.
 #   indexer-testnet / indexer-mainnet   Bun workers (ROLE=indexer), one per network: write contract events to Postgres.
@@ -219,6 +219,8 @@ services:
       AGENT_LLM_MODEL: ${AGENT_LLM_MODEL:-}
       AGENT_LLM_API_KEY: ${AGENT_LLM_API_KEY:-}
       AGENT_LLM_DAILY_CALLS: ${AGENT_LLM_DAILY_CALLS:-2000}
+      # How often a replica looks for a key or model choice another replica saved on the admin page.
+      SHARED_SYNC_MS: ${SHARED_SYNC_MS:-10000}
       # Agent voice (speech to text). Off while there is no key; GROQ_API_KEY can also be saved from the admin API keys tab.
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       AGENT_STT_PROVIDER: ${AGENT_STT_PROVIDER:-}
