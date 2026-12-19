@@ -38,7 +38,7 @@ KEEPER_ENABLED=true KEEPER_NETWORK=arc-testnet KEEPER_PRIVATE_KEY=<dedicated key
 | Contract build, sizes, tests | `forge build --sizes`, `forge test` (or `bun run contracts:build`, `bun run contracts:test`) |
 | Regenerate the contract ABI | `bun run scripts/gen-abi.ts` after any contract change |
 
-Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 1130 pass, 14 skip, 0 fail across 73 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
+Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 1198 pass, 15 skip, 0 fail across 74 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
 
 ## Docker and Coolify
 
@@ -189,6 +189,9 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `KEEPER_ROLE`, `KEEPER_STANDBY_GRACE_MS` | `primary`, `90000` | `standby` acts only on items that stayed actionable for the grace period |
 | `KEEPER_SHARD_INDEX`, `KEEPER_SHARD_COUNT` | `0`, `1` | Id sharding inside one process. Not usable with split workers, see [Scaling](#scaling) |
 | `KEEPER_PARAMS_TTL_MS`, `KEEPER_BALANCE_TTL_MS` | `30000`, `30000` | How long contract parameters and the wallet balance are reused between ticks |
+| `KEEPER_STATE_SNAPSHOT` | on when `REDIS_URL` is set | `false` stops the keeper saving and loading its open set, so every start reads every id from 1 |
+| `KEEPER_STATE_SAVE_MS` | `30000` | How often the saved copy is written (5,000 to 3,600,000). An unchanged copy is rewritten every 6 hours |
+| `KEEPER_HISTORY_CHECK_PER_TICK` | `2` | After a restore: multicalls of 100 ids per tick that re-read the whole history (0 to 50, `0` turns it off) |
 | `KEEPER_REFRESH_TEST_FEEDS` | on for testnet | `false` stops the keeper re-stamping stale test feeds |
 | `KEEPER_REPLICAS`, `INDEXER_REPLICAS` | `1` | Compose only. `2` gives a hot standby; one leads through the Redis lock |
 | `WORKER_HEALTH_PORT` | `3002` | Port of the worker's `/healthz` |
@@ -291,7 +294,7 @@ Tick algorithm:
 5. Act, up to `KEEPER_MAX_ACTIONS_PER_TICK`: maintenance first, then quotes from the gateway with bounded concurrency, take the best-ranked quote whose target the owner allowlisted, simulate by gas estimation, apply the profit gate, send with explicit nonces from the pending count and confirm in parallel. When two or more executions are ready it sends one `executeMany` (v2 and later contracts) and counts which events actually appeared.
 6. Items that fail simulation, lack a route or revert back off per item (`KEEPER_BACKOFF_BASE_MS` to `KEEPER_BACKOFF_MAX_MS`) so they cannot starve healthy ones.
 
-The keeper reads state from the contract, not from event logs. A restart rebuilds its working set from the chain. Order claims (Redis) stop two keepers sending the same fill. Its fee accounting follows contract v3: the flat fee is paid from the USDC output of a sell and from the USDC spend of a buy or DCA purchase, and the keeper quotes the swap after the platform fee. On testnet it also re-stamps stale test feeds every ten minutes. Keys can be mounted as files; KMS or HSM signing is not built.
+The keeper reads state from the contract, not from event logs. With no saved state a start rebuilds its working set from the chain by reading every id from 1; with Redis it continues from a saved copy (next section). Order claims (Redis) stop two keepers sending the same fill. Its fee accounting follows contract v3: the flat fee is paid from the USDC output of a sell and from the USDC spend of a buy or DCA purchase, and the keeper quotes the swap after the platform fee. On testnet it also re-stamps stale test feeds every ten minutes. Keys can be mounted as files; KMS or HSM signing is not built.
 
 Failure handling:
 
@@ -305,6 +308,26 @@ Failure handling:
 | Contract paused | Executions revert; cancel and refund still work |
 
 Anyone can write another keeper: iterate ids, call `checkOrder`, request a route with the contract as taker, check `swapTargets(to)`, simulate, send `execute`, and call `pokeTrailing`, `activateStop` and `expireOrder` when due. Reason codes are in [contract-reference.md](contract-reference.md). Two keepers on different keys may compete: the first confirmed transaction wins and the other reverts at simulation without spending gas.
+
+### Restart and takeover
+
+The set of open orders is only in memory, and the first tick used to read `getOrder` for every id ever created: one multicall per 100 orders, paid again by every restart and by every standby that took over. With 100,000 orders that is about 1,000 multicalls before the first order is looked at.
+
+With `REDIS_URL` set, the leader now writes a copy of its state to the key `keeper-state:<network>:<shard>of<count>` (under the Redis prefix): the two cursors (the first order id and plan id not read yet) and the ids that are open or whose read failed. It writes at most every `KEEPER_STATE_SAVE_MS`, rewrites an unchanged copy only every 6 hours so it does not expire (it lives 30 days), and tries to write once more when it stops (if the process exits first, the copy is at most one interval old). A keeper that starts loads the copy before its first tick and reads only the ids created since. The first tick then costs the open orders plus the new ids, and the log says so:
+
+```
+[keeper@arc] Restored 41 open orders and 3 DCA plans saved 12 s ago; reading only ids from 100001 (orders) and 880 (plans). The old ids are re-read in the background.
+```
+
+Why a saved copy is safe, and what stops it hiding an order:
+
+- An order or plan never becomes open again once it left that state, so any earlier copy lists at least everything that is open now; a stale id is dropped on the first refresh. An old copy only costs more catch-up.
+- A copy is written only when every id below its cursor was read (an id whose read failed is saved as open, to be read again).
+- A copy is used only when it names this chain, this contract address and this shard, and every id in it is valid, below its cursor and in the shard. Anything else is ignored, the keeper reads from id 1 as before, and the log says why (`no saved state used (...)`). A cursor past the contract's own counter (a redeploy, a chain reset) is dropped and read again, with a warning.
+- The copy is not trusted for good. After a restore the keeper re-reads ids 1 up to the copy's cursor, `KEEPER_HISTORY_CHECK_PER_TICK` multicalls of 100 ids per tick, behind its normal work. With the default of 2 and 100,000 orders that is about 500 ticks. Progress is in the keeper status (`historyCheck`, shown in the admin System tab and the heartbeat). When it ends the log says `history check done: N ids re-read, the saved state was complete`. If it found open orders the copy did not have, it logs a warning (`... were missing from the saved state and are now being served`) and serves them. That message means the copy was wrong, which should not happen: report it.
+- A failing node during the check only pauses it (`history check paused`); orders are still served. Without Redis, or with `KEEPER_STATE_SNAPSHOT=false`, nothing is saved or loaded and a start reads every id as before.
+
+Redis in the Compose file runs with `--appendonly yes`, so the copy survives a Redis restart. If Redis is wiped, the next start simply reads the whole history once and writes a new copy.
 
 ### Leader lease
 
@@ -382,6 +405,8 @@ Mainnet steps (owner wallet, contract deploy, timelocked config, env, verificati
 | App loads, "Quote service offline" | `api` unhealthy or `/api` not proxied | Check `api` logs and `/api/health` |
 | Everyone gets 429 | `TRUSTED_PROXY_HOPS=0` behind a proxy, so all users share one address | Set it to the number of proxies (2 on Coolify) |
 | Orders never fill | Keeper off, out of gas, unprofitable, or trigger not met | Admin System tab; fund the keeper; read the order's status text. Testnet: move the test price |
+| Keeper log says `no saved state used` and a start takes minutes on a busy contract | Redis is unreachable, the copy expired or was wiped, or it belongs to another contract or shard | Check Redis; the keeper reads the whole history once and then saves a new copy. Nothing is lost |
+| Keeper log says `were missing from the saved state` | The saved copy lacked open items (a bug, or the key was edited) | The keeper already serves them. Report it with the log line; delete the `keeper-state:*` key to start clean |
 | System shows "No worker reporting" | Worker container down, or it cannot reach Redis or Postgres | `docker compose logs keeper-mainnet` (or the other three workers) |
 | "Owner history needs the indexer" | `INDEXER_ENABLED` is not `true`, or still syncing | Enable it; check indexer lag |
 | Token list empty on mainnet | KyberSwap registry unreachable from the server | Check outbound HTTPS from the container |

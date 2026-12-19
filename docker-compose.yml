@@ -79,6 +79,10 @@ x-keeper-env: &keeper-env
   KEEPER_BACKOFF_BASE_MS: ${KEEPER_BACKOFF_BASE_MS:-5000}
   KEEPER_BACKOFF_MAX_MS: ${KEEPER_BACKOFF_MAX_MS:-60000}
   KEEPER_REFRESH_TEST_FEEDS: ${KEEPER_REFRESH_TEST_FEEDS:-}
+  # The leader saves its cursors and open ids to Redis so a restart or a takeover reads only what is new (see docs/operations.md, "Restart and takeover").
+  KEEPER_STATE_SNAPSHOT: ${KEEPER_STATE_SNAPSHOT:-true}
+  KEEPER_STATE_SAVE_MS: ${KEEPER_STATE_SAVE_MS:-30000}
+  KEEPER_HISTORY_CHECK_PER_TICK: ${KEEPER_HISTORY_CHECK_PER_TICK:-2}
 
 x-indexer-env: &indexer-env
   <<: *backend-env

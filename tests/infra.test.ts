@@ -8,6 +8,7 @@ import { AdminSessions } from '../server/admin-auth'
 import { LeaderElection } from '../server/leader'
 import { COMMANDS, delKey, getJson, isPaused, lockHolder, popCommand, publishHeartbeat, pushCommand, readHeartbeat, redisHealthy, releaseLock, renewLock, rkey, setJson, setPaused, sharedAllow, takeJson, tryLock } from '../server/redis'
 import { redisSessionStore } from '../server/session-store'
+import { parseSnapshot, redisSnapshotStore, takeSnapshot } from '../server/keeper-state'
 import { TtlCache } from '../server/scale'
 import { migrate, openDb, SCHEMA_VERSION } from '../server/indexer/db'
 const SITE = { domain: 'tactora.xyz', uri: 'https://tactora.xyz', chainId: 5042002 }
@@ -127,6 +128,18 @@ describe.skipIf(!REDIS)('redis', () => {
     expect([t.isLeader, m.isLeader]).toEqual([true, true])
     await t.stop()
     await m.stop()
+  })
+
+  test('the keeper saved state round-trips, and each network and shard has its own', async () => {
+    const shard = { index: 0, count: 1 }
+    const ctx = { chainId: 5042002, address: '0x00000000000000000000000000000000000000c1', shard, orderCursor: 120n, dcaCursor: 9n, openOrders: new Set([4n, 77n]), openDcas: new Set([2n]), retryOrders: new Set<bigint>(), retryDcas: new Set<bigint>() }
+    const store = redisSnapshotStore('arc-testnet', shard)
+    expect(await store.get()).toBeNull()
+    await store.set(takeSnapshot(ctx, Date.now())!)
+    expect(parseSnapshot(await store.get(), ctx)).toMatchObject({ orderCursor: 120n, dcaCursor: 9n, orders: [4n, 77n], dcas: [2n] })
+    expect(await redisSnapshotStore('arc', shard).get()).toBeNull()
+    expect(await redisSnapshotStore('arc-testnet', { index: 0, count: 2 }).get()).toBeNull()
+    expect(await redisSnapshotStore('arc-testnet', { index: 1, count: 1 }).get()).toBeNull()
   })
 
   test('a shared cache serves the second replica from Redis', async () => {

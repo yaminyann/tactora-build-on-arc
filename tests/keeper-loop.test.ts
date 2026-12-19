@@ -7,6 +7,7 @@ import { generatePrivateKey } from 'viem/accounts'
 import type { Address } from 'viem'
 import { crashPauseMs, keeperStatus, runKeeperLoop, startKeeper, type Ctx, type KeeperHandle, type LoopDeps } from '../server/keeper'
 import { Backoff, metrics } from '../server/scale'
+import { resetRedis } from '../server/redis'
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 /** Waits for a condition on the monotonic clock: setSystemTime freezes Date.now, which would end the wait at once. */
@@ -388,6 +389,105 @@ describe('keeper loop: the event wake and stop', () => {
   })
 })
 
+describe('keeper loop: the saved state', () => {
+  // The loop says it is alive on its first tick; keep the test output clean.
+  let logSpy: ReturnType<typeof spyOn>
+  beforeEach(() => void (logSpy = spyOn(console, 'log').mockImplementation(() => {})))
+  afterEach(() => logSpy.mockRestore())
+
+  test('the saved state is loaded once, before the first tick', async () => {
+    const order: string[] = []
+    let ticks = 0
+    start(
+      ctxStub(),
+      deps({
+        restore: async () => {
+          order.push('restore')
+          await sleep(15)
+          order.push('restore done')
+        },
+        tick: async () => void (order.push('tick'), (ticks += 1)),
+      }),
+    )
+    await until(() => ticks >= 3)
+    expect(order.slice(0, 3)).toEqual(['restore', 'restore done', 'tick'])
+    expect(order.filter((x) => x === 'restore')).toHaveLength(1)
+  })
+
+  test('a restore that fails is logged without secrets and the keeper reads everything: the loop still runs', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    let ticks = 0
+    start(
+      ctxStub(),
+      deps({
+        restore: async () => {
+          throw new Error('redis down https://user:pw@redis.example/0')
+        },
+        tick: async () => void (ticks += 1),
+      }),
+    )
+    await until(() => ticks >= 2)
+    const said = warn.mock.calls.map((c) => String(c[0])).join(' ')
+    warn.mockRestore()
+    expect(said).toContain('could not load the saved state')
+    expect(said).not.toContain('pw@')
+  })
+
+  test('the state is offered for saving after every tick, and a failing save is ignored', async () => {
+    const calls: boolean[] = []
+    let ticks = 0
+    start(
+      ctxStub(),
+      deps({
+        tick: async () => void (ticks += 1),
+        persist: async (_ctx, force) => {
+          calls.push(force)
+          throw new Error('redis down')
+        },
+      }),
+    )
+    await until(() => calls.length >= 3)
+    expect(calls.every((f) => f === false)).toBe(true)
+    expect(keeperStatus().lastError).toBeNull()
+    expect(ticks).toBeGreaterThanOrEqual(3)
+  })
+
+  test('stopping saves once more, forced, so the next leader starts from the freshest copy', async () => {
+    const calls: boolean[] = []
+    let ticks = 0
+    const h = start(ctxStub(), deps({ tick: async () => void (ticks += 1), persist: async (_c, force) => void calls.push(force) }))
+    await until(() => ticks >= 1)
+    h.stop()
+    await until(() => calls.includes(true))
+    expect(calls.filter((f) => f)).toHaveLength(1)
+  })
+
+  test('a pass that crashes and starts again does not load the saved state a second time over what it has read', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {})
+    let restores = 0
+    let calls = 0
+    let ticks = 0
+    const alerts = {
+      set: () => {
+        calls += 1
+        if (calls === 1) throw new Error('bug in a pass')
+        return Promise.resolve()
+      },
+    }
+    start(ctxStub(), deps({ alerts: alerts as never, restore: async () => void (restores += 1), tick: async () => void (ticks += 1), crashPause: () => 5 }))
+    await until(() => ticks >= 3)
+    errorSpy.mockRestore()
+    expect(restores).toBe(1)
+  })
+
+  test('no saved-state hooks: the loop is as before', async () => {
+    let ticks = 0
+    start(ctxStub(), deps({ tick: async () => void (ticks += 1) }))
+    await until(() => ticks >= 2)
+    expect(keeperStatus().lastError).toBeNull()
+  })
+})
+
 describe('keeper loop: the supervisor', () => {
   // The keeper logs each crashed pass; keep the test output clean and check what it says.
   let logged: string[] = []
@@ -525,6 +625,62 @@ describe('starting the keeper: what it wires up', () => {
     expect(s.keeperAddress).toMatch(/^0x[0-9a-fA-F]{40}$/)
     expect(s.notes.join(' ')).toContain('Testnet')
     expect(s.notes.join(' ')).not.toContain('Event wake enabled')
+  })
+
+  test('with an injected store the keeper loads the saved state before its first read and says so', async () => {
+    const saved = {
+      v: 1,
+      chainId: 5042002,
+      address: '0x00000000000000000000000000000000000000c1',
+      shard: { index: 0, count: 1 },
+      orderCursor: '900',
+      dcaCursor: '40',
+      orders: ['12', '640'],
+      dcas: ['7'],
+      savedAt: Date.now() - 20_000,
+    }
+    const written: unknown[] = []
+    configure()
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    const h = startKeeper({ snapshots: { get: async () => saved, set: async (v) => void written.push(v) } })
+    expect(h).not.toBeNull()
+    handles.push(h!)
+    await until(() => keeperStatus().notes.some((n) => n.startsWith('Restored ')))
+    const note = keeperStatus().notes.find((n) => n.startsWith('Restored '))!
+    expect(note).toContain('Restored 2 open orders and 1 DCA plans')
+    expect(note).toContain('reading only ids from 900 (orders) and 40 (plans)')
+    log.mockRestore()
+  })
+
+  /** The keeper says whether it used a saved state when it starts reading: "no saved state used (...)" or "Restored ...". */
+  const saidAboutState = (log: { mock: { calls: unknown[][] } }) => log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('saved state used') || l.includes('Restored '))
+
+  test('with Redis configured the keeper looks for a saved state first (here Redis is unreachable, so it reads everything and says so)', async () => {
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    await run({ REDIS_URL: 'redis://127.0.0.1:1', REDIS_COMMAND_TIMEOUT_MS: '300' })
+    await until(() => saidAboutState(log).length > 0, 8000)
+    expect(saidAboutState(log)[0]).toContain('reading every order from id 1')
+    log.mockRestore()
+    resetRedis()
+  })
+
+  test('with no Redis nothing is looked up', async () => {
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    delete process.env.REDIS_URL
+    await run()
+    await until(() => metrics.keeper.consecutiveTickErrors >= 1, 8000)
+    expect(saidAboutState(log)).toEqual([])
+    expect(keeperStatus().notes.some((n) => n.startsWith('Restored '))).toBe(false)
+    log.mockRestore()
+  })
+
+  test('KEEPER_STATE_SNAPSHOT=false turns the saved state off even with Redis configured', async () => {
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    await run({ REDIS_URL: 'redis://127.0.0.1:1', REDIS_COMMAND_TIMEOUT_MS: '300', KEEPER_STATE_SNAPSHOT: 'false' })
+    await until(() => metrics.keeper.consecutiveTickErrors >= 1, 8000)
+    expect(saidAboutState(log)).toEqual([])
+    log.mockRestore()
+    resetRedis()
   })
 
   test('a standby watches every item (no shard) and says how long it waits', async () => {
