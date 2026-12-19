@@ -139,6 +139,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `HISTORY_CACHE_MS`, `PNL_CACHE_MS` | `5000`, `10000` | Shared caches of the trade log and profit-and-loss summary |
 | `USER_SESSION_TTL_HOURS` | `168` | Agent wallet sign-in lifetime |
 | `ALERT_WEBHOOK_URL` | none | Receives `{"text": "..."}` for alerts (deduplicated, secrets redacted). See Alerts below |
+| `ALERT_PREFIX` | `tactora` | The word in square brackets that starts every alert text. Set `arc-terminal` to keep routing rules written for the old text |
 | `WATCHDOG_ENABLED`, `WATCHDOG_INTERVAL_MS` | `true`, `20000` | The watchdog in the API process (minimum interval 5000) |
 | `WATCHDOG_LAG_BLOCKS`, `WATCHDOG_ATTENTION_MIN`, `RELAYER_MIN_BALANCE_USDC` | `200`, `5`, `1` | Indexer lag, failing-item count and relayer balance that alert |
 | `DATABASE_URL` | `sqlite://./data/indexer.db` (Compose: the bundled Postgres) | SQLite file or `postgres://...` |

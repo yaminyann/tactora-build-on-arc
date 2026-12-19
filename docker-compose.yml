@@ -57,6 +57,7 @@ x-backend-env: &backend-env
   VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET: ${VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET:-}
   VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET: ${VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET:-}
   ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+  ALERT_PREFIX: ${ALERT_PREFIX:-}
   # A Redis command that takes longer than this counts as Redis not answering (a frozen Redis would otherwise hold every caller).
   REDIS_COMMAND_TIMEOUT_MS: ${REDIS_COMMAND_TIMEOUT_MS:-3000}
   # Quote providers (the keeper uses them too)
