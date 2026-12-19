@@ -96,6 +96,8 @@ The app is checked with `tsc` and type-aware oxlint. Server and tests use Bun ty
 
 `tests/watchdog.test.ts` covers the alert rules with an injected clock and a fake webhook (hold times, one message per condition, the recovery message, a Redis outage leaving worker alerts as they are, a crash loop counted from the leader only). Not covered by any automated test: `server/worker.ts`, `server/indexer/runtime.ts` and the keeper's `startKeeper` loop (supervision, stall exit, event wake), and the alert path against a real Redis, which was checked by hand (see M1-1 in [implementation-tracker.md](implementation-tracker.md)).
 
+`tests/worker-run.test.ts` covers `server/worker-run.ts`, the logic behind `server/worker.ts`, with a fake election, fake Redis calls and a manual timer: leadership starts and stops the work, a failed or unconfigured start is retried with pauses that double up to the cap (and not once leadership is gone), the heartbeat contents, pause then resume (the worker must start again), restart, a start that finishes after leadership was lost, shutdown, the stall rules and the three-strike exit, item claims in memory while Redis is down, and every branch of the `/healthz` answer. 15 deliberate breakages each fail it.
+
 ## Load test
 
 `scripts/load-test.ts` simulates many wallets asking for prices on a few pairs and reports throughput, latency percentiles, rate-limit hits, cache hit ratio and which provider answered. Start the backend with a high `RATE_LIMIT_SCALE` (every simulated wallet shares one IP), then:

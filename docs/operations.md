@@ -38,7 +38,7 @@ KEEPER_ENABLED=true KEEPER_NETWORK=arc-testnet KEEPER_PRIVATE_KEY=<dedicated key
 | Contract build, sizes, tests | `forge build --sizes`, `forge test` (or `bun run contracts:build`, `bun run contracts:test`) |
 | Regenerate the contract ABI | `bun run scripts/gen-abi.ts` after any contract change |
 
-Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 950 pass, 14 skip, 0 fail across 64 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
+Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 997 pass, 14 skip, 0 fail across 65 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
 
 ## Docker and Coolify
 
@@ -327,7 +327,7 @@ Capacity limits that remain: the keeper scans order ids linearly from 1 on start
 | Remove a platform admin | Remove the address from `PLATFORM_ADMIN_ADDRESSES` and restart `api`; that wallet's session ends at once |
 | Rotate a keeper key | Fund the new wallet, change that network's `KEEPER_PRIVATE_KEY_*`, redeploy that keeper only. Orders are unaffected: any wallet may execute them. Sweep the old key |
 | Rotate a quote or model API key | Save it in the admin API keys tab (needs `SECRETS_ENCRYPTION_KEY`) or set the env var and restart `api` |
-| Restart or pause a worker | Admin, System, Restart or Pause; it goes through Redis and the worker acts within seconds |
+| Restart, pause or resume a worker | Admin, System, Restart, Pause or Resume; it goes through Redis and the worker acts within seconds (a resumed leader starts its work again by itself) |
 | Pause trading | Admin, Contract, Pause trading (owner wallet). Cancel and refund keep working |
 | Logs | `docker compose logs -f --tail 100 keeper-testnet api`, or Coolify logs. Secrets are redacted in log lines and alerts |
 | Backups | `pg-data` (history; rebuildable from the chain, slowly), `api-data` (`secrets.json`, `agent-llm.json`, `admin-settings.json`, `user-sessions.json`) and a copy of `SECRETS_ENCRYPTION_KEY` and `ADMIN_TOKEN` in a password manager. Redis holds only short-lived keys |

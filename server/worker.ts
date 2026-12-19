@@ -25,135 +25,9 @@
  */
 import { keeperStatus, startKeeper } from './keeper'
 import { indexerStatus, startIndexer } from './indexer/runtime'
-import { LeaderElection } from './leader'
-import { isPaused, popCommand, publishHeartbeat, redis, redisConfigured, redisHealthy, releaseLock, tryLock } from './redis'
+import { redisConfigured, redisHealthy } from './redis'
 import { parseNetKey, scoped } from './networks'
-import { redactSecrets } from './security'
-import { retryDelay } from './scale'
-
-interface Runnable {
-  stop: () => void
-}
-
-interface Spec {
-  name: string
-  start: () => Promise<Runnable | null> | Runnable | null
-  status: () => Record<string, unknown>
-}
-
-const HEARTBEAT_MS = 5_000
-const POLL_MS = 2_000
-const RETRY_BASE_MS = Number(process.env.WORKER_START_RETRY_MS) > 0 ? Number(process.env.WORKER_START_RETRY_MS) : 15_000
-const RETRY_MAX_MS = 5 * 60_000
-let lastHeartbeatOk = Date.now()
-
-const safe = (e: unknown) => (e instanceof Error ? redactSecrets(e.message).slice(0, 200) : 'unknown error')
-
-interface Worker {
-  health: () => Record<string, unknown>
-  shutdown: () => Promise<void>
-}
-
-async function run(spec: Spec): Promise<Worker> {
-  let handle: Runnable | null = null
-  let starting = false
-  let paused = false
-  let attempts = 0
-  let startError: string | null = null
-  let retryTimer: ReturnType<typeof setTimeout> | null = null
-  let closing = false
-
-  const clearRetry = () => {
-    if (retryTimer) clearTimeout(retryTimer)
-    retryTimer = null
-  }
-
-  const begin = async (): Promise<void> => {
-    if (handle || starting || paused || closing) return
-    starting = true
-    clearRetry()
-    try {
-      handle = await spec.start()
-      if (handle) {
-        attempts = 0
-        startError = null
-      } else {
-        // Disabled, or a key or address is missing: the status says why. Look again later, because settings can arrive after the start.
-        startError = String(spec.status().lastError ?? (spec.status().notes as string[] | undefined)?.[0] ?? 'did not start')
-      }
-    } catch (e) {
-      handle = null
-      startError = safe(e)
-      console.error(`[worker:${spec.name}] start failed: ${startError}`)
-    } finally {
-      starting = false
-    }
-    // Still leader and still not running: try again with a growing pause.
-    if (!handle && !closing && !paused && election.isLeader) {
-      attempts += 1
-      const wait = retryDelay(attempts, RETRY_BASE_MS, RETRY_MAX_MS)
-      console.warn(`[worker:${spec.name}] not running (${startError}); trying again in ${Math.round(wait / 1000)} s`)
-      retryTimer = setTimeout(() => void begin(), wait)
-      retryTimer.unref?.()
-    }
-  }
-  const end = () => {
-    clearRetry()
-    attempts = 0
-    try {
-      handle?.stop()
-    } catch (e) {
-      console.error(`[worker:${spec.name}] stop failed: ${safe(e)}`)
-    }
-    handle = null
-  }
-
-  const election: LeaderElection = new LeaderElection(spec.name, (leader) => {
-    console.log(`[worker:${spec.name}] ${leader ? 'became leader' : 'is standing by'}`)
-    if (leader) void begin()
-    else end()
-  })
-
-  const heartbeat = async () => {
-    const leader = election.isLeader
-    await publishHeartbeat(spec.name, { leader, paused, status: { ...spec.status(), running: leader && handle !== null && Boolean(spec.status().running), startError, startAttempts: attempts } })
-    lastHeartbeatOk = Date.now()
-  }
-
-  const poll = async () => {
-    const flag = await isPaused(spec.name)
-    if (flag !== paused) {
-      paused = flag
-      console.log(`[worker:${spec.name}] ${paused ? 'paused by an operator' : 'resumed by an operator'}`)
-      if (paused) {
-        end()
-        await election.yieldNow()
-      }
-    }
-    if (paused || !election.isLeader) return
-    const command = await popCommand(spec.name)
-    if (command === 'restart') {
-      console.log(`[worker:${spec.name}] restart requested`)
-      end()
-      await begin()
-    }
-  }
-
-  election.start()
-  const timers = [setInterval(() => void heartbeat().catch(() => undefined), HEARTBEAT_MS), setInterval(() => void poll().catch(() => undefined), POLL_MS)]
-  for (const t of timers) t.unref()
-  void heartbeat().catch(() => undefined)
-
-  return {
-    health: () => ({ component: spec.name, leader: election.isLeader, paused, running: handle !== null, startError, startAttempts: attempts, status: spec.status() }),
-    shutdown: async () => {
-      closing = true
-      for (const t of timers) clearInterval(t)
-      end()
-      await election.stop().catch(() => undefined)
-    },
-  }
-}
+import { healthResponse, makeItemClaims, run, safe, StallStrikes, stalledReason, stallLimitMs, type Spec } from './worker-run'
 
 const role = process.env.ROLE
 const lockOwner = `${process.env.HOSTNAME ?? 'local'}:${process.pid}`
@@ -165,19 +39,7 @@ if (role !== 'keeper' && role !== 'indexer') {
 
 const net = parseNetKey(role === 'keeper' ? process.env.KEEPER_NETWORK : process.env.INDEXER_NETWORK)
 
-// Item claims: Redis when it answers. While Redis is unreachable this process is the only leader that can be working, so it claims
-// items in its own memory instead of freezing every execution until Redis is back.
-const localClaims = new Set<string>()
-const claimItem = async (key: string): Promise<boolean> => {
-  if (redisConfigured() && (await redis()) !== null) return tryLock(`item:${net}:${key}`, lockOwner, 90_000)
-  if (localClaims.has(key)) return false
-  localClaims.add(key)
-  return true
-}
-const releaseItem = async (key: string): Promise<void> => {
-  localClaims.delete(key)
-  if (redisConfigured()) await releaseLock(`item:${net}:${key}`, lockOwner)
-}
+const { claimItem, releaseItem } = makeItemClaims(net, lockOwner)
 
 const spec: Spec =
   role === 'keeper'
@@ -198,29 +60,15 @@ process.on('uncaughtException', (e) => {
 if (!redisConfigured()) console.warn(`[worker:${role}] REDIS_URL is not set: this worker runs alone, with no leader election and no admin heartbeat.`)
 const worker = await run(spec)
 
-/**
- * Whether the loop of this worker is stuck (a restart can fix it). Not stuck: a standby, a paused or disabled worker, one that is
- * still starting, one waiting for configuration.
- */
-const STALL_MS = Math.max(60_000, Number(process.env.WORKER_STALL_MS) || 3 * 60_000)
+const STALL_MS = stallLimitMs()
 const bootedAt = Date.now()
-function stalled(): string | null {
-  if (role !== 'keeper') return null
-  const k = keeperStatus()
-  if (!k.running) return null
-  const now = Date.now()
-  if (k.tickStartedAt && now - k.tickStartedAt > STALL_MS) return `a keeper tick has been running for ${Math.round((now - k.tickStartedAt) / 1000)} s`
-  const last = k.lastTick ?? bootedAt
-  if (now - last > STALL_MS) return `no keeper tick finished for ${Math.round((now - last) / 1000)} s`
-  return null
-}
+const stalled = (): string | null => stalledReason(role, keeperStatus(), Date.now(), STALL_MS, bootedAt)
 
 // A stalled loop cannot be fixed from inside the process, so after three looks in a row the process ends and Docker starts a fresh one.
-let stallStrikes = 0
+const strikes = new StallStrikes(3)
 setInterval(() => {
   const why = stalled()
-  stallStrikes = why ? stallStrikes + 1 : 0
-  if (why && stallStrikes >= 3) {
+  if (strikes.observe(why)) {
     console.error(`[worker:${role}@${net}] stalled (${why}); exiting so the container restarts`)
     process.exit(1)
   }
@@ -229,22 +77,9 @@ setInterval(() => {
 const port = Number(process.env.WORKER_HEALTH_PORT ?? 3002)
 const server = Bun.serve({
   port,
-  fetch(req) {
-    const url = new URL(req.url)
-    if (url.pathname !== '/healthz') return new Response('not found', { status: 404 })
-    const stuck = stalled()
-    const h = worker.health()
-    // Leader but not running: a missing key or contract address, or the work switched off. A restart does not fix that, so it is reported, not failed.
-    const degraded = h.leader === true && h.running !== true && !h.paused ? (h.startError ?? 'not running') : null
-    const body = { ...h, degraded, stalled: stuck, uptimeSec: Math.round(process.uptime()) }
-    const json = (ok: boolean, extra: Record<string, unknown>, status: number) => new Response(JSON.stringify({ ok, ...extra, ...body }), { status, headers: { 'content-type': 'application/json' } })
-    // Healthy while the process loop is alive and, with Redis configured, Redis answers. A keeper that is switched off or misconfigured
-    // is still healthy here (restarting would not fix it; `startError` says why). A stalled loop is not.
-    if (stuck) return json(false, { reason: stuck }, 503)
-    return redisConfigured() ? redisHealthy().then((ok) => json(ok, ok ? {} : { reason: 'redis does not answer' }, ok ? 200 : 503)) : json(true, {}, 200)
-  },
+  fetch: (req) => healthResponse(req, { worker, stalled, uptimeSec: () => Math.round(process.uptime()), redisHealthy }),
 })
-console.log(`[worker:${role}@${net}] started (health on :${port}, redis ${redisConfigured() ? 'on' : 'off'}, heartbeat age ${Math.round((Date.now() - lastHeartbeatOk) / 1000)}s)`)
+console.log(`[worker:${role}@${net}] started (health on :${port}, redis ${redisConfigured() ? 'on' : 'off'}, heartbeat age ${Math.round((Date.now() - worker.heartbeatAt()) / 1000)}s)`)
 
 // ---------------------------------------------------------------- graceful shutdown
 let shuttingDown = false
