@@ -197,6 +197,8 @@ export const metrics = {
     batches: 0,
     providerFallbacks: 0,
     txFailed: 0,
+    /** Transactions sent again with a higher fee because the first was not mined in time. */
+    txReplaced: 0,
     consecutiveTickErrors: 0,
     /** Keeper wallet balance in whole USDC, or -1 until first read. */
     balanceUsdc: -1,

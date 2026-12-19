@@ -188,6 +188,8 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `KEEPER_REQUIRE_PROFIT` | `true` on mainnet, `false` on testnet | Skip executions whose expected keeper fee does not cover gas. Empty means the default |
 | `KEEPER_PROFIT_MARGIN_BPS`, `KEEPER_MIN_FEE_USDC_MICRO` | `0`, `0` | Extra margin over break-even; absolute minimum fee in millionths of a USDC |
 | `KEEPER_MIN_GAS_PRICE_GWEI` | `20` | Fee floor |
+| `KEEPER_CONFIRM_TIMEOUT_MS` | `60000` | How long a sent transaction is waited for (1,000 to 600,000) |
+| `KEEPER_REPLACE_BUMP_PERCENT` | `25` | A transaction still not in a block after that wait is sent once more with the same nonce and both fees raised by this percent, if the call would still succeed (10 to 300; `0` never replaces, the earlier behaviour). Counted as `arc_keeper_tx_total{result="replaced"}` |
 | `KEEPER_BACKOFF_BASE_MS`, `KEEPER_BACKOFF_MAX_MS` | `5000`, `60000` | Per-item retry backoff. Short on purpose: a stop-loss that missed a fill may fill seconds later |
 | `KEEPER_MIN_BALANCE_USDC` | `1` | The keeper alerts below this USDC balance |
 | `KEEPER_ROLE`, `KEEPER_STANDBY_GRACE_MS` | `primary`, `90000` | `standby` acts only on items that stayed actionable for the grace period |
@@ -298,7 +300,7 @@ Tick algorithm:
 2. Discover ids it has not seen and read them in Multicall3 batches.
 3. Refresh open items not in backoff (`getOrder` and `checkOrder`, 50 items per request) and drop closed ones.
 4. Classify: expired, trailing orders above their stored peak, stop-limit orders whose stop was crossed, executable.
-5. Act, up to `KEEPER_MAX_ACTIONS_PER_TICK`: maintenance first, then quotes from the gateway with bounded concurrency, take the best-ranked quote whose target the owner allowlisted, simulate by gas estimation, apply the profit gate, send with explicit nonces from the pending count and confirm in parallel. When two or more executions are ready it sends one `executeMany` (v2 and later contracts) and counts which events actually appeared.
+5. Act, up to `KEEPER_MAX_ACTIONS_PER_TICK`: maintenance first, then quotes from the gateway with bounded concurrency, take the best-ranked quote whose target the owner allowlisted, simulate by gas estimation, apply the profit gate, send with explicit nonces from the pending count and confirm in parallel (a transaction that is not mined in time is sent again once with a higher fee, `KEEPER_REPLACE_BUMP_PERCENT`). When two or more executions are ready it sends one `executeMany` (v2 and later contracts) and counts which events actually appeared.
 6. Items that fail simulation, lack a route or revert back off per item (`KEEPER_BACKOFF_BASE_MS` to `KEEPER_BACKOFF_MAX_MS`) so they cannot starve healthy ones.
 
 The keeper reads state from the contract, not from event logs. With no saved state a start rebuilds its working set from the chain by reading every id from 1; with Redis it continues from a saved copy (next section). Order claims (Redis) stop two keepers sending the same fill. Its fee accounting follows contract v3: the flat fee is paid from the USDC output of a sell and from the USDC spend of a buy or DCA purchase, and the keeper quotes the swap after the platform fee. On testnet it also re-stamps stale test feeds every ten minutes. Keys can be mounted as files; KMS or HSM signing is not built.

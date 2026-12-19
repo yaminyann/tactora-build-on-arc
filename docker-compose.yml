@@ -96,6 +96,9 @@ x-keeper-env: &keeper-env
   KEEPER_STATE_SNAPSHOT: ${KEEPER_STATE_SNAPSHOT:-true}
   KEEPER_STATE_SAVE_MS: ${KEEPER_STATE_SAVE_MS:-30000}
   KEEPER_HISTORY_CHECK_PER_TICK: ${KEEPER_HISTORY_CHECK_PER_TICK:-2}
+  # A transaction not mined within the wait is sent again with the same nonce and fees raised by this percent (0 = never). See docs/operations.md.
+  KEEPER_CONFIRM_TIMEOUT_MS: ${KEEPER_CONFIRM_TIMEOUT_MS:-60000}
+  KEEPER_REPLACE_BUMP_PERCENT: ${KEEPER_REPLACE_BUMP_PERCENT:-25}
 
 x-indexer-env: &indexer-env
   <<: *backend-env

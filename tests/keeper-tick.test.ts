@@ -55,6 +55,7 @@ interface Sent {
   args: readonly unknown[]
   nonce: number
   gas: bigint
+  maxFeePerGas: bigint
 }
 
 /** Just enough of the orders contract and an RPC node for the keeper's reads and sends. */
@@ -76,6 +77,13 @@ class FakeChain {
   /** For executeMany: which ids emit OrderExecuted. Default: all of them. */
   executedIds: (ids: bigint[]) => bigint[] = (ids) => ids
   failSend = false
+  /** The next this many sends are accepted by the node but never mined (until a send with the same nonce and a higher fee). */
+  stickNext = 0
+  /** Transactions the node never mines. */
+  stuck = new Set<Hex>()
+  /** Transactions that were mined, but only after the keeper's first wait ran out. */
+  lateMined = new Set<Hex>()
+  waits: Hex[] = []
   pendingNonce = 10
   sent: Sent[] = []
   reads: string[] = []
@@ -153,17 +161,28 @@ class FakeChain {
     estimateContractGas: async ({ functionName, args }: { functionName: string; args: readonly unknown[] }) => this.estimate(functionName, args),
     estimateFeesPerGas: async () => ({ maxFeePerGas: 30n * 10n ** 9n, maxPriorityFeePerGas: 10n ** 9n }),
     getTransactionCount: async () => this.pendingNonce,
-    waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => ({ status: this.receipts.get(hash)?.ok ? 'success' : 'reverted' }),
-    getTransactionReceipt: async ({ hash }: { hash: Hex }) => ({ status: 'success', logs: this.receipts.get(hash)?.logs ?? [] }),
+    waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => {
+      this.waits.push(hash)
+      if (this.stuck.has(hash) || this.lateMined.has(hash)) throw new Error('Timed out while waiting for transaction')
+      return { status: this.receipts.get(hash)?.ok ? 'success' : 'reverted' }
+    },
+    getTransactionReceipt: async ({ hash }: { hash: Hex }) => {
+      if (this.stuck.has(hash)) throw new Error('Transaction receipt not found')
+      return { status: 'success', logs: this.receipts.get(hash)?.logs ?? [] }
+    },
   }
 
   wallet = {
     account: { address: KEEPER },
     chain: undefined,
-    writeContract: async (req: { functionName: string; args: readonly unknown[]; nonce: number; gas: bigint }) => {
+    writeContract: async (req: { functionName: string; args: readonly unknown[]; nonce: number; gas: bigint; maxFeePerGas: bigint }) => {
       if (this.failSend) throw new Error('nonce too low')
-      this.sent.push({ fn: req.functionName, args: req.args, nonce: req.nonce, gas: req.gas })
+      this.sent.push({ fn: req.functionName, args: req.args, nonce: req.nonce, gas: req.gas, maxFeePerGas: req.maxFeePerGas })
       const hash = `0x${(++this.hashes).toString(16).padStart(64, '0')}` as Hex
+      if (this.stickNext > 0) {
+        this.stickNext -= 1
+        this.stuck.add(hash)
+      }
       const ok = this.receiptOk(req.functionName, req.args)
       const logs: unknown[] = []
       if (ok && req.functionName === 'executeMany') {
@@ -259,6 +278,8 @@ function rig(over: Partial<Ctx> = {}, withLocks = false): Rig {
     keeperFlatFee: 0n,
     batch: undefined,
     batchMax: 10,
+    confirmMs: 60_000,
+    replaceBumpPercent: 25,
     quotes: quotes as unknown as QuoteSource,
     ...over,
   }
@@ -374,7 +395,7 @@ describe('executing an order', () => {
     await tick(ctx)
     expect(quotes.requests).toHaveLength(1)
     expect(quotes.requests[0]).toMatchObject({ chainId: 5042002, sellToken: TOKEN, buyToken: USDC, sellAmount: String(10n ** 18n), taker: CONTRACT, slippageBps: 50 })
-    expect(chain.sent).toEqual([{ fn: 'execute', args: [1n, ROUTER, '0xdeadbeef'], nonce: 10, gas: 240_000n }])
+    expect(chain.sent).toEqual([{ fn: 'execute', args: [1n, ROUTER, '0xdeadbeef'], nonce: 10, gas: 240_000n, maxFeePerGas: 30n * 10n ** 9n }])
     expect(diff(before, 'executed')).toBe(1)
     expect(diff(before, 'txSent')).toBe(1)
     expect(ctx.backoff.ready('o1')).toBe(true)
@@ -420,6 +441,85 @@ describe('executing an order', () => {
     expect(diff(before, 'failedExecutions')).toBe(1)
     expect(diff(before, 'txFailed')).toBe(1)
     expect(ctx.backoff.ready('o1')).toBe(false)
+  })
+
+  test('a transaction nobody mines is sent again with the same nonce and a higher fee, and counts as one fill', async () => {
+    const { chain, ctx, locks } = rig({ batch: false }, true)
+    chain.addOrder(1n)
+    chain.stickNext = 1
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent).toHaveLength(2)
+    expect(chain.sent[1]?.nonce).toBe(chain.sent[0]?.nonce)
+    expect(chain.sent[1]?.fn).toBe(chain.sent[0]?.fn)
+    expect(chain.sent[1]?.args).toEqual(chain.sent[0]?.args)
+    // 30 gwei raised by 25%.
+    expect(chain.sent[0]?.maxFeePerGas).toBe(30n * 10n ** 9n)
+    expect(chain.sent[1]?.maxFeePerGas).toBe(3750n * 10n ** 7n)
+    expect(diff(before, 'txReplaced')).toBe(1)
+    expect(diff(before, 'executed')).toBe(1)
+    expect(diff(before, 'failedExecutions')).toBe(0)
+    expect(diff(before, 'txFailed')).toBe(0)
+    expect(ctx.backoff.ready('o1')).toBe(true)
+    expect(locks.unlocked).toEqual(['o1'])
+  })
+
+  test('with replacement switched off a transaction that is not mined is a failure, as before', async () => {
+    const { chain, ctx } = rig({ batch: false, replaceBumpPercent: 0 })
+    chain.addOrder(1n)
+    chain.stickNext = 1
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent).toHaveLength(1)
+    expect(diff(before, 'txReplaced')).toBe(0)
+    expect(diff(before, 'failedExecutions')).toBe(1)
+    expect(ctx.backoff.ready('o1')).toBe(false)
+  })
+
+  test('it is not sent again when the call would no longer succeed (someone else filled the order)', async () => {
+    const { chain, ctx } = rig({ batch: false })
+    chain.addOrder(1n)
+    chain.stickNext = 1
+    let calls = 0
+    chain.estimate = () => {
+      calls += 1
+      if (calls > 1) throw new Error('execution reverted')
+      return 200_000n
+    }
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent).toHaveLength(1)
+    expect(diff(before, 'txReplaced')).toBe(0)
+    expect(diff(before, 'failedExecutions')).toBe(1)
+  })
+
+  test('a transaction that was mined just after the wait is not sent again', async () => {
+    const { chain, ctx } = rig({ batch: false })
+    chain.addOrder(1n)
+    chain.stickNext = 0
+    const origSend = chain.wallet.writeContract
+    chain.wallet.writeContract = async (req) => {
+      const h = await origSend(req)
+      chain.lateMined.add(h)
+      return h
+    }
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent).toHaveLength(1)
+    expect(diff(before, 'txReplaced')).toBe(0)
+    expect(diff(before, 'executed')).toBe(1)
+  })
+
+  test('only one replacement is sent: when that is not mined either the fill counts as failed', async () => {
+    const { chain, ctx } = rig({ batch: false })
+    chain.addOrder(1n)
+    chain.stickNext = 5
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent).toHaveLength(2)
+    expect(diff(before, 'txReplaced')).toBe(1)
+    expect(diff(before, 'executed')).toBe(0)
+    expect(diff(before, 'failedExecutions')).toBe(1)
   })
 
   test('a send that is refused stops the pass, counts a failure and still gives the claims back', async () => {
@@ -640,6 +740,19 @@ describe('executeMany', () => {
     expect(diff(before, 'batches')).toBe(1)
     expect(diff(before, 'executed')).toBe(3)
     expect(diff(before, 'txSent')).toBe(1)
+  })
+
+  test('a batch that was sent again is counted from the receipt of the transaction that was mined', async () => {
+    const { chain, ctx } = rig({ batch: true })
+    chain.addOrder(1n)
+    chain.addOrder(2n)
+    chain.stickNext = 1
+    const before = snap()
+    await tick(ctx)
+    expect(chain.sent.map((s) => [s.fn, s.nonce])).toEqual([['executeMany', 10], ['executeMany', 10]])
+    expect(diff(before, 'txReplaced')).toBe(1)
+    expect(diff(before, 'executed')).toBe(2)
+    expect(diff(before, 'failedExecutions')).toBe(0)
   })
 
   test('a member the contract skipped is a failure of that member only', async () => {

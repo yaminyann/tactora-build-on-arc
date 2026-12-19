@@ -35,6 +35,7 @@ import { Backoff, chunk, inShard, mapLimit, metrics } from './scale'
 import { redisSnapshotStore, restoreState, SnapshotSaver, sweepDone, takeSweepSpan, type SnapshotStore, type Sweep } from './keeper-state'
 import { redisConfigured } from './redis'
 import { redactSecrets } from './security'
+import { confirmOrReplace, replaceBumpPercent } from './keeper-send'
 import harness from '../src/trading/testnet-harness.json'
 import { NETS, ordersAddressFor, parseNetKey, wsUrlFor, type NetKey } from './networks'
 
@@ -187,6 +188,10 @@ export interface Ctx {
   /** True when the contract has executeMany (v2) and batching is not disabled. Unknown until the first check. */
   batch: boolean | undefined
   batchMax: number
+  /** How long to wait for a sent transaction to be mined before looking at it again (ms). */
+  confirmMs: number
+  /** A transaction still out of a block after that wait is sent again with fees raised by this percent. 0 never replaces. */
+  replaceBumpPercent: number
   /** Quote source. Default: the process-wide gateway. */
   quotes?: QuoteSource
   /** False once this keeper must send nothing more (stopped, paused, or no longer the leader). Checked before the claims and before every send. */
@@ -287,6 +292,8 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     keeperFlatFee: 0n,
     batch: process.env.KEEPER_USE_BATCH === 'false' ? false : undefined,
     batchMax: envInt('KEEPER_BATCH_MAX', 10, 2, 50),
+    confirmMs: envInt('KEEPER_CONFIRM_TIMEOUT_MS', 60_000, 1_000, 600_000),
+    replaceBumpPercent: replaceBumpPercent(process.env.KEEPER_REPLACE_BUMP_PERCENT),
   }
   status.network = mainnet ? 'arc' : 'arc-testnet'
   status.keeperAddress = account.address
@@ -890,23 +897,26 @@ export async function tick(ctx: Ctx) {
   // Broadcast back to back with explicit nonces (no waiting between sends), then confirm in parallel.
   const fees = applyGasFloor(await publicClient.estimateFeesPerGas().catch(() => undefined), ctx.gasFloorWei)
   const nonce = new NonceTracker(await publicClient.getTransactionCount({ address: ctx.wallet.account!.address, blockTag: 'pending' }))
-  const sent: { p: Prepared; hash: Hex }[] = []
+  const sent: { p: Prepared; hash: Hex; nonce: number }[] = []
+  const send = (p: Prepared, n: number, f: typeof fees) =>
+    ctx.wallet.writeContract({
+      address,
+      abi: ordersAbi,
+      functionName: p.job.fn,
+      args: p.job.args,
+      account: ctx.wallet.account,
+      chain: ctx.wallet.chain,
+      nonce: n,
+      gas: (p.gas * 12n) / 10n,
+      ...f,
+    } as never)
   for (const p of prepared) {
     if (!alive()) break
     try {
-      const hash = await ctx.wallet.writeContract({
-        address,
-        abi: ordersAbi,
-        functionName: p.job.fn,
-        args: p.job.args,
-        account: ctx.wallet.account,
-        chain: ctx.wallet.chain,
-        nonce: nonce.next(),
-        gas: (p.gas * 12n) / 10n,
-        ...fees,
-      } as never)
+      const n = nonce.next()
+      const hash = await send(p, n, fees)
       metrics.keeper.txSent += 1
-      sent.push({ p, hash })
+      sent.push({ p, hash, nonce: n })
     } catch (e) {
       // A failed send can leave a nonce gap. Stop here; the next tick re-reads the pending count.
       metrics.keeper.txFailed += 1
@@ -915,12 +925,24 @@ export async function tick(ctx: Ctx) {
     }
   }
   await Promise.all(
-    sent.map(async ({ p, hash }) => {
-      let ok = false
-      try {
-        ok = (await publicClient.waitForTransactionReceipt({ hash, timeout: 60_000 })).status === 'success'
-      } catch {
-        ok = false
+    sent.map(async ({ p, hash: first, nonce: n }) => {
+      // A transaction that nobody mines holds its nonce and everything behind it: after the wait it is sent again with a higher fee (M1-10).
+      const done = await confirmOrReplace(publicClient as never, first, {
+        fees,
+        timeoutMs: ctx.confirmMs,
+        bumpPercent: ctx.replaceBumpPercent,
+        stillWorks: () =>
+          publicClient.estimateContractGas({ address, abi: ordersAbi, functionName: p.job.fn, args: p.job.args as never, account: ctx.wallet.account } as never).then(
+            () => true,
+            () => false,
+          ),
+        resend: (f) => send(p, n, f),
+      })
+      const ok = done.ok
+      const hash = done.hash
+      if (done.replaced) {
+        metrics.keeper.txReplaced += 1
+        console.log(`[keeper@${keeperNetKey()}] ${p.job.fn} ${first} was not mined in ${Math.round(ctx.confirmMs / 1000)} s, sent again with a higher fee`)
       }
       const { job } = p
       // One line per transaction so the operator can see what the keeper did without a debugger.

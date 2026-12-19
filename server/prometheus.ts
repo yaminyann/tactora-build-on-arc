@@ -51,6 +51,7 @@ export function renderPrometheus(s: PromSnapshot): string {
   metric('arc_keeper_tx_total', 'counter', 'Transactions submitted and failed.', [
     ['{result="sent"}', k.txSent ?? 0],
     ['{result="failed"}', k.txFailed ?? 0],
+    ['{result="replaced"}', k.txReplaced ?? 0],
   ])
   metric('arc_keeper_provider_fallbacks_total', 'counter', 'Executions that used a lower-ranked provider because the best one failed simulation.', [['', k.providerFallbacks ?? 0]])
   metric('arc_keeper_batches_total', 'counter', 'executeMany transactions prepared.', [['', k.batches ?? 0]])
