@@ -40,7 +40,7 @@ export async function openDb(url: string = defaultDatabaseUrl()): Promise<Db> {
 }
 
 /** Bump when a migration step is added below. */
-export const SCHEMA_VERSION = 6
+export const SCHEMA_VERSION = 7
 
 export async function migrate(db: Db, postgres = false): Promise<void> {
   if (postgres) {
@@ -147,6 +147,9 @@ async function applyMigrations(db: Db): Promise<void> {
   )`
   await db`create index if not exists agent_strategy_logs_strategy on agent_strategy_logs (strategy_id, created_at desc)`
   await db`create index if not exists agent_strategy_logs_wallet on agent_strategy_logs (wallet_address, chain_id, created_at desc)`
+  // v7: the platform dashboard reads events and swaps in pages ordered by time (platform-feed.ts), so both orders are indexed.
+  await db`create index if not exists events_stream on events (chain_id, block_time, block_number, log_index)`
+  await db`create index if not exists swaps_time on swaps (chain_id, block_time, tx_hash)`
   await db`insert into meta (key, value) values ('schema_version', ${String(SCHEMA_VERSION)}) on conflict (key) do update set value = excluded.value`
 }
 

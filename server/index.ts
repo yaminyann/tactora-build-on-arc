@@ -47,7 +47,7 @@ import { bridgeStatsFor } from './bridge-stats'
 import { CCTP_ROUTES, IRIS_HOST, parseIris, ARC_DOMAIN, type CctpEnv } from '../src/trading/cctp'
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
 import { SecretStore, isSecretName, validSecretValue } from './secrets'
-import { computePlatformStats, computeUserStats, pageUserList, type UserStat } from './platform-stats'
+import { computeUserStats, pageUserList, type UserStat } from './platform-stats'
 import { erc20Abi, type Address, type Hex } from 'viem'
 import { getChain, getUsdc } from '../src/onchain-facts'
 import harness from '../src/trading/testnet-harness.json'
@@ -65,7 +65,8 @@ import { appendMessages, chatStatsFor, DEFAULT_PAGE, latestMessages, MAX_PAGE, p
 import { activityAll, activityPage, clampPage, feeEventsFor, historyPage, orderCreations, PAGE_DEFAULT, PAGE_MAX, swapsPage } from './indexer/paged'
 import { decodeActivity, GasLookup, type ActivityRow } from './activity'
 import { computePnl } from './pnl'
-import { adminEventsFor, clampLimit, eventCounts, historyFor, platformRows, swapCount, swapsFor, userRows, validOwner } from './indexer/queries'
+import { adminEventsFor, clampLimit, eventCounts, historyFor, swapCount, swapsFor, userRows, validOwner } from './indexer/queries'
+import { StatsFeed } from './platform-feed'
 import { recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
 import { createTokenList } from './gateway/tokens'
@@ -238,6 +239,8 @@ if (redisConfigured()) {
   share('admin-settings', adminSettings)
 }
 const statsCache = new Map<string, { at: number; body: unknown }>()
+/** One running total of the platform numbers per indexed network and contract, brought up to date in pieces (M2-1, platform-feed.ts). */
+const statsFeeds = new Map<string, StatsFeed>()
 
 const tokenList = createTokenList()
 const dexData = new DexData({ geckoPerMinute: Math.max(1, Math.floor(Number(process.env.GECKO_CALLS_PER_MIN ?? 24)) || 24) })
@@ -470,8 +473,10 @@ const adminApi = createAdminApi({
   systemView,
   activeStreams: () => activeStreams,
   clearCaches: () => {
-    const n = priceCache.clear() + allowanceCache.clear() + activityCache.clear() + pnlCache.clear() + statsCache.size
+    const n = priceCache.clear() + allowanceCache.clear() + activityCache.clear() + pnlCache.clear() + statsCache.size + statsFeeds.size
     statsCache.clear()
+    // The next dashboard request reads the whole history again, which repairs the running totals if rows were ever changed behind them.
+    statsFeeds.clear()
     return n
   },
   rpcStats: rpcPoolStats,
@@ -932,13 +937,16 @@ const server = Bun.serve({
         if (hit && Date.now() - hit.at < 20_000) return reply(hit.body)
         const usdc = getUsdc(idx.chainId)?.address
         if (!usdc) return json({ error: { code: 'NO_USDC', message: 'No USDC is known for the indexed chain.' } }, 500)
-        const rows = await platformRows(idx.db, idx.chainId, undefined, idx.contract)
+        const feedKey = `${idx.chainId}:${idx.contract}`
+        let feed = statsFeeds.get(feedKey)
+        if (!feed) statsFeeds.set(feedKey, (feed = new StatsFeed({ db: idx.db, chainId: idx.chainId, contract: idx.contract, usdc })))
         const nowSec = Math.floor(Date.now() / 1000)
         // The platform fee is taken by the real aggregators, which exist on mainnet only. The test routers on testnet charge nothing,
         // so an estimate there would show earnings that never reach the fee wallet.
         // On testnet the fee exists once the market router (the testnet stand-in for the aggregator) is deployed.
         const feeApplies = idx.chainId === NETS.arc.chainId || Boolean((harness as { marketRouter?: string }).marketRouter)
-        const stats = computePlatformStats(rows.events, rows.swaps, { usdc, feeBps: feeApplies ? (platform.fee?.bps ?? null) : null, nowSec, days, topUsers })
+        await feed.refresh(feeApplies ? (platform.fee?.bps ?? null) : null)
+        const stats = feed.stats({ nowSec, days, topUsers })
         const recipient = platform.fee?.recipient ?? null
         let balanceUnits: string | null = null
         if (recipient) {
@@ -952,11 +960,8 @@ const server = Bun.serve({
         if (recipient) {
           try {
             const client = publicClientFor(idx.chainId)
-            const cands = candidateTokens(
-              rows.swaps.map((s) => s.sellToken),
-              rows.events.filter((e) => e.name === 'PlatformFeePaid').map((e) => String(e.args.token ?? '')),
-              usdc,
-            )
+            const seen = feed.tokens()
+            const cands = candidateTokens(seen.swapSell, seen.fee, usdc)
             tokens = await feeWalletTokens((a) => client.multicall(a as never) as never, recipient as Address, cands)
           } catch {
             tokens = []
@@ -968,6 +973,7 @@ const server = Bun.serve({
           stats,
           fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits, tokens, appliesOnThisChain: feeApplies },
           indexer: await indexerView(net),
+          feed: feed.status(),
         }
         statsCache.set(cacheKey, { at: Date.now(), body })
         if (statsCache.size > 12) statsCache.delete(statsCache.keys().next().value as string)

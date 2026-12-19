@@ -372,7 +372,7 @@ Capacity worksheet:
 5. Check that the quote providers' limits cover T quotes per interval plus user price traffic.
 6. Fund each keeper key with enough USDC for the gas of a full burst.
 
-Capacity limits that remain: the keeper scans order ids linearly from 1 on start (M2-2) and reads every open order each tick (M2-3); admin statistics load the whole events table on a cache miss (M2-1); there is no open-order index by trigger price. These need code changes, and any contract change needs a new audit.
+Capacity limits that remain: the keeper scans order ids linearly from 1 on start (M2-2) and reads every open order each tick (M2-3); there is no open-order index by trigger price. These need code changes, and any contract change needs a new audit.
 
 ## Day-two tasks
 
