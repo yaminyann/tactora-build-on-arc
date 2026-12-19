@@ -2,7 +2,7 @@
  * `server/indexer/runtime.ts`: the viem readers, the indexing loop and how the indexer starts from the environment.
  * Nothing here reaches a network: the chain is a fake client and the database is in memory.
  */
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,7 +11,8 @@ import { encodeAbiParameters, encodeEventTopics, type Address, type Hex, type Pu
 import { ordersAbi } from '../src/trading/ordersAbi'
 import { migrate } from '../server/indexer/db'
 import { getCursor, type ChainReader, type RawLog } from '../server/indexer/indexer'
-import { indexedChainIds, indexerDb, indexerProblem, indexerStatus, initIndexerReadonly, resetIndexerRuntime, runIndexerLoop, startIndexer, viemReaders, type IndexerHandle, type IndexerLoopDeps } from '../server/indexer/runtime'
+import { stalledReason } from '../server/worker-run'
+import { indexedChainIds, indexerDb, indexerProblem, indexerStallView, indexerStatus, initIndexerReadonly, resetIndexerRuntime, runIndexerLoop, startIndexer, viemReaders, type IndexerHandle, type IndexerLoopDeps } from '../server/indexer/runtime'
 
 const CONTRACT = '0x00000000000000000000000000000000000000c1' as Address
 const OWNER = '0x00000000000000000000000000000000000000f1' as Address
@@ -130,6 +131,7 @@ describe('the indexing loop', () => {
   }
   beforeEach(() => resetIndexerRuntime())
   afterEach(() => {
+    setSystemTime()
     for (const h of handles.splice(0)) h.stop()
   })
 
@@ -222,6 +224,71 @@ describe('the indexing loop', () => {
     await sleep(40)
     expect(passes).toBe(1)
     expect(indexerStatus().running).toBe(false)
+  })
+
+  test('the stall view records when the loop started and moves with every pass, failed or not', async () => {
+    let passes = 0
+    start({
+      index: async () => {
+        passes += 1
+        if (passes % 2) throw new Error('node is down')
+        return { from: 1n, to: 1n, inserted: 0, head: 1n }
+      },
+    })
+    const first = indexerStallView()
+    expect(first).toMatchObject({ running: true, lastTick: first.startedAt })
+    expect(first.startedAt).toBeGreaterThan(0)
+    await until(() => passes >= 3)
+    const later = indexerStallView()
+    expect(later.lastTick).toBeGreaterThanOrEqual(first.lastTick!)
+    expect(indexerStatus().lastPassAt).toBeGreaterThan(0)
+    expect(later.startedAt).toBe(first.startedAt)
+  })
+
+  test('a pass that never returns is stalled once the limit passes; progress inside the pass, or a passing pass, is not', async () => {
+    let cfgSeen: { onProgress?: () => void } = {}
+    let passes = 0
+    const { h } = start({
+      interval: 10_000,
+      index: async (c) => {
+        passes += 1
+        cfgSeen = c
+        if (passes === 1) await new Promise(() => undefined)
+        return { from: 1n, to: 1n, inserted: 0, head: 1n }
+      },
+    })
+    await until(() => passes === 1)
+    const limit = 60_000
+    const check = () => stalledReason('indexer', indexerStallView(), Date.now(), limit, 0)
+    expect(check()).toBeNull()
+    // A long catch-up reports progress as it stores batches: still moving.
+    setSystemTime(new Date(Date.now() + 50_000))
+    cfgSeen.onProgress?.()
+    setSystemTime(new Date(Date.now() + 50_000))
+    expect(check()).toBeNull()
+    // Nothing for longer than the limit: stuck.
+    setSystemTime(new Date(Date.now() + 20_000))
+    expect(check()).toContain('the indexer has not moved for')
+    // Switched off, it is not stuck.
+    h.stop()
+    expect(check()).toBeNull()
+  })
+
+  test('a failing indexer (a node that is down) is not stalled: it is alive and alerting', async () => {
+    let passes = 0
+    start({
+      interval: 5,
+      index: async () => {
+        passes += 1
+        throw new Error('node is down')
+      },
+    })
+    await until(() => passes >= 3)
+    // Two minutes on, the passes that kept failing have kept the view moving.
+    setSystemTime(new Date(Date.now() + 120_000))
+    const seen = passes
+    await until(() => passes >= seen + 2)
+    expect(stalledReason('indexer', indexerStallView(), Date.now(), 60_000, 0)).toBeNull()
   })
 
   test('with the real indexer and a real database the cursor reaches the head and the lag is zero', async () => {

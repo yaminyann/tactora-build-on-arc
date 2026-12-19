@@ -315,6 +315,28 @@ describe('keeper loop: the event wake and stop', () => {
     expect(unwatched).toBe(1)
   })
 
+  test('the tick is told whether the keeper is still alive: yes while it runs, no once it was stopped', async () => {
+    const ctx = ctxStub()
+    const seen: boolean[] = []
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const h = start(
+      ctx,
+      deps({
+        tick: async (c) => {
+          seen.push(c.alive?.() ?? true)
+          await gate
+          seen.push(c.alive?.() ?? true)
+        },
+      }),
+    )
+    await until(() => seen.length === 1)
+    h.stop()
+    release()
+    await until(() => seen.length === 2)
+    expect(seen).toEqual([true, false])
+  })
+
   test('a wake with no idle sleep running does nothing', async () => {
     let wake: () => void = () => undefined
     let ticks = 0

@@ -532,9 +532,9 @@ describe('worker: timers and shutdown', () => {
 describe('worker: stalled()', () => {
   const LIMIT = 180_000
   const NOW = 10_000_000
-  test('an indexer, a stopped keeper and a paused or waiting one are never stalled', () => {
-    expect(stalledReason('indexer', { running: true, tickStartedAt: 1, lastTick: 1 }, NOW, LIMIT, 1)).toBeNull()
+  test('a keeper or indexer that is not running (a standby, paused, switched off, waiting for settings) is never stalled', () => {
     expect(stalledReason('keeper', { running: false, tickStartedAt: 1, lastTick: 1 }, NOW, LIMIT, 1)).toBeNull()
+    expect(stalledReason('indexer', { running: false, lastTick: 1 }, NOW, LIMIT, 1)).toBeNull()
   })
   test('a tick that has been running longer than the limit is stalled', () => {
     expect(stalledReason('keeper', { running: true, tickStartedAt: NOW - LIMIT - 1_000, lastTick: NOW - 10_000 }, NOW, LIMIT, 0)).toBe('a keeper tick has been running for 181 s')
@@ -549,6 +549,21 @@ describe('worker: stalled()', () => {
   test('exactly at the limit is not yet stalled, and a recent tick is fine', () => {
     expect(stalledReason('keeper', { running: true, tickStartedAt: NOW - LIMIT, lastTick: NOW - LIMIT }, NOW, LIMIT, 0)).toBeNull()
     expect(stalledReason('keeper', { running: true, tickStartedAt: NOW - 5_000, lastTick: NOW - 30_000 }, NOW, LIMIT, 0)).toBeNull()
+  })
+  test('an indexer that has not moved for longer than the limit is stalled; one that moved lately, or is not running, is not', () => {
+    expect(stalledReason('indexer', { running: true, lastTick: NOW - LIMIT - 4_000, startedAt: NOW - 10 * LIMIT }, NOW, LIMIT, 0)).toBe('the indexer has not moved for 184 s')
+    expect(stalledReason('indexer', { running: true, lastTick: NOW - 30_000, startedAt: NOW - 10 * LIMIT }, NOW, LIMIT, 0)).toBeNull()
+    expect(stalledReason('indexer', { running: false, lastTick: NOW - 10 * LIMIT }, NOW, LIMIT, 0)).toBeNull()
+    expect(stalledReason('somebody-else', { running: true, lastTick: 1 }, NOW, LIMIT, 0)).toBeNull()
+  })
+  test('a worker that has only just started its work is not stalled by a tick from before, or by a process that has been up for hours', () => {
+    // A resume after a long pause: the last tick is from before the pause.
+    expect(stalledReason('keeper', { running: true, tickStartedAt: null, lastTick: NOW - 20 * LIMIT, startedAt: NOW - 5_000 }, NOW, LIMIT, 0)).toBeNull()
+    // A standby elected hours after the process started, still on its first tick.
+    expect(stalledReason('keeper', { running: true, tickStartedAt: null, lastTick: null, startedAt: NOW - 5_000 }, NOW, LIMIT, NOW - 20 * LIMIT)).toBeNull()
+    expect(stalledReason('indexer', { running: true, lastTick: null, startedAt: NOW - 5_000 }, NOW, LIMIT, NOW - 20 * LIMIT)).toBeNull()
+    // The same worker is stalled once the limit passes from its own start.
+    expect(stalledReason('keeper', { running: true, tickStartedAt: null, lastTick: null, startedAt: NOW - LIMIT - 5_000 }, NOW, LIMIT, NOW - 20 * LIMIT)).toContain('no keeper tick finished for 185 s')
   })
   test('the limit is three minutes, never under one, and a bad value falls back', () => {
     expect(stallLimitMs({})).toBe(180_000)

@@ -57,6 +57,8 @@ interface Status {
   attention: { item: string; fails: number; retryInSec: number }[]
   /** When the tick in progress began (null between ticks). A tick that never ends is a stalled keeper. */
   tickStartedAt: number | null
+  /** When this run of the keeper started (a standby that was just elected, a resume or a restart). The stall check counts from here, not from an old tick. */
+  startedAt: number | null
   /** How many times the loop had to be restarted after an unexpected error. */
   loopRestarts: number
   notes: string[]
@@ -77,6 +79,7 @@ const status: Status = {
   backedOff: 0,
   attention: [],
   tickStartedAt: null,
+  startedAt: null,
   loopRestarts: 0,
   notes: [],
 }
@@ -169,6 +172,8 @@ export interface Ctx {
   batchMax: number
   /** Quote source. Default: the process-wide gateway. */
   quotes?: QuoteSource
+  /** False once this keeper must send nothing more (stopped, paused, or no longer the leader). Checked before the claims and before every send. */
+  alive?: () => boolean
 }
 
 /**
@@ -265,6 +270,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
   status.role = role
   status.shard = ctx.shard
   status.running = true
+  status.startedAt = Date.now()
   if (role === 'standby') status.notes.push(`Standby: acts on an item only after it stayed actionable for ${envInt('KEEPER_STANDBY_GRACE_MS', 90_000, 1000, 3_600_000)} ms.`)
   if (!gateway.supportsChain(chain.id)) {
     status.notes.push('No swap provider supports this chain: only maintenance calls (expire, activate, trail) run, swaps cannot.')
@@ -344,6 +350,8 @@ export function runKeeperLoop(ctx: Ctx, d: LoopDeps): KeeperHandle {
       wakeIdle = done
     })
   let stopped = false
+  // The tick checks this before it claims and before each send, so a stopped keeper does not finish a round it began as leader.
+  ctx.alive = () => !stopped
   const unwatch = d.watch ? d.watch(() => wakeIdle?.()) : null
   let lastFeedCheck = 0
   let lastIdleLog = 0
@@ -715,6 +723,10 @@ export async function tick(ctx: Ctx) {
     }
   }
 
+  // A keeper that was stopped while it quoted (it lost the leader lock, was paused or restarted) must not start sending now.
+  const alive = () => ctx.alive?.() ?? true
+  if (!alive()) return
+
   // Claim every order or plan this transaction touches, so a second keeper (a standby that took over, or another
   // instance) never sends the same fill. A claim that cannot be had means someone else is on it: skip, do not penalize.
   const claimed: string[] = []
@@ -748,6 +760,7 @@ export async function tick(ctx: Ctx) {
   const nonce = new NonceTracker(await publicClient.getTransactionCount({ address: ctx.wallet.account!.address, blockTag: 'pending' }))
   const sent: { p: Prepared; hash: Hex }[] = []
   for (const p of prepared) {
+    if (!alive()) break
     try {
       const hash = await ctx.wallet.writeContract({
         address,

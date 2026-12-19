@@ -31,6 +31,19 @@ export function redisLastError(): string | null {
   return lastError
 }
 
+/** Closes the connection and forgets every failure. For tests, which point the client at different servers in one process. */
+export function resetRedis(): void {
+  try {
+    client?.close()
+  } catch {
+    /* already closed */
+  }
+  client = null
+  connecting = null
+  lastFailure = 0
+  lastError = null
+}
+
 /** The connected client, or null when Redis is not configured or cannot be reached (retried every 10 seconds). */
 export async function redis(): Promise<RedisClient | null> {
   const url = process.env.REDIS_URL
@@ -56,13 +69,49 @@ export async function redis(): Promise<RedisClient | null> {
   return connecting
 }
 
+const TIMED_OUT = 'Redis did not answer in time'
+
+/** How long one command may take (REDIS_COMMAND_TIMEOUT_MS, default 3 s) before Redis counts as not answering. */
+const commandTimeoutMs = (): number => Math.max(50, Number(process.env.REDIS_COMMAND_TIMEOUT_MS) || 3000)
+
+/**
+ * One command with a deadline. A Redis that is frozen (a stopped container, a network that drops packets without refusing them) keeps
+ * the connection open and never answers, so without a deadline every caller waits for ever: the election, the rate limiter, a health
+ * check. On a timeout the connection is dropped, so the next call reconnects (after the usual short pause) instead of queueing behind it.
+ */
+async function sendWithDeadline(c: RedisClient, command: string, args: string[]): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      c.send(command, args),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(TIMED_OUT)), commandTimeoutMs())
+      }),
+    ])
+  } catch (e) {
+    if (e instanceof Error && e.message === TIMED_OUT && client === c) {
+      client = null
+      lastFailure = Date.now()
+      try {
+        c.close()
+      } catch {
+        /* already closed */
+      }
+    }
+    throw e
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** True when Redis answers a PING. */
 export async function redisHealthy(): Promise<boolean> {
   const c = await redis()
   if (!c) return false
   try {
-    return (await c.send('PING', [])) === 'PONG'
-  } catch {
+    return (await sendWithDeadline(c, 'PING', [])) === 'PONG'
+  } catch (e) {
+    lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 200) : 'command failed'
     return false
   }
 }
@@ -71,7 +120,7 @@ async function cmd(command: string, args: (string | number)[]): Promise<unknown>
   const c = await redis()
   if (!c) return null
   try {
-    return await c.send(command, args.map(String))
+    return await sendWithDeadline(c, command, args.map(String))
   } catch (e) {
     lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 200) : 'command failed'
     return null

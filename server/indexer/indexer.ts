@@ -30,6 +30,8 @@ export interface IndexerConfig {
   startBlock: bigint
   /** Initial blocks per getLogs call. Halves automatically when the RPC rejects a range. */
   batch?: number
+  /** Called after the head is read and after each batch is stored, so a caller can tell a long catch-up from a stuck one. */
+  onProgress?: () => void
 }
 
 /** JSON with bigint as decimal strings. */
@@ -74,6 +76,7 @@ async function insertEvents(cfg: IndexerConfig, logs: RawLog[]): Promise<number>
 /** Indexes everything from the cursor up to the chain head. Returns what it did. */
 export async function indexOnce(cfg: IndexerConfig): Promise<IndexResult> {
   const head = await cfg.reader.getBlockNumber()
+  cfg.onProgress?.()
   const cursor = await getCursor(cfg)
   const from = cursor === null ? cfg.startBlock : cursor + 1n
   if (from > head) return { from, to: head, inserted: 0, head }
@@ -96,6 +99,7 @@ export async function indexOnce(cfg: IndexerConfig): Promise<IndexResult> {
     }
     inserted += await insertEvents(cfg, logs)
     await setMeta(cfg.db, cursorKey(cfg.chainId, cfg.contract), to.toString())
+    cfg.onProgress?.()
     next = to + 1n
   }
   return { from, to: head, inserted, head }

@@ -30,12 +30,24 @@ export interface IndexerStatus {
   indexedEvents: number
   lastRunAt: number | null
   lastError: string | null
+  /** When the loop started. */
+  startedAt: number | null
+  /** When a pass last ended, with or without an error. */
+  lastPassAt: number | null
+  /** When the indexer last made progress inside a pass (read the head, stored a batch). A stuck pass stops moving this. */
+  progressAt: number | null
 }
 
-const status: IndexerStatus = { enabled: false, running: false, chainId: null, contract: null, cursor: null, head: null, lagBlocks: null, indexedEvents: 0, lastRunAt: null, lastError: null }
+const status: IndexerStatus = { enabled: false, running: false, chainId: null, contract: null, cursor: null, head: null, lagBlocks: null, indexedEvents: 0, lastRunAt: null, lastError: null, startedAt: null, lastPassAt: null, progressAt: null }
 
 export function indexerStatus(): IndexerStatus {
   return { ...status }
+}
+
+/** What the stall check needs: the indexer is stuck when nothing has moved, in a pass or between passes, for too long. */
+export function indexerStallView(): { running: boolean; lastTick: number | null; startedAt: number | null } {
+  const last = Math.max(status.lastPassAt ?? 0, status.progressAt ?? 0)
+  return { running: status.running, lastTick: last > 0 ? last : null, startedAt: status.startedAt }
 }
 
 interface Open {
@@ -72,7 +84,7 @@ export function resetIndexerRuntime(): void {
   problems.clear()
   defaultChainId = null
   sharedDb = null
-  Object.assign(status, { enabled: false, running: false, chainId: null, contract: null, cursor: null, head: null, lagBlocks: null, indexedEvents: 0, lastRunAt: null, lastError: null })
+  Object.assign(status, { enabled: false, running: false, chainId: null, contract: null, cursor: null, head: null, lagBlocks: null, indexedEvents: 0, lastRunAt: null, lastError: null, startedAt: null, lastPassAt: null, progressAt: null })
 }
 
 export function viemReaders(client: PublicClient): { chain: ChainReader; tx: TxReader } {
@@ -218,10 +230,13 @@ export function runIndexerLoop(cfg: IndexerConfig, d: IndexerLoopDeps): IndexerH
   let stopped = false
   let wake: (() => void) | null = null
   status.running = true
+  status.startedAt = Date.now()
+  status.progressAt = status.startedAt
+  const watched: IndexerConfig = { ...cfg, onProgress: () => void (status.progressAt = Date.now()) }
   const loop = async () => {
     while (!stopped) {
       try {
-        const r = await index(cfg)
+        const r = await index(watched)
         status.indexedEvents += r.inserted
         status.head = r.head.toString()
         status.cursor = (await cursorOf(cfg))?.toString() ?? null
@@ -233,6 +248,7 @@ export function runIndexerLoop(cfg: IndexerConfig, d: IndexerLoopDeps): IndexerH
         status.lastError = e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'unknown error'
         void alerts.raise(`indexer:${net}`, `${NETS[net].label} indexer is failing: ${status.lastError}`)
       }
+      status.lastPassAt = Date.now()
       if (stopped) break
       await new Promise<void>((res) => {
         const t = setTimeout(res, interval)

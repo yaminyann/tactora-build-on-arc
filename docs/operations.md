@@ -38,7 +38,7 @@ KEEPER_ENABLED=true KEEPER_NETWORK=arc-testnet KEEPER_PRIVATE_KEY=<dedicated key
 | Contract build, sizes, tests | `forge build --sizes`, `forge test` (or `bun run contracts:build`, `bun run contracts:test`) |
 | Regenerate the contract ABI | `bun run scripts/gen-abi.ts` after any contract change |
 
-Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 1044 pass, 14 skip, 0 fail across 67 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
+Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 1087 pass, 14 skip, 0 fail across 69 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
 
 ## Docker and Coolify
 
@@ -128,6 +128,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `DATABASE_URL` | `sqlite://./data/indexer.db` (Compose: the bundled Postgres) | SQLite file or `postgres://...` |
 | `DATABASE_POOL_MAX` | `10` | Postgres pool size |
 | `REDIS_URL`, `REDIS_PREFIX` | none, `tactora` | Redis enables leader election, shared sessions, shared rate limits and cache |
+| `REDIS_COMMAND_TIMEOUT_MS` | `3000` | A Redis command slower than this counts as Redis not answering: the call returns "no", the connection is dropped and the next call reconnects. Without it a frozen Redis (container stopped, packets dropped) held every caller for ever |
 
 ### Agent chat model and voice (`api` service)
 
@@ -175,7 +176,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `KEEPER_REFRESH_TEST_FEEDS` | on for testnet | `false` stops the keeper re-stamping stale test feeds |
 | `KEEPER_REPLICAS`, `INDEXER_REPLICAS` | `1` | Compose only. `2` gives a hot standby; one leads through the Redis lock |
 | `WORKER_HEALTH_PORT` | `3002` | Port of the worker's `/healthz` |
-| `WORKER_STALL_MS`, `WORKER_START_RETRY_MS` | `180000`, `15000` | No finished tick for this long ends the process (Docker restarts it); first retry pause for work that has not started |
+| `WORKER_STALL_MS`, `WORKER_START_RETRY_MS` | `180000`, `15000` | Keeper: no tick finished, or one tick running, for this long ends the process (Docker restarts it). Indexer: no pass finished and no batch stored for this long. The minimum is 60 s. First retry pause for work that has not started |
 | `INDEXER_ENABLED` | off (Compose: `true`) | Must be `true` for the indexer and the history endpoints to run |
 | `INDEXER_INTERVAL_MS` | `5000` (Compose: `10000`) | Poll interval, at least 500 |
 | `INDEXER_START_BLOCK` | deployment block | First block to scan when there is no cursor |
@@ -208,7 +209,8 @@ Reading a worker's `/healthz`:
 
 - `"leader": false`: a standby, normal with two replicas.
 - `"degraded": "<reason>"`: the leader cannot run because of a missing key, a missing contract address or `KEEPER_ENABLED` not `true`. A restart would not help, so the container stays up and retries by itself (15 s, doubling to 5 min, with jitter). Fix the variable and run `docker compose up -d keeper-testnet`.
-- HTTP 503 with `"stalled"`: no tick finished for `WORKER_STALL_MS`. The worker ends itself after three looks in a row.
+- HTTP 503 with `"stalled"`: a keeper whose tick has not finished for `WORKER_STALL_MS`, or an indexer that has neither finished a pass nor stored a batch for that long (a long catch-up is fine: every batch counts as movement, and so does a pass that fails, because that one alerts). The count starts when the work started, so a standby that was just elected, a resume or a restart is not judged by an old tick. The worker ends itself after three looks 20 s apart, and Docker starts a new one.
+- A `/healthz` that does not answer at all, with Redis configured: Redis is frozen (the check waits `REDIS_COMMAND_TIMEOUT_MS`, then says 503 "redis does not answer").
 - `"attention": [...]`: orders or DCA plans that keep failing (stale oracle, slippage, balance). They back off alone, appear as Attention needed in the admin System tab, and every other item keeps being served.
 
 ### Alerts
@@ -287,6 +289,14 @@ Failure handling:
 | Contract paused | Executions revert; cancel and refund still work |
 
 Anyone can write another keeper: iterate ids, call `checkOrder`, request a route with the contract as taker, check `swapTargets(to)`, simulate, send `execute`, and call `pokeTrailing`, `activateStop` and `expireOrder` when due. Reason codes are in [contract-reference.md](contract-reference.md). Two keepers on different keys may compete: the first confirmed transaction wins and the other reverts at simulation without spending gas.
+
+### Leader lease
+
+Only the holder of the Redis lock `keeper@<network>` (or `indexer@<network>`) works. The lock lasts 30 s and the leader renews it every 10 s. The leader also works on a **lease** that ends 5 s before the lock can: if Redis has not confirmed the lock for 25 s (Redis frozen or unreachable, or the process stalled), the leader stands down on its own timer, stops its work and sends nothing more, even in the middle of a tick (the keeper checks before it claims items and before every send). A standby can only take the lock after it expired, so two workers are never leader at the same moment. The lease counts from when the confirming request was sent, not from the reply. Consequences:
+
+- A Redis outage longer than about 25 s stops all keeping and indexing until Redis is back (about 30 s after it returns). That is the safe choice: a worker that cannot see Redis cannot know that nobody else took over. Short blips (under 25 s) change nothing.
+- A leader that was told to pause or stop is not taken back into leadership by a Redis answer that arrives late.
+- `tests/leader.test.ts` runs three workers through 40 simulated minutes of random cuts, slow links and hung links for many seeds and asserts that two are never leader together.
 
 ## Scaling
 

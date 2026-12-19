@@ -100,6 +100,10 @@ The app is checked with `tsc` and type-aware oxlint. Server and tests use Bun ty
 
 `tests/keeper-loop.test.ts` covers the keeper loop and its supervisor (`runKeeperLoop`) with a fake tick, the alerts through a fake alerter, and what `startKeeper` wires up against a local JSON-RPC node that refuses every call. `tests/indexer-runtime.test.ts` covers `server/indexer/runtime.ts`: the viem readers on a fake client, the indexing loop (status, alert, recovery, stop) and the start from the environment with an in-memory database. Tests that move the clock with `setSystemTime` wait on `performance.now()`, because `Date.now()` stops after it.
 
+`tests/leader.test.ts` runs the leader election on a fake clock against a fake lock store with the semantics of the Redis locks. Each worker has its own link that the test cuts, slows down or hangs. It covers the lease (a leader stands down before its lock can expire, counted from when the request was sent), a Redis that never answers, a lock request that was cut short but took the lock, a yield while a round is in flight, and a property test: three workers, 40 simulated minutes of random cuts per seed, never two leaders at once (8 seeds in the suite; 150 more were run once when it was written).
+
+`tests/redis-deadline.test.ts` points the Redis helpers at a fake server that answers and can be frozen: a frozen Redis gives "not answering" within `REDIS_COMMAND_TIMEOUT_MS`, the connection is dropped, the next calls fail at once, and a new connection works after the pause.
+
 ## Load test
 
 `scripts/load-test.ts` simulates many wallets asking for prices on a few pairs and reports throughput, latency percentiles, rate-limit hits, cache hit ratio and which provider answered. Start the backend with a high `RATE_LIMIT_SCALE` (every simulated wallet shares one IP), then:

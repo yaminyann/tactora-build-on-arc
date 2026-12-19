@@ -45,6 +45,25 @@ const LOGS: RawLog[] = [
   log(15, 0, 'DcaCompleted', { id: 3n }),
 ]
 
+describe('indexer progress', () => {
+  test('is reported after the head is read and after each batch is stored, so a long catch-up shows as moving', async () => {
+    const db = await freshDb()
+    let calls = 0
+    const cfg = { db, reader: reader(20n, LOGS), chainId: 5042002, contract: CONTRACT, startBlock: 5n, batch: 5, onProgress: () => void (calls += 1) }
+    await indexOnce(cfg)
+    // The head, then the batches 5-9, 10-14, 15-19 and 20.
+    expect(calls).toBe(5)
+  })
+
+  test('is not reported by a pass that has nothing to do beyond reading the head', async () => {
+    const db = await freshDb()
+    let calls = 0
+    const cfg = { db, reader: reader(4n, []), chainId: 5042002, contract: CONTRACT, startBlock: 5n, onProgress: () => void (calls += 1) }
+    await indexOnce(cfg)
+    expect(calls).toBe(1)
+  })
+})
+
 describe('indexer', () => {
   test('indexes from the start block, stores bigints losslessly, and sets the cursor', async () => {
     const db = await freshDb()

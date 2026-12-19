@@ -196,20 +196,25 @@ export const stallLimitMs = (env: NodeJS.ProcessEnv = process.env): number => Ma
 
 export interface StallInput {
   running?: unknown
+  /** Keeper only: when the tick in progress began. An indexer has no such limit, because a long catch-up is one long pass. */
   tickStartedAt?: number | null
+  /** When a tick or pass last ended, or the indexer last moved. */
   lastTick?: number | null
+  /** When this run of the work started (a standby that was just elected, a resume or a restart), so old timestamps do not count against it. */
+  startedAt?: number | null
 }
 
 /**
- * Whether the loop of this worker is stuck (a restart can fix it). Not stuck: an indexer, a standby, a paused or disabled worker,
+ * Whether the loop of this worker is stuck (a restart can fix it). Not stuck: a standby, a paused or disabled worker,
  * one that is still starting, one waiting for configuration.
  */
 export function stalledReason(role: string, k: StallInput, now: number, limitMs: number, bootedAt: number): string | null {
-  if (role !== 'keeper') return null
+  if (role !== 'keeper' && role !== 'indexer') return null
   if (!k.running) return null
   if (k.tickStartedAt && now - k.tickStartedAt > limitMs) return `a keeper tick has been running for ${Math.round((now - k.tickStartedAt) / 1000)} s`
-  const last = k.lastTick ?? bootedAt
-  if (now - last > limitMs) return `no keeper tick finished for ${Math.round((now - last) / 1000)} s`
+  // The newest sign of life: the last finished tick or pass, or the start of this run (which may be long after the process started).
+  const last = Math.max(k.lastTick ?? 0, k.startedAt ?? 0) || bootedAt
+  if (now - last > limitMs) return role === 'keeper' ? `no keeper tick finished for ${Math.round((now - last) / 1000)} s` : `the indexer has not moved for ${Math.round((now - last) / 1000)} s`
   return null
 }
 

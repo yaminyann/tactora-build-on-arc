@@ -779,6 +779,51 @@ describe('a standby keeper', () => {
   })
 })
 
+describe('a keeper that must stop', () => {
+  test('one that was stopped before it got to send claims and sends nothing', async () => {
+    const { chain, ctx, locks } = rig({ batch: false, alive: () => false }, true)
+    chain.addOrder(1n)
+    chain.addOrder(2n)
+    await tick(ctx)
+    expect(chain.sent).toEqual([])
+    expect(locks.locked).toEqual([])
+  })
+
+  test('one that is stopped while it claims gives the claims back and sends nothing', async () => {
+    let alive = true
+    const { chain, ctx, locks } = rig({ batch: false, alive: () => alive }, true)
+    const lock = ctx.lockItem!
+    ctx.lockItem = async (k) => {
+      const ok = await lock(k)
+      alive = false
+      return ok
+    }
+    chain.addOrder(1n)
+    await tick(ctx)
+    expect(chain.sent).toEqual([])
+    expect(locks.locked).toEqual(['o1'])
+    expect(locks.unlocked).toEqual(['o1'])
+  })
+
+  test('one that is stopped between two sends does not send the second, and gives its claims back', async () => {
+    const { chain, ctx, locks } = rig({ batch: false }, true)
+    ctx.alive = () => chain.sent.length === 0
+    chain.addOrder(1n)
+    chain.addOrder(2n)
+    await tick(ctx)
+    expect(chain.sent.map((s) => s.args[0])).toHaveLength(1)
+    expect(locks.unlocked.sort()).toEqual(locks.locked.sort())
+  })
+
+  test('one that is still alive sends everything', async () => {
+    const { chain, ctx } = rig({ batch: false, alive: () => true })
+    chain.addOrder(1n)
+    chain.addOrder(2n)
+    await tick(ctx)
+    expect(chain.sent.map((s) => s.fn)).toEqual(['execute', 'execute'])
+  })
+})
+
 describe('starting the keeper', () => {
   const saved = { ...process.env }
   afterEach(() => {
