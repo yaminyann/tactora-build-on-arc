@@ -190,7 +190,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `KEEPER_BACKOFF_BASE_MS`, `KEEPER_BACKOFF_MAX_MS` | `5000`, `60000` | Per-item retry backoff. Short on purpose: a stop-loss that missed a fill may fill seconds later |
 | `KEEPER_MIN_BALANCE_USDC` | `1` | The keeper alerts below this USDC balance |
 | `KEEPER_ROLE`, `KEEPER_STANDBY_GRACE_MS` | `primary`, `90000` | `standby` acts only on items that stayed actionable for the grace period |
-| `KEEPER_SHARD_INDEX`, `KEEPER_SHARD_COUNT` | `0`, `1` | Id sharding inside one process. Not usable with split workers, see [Scaling](#scaling) |
+| `KEEPER_SHARD_INDEX`, `KEEPER_SHARD_COUNT` | `0`, `1` | Id sharding inside one `ROLE=all` process. **A keeper worker refuses to start with a count above 1** (it reports why in `/healthz` `startError` and the admin Workers tab), see [Scaling](#scaling) |
 | `KEEPER_PARAMS_TTL_MS`, `KEEPER_BALANCE_TTL_MS` | `30000`, `30000` | How long contract parameters and the wallet balance are reused between ticks |
 | `KEEPER_STATE_SNAPSHOT` | on when `REDIS_URL` is set | `false` stops the keeper saving and loading its open set, so every start reads every id from 1 |
 | `KEEPER_STATE_SAVE_MS` | `30000` | How often the saved copy is written (5,000 to 3,600,000). An unchanged copy is rewritten every 6 hours |
@@ -358,7 +358,7 @@ Numbers here are design arithmetic, not benchmarks. RPC limits differ by provide
 Rules for replicas:
 
 - **Keeper and indexer**: up to two replicas per network (`KEEPER_REPLICAS=2`, `INDEXER_REPLICAS=2`) as leader plus hot standby. A replica above two adds nothing, because only the lock holder works.
-- **Keeper sharding** (`KEEPER_SHARD_COUNT`, `KEEPER_SHARD_INDEX`) is implemented inside the keeper, but under `server/worker.ts` every replica of a network competes for one lock named `keeper@<network>`, so shards cannot run as separate workers of one network today. Use a standby instead, or run shards as separate `ROLE=all` processes on different keys. Tracked as M1-4.
+- **Keeper sharding** (`KEEPER_SHARD_COUNT`, `KEEPER_SHARD_INDEX`) works inside the keeper, but under `server/worker.ts` every replica of a network competes for one lock named `keeper@<network>`: only the holder works, so the orders of the other shards would never be executed. Since M1-4 a keeper worker with a shard count above 1 **refuses to start** and says why (`startError` in `/healthz`, the log, the admin Workers tab), instead of silently serving a fraction of the orders. Shards are not offered as workers: each would need its own lock, heartbeat name, key (one wallet cannot send from two processes without nonce clashes) and compose service. Use a standby for availability, and see [rpc-scaling.md](rpc-scaling.md) for the RPC budget. The in-process sharding stays for a `ROLE=all` process, one key per process.
 - **API**: sessions, rate limits, the response cache and the relayer (its counters, send turn and nonce, since M1-8) are shared through Redis, so those replicas agree. Run one replica until the rest of the state listed under "State that is not shared between API replicas" in [architecture.md](architecture.md) is moved to Redis (M2-5): the chat-model call counter, API keys saved from the admin page and the followed bridge burns are per process.
 - **Web**: stateless; more replicas are fine.
 

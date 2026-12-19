@@ -690,6 +690,20 @@ describe('starting the keeper: what it wires up', () => {
     expect(s.notes.join(' ')).toContain('45000 ms')
   })
 
+  test('a keeper worker refuses a shard setting instead of leaving the other shards unserved (M1-4)', () => {
+    configure({ KEEPER_SHARD_COUNT: '2', KEEPER_SHARD_INDEX: '0' })
+    expect(startKeeper({ singleLeader: true })).toBeNull()
+    const s = keeperStatus()
+    expect(s.running).toBe(false)
+    expect(s.lastError).toContain('KEEPER_SHARD_COUNT=2')
+    expect(s.lastError).toContain('never be executed')
+    // One shard (the default) and a standby are fine, and the in-process keeper (ROLE=all) still honours shards.
+    configure({ KEEPER_SHARD_COUNT: '1' })
+    const one = startKeeper({ singleLeader: true })
+    expect(one).not.toBeNull()
+    handles.push(one!)
+  })
+
   test('an out-of-range shard setting falls back to one shard', async () => {
     await run({ KEEPER_SHARD_COUNT: '0', KEEPER_SHARD_INDEX: '9' })
     expect(keeperStatus().shard).toEqual({ index: 0, count: 1 })

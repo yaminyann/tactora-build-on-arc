@@ -109,6 +109,11 @@ export interface KeeperOptions {
   unlockItem?: (key: string) => Promise<void>
   /** Where the saved copy of the open set lives. Default: Redis when it is configured, else none. */
   snapshots?: SnapshotStore | null
+  /**
+   * True under server/worker.ts: the replicas of a network share one leader lock, so exactly one keeper works and it must serve every id.
+   * A shard setting (KEEPER_SHARD_COUNT above 1) would leave the other shards' orders unserved, so the keeper refuses to start (M1-4).
+   */
+  singleLeader?: boolean
 }
 
 function envInt(name: string, fallback: number, min: number, max: number): number {
@@ -239,6 +244,10 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
   // A standby watches every item; sharding only applies to primaries.
   const shardCount = role === 'standby' ? 1 : envInt('KEEPER_SHARD_COUNT', 1, 1, 256)
   const shardIndex = role === 'standby' ? 0 : envInt('KEEPER_SHARD_INDEX', 0, 0, shardCount - 1)
+  if (opts.singleLeader && shardCount > 1) {
+    status.lastError = `KEEPER_SHARD_COUNT=${shardCount} cannot be used by a keeper worker: the replicas of a network share one leader lock, so only one of them works and the orders of the other ${shardCount - 1} shard(s) would never be executed. Remove KEEPER_SHARD_COUNT (a second replica is a standby, see KEEPER_REPLICAS), or run each shard as its own process with its own key.`
+    return null
+  }
   const transport = transportFor(resolveRpcUrls(compassChain, facts.rpcUrls), `keeper:${compassChain}`)
   const account = privateKeyToAccount(pk as Hex)
   const ctx: Ctx = {

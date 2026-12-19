@@ -45,7 +45,7 @@ const spec: Spec =
   role === 'keeper'
     ? {
         name: scoped('keeper', net),
-        start: () => startKeeper(redisConfigured() ? { lockItem: claimItem, unlockItem: releaseItem } : {}),
+        start: () => startKeeper({ singleLeader: true, ...(redisConfigured() ? { lockItem: claimItem, unlockItem: releaseItem } : {}) }),
         status: () => ({ ...keeperStatus(), network: net }),
       }
     : { name: scoped('indexer', net), start: () => startIndexer(), status: () => ({ ...indexerStatus(), network: net }) }
