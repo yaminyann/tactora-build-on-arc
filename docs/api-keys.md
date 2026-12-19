@@ -52,9 +52,9 @@ USDC is the gas token on Arc. There are two ways to pay:
 
 The Agent understands plain wording with built-in rules first, for free, in the browser. Only wording the rules cannot read goes to a model. The model sees the user's message, the token symbols, a few recent chat lines and, unless the trader switches it off, a small snapshot of what they hold (symbols, rounded amounts, order counts, last command), never the address. Whatever it answers must still pass the strict command parser, and every plan is read back and waits for a yes.
 
-The admin chooses the model in the app: **Platform page, Agent chat model**. That needs a platform admin wallet (or `ADMIN_TOKEN`). You can also paste the keys on the same page (see below). There you pick a primary provider and model, and optionally a second one that is used only if the first fails or runs out of quota. Keys are never stored in the browser or in the config file: the page shows which providers have a key on the server and nothing else.
+The admin chooses the model in the app: **Admin, Models tab**. That needs a platform admin wallet (or `ADMIN_TOKEN`). You can also paste the keys on the same page (see below). There you pick a primary provider and model, and optionally a second one that is used only if the first fails or runs out of quota. Keys are never stored in the browser or in the config file: the page shows which providers have a key on the server and nothing else.
 
-Add at least one key to the backend environment, or paste it on the Platform page (API keys panel), which stores it encrypted on the server when `SECRETS_ENCRYPTION_KEY` is set (see [platform-dashboard.md](platform-dashboard.md)):
+Add at least one key to the backend environment, or paste it on the Platform page (API keys panel), which stores it encrypted on the server when `SECRETS_ENCRYPTION_KEY` is set (see [admin-panel.md](admin-panel.md)):
 
 ```env
 OPENROUTER_API_KEY=
@@ -92,7 +92,7 @@ If no key is set, or the admin turns the model off, the Agent still works with t
 
 All of these are called by the backend, never by the browser, and cached and coalesced per pair so many visitors cost the same as one. GeckoTerminal allows roughly 30 calls a minute; the backend keeps to `GECKO_CALLS_PER_MIN` (default 24) and serves cached candles when the budget is used up.
 
-A token appears in the picker when the aggregator can route it. It gets a chart only when a liquid pool exists on a DEX that DexScreener indexes. Tokens with no such pool show the aggregator quote and a clear "no chart data" message instead of a fake chart. Placing conditional orders also needs a price feed for the token on the contract (see the feed list in `docs/configuration.md`).
+A token appears in the picker when the aggregator can route it. It gets a chart only when a liquid pool exists on a DEX that DexScreener indexes. Tokens with no such pool show the aggregator quote and a clear "no chart data" message instead of a fake chart. Placing conditional orders also needs a price feed for the token on the contract (see the feed list in `docs/oracle-and-pricing.md`).
 
 To get the 0x key: <https://dashboard.0x.org>, create an app, copy the API key. 0x lists Arc mainnet only, so it does nothing on testnet.
 
@@ -113,4 +113,4 @@ Browser variables are public, so use a key that is restricted to your domain, or
 - `KEEPER_PRIVATE_KEY`: a dedicated low-balance key for the keeper. Never reuse a key that holds funds.
 - `PLATFORM_FEE_BPS` and `PLATFORM_FEE_RECIPIENT`: optional fee on market swaps (max 100 bps).
 
-See `.env.example` for every variable and `docs/configuration.md` for what each one does.
+See `.env.example` for every variable and `docs/operations.md` for what each one does.

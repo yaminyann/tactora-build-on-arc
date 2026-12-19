@@ -33,7 +33,7 @@ The earlier runs on the same day had failures. They are kept below as history be
 - **It ran on test infrastructure.** Prices come from public test feeds and swaps go through test routers, not Chainlink feeds or real aggregators. Real aggregator calldata surviving the contract's checks on Arc mainnet is still unproven (the fork script needs Arc's Foundry fork).
 - **The contract is unaudited**, and the owner on testnet is a single key.
 - **Router A is disabled right now.** The failover scenario disabled it and queued the re-enable ([`0x0df76b7d…1d63`](https://explorer.testnet.arc.io/tx/0x0df76b7d21df575ad0020e40299a0f6a942c71321a7d3b5b6dc71fb376371d63)); `bun run server/testnet/apply-config.ts` applies it once the one-hour delay has passed.
-- Mainnet gas economics, Chainlink's 24-hour heartbeat, and multi-keeper behaviour under load were not part of this campaign. See [../mainnet-readiness-checklist.md](../mainnet-readiness-checklist.md).
+- Mainnet gas economics, Chainlink's 24-hour heartbeat, and multi-keeper behaviour under load were not part of this campaign. See [../go-live-checklist.md](../go-live-checklist.md).
 
 ## Defects found by the campaign (all fixed)
 

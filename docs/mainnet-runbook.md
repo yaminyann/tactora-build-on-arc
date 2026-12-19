@@ -2,7 +2,7 @@
 
 Order of work from "contract is audited" to "live on Arc Mainnet". You run every mainnet step from your own wallets. Nothing in this repository deploys to mainnet or moves funds for you.
 
-Read first: [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md) (what is and is not proven), [deployment.md](deployment.md) (Foundry details), [deployment-coolify.md](deployment-coolify.md) (the stack).
+Read first: [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md) (what is and is not proven), [operations.md](operations.md) (the stack, configuration, scaling) and [go-live-checklist.md](go-live-checklist.md).
 
 ## Quick path (the kit)
 
@@ -106,7 +106,7 @@ Preflight reads the chain: the RPC is the right network, the contract exists, wh
 
 ## 5. Deploy the stack
 
-Coolify: new Docker Compose resource from the repository, compose file `/docker-compose.yml`, paste the environment file, mark `VITE_*` as build variables and the secrets as runtime only, give the `web` service your domain on port 80. Details in [deployment-coolify.md](deployment-coolify.md).
+Coolify: new Docker Compose resource from the repository, compose file `/docker-compose.yml`, paste the environment file (the images are prebuilt, so every variable is read at container start and `web` writes the `VITE_*` values into `/env.js`), give the `web` service your domain on port 80. Details in [operations.md](operations.md#docker-and-coolify).
 
 Services: `web`, `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `indexer-mainnet`, `postgres`, `redis`. Each has a health check and `restart: unless-stopped`.
 

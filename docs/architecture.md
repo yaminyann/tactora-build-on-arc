@@ -1,102 +1,150 @@
 # Architecture
 
-## System overview
+How Tactora is built and what each part may and may not do. Checked against the code on 2026-12-19 (branch `phase-3-contract-v2`). Facts about third-party networks come from `AGENTS.md` and were researched on the dates given there; re-check them before relying on them.
+
+Companion documents: [features.md](features.md) (what the product does and does not do), [operations.md](operations.md) (run, configure, deploy, scale, troubleshoot).
+
+## Parts
+
+| Part | Where | Role |
+| --- | --- | --- |
+| Contracts | `contracts/` | `ArcTradeOrders` (escrow, oracle checks, orders, DCA), `ArcForwarder` (EIP-712 gasless requests), `ArcBridgeReceiver` (CCTP V2 mint recipient and fee), test-only contracts in `contracts/testnet/` |
+| Browser app | `src/` | React 18, Vite, wagmi, viem. Reads chain state, builds transactions, the wallet signs |
+| API | `server/index.ts` (`ROLE=api` or `ROLE=all`) | Quote gateway, market data, history, Agent chat, admin API, gasless relayer, read-only RPC proxy |
+| Keeper worker | `server/worker.ts` with `ROLE=keeper` | Executes orders and DCA buys, one process per network |
+| Indexer worker | `server/worker.ts` with `ROLE=indexer` | Writes contract events to the database, one process per network |
+| Database | SQLite (`DATABASE_URL` unset) or Postgres | History, statistics, admin events, chat, strategies |
+| Redis | optional, `REDIS_URL` | Leader locks, per-order claims, heartbeats, admin commands, admin and user sessions, rate limits, response cache |
+| Web server | `deploy/nginx.conf` | Serves the built app, forwards `/api/*` to the API |
 
 ```
-                         +---------------------------+
-                         |        Browser (UI)       |
-                         |  React, wagmi, viem       |
-                         +-----+---------------+-----+
-        wallet signs txs |     | reads (RPC,   | /api/*
-                         |     | multicall)    |
-                +--------v--+  |        +------v--------------+
-                | Arc RPC   |<-+        |  Backend (Bun)      |
-                +--------+--+           |  - 0x proxy + cache |
-                         ^              |  - rate limiting    |
-                         |              |  - keeper (optional)|
-              +----------+-----+        +------+--------+-----+
-              | ArcTradeOrders |<--- execute --+        | HTTPS + API key
-              | (escrow + logic)|                       v
-              +----------+-----+                 +-------------+
-                         |  approve exact amount |   0x API    |
-                         v                       +-------------+
-                +----------------+
-                | 0x AllowanceHolder (allowlisted swap target)
-                +----------------+
-                         ^
-        price reads      |
-              +----------+-----+
-              | Chainlink feeds |
-              +-----------------+
+ Browser (React, wagmi, viem)
+   |  wallet signs every transaction          |  /api/*
+   v                                          v
+ Arc RPC <---- keeper, indexer, relayer ---- API (Bun) ---- Postgres / SQLite
+   ^             (server/worker.ts)            |   |
+   |                    |                      |   +------ Redis (locks, sessions, cache)
+   |                    v                      v
+ ArcTradeOrders <--- execute(...)        KyberSwap, 0x, DexScreener, GeckoTerminal,
+ ArcForwarder        (anyone may call)   Coinbase, Circle CCTP, chat and speech providers
+ ArcBridgeReceiver
 ```
-
-There are four deliberately separate layers:
-
-1. **Contract** (`contracts/ArcTradeOrders.sol`): holds user funds, validates prices, enforces minimum outputs, and decides whether an execution is allowed. It is the only component that can move escrowed funds.
-2. **Backend** (`server/`): keeps the 0x API key secret, caches and rate-limits quote traffic, and optionally runs a keeper. It never holds user funds or user keys.
-3. **Frontend** (`src/`): reads chain state directly from the RPC, builds transactions, and asks the user's wallet to sign. It talks to the backend only for quotes and status.
-4. **Automation**: anything that calls the contract's permissionless execution functions. The built-in keeper is one provider; anyone can run another.
 
 ## Trust boundaries
 
-| Component | Can it take user funds? | Notes |
+| Actor | Can it take user funds? | Why |
 | --- | --- | --- |
-| Contract owner | Not directly | Can pause, queue (timelocked) feed and swap-target changes, and lower the keeper fee. Cannot withdraw escrow. A malicious owner could try to queue a hostile feed or target; the delay gives users time to cancel. |
-| Keeper | No | Supplies swap calldata. The contract checks balance deltas and a minimum output, so bad calldata just reverts. |
-| Backend | No | Never sees keys except the keeper operator's own key. |
-| 0x / swap target | Only up to the exact approved amount during one execution | The approval is set for exactly the order's input and reset to zero afterwards. |
-| Oracle | Influences trigger and floor | Feed values are checked for freshness and sign. See [oracle-and-pricing.md](oracle-and-pricing.md). |
+| Contract owner | No | Can pause, queue (timelocked) feed and router changes, change fee parameters inside compiled-in ceilings. Cannot withdraw escrow, upgrade, or renounce (`renounceOwnership` is disabled). See [contract-reference.md](contract-reference.md) |
+| Keeper | No | Supplies swap calldata. The contract measures balance deltas against its own oracle-derived minimum, so bad calldata reverts. The keeper key only holds gas money |
+| Relayer | No | Pays gas for signed create and cancel requests. `ArcForwarder` verifies the user's EIP-712 signature and only forwards the six user functions of `ArcTradeOrders` |
+| API operator | No | Never holds user funds or user keys. Can refuse to quote, stop workers, change the swap fee, rotate keys. The relayer and keeper keys are hot wallets that must stay low-balance |
+| Platform admin (wallet in `PLATFORM_ADMIN_ADDRESSES`) | No | Reads statistics, manages API keys and the chat model through the admin page. Cannot change the contract. Separate from the contract owner |
+| Swap router (KyberSwap, 0x, test routers) | Up to the exact approved amount during one call | The order contract approves exactly the order input and resets it to zero. Targets must be on the owner's allowlist |
+| Oracle (Chainlink feed, or the test feeds on testnet) | Sets trigger and floor | Freshness, sign and round are checked. See [oracle-and-pricing.md](oracle-and-pricing.md) |
 
-## Order lifecycle (conditional orders)
+The contract is unaudited. No mainnet deployment exists from this repository; the owner deploys after an outside audit ([mainnet-runbook.md](mainnet-runbook.md), [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md)).
 
-1. The user approves the contract for the exact escrow amount and calls `createOrder`. The contract reads the oracle, validates trigger placement against the current price, pulls the funds, and emits `OrderCreated`.
-2. A keeper watches the order. When the oracle price satisfies the trigger it fetches a 0x quote with the contract as the taker, then calls `execute(id, target, data)`.
-3. The contract re-checks the trigger with its own oracle read, computes a minimum output, approves the swap target for exactly the input, runs the call, resets the approval, verifies the input was fully spent and the net output (after the keeper fee) meets the minimum, then pays the owner and the keeper.
-4. If anything fails the whole transaction reverts and the order stays open. The user can cancel at any time, and expired orders can be refunded by anyone.
+## Contracts
 
-DCA plans follow the same execution path with a time schedule instead of a price trigger. See [order-types.md](order-types.md).
-
-## Market swaps (no escrow)
-
-Market orders do not use the contract. The browser asks the backend for a 0x firm quote with the user as taker, the user approves the sell token for the exact amount if needed, and the wallet sends the transaction straight to 0x's AllowanceHolder. Market swaps made this way are not recorded onchain by the order contract; the app keeps the transaction hash in the browser's local storage and shows it under Trade history labelled as sent from this browser.
-
-## Why the contract does not use the DEX price
-
-A pool price can be pushed by a single large trade inside one transaction. The contract therefore derives trigger and floor from Chainlink feeds, and treats the aggregator only as a source of routes. Even if the calldata is adversarial, the balance-delta and minimum-output checks decide the outcome. See [security.md](security.md).
-
-## Data flow in the UI
-
-| Data | Source | Refresh |
+| Contract | Source | Notes |
 | --- | --- | --- |
-| Balances | `balanceOf` for all tokens in one Multicall3 request | 12 s |
-| Orders and DCA plans | `getOrderIds` then batched `getOrder` and `checkOrder` | 8 s |
-| Oracle price | `tokenConfigs` and `currentPrice` | 15 s |
-| Execution history | `OrderExecuted` / `DcaExecuted` logs, resumed from the last scanned block | 20 s |
-| Swap price | Backend `/price`, cached about 4 s | 12 s |
-| Chart | Coinbase Exchange REST then WebSocket ticker | live |
+| `ArcTradeOrders` | `contracts/ArcTradeOrders.sol` | Order types `LIMIT`, `STOP_LOSS`, `TAKE_PROFIT`, `STOP_LIMIT`, `TRAILING_STOP`, `OCO`, plus DCA plans. v3 adds owner setters for every operating parameter (each with a compiled-in ceiling), a flat keeper fee in USDC, optional keeper allowlist. v4 adds one immutable `trustedForwarder`. Runtime size 23,956 of 24,576 bytes, checked with `forge build --sizes` |
+| `ArcForwarder` | `contracts/ArcForwarder.sol` | EIP-712 signed requests, free nonces, ERC-1271 for smart accounts, optional ERC-2612 permit. Only create and cancel order, create and cancel DCA, pause, resume |
+| `ArcBridgeReceiver` | `contracts/ArcBridgeReceiver.sol` | Mint recipient of CCTP V2 deposits made with a hook. `finish(message, attestation)` mints, pays `feeBps` (owner setting, ceiling 1%, currently 0 on testnet) to `treasury`, and sends the rest to the trader named in the hook |
+| Test contracts | `contracts/testnet/` | `TestToken`, `TestPriceFeed`, `TestControllableFeed`, `TestSwapRouter`, `TestMarketRouter`. Never deploy to mainnet. See [testnet-harness.md](testnet-harness.md) |
 
-## Network matrix
+Deployed addresses are recorded in `src/trading/testnet-harness.json` and in the Deployed contracts section of `AGENTS.md`. On Arc Testnet the harness JSON points `orders` at v4 while `.env.example` still sets `VITE_ORDERS_ADDRESS_ARC_TESTNET` to the v3 contract; the app and workers follow the environment variable. No contract is deployed on Arc mainnet.
+
+Escrow safety does not depend on the backend. The invariants the Foundry suite protects (277 tests in 16 suites on 2026-12-19, `contracts/test/`): exact-amount approvals reset to zero, full input spent, net output above the oracle-derived minimum, owner cannot reach escrow, cancel and expiry refund work while paused.
+
+## Flows
+
+### Conditional order (limit, stop-loss, take-profit, stop-limit, trailing stop, OCO)
+
+1. The user approves the contract for the escrow amount and calls `createOrder`. The contract reads the oracle, validates the trigger, pulls the funds, emits `OrderCreated`.
+2. A keeper (`server/keeper.ts`) sees the order. When `checkOrder` says it is executable, the keeper asks the quote gateway for a route with the contract as taker, simulates, and calls `execute(id, target, data)` (or `executeMany` for several).
+3. The contract re-checks the trigger, approves the target for the exact input, runs the call, resets the approval, verifies the balance deltas and the minimum output, pays the protocol fee to `treasury` and the flat keeper fee to the caller, and sends the rest to the owner of the order. Fees are always USDC.
+4. Any failure reverts the whole transaction and the order stays open. The user can cancel at any time. Anyone can refund an expired order.
+
+Trailing-stop peaks and stop-limit activation are persisted only by `pokeTrailing` and `activateStop`, so a keeper must call them. DCA plans use the same execution path with a time schedule. Details: [order-types.md](order-types.md).
+
+### Market swap (no escrow)
+
+The browser asks `GET /api/price` and `/api/quote`. The gateway (`server/gateway/`) queries KyberSwap, 0x (needs `ZEROEX_API_KEY`) and, on testnet only, the test routers, ranks the answers and simulates firm quotes with `eth_call` unless `GATEWAY_SIMULATE=false`. Before the wallet is asked to sign, `assertSwapMatchesRequest` in `src/trading/aggregator.ts` decodes the calldata and refuses anything that does not match the request (tokens, receiver, amount, minimum return). Public Arc RPC endpoints have no `eth_simulateV1`, which is why the browser decodes instead of simulating. The platform fee is taken by the aggregator in USDC (`server/gateway/fee.ts`, `PLATFORM_FEE_BPS`, hard cap 100). Swaps made from the browser are not recorded by the order contract; the app keeps the hash locally and reports it to `POST /api/swaps` for the indexer's history.
+
+### Gasless order
+
+The app signs an EIP-712 request in `src/trading/gasless.ts` and posts it to `POST /api/relay/submit`. `server/relay.ts` simulates first, applies a daily cap per network (`RELAY_DAILY_TX`, default 500) and a per-wallet hourly cap (`RELAY_PER_WALLET_HOURLY`, default 30), then sends it from its own wallet (`RELAYER_PRIVATE_KEY_ARC_TESTNET` or `_ARC`). If the relayer is off or refuses, the app falls back to the normal wallet route. Details: [gasless.md](gasless.md).
+
+### Bridge (CCTP V2)
+
+Deposits to Arc: `src/trading/bridge.ts` burns USDC on the source chain, the API proxies Circle's fee and attestation routes (`/api/cctp/*`), and `POST /api/relay/mint` lets the relayer mint on Arc for the trader (only for a USDC burn addressed to Arc's token messenger). With `VITE_BRIDGE_RECEIVER_ADDRESS_*` set, deposits go through `ArcBridgeReceiver`. The reverse direction (Arc to another chain) is minted by the trader's own wallet on the other chain. `server/bridge-watch.ts` follows burns in memory and the browser hands them over again after a restart. Details: [bridge.md](bridge.md).
+
+### Agent
+
+The Agent page runs only commands of a deterministic grammar (`src/trading/agent/parser.ts`). Plain wording goes through fixed rules (`chat.ts`, `lang.ts`) and, if an admin enabled one, a chat model (`server/agent-chat.ts`, `POST /api/agent-chat`). Whatever produced a command, the app builds a plan from live data, reads it back, waits for the user's yes, and the wallet signs each transaction. One saved conversation and the saved strategies per wallet live in the database after a wallet sign-in (`server/user-auth.ts`, `server/chat-store.ts`, `server/strategy-store.ts`). Details: [agent-station.md](agent-station.md).
+
+## Process model
+
+| Mode | How | Use |
+| --- | --- | --- |
+| Single process | `ROLE=all` (default) with `bun run server`. Keeper and indexer start inside the API for one network (`KEEPER_NETWORK`, `INDEXER_NETWORK`). SQLite, no Redis needed | Development, small testnet |
+| Split | `ROLE=api` plus `server/worker.ts` with `ROLE=keeper` or `ROLE=indexer`, one process per component and network | `docker-compose.yml`: `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `indexer-mainnet`, `web`, `postgres`, `redis` |
+
+Testnet and mainnet run side by side. `server/networks.ts` scopes every per-network value: contract address (`VITE_ORDERS_ADDRESS_ARC_TESTNET`, `VITE_ORDERS_ADDRESS_ARC_MAINNET` or `_ARC`), keeper key, relayer key, WebSocket URL, and the Redis names (`keeper@arc`, `indexer@arc-testnet`, order claims `item:<net>:<id>`). The API serves both networks (`API_NETWORKS`) and picks one per request from `?network=` or `?chainId=`. A network whose contract address is empty idles and says so.
+
+Worker behaviour (`server/worker.ts`, `server/leader.ts`):
+
+- With `REDIS_URL`, replicas of one worker elect a leader through a Redis lock; only the leader works and the others take over when the lock expires. Per-order claims stop two keepers from sending the same fill.
+- A worker that cannot start (missing key, missing address, `KEEPER_ENABLED` not `true`) retries with growing, jittered pauses and reports `startError` and `degraded` on `GET :3002/healthz`.
+- The keeper loop restarts itself after an error. If no tick finishes for `WORKER_STALL_MS` (default 180000) the process exits after three checks and Docker restarts it.
+- `SIGTERM` and `SIGINT` stop the work, give the lock back and exit within 10 seconds.
+- Every five seconds a worker publishes a heartbeat that the admin System tab reads. The admin page can pause a component or ask the leader to restart it.
+
+### State that is not shared between API replicas
+
+`AGENTS.md` and `docker-compose.yml` describe `api` as safe to scale because sessions, rate limits and the response cache live in Redis. Reading the code on 2026-12-19 shows exceptions, so run one `api` replica until these are moved:
+
+| State | Where | Effect with several replicas |
+| --- | --- | --- |
+| Relayer daily and per-wallet counters, and the send queue that keeps nonces apart | in memory, `server/relay.ts` | Each replica enforces its own caps, and two replicas using one relayer wallet can reuse a nonce because sends are serialised inside one process only |
+| Followed bridge burns | in memory, `server/bridge-watch.ts` | A deposit is watched by one replica only |
+| Chat-model daily call count | per process, `AGENT_LLM_DAILY_CALLS` | The total can reach N times the setting |
+| API keys saved from the admin page | `DATA_DIR/secrets.json`, copied into one process's `process.env` (`server/secrets.ts`) | Other replicas do not see the change until they restart |
+
+Tracked as M1-8 and M2-5 in [implementation-tracker.md](implementation-tracker.md).
+
+## Networks
 
 | Capability | Arc Testnet (5042002) | Arc mainnet (5042) |
 | --- | --- | --- |
-| Order contract | Deployed | Deploy yourself |
-| 0x swaps | Not supported by 0x | Supported |
-| Chainlink Data Feeds | Not deployed | Supported |
-| Conditional orders / DCA | Disabled (no oracle) | Enabled once feeds are configured |
+| Order contract | Deployed (harness, owner = deployer key, unaudited) | Not deployed; the owner deploys |
+| Swaps | Test routers (`TestMarketRouter` for the instant buy, `TestSwapRouter` for keeper executions) | KyberSwap (keyless, live on Arc) and 0x (needs `ZEROEX_API_KEY`) |
+| Price feeds for orders | Test feeds anyone can set; the keeper re-stamps stale ones | Chainlink Data Feeds (24 h heartbeat); each feed is added by the owner through the timelock |
+| Tokens in the picker | Test tokens plus the real testnet tokens | About 60 aggregator-routable tokens from `GET /api/tokens` (`bases` in `src/trading/networks.ts` stay empty on purpose) |
+| Market data | Mainnet data shown with a "Mainnet data" mark for coins that have no test token | DexScreener pools, GeckoTerminal candles, Coinbase for BTC, ETH, EURC |
 
-Arc's native gas token is USDC. The app shows one USDC balance from the 6-decimal ERC-20 view; the 18-decimal native view is used only for gas estimates.
+Arc's native gas token is USDC. The app shows one USDC balance from the 6-decimal ERC-20 view. Arc emits a `Transfer` log for the native gas fee from `0xfffffffffffffffffffffffffffffffffffffffe`; code that derives swaps from receipts ignores it.
 
 ## Module map
 
 | Path | Responsibility |
 | --- | --- |
-| `src/trading/networks.ts` | Per-network config: tokens, contract address, capability flags |
-| `src/trading/math.ts` | Pure price and amount math mirrored from the contract |
-| `src/trading/hooks.ts` | Chain reads (multicall batched), oracle, logs, health |
-| `src/trading/aggregator.ts` | `AggregatorAdapter` interface and the 0x adapter |
-| `src/trading/market.ts` | Candles, indicators, live ticker |
-| `src/trading/portfolio.ts` | Positions and PnL from contract fills |
-| `src/trading/tx.ts` | Chain switch, write, receipt, toasts, error parsing |
-| `server/zerox.ts` | Validated 0x client |
-| `server/keeper.ts` | Batched, sharded, backoff-aware keeper |
-| `server/scale.ts` | Cache, rate limiter, sharding, backoff, metrics |
+| `src/App.tsx` | Hash router and page shell. Pages: Home, Markets, Trade, Dashboard, Agent, Bridge, Settings, Admin |
+| `src/trading/networks.ts`, `hooks.ts`, `math.ts`, `tx.ts` | Per-network config, multicall reads, pure math mirrored from the contract, write and receipt handling |
+| `src/trading/aggregator.ts`, `gasless.ts`, `bridge.ts`, `cctp.ts` | Quote adapter with calldata checks, gasless signing, bridge runner and routes |
+| `src/trading/agent/` | Parser, engine, chat rules, strategies, voice |
+| `src/wallet/` | Circle passkey smart-account provider and wagmi connector (only when `VITE_CIRCLE_CLIENT_KEY` is set) |
+| `src/components/admin/` | Admin pages, one route per tab (`#/admin/<tab>`) |
+| `src/onchain-facts.ts`, `src/onchain-money.ts` | Chain facts and exact amount math supplied by the Arc Studio scaffold; imported widely, leave as they are |
+| `server/index.ts` | HTTP server, routing, rate-limit buckets, admin and user sessions |
+| `server/gateway/` | Providers (`zeroex`, `kyber`, `testrouter`), ranking, circuit breakers, fee, token list |
+| `server/keeper.ts`, `keeper-core.ts`, `scale.ts` | Keeper loop, pure decision helpers, cache, rate limiter, backoff |
+| `server/indexer/` | Event indexer, schema (`db.ts`), paged queries, swap reports |
+| `server/relay.ts`, `bridge-watch.ts` | Gasless relayer, CCTP mint relay and burn follower |
+| `server/rpc-pool.ts`, `rpc-proxy.ts`, `rpc.ts` | RPC failover pool, read-only proxy for browsers, URL resolution |
+| `server/market/` | DexScreener and GeckoTerminal clients, Markets board |
+| `server/admin-api.ts`, `admin-auth.ts`, `user-auth.ts`, `secrets.ts` | Admin routes, wallet-signature sessions, encrypted API-key store |
+| `server/agent-*.ts`, `chat-store.ts`, `strategy-store.ts` | Chat model, voice, saved conversation and strategies |
+| `server/testnet/` | Deploy and test scripts for the harness |
+| `scripts/mainnet/`, `scripts/coolify/` | Mainnet deploy kit (dry run by default), environment generator and preflight |

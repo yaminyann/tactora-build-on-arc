@@ -1,6 +1,6 @@
 # Frontend
 
-React 18, Vite, TypeScript, Tailwind, wagmi v2 with ConnectKit (browser wallets) plus a Circle passkey wallet, viem, TanStack Query, Lightweight Charts, lucide icons.
+React 18, Vite, TypeScript, Tailwind, wagmi v2 (injected and WalletConnect connectors) plus a Circle passkey wallet, viem, TanStack Query, Lightweight Charts, lucide icons.
 
 ## Pages
 
@@ -11,8 +11,8 @@ React 18, Vite, TypeScript, Tailwind, wagmi v2 with ConnectKit (browser wallets)
 | Home | `Landing` | The landing page, written to answer a visitor's questions in order: a hero where the real command parser reads a prompt at a live price beside a real chart, who it is for, trust (contract links, networks, token count read live, "no audit yet"), the problems in the trader's words, what you get (AI agent trading, advanced trading, dashboard), six steps from wallet to fill, what it costs (fee read live from the backend), an FAQ, and a closing call. Nothing on it is invented. A connected wallet skips this page and lands on Trade |
 | Agent | `AgentStation` | Command-driven trading with readback and one-time permission. See [agent-station.md](agent-station.md) |
 | Settings | `SettingsPage` | Look, display, trading, chart, notifications, shortcuts, agent, data and about. Own page (`/#/settings`), reached from the gear in the header or the bottom bar |
-| Admin | `Admin` | Owner only. See [admin-guide.md](admin-guide.md) |
-| Platform | `Platform` | Platform admin wallets only (`PLATFORM_ADMIN_ADDRESSES`). Wallet sign-in, volume, users, revenue and fee wallet balance, daily chart, activity, API keys and the chat model. See [platform-dashboard.md](platform-dashboard.md). The header link shows only for an admin wallet; the server checks every request |
+| Admin | `Admin` | Owner only. See [admin-panel.md](admin-panel.md#contract-tab-owner-wallet) |
+| Platform | `Platform` | Platform admin wallets only (`PLATFORM_ADMIN_ADDRESSES`). Wallet sign-in, volume, users, revenue and fee wallet balance, daily chart, activity, API keys and the chat model. See [admin-panel.md](admin-panel.md). The header link shows only for an admin wallet; the server checks every request |
 
 The layout follows the exchange-terminal pattern: a price header, chart and order form on top, then the orders table beside an account box. The look is a soft glass terminal (light by default, dark available); see [DESIGN.md](../DESIGN.md). The brand (name, tagline, social and legal links) lives in `src/brand.ts`; the logo is `Logo.tsx`.
 
@@ -43,7 +43,7 @@ On phones the Trade page shows one pane at a time (Order, Chart, Orders, Account
 
 Token picker: on mainnet it lists every token the aggregator can route (about 60, loaded from `/api/tokens`, searchable by name, symbol or pasted address, with the contract address shown), so market swaps work for all of them. Each row says whether the token has a price feed for orders. Price, 24h change, volume, liquidity and candles for these tokens come from free DexScreener and GeckoTerminal data via the backend (`/market/token`, `/market/candles`, no keys); about two thirds of the list have a liquid pool. A token with no pool shows the aggregator's price for a 10 USDC trade and a "no chart data" note, never a made-up chart. Orders and DCA also need an oracle feed on the contract and say so when a token has none.
 
-**Admin** (`Admin`): a tab visible only to the contract owner. Contract controls (pause, minimum order, ownership transfer), fees, tokens/routers/timelocked changes and backend status. See [admin-guide.md](admin-guide.md).
+**Admin** (`Admin`): a tab visible only to the contract owner. Contract controls (pause, minimum order, ownership transfer), fees, tokens/routers/timelocked changes and backend status. See [admin-panel.md](admin-panel.md#contract-tab-owner-wallet).
 
 Removed on purpose: the swap depth panel, the automation provider list and the EMA 50 chart toggle. The old Prompt Station placeholder is replaced by the working Agent Station. The keeper status is one line under non-market order forms.
 
@@ -91,7 +91,7 @@ Real data only. BTC, ETH and EURC use Coinbase Exchange candles (`BTC-USD`, `ETH
 
 ## Wallets
 
-The connect button opens `ConnectDialog` (`src/wallet/`). Browser wallets (MetaMask, Rabby, Coinbase Wallet, WalletConnect) go through ConnectKit as before. When `VITE_CIRCLE_CLIENT_KEY` is set, a **Passkey wallet** option appears: sign in or create an account with a fingerprint, Face ID or a security key. It is a Circle Modular Wallet, an ERC-4337 smart account whose owner is the passkey, so the private key stays in the device's secure hardware.
+The connect button opens `ConnectDialog` (`src/wallet/`). Browser wallets are listed from the wallets that announce themselves (EIP-6963), with the plain injected connector as the fallback, and WalletConnect appears when `VITE_WALLETCONNECT_PROJECT_ID` is set (`src/config.ts`). When `VITE_CIRCLE_CLIENT_KEY` is set, a **Passkey wallet** option appears: sign in or create an account with a fingerprint, Face ID or a security key. It is a Circle Modular Wallet, an ERC-4337 smart account whose owner is the passkey, so the private key stays in the device's secure hardware.
 
 - `circle.ts` loads the Circle SDK only when someone uses it, keeps the signed-in credential in `sessionStorage` (this tab only) and builds the smart account and bundler per chain.
 - `circleProvider.ts` is an EIP-1193 provider: a transaction becomes a user operation (sponsored by Circle Gas Station when `VITE_CIRCLE_SPONSOR_GAS` allows it), signing goes to the passkey, and reads go to the chain RPC. Its dependencies are injected, so it is unit tested without a browser (`tests/circle-wallet.test.ts`).
@@ -124,5 +124,5 @@ A soft glass trading terminal, written up in [DESIGN.md](../DESIGN.md): a lavend
 
 - **New token**: add it to `networks.ts` and queue its feed on the contract.
 - **New order field**: update `ordersAbi.ts` (regenerate from the build artifact), `types.ts`, the form, and `math.ts` previews, then add a test.
-- **New aggregator**: see [aggregator.md](aggregator.md).
+- **New aggregator**: add a provider in `server/gateway/` and allowlist its router on the contract (see the market swap flow in [architecture.md](architecture.md)).
 - **Regenerating the ABI**: after any contract change, rebuild and regenerate `src/trading/ordersAbi.ts` from `contracts/out/ArcTradeOrders.sol/ArcTradeOrders.json`.
