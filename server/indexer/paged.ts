@@ -37,8 +37,8 @@ const cut = (page: number, limit: number, total: number) => {
 type EventRow = {
   id: string
   chain_id: number
-  block_number: number
-  block_time: number
+  block_number: number | string
+  block_time: number | string
   tx_hash: string
   log_index: number
   name: string
@@ -56,8 +56,8 @@ type SwapDbRow = {
   sell_amount: string
   buy_token: string
   buy_amount: string
-  block_number: number
-  block_time: number
+  block_number: number | string
+  block_time: number | string
 }
 
 const num = (v: unknown) => Number(v ?? 0)
@@ -71,7 +71,7 @@ export async function historyPage(db: Db, q: { chainId: number; owner: string; p
   const w = cut(q.page, q.limit, total)
   const rows = (await db`select * from events where chain_id = ${q.chainId} and (${c} = '' or contract = ${c}) and owner = ${o} order by block_number desc, log_index desc limit ${w.limit} offset ${w.offset}`) as EventRow[]
   return {
-    rows: rows.map((r) => ({ id: r.id, chainId: r.chain_id, blockNumber: r.block_number, blockTime: r.block_time, txHash: r.tx_hash, logIndex: r.log_index, name: r.name, owner: r.owner, itemId: r.item_id, args: JSON.parse(r.args) as unknown })),
+    rows: rows.map((r) => ({ id: r.id, chainId: r.chain_id, blockNumber: Number(r.block_number), blockTime: Number(r.block_time), txHash: r.tx_hash, logIndex: r.log_index, name: r.name, owner: r.owner, itemId: r.item_id, args: JSON.parse(r.args) as unknown })),
     page: w.page,
     limit: w.limit,
     total,
@@ -87,7 +87,7 @@ export async function swapsPage(db: Db, q: { chainId: number; owner: string; pag
   const w = cut(q.page, q.limit, total)
   const rows = (await db`select * from swaps where chain_id = ${q.chainId} and owner = ${o} order by block_time desc, block_number desc limit ${w.limit} offset ${w.offset}`) as SwapDbRow[]
   return {
-    rows: rows.map((r) => ({ chainId: r.chain_id, txHash: r.tx_hash, owner: r.owner, target: r.target, sellToken: r.sell_token, sellAmount: r.sell_amount, buyToken: r.buy_token, buyAmount: r.buy_amount, blockNumber: r.block_number, blockTime: r.block_time })),
+    rows: rows.map((r) => ({ chainId: r.chain_id, txHash: r.tx_hash, owner: r.owner, target: r.target, sellToken: r.sell_token, sellAmount: r.sell_amount, buyToken: r.buy_token, buyAmount: r.buy_amount, blockNumber: Number(r.block_number), blockTime: Number(r.block_time) })),
     page: w.page,
     limit: w.limit,
     total,
@@ -123,7 +123,7 @@ export async function activityPage(db: Db, q: { chainId: number; owner: string; 
       union all
       select 's' as src, tx_hash, block_time, block_number, 0 as log_index, 'Swap' as name, null as item_id, sell_token || '|' || sell_amount || '|' || buy_token || '|' || buy_amount as data from swaps
         where chain_id = ${q.chainId} and owner = ${o}
-    ) t order by block_time desc, block_number desc, log_index desc limit ${w.limit} offset ${w.offset}`) as { src: string; tx_hash: string; block_time: number; block_number: number; log_index: number; name: string; item_id: string | null; data: string }[]
+    ) t order by block_time desc, block_number desc, log_index desc limit ${w.limit} offset ${w.offset}`) as { src: string; tx_hash: string; block_time: number | string; block_number: number | string; log_index: number; name: string; item_id: string | null; data: string }[]
   return {
     rows: rows.map((r) => ({ src: r.src === 's' ? 's' : 'e', txHash: r.tx_hash, blockTime: num(r.block_time), blockNumber: num(r.block_number), logIndex: num(r.log_index), name: r.name, itemId: r.item_id, data: r.data })),
     page: w.page,
@@ -161,7 +161,7 @@ export async function activityAll(db: Db, q: { chainId: number; owner: string; c
       union all
       select 's' as src, tx_hash, block_time, block_number, 0 as log_index, 'Swap' as name, null as item_id, sell_token || '|' || sell_amount || '|' || buy_token || '|' || buy_amount as data from swaps
         where chain_id = ${q.chainId} and owner = ${o}
-    ) t order by block_time desc, block_number desc, log_index desc limit ${cap}`) as { src: string; tx_hash: string; block_time: number; block_number: number; log_index: number; name: string; item_id: string | null; data: string }[]
+    ) t order by block_time desc, block_number desc, log_index desc limit ${cap}`) as { src: string; tx_hash: string; block_time: number | string; block_number: number | string; log_index: number; name: string; item_id: string | null; data: string }[]
   return {
     rows: rows.map((r) => ({ src: r.src === 's' ? 's' : 'e', txHash: r.tx_hash, blockTime: num(r.block_time), blockNumber: num(r.block_number), logIndex: num(r.log_index), name: r.name, itemId: r.item_id, data: r.data })),
     total,
