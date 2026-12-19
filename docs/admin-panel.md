@@ -62,6 +62,24 @@ Lists every key the server can use, where each comes from (saved here, the envir
 
 Sign-in needs a plain wallet: a smart-contract wallet, including the passkey wallet, cannot sign in because its signature cannot be checked without an onchain call.
 
+### The sign-in message
+
+The wallet signs an EIP-4361 (Sign-In with Ethereum) message, not free text. It names the site (`tactora.xyz wants you to sign in with your Ethereum account`), the checksummed address, the chain, a one-time nonce, when it was issued and when it expires (5 minutes). A wallet that knows the format shows who is asking and warns when that is not the page it is on, which is what stops a look-alike page: the page can fetch a challenge from the real server, but the message it gets names the real site, so the admin sees a mismatch before signing. The warning is the wallet's own, so it is only as good as the wallet; the server cannot see where a message is shown.
+
+The server decides which site a message names, from `ALLOWED_ORIGINS`:
+
+| `ALLOWED_ORIGINS` | Browser origin | Result |
+| --- | --- | --- |
+| `https://tactora.xyz,https://www.tactora.xyz` | one of them | the message names that origin, so the bare domain and www both work |
+| same | any other, including `null` | `403 ORIGIN_NOT_ALLOWED`, for the challenge and for the login |
+| same | none (a script, not a browser) | the message names the first listed origin, never the Host the caller sent |
+| empty | local host only (`localhost`, `*.localhost`, `127.x.x.x`, `::1`) | works, naming that host |
+| empty | anything else | `403 ORIGIN_NOT_SET` with the setting to change |
+
+So **`ALLOWED_ORIGINS` is required for the admin wallet sign-in on a public host**. `ADMIN_TOKEN` still opens the admin API. The API logs a warning at start when admins are listed and the list is empty. The chat (agent) sign-in uses the same message format but does not need the list: with it empty it names the origin that asked.
+
+The chain in the message is the wallet's own when it is Arc Testnet or Arc Mainnet, and the server's default network otherwise. It is a label for the wallet: a session is not tied to one chain, because the admin works on both networks. A signature over a message that names another site or chain opens nothing: the server checks the signature against the message it issued, and a challenge works once. Tests: `tests/siwe.test.ts`, `tests/admin-signin.integration.test.ts` (a real server and a real signature).
+
 ## One wallet
 
 `#/admin/users/<address>` shows what the indexer and the agent logs know about one wallet: volume, orders (filled, open, by type, cancelled, expired), DCA plans and buys, swaps, **realized profit and loss** and fees paid (from the same trade log the Agent's reports use), the latest activity, and the paged trade table. **Agent use is counts and times only**: messages saved, spoken messages, first and last message, model and voice calls in 30 days with failures and average time. What the wallet wrote is private and not readable here. `GET /admin/user?address&network` builds it from only that wallet's own events and swaps (`computeUserStats`), so one busy wallet costs one small read, not a scan of the platform.

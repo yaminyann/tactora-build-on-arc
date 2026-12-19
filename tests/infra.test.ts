@@ -10,6 +10,7 @@ import { COMMANDS, delKey, getJson, isPaused, lockHolder, popCommand, publishHea
 import { redisSessionStore } from '../server/session-store'
 import { TtlCache } from '../server/scale'
 import { migrate, openDb, SCHEMA_VERSION } from '../server/indexer/db'
+const SITE = { domain: 'tactora.xyz', uri: 'https://tactora.xyz', chainId: 5042002 }
 
 const REDIS = process.env.TEST_REDIS_URL
 const PG = process.env.TEST_DATABASE_URL
@@ -144,7 +145,7 @@ describe.skipIf(!REDIS)('redis', () => {
     const recover = async () => admin
     const a = new AdminSessions([admin], { store: redisSessionStore, recover })
     const b = new AdminSessions([admin], { store: redisSessionStore, recover })
-    const c = await a.challengeAsync(admin)
+    const c = await a.challengeAsync(admin, SITE)
     if (!c.ok) throw new Error('challenge refused')
     const login = await b.login(admin, c.nonce, '0x' + '11'.repeat(65)) // another replica finishes the sign-in
     if (!login.ok) throw new Error(login.message)

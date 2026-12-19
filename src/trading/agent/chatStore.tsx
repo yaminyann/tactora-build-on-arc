@@ -105,7 +105,7 @@ async function call<T>(path: string, init: RequestInit): Promise<({ ok: true } &
 }
 
 export const chatApi = {
-  challenge: (address: string) => call<{ message: string; nonce: string }>('/auth/user/challenge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address }) }),
+  challenge: (address: string, chainId?: number) => call<{ message: string; nonce: string }>('/auth/user/challenge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address, chainId }) }),
   login: (address: string, nonce: string, signature: string, chainId?: number) =>
     call<{ token: string; address: string; expiresAt: number }>('/auth/user/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address, nonce, signature, chainId }) }),
   page: (token: string, limit: number, before?: string | null) => call<{ messages: StoredMessage[]; next: string | null }>(`/chat?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ''}`, { headers: auth(token) }),
@@ -230,7 +230,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const a = who
     update(a, (t) => ({ ...t, mode: 'loading', reason: null }))
     try {
-      const c = await chatApi.challenge(address)
+      const c = await chatApi.challenge(address, chainId)
       if (!c.ok) {
         update(a, (t) => ({ ...t, mode: 'local', reason: c.kind === 'no-storage' ? 'no-storage' : 'offline' }))
         return

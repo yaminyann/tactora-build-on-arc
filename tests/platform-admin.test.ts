@@ -9,6 +9,7 @@ import { computePlatformStats, type EventLite, type SwapLite } from '../server/p
 const ADMIN = '0x378862A20B312298dc54585CbabC531D70F9baE9'
 const OTHER = '0x1111111111111111111111111111111111111111'
 const SIG = `0x${'ab'.repeat(65)}`
+const SITE = { domain: 'tactora.xyz', uri: 'https://tactora.xyz', chainId: 5042002 }
 
 describe('admin addresses', () => {
   test('lowercases, de-duplicates and reports bad entries instead of trusting them', () => {
@@ -27,7 +28,7 @@ describe('wallet sign-in', () => {
 
   test('a listed wallet signs a one-time message and gets a working session', async () => {
     const { s } = make(ADMIN)
-    const c = s.challenge(ADMIN)
+    const c = s.challenge(ADMIN, SITE)
     if (!c.ok) throw new Error('no challenge')
     expect(c.message).toContain(c.nonce)
     const r = await s.login(ADMIN, c.nonce, SIG)
@@ -40,13 +41,13 @@ describe('wallet sign-in', () => {
 
   test('a wallet that is not listed gets no challenge', () => {
     const { s } = make(OTHER)
-    expect(s.challenge(OTHER)).toMatchObject({ ok: false, code: 'NOT_ADMIN' })
+    expect(s.challenge(OTHER, SITE)).toMatchObject({ ok: false, code: 'NOT_ADMIN' })
     expect(s.isAdmin(OTHER)).toBe(false)
   })
 
   test('a signature from a different wallet is refused, and the challenge cannot be tried twice', async () => {
     const { s } = make(OTHER)
-    const c = s.challenge(ADMIN)
+    const c = s.challenge(ADMIN, SITE)
     if (!c.ok) throw new Error('no challenge')
     expect(await s.login(ADMIN, c.nonce, SIG)).toMatchObject({ ok: false, code: 'SIGNATURE_INVALID' })
     expect(await s.login(ADMIN, c.nonce, SIG)).toMatchObject({ ok: false, code: 'CHALLENGE_INVALID' })
@@ -54,10 +55,10 @@ describe('wallet sign-in', () => {
 
   test('a challenge is bound to the address it was issued for and expires', async () => {
     const { s, now } = make(ADMIN)
-    const c = s.challenge(ADMIN)
+    const c = s.challenge(ADMIN, SITE)
     if (!c.ok) throw new Error('no challenge')
     expect(await s.login(OTHER, c.nonce, SIG)).toMatchObject({ ok: false, code: 'CHALLENGE_INVALID' })
-    const d = s.challenge(ADMIN)
+    const d = s.challenge(ADMIN, SITE)
     if (!d.ok) throw new Error('no challenge')
     now.t += 6 * 60_000
     expect(await s.login(ADMIN, d.nonce, SIG)).toMatchObject({ ok: false, code: 'CHALLENGE_INVALID' })
@@ -65,18 +66,18 @@ describe('wallet sign-in', () => {
 
   test('malformed signatures and recover failures are refused', async () => {
     const { s } = make(ADMIN)
-    const c = s.challenge(ADMIN)
+    const c = s.challenge(ADMIN, SITE)
     if (!c.ok) throw new Error('no challenge')
     expect(await s.login(ADMIN, c.nonce, '0x1234')).toMatchObject({ ok: false, code: 'SIGNATURE_INVALID' })
     const bad = new AdminSessions([ADMIN], { recover: () => Promise.reject(new Error('bad')) })
-    const c2 = bad.challenge(ADMIN)
+    const c2 = bad.challenge(ADMIN, SITE)
     if (!c2.ok) throw new Error('no challenge')
     expect(await bad.login(ADMIN, c2.nonce, SIG)).toMatchObject({ ok: false, code: 'SIGNATURE_INVALID' })
   })
 
   test('sessions expire, and a real signature round trip works', async () => {
     const { s, now } = make(ADMIN)
-    const c = s.challenge(ADMIN)
+    const c = s.challenge(ADMIN, SITE)
     if (!c.ok) throw new Error('no challenge')
     const r = await s.login(ADMIN, c.nonce, SIG)
     if (!r.ok) throw new Error(r.message)
@@ -87,13 +88,13 @@ describe('wallet sign-in', () => {
     const { privateKeyToAccount } = await import('viem/accounts')
     const account = privateKeyToAccount(`0x${'11'.repeat(32)}`)
     const real = new AdminSessions([account.address])
-    const ch = real.challenge(account.address)
+    const ch = real.challenge(account.address, SITE)
     if (!ch.ok) throw new Error('no challenge')
     const sig = await account.signMessage({ message: ch.message })
     expect((await real.login(account.address, ch.nonce, sig)).ok).toBe(true)
     // The same message signed by another key does not.
     const other = privateKeyToAccount(`0x${'22'.repeat(32)}`)
-    const ch2 = real.challenge(account.address)
+    const ch2 = real.challenge(account.address, SITE)
     if (!ch2.ok) throw new Error('no challenge')
     expect(await real.login(account.address, ch2.nonce, await other.signMessage({ message: ch2.message }))).toMatchObject({ ok: false, code: 'SIGNATURE_INVALID' })
   })

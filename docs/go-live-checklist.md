@@ -39,7 +39,7 @@ Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-ke
 | `INDEXER_ENABLED` | `true` (the dashboard and history need it) |
 | `RPC_URL_Arc`, `VITE_RPC_URL_ARC` | Your own RPC provider URLs (comma-separated for failover). The public endpoint rate-limits. The `VITE_` one is public: restrict it to your domain |
 | `TRUSTED_PROXY_HOPS` | `2` behind Coolify's proxy and nginx (add 1 behind Cloudflare) |
-| `ALLOWED_ORIGINS` | Your public origin, for example `https://app.example.com` |
+| `ALLOWED_ORIGINS` | Your public origin, for example `https://app.example.com`. **Required for the admin wallet sign-in**: while it is empty the admin signs in on a local host only |
 | `DATABASE_URL` | Compose builds it for the bundled Postgres (`pg-data` volume). A plain `bun run server` defaults to SQLite |
 
 **Optional**

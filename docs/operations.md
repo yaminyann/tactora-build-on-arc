@@ -38,7 +38,7 @@ KEEPER_ENABLED=true KEEPER_NETWORK=arc-testnet KEEPER_PRIVATE_KEY=<dedicated key
 | Contract build, sizes, tests | `forge build --sizes`, `forge test` (or `bun run contracts:build`, `bun run contracts:test`) |
 | Regenerate the contract ABI | `bun run scripts/gen-abi.ts` after any contract change |
 
-Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 1089 pass, 14 skip, 0 fail across 70 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
+Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 1115 pass, 14 skip, 0 fail across 72 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
 
 ## Docker and Coolify
 
@@ -106,7 +106,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `PLATFORM_ADMIN_ADDRESSES` | none | Wallets that may sign in to `/admin`. Invalid entries are ignored and logged. Not the contract owner |
 | `SECRETS_ENCRYPTION_KEY` | none | 16+ characters. Turns on saving API keys from the admin page, AES-256-GCM in `DATA_DIR/secrets.json`. Losing it means entering the keys again |
 | `DATA_DIR` | `./data` | Folder for `secrets.json`, `agent-llm.json`, `admin-settings.json`, `user-sessions.json`. Compose mounts `api-data` at `/app/data` |
-| `ALLOWED_ORIGINS` | empty | Browser origins allowed to call `/price`, `/quote`, `/wallet/event`. Empty turns the origin gate off. Set it on any public host |
+| `ALLOWED_ORIGINS` | empty | Browser origins allowed to call `/price`, `/quote`, `/wallet/event` and the sign-in routes, and the sites a sign-in message may name. Empty turns the origin gate off and limits the admin wallet sign-in to a local host ([admin-panel.md](admin-panel.md), The sign-in message). Set it on any public host |
 | `TRUSTED_PROXY_HOPS` | `0` (Compose: `2`) | Proxies in front of the API. `0` ignores `x-forwarded-for`. Coolify proxy plus nginx is 2; add 1 behind Cloudflare |
 | `RATE_LIMIT_SCALE` | `1` | Multiplier for per-client rate limits ([backend-api.md](backend-api.md)) |
 | `HTTP_IDLE_TIMEOUT_S` | `90` | Idle connection timeout. Bun defaults to 10, which cuts off streamed model answers. nginx waits 75 s on `/api` |

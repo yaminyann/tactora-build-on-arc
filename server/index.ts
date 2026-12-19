@@ -58,6 +58,7 @@ import { factsFrom, startWatchdog, type RelayerFacts } from './watchdog'
 import { openDb, type Db } from './indexer/db'
 import { redisSessionStore, redisUserSessionStore } from './session-store'
 import { defaultVerify, UserSessions } from './user-auth'
+import { signInSite, type SignInContext } from './siwe'
 import { appendLogs, listLogs, listStrategies, parseChainId, parseLogs, parseStrategyBatch, removeStrategy, saveStrategy, MAX_PAGE as MAX_STRATEGY_PAGE } from './strategy-store'
 import { appendMessages, chatStatsFor, DEFAULT_PAGE, latestMessages, MAX_PAGE, parseNewMessages, recentContext } from './chat-store'
 import { activityAll, activityPage, clampPage, feeEventsFor, historyPage, orderCreations, PAGE_DEFAULT, PAGE_MAX, swapsPage } from './indexer/paged'
@@ -212,6 +213,9 @@ const userSessions = new UserSessions({
   }),
 })
 console.log(`[api] platform admins: ${adminList.addresses.length}`)
+if (adminList.addresses.length > 0 && allowedOrigins.length === 0) {
+  console.warn('[api] ALLOWED_ORIGINS is empty: the admin wallet sign-in works on a local host only. Set it to your public origin (for example https://tactora.xyz). ADMIN_TOKEN still opens the admin API.')
+}
 // Keys saved from the dashboard (encrypted). A saved key is copied into process.env, so existing code picks it up.
 const secretStore = new SecretStore(`${process.env.DATA_DIR ?? './data'}/secrets.json`, process.env.SECRETS_ENCRYPTION_KEY || undefined)
 if (secretStore.problem) console.warn(`[api] ${secretStore.problem}`)
@@ -251,6 +255,17 @@ const apiNets: NetKey[] = monolith
   ? [localNet]
   : NET_KEYS.filter((n) => parseList(process.env.API_NETWORKS ?? NET_KEYS.join(',')).includes(n))
 const defaultNet: NetKey = monolith ? localNet : apiNets.includes(parseNetKey(process.env.VITE_DEFAULT_NETWORK)) ? parseNetKey(process.env.VITE_DEFAULT_NETWORK) : (apiNets[0] ?? 'arc-testnet')
+
+/**
+ * The site and chain a wallet sign-in message names (EIP-4361, see siwe.ts), or the answer to send when the request is refused.
+ * `chain` is what the wallet reported; an unknown or missing chain names the default network, because the chain is only a label.
+ */
+function signInContext(req: Request, chain: unknown, requireConfigured: boolean): { ok: true; ctx: SignInContext } | { ok: false; res: Response } {
+  const site = signInSite(allowedOrigins, { origin: req.headers.get('origin'), referer: req.headers.get('referer'), host: req.headers.get('host') }, { requireConfigured })
+  if (!site.ok) return { ok: false, res: json({ error: { code: site.code, message: site.message } }, 403) }
+  const asked = chain === null || chain === undefined || chain === '' ? NaN : Number(chain)
+  return { ok: true, ctx: { ...site.ctx, chainId: netByChainId(asked) ? asked : NETS[defaultNet].chainId } }
+}
 
 /** The network a request is about: ?network=arc|arc-testnet or ?chainId=<id>; the default network when neither is given. */
 function netOf(url: URL, bodyChainId?: unknown): NetKey | null {
@@ -808,8 +823,10 @@ const server = Bun.serve({
     if (url.pathname === '/admin/auth/challenge') {
       const a = url.searchParams.get('address')
       if (!validOwner(a)) return json({ error: { code: 'INPUT_INVALID', message: 'A wallet address is required.' } }, 400)
-      const c = await sessions.challengeAsync(a)
-      if (!c.ok) return json({ error: { code: c.code, message: c.message } }, 403)
+      const where = signInContext(req, url.searchParams.get('chainId'), true)
+      if (!where.ok) return where.res
+      const c = await sessions.challengeAsync(a, where.ctx)
+      if (!c.ok) return json({ error: { code: c.code, message: c.message } }, c.code === 'NOT_ADMIN' ? 403 : 400)
       return json({ message: c.message, nonce: c.nonce })
     }
     if (url.pathname === '/admin/auth/login' && req.method === 'POST') {
@@ -820,6 +837,9 @@ const server = Bun.serve({
         return json({ error: { code: 'INPUT_INVALID', message: 'Body must be JSON.' } }, 400)
       }
       if (typeof body.address !== 'string' || typeof body.nonce !== 'string' || typeof body.signature !== 'string') return json({ error: { code: 'INPUT_INVALID', message: 'address, nonce and signature are required.' } }, 400)
+      // A browser on another site cannot finish a sign-in either (the message already names the real site; this is the second lock).
+      const where = signInContext(req, null, true)
+      if (!where.ok) return where.res
       const r = await sessions.login(body.address, body.nonce, body.signature)
       if (!r.ok) return json({ error: { code: r.code, message: r.message } }, r.code === 'NOT_ADMIN' ? 403 : 401)
       return json({ token: r.token, address: r.address, expiresAt: r.expiresAt })
@@ -1168,7 +1188,9 @@ const server = Bun.serve({
       if (url.pathname === '/auth/user/challenge') {
         const b = await readBody()
         if (!b || typeof b.address !== 'string') return json({ error: { code: 'INPUT_INVALID', message: 'Body must be { "address": "0x..." }.' } }, 400)
-        const c = await userSessions.challenge(b.address)
+        const where = signInContext(req, b.chainId, false)
+        if (!where.ok) return where.res
+        const c = await userSessions.challenge(b.address, where.ctx)
         if (!c.ok) return json({ error: { code: 'INPUT_INVALID', message: c.message } }, 400)
         return json({ message: c.message, nonce: c.nonce })
       }

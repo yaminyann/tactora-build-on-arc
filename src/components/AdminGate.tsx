@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useAccount, useSignMessage } from 'wagmi'
 import { useQuery } from '@tanstack/react-query'
-import type { NetworkConfig } from '@/trading/networks'
+import { networkByChainId, type NetworkConfig } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
 import { adminCall, useAdminCredential, usePlatformAdmin } from '@/trading/platform'
 import { shortAddr } from '@/trading/format'
@@ -21,7 +21,7 @@ function Waiting() {
 
 /** One wallet signature (no transaction, no gas) turns an admin wallet into an 8 hour session. */
 function SignInCard() {
-  const { address } = useAccount()
+  const { address, chainId } = useAccount()
   const { signMessageAsync } = useSignMessage()
   const [, setCredential] = useAdminCredential()
   const [busy, setBusy] = useState(false)
@@ -32,7 +32,9 @@ function SignInCard() {
     setBusy(true)
     setError(null)
     try {
-      const c = await adminCall<{ message: string; nonce: string }>('', `/admin/auth/challenge?address=${address}`)
+      // The message names the site and the chain (EIP-4361). The chain is the wallet's own when it is one of Arc's, else the server's default.
+      const chain = networkByChainId(chainId) ? `&chainId=${chainId}` : ''
+      const c = await adminCall<{ message: string; nonce: string }>('', `/admin/auth/challenge?address=${address}${chain}`)
       const signature = await signMessageAsync({ message: c.message })
       const r = await adminCall<{ token: string }>('', '/admin/auth/login', { method: 'POST', body: JSON.stringify({ address, nonce: c.nonce, signature }) })
       setCredential(r.token)
