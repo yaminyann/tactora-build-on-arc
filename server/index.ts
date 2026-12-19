@@ -42,6 +42,7 @@ import { metrics, RateLimiter, TtlCache } from './scale'
 import { isOperator, originAllowed, parseList, redactSecrets, resolveClientIp } from './security'
 import { Relayer, bridgeReceiverFor } from './relay'
 import { BridgeWatcher } from './bridge-watch'
+import { checkBurn } from './bridge-source'
 import { bridgeStatsFor } from './bridge-stats'
 import { CCTP_ROUTES, IRIS_HOST, parseIris, ARC_DOMAIN, type CctpEnv } from '../src/trading/cctp'
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
@@ -287,6 +288,10 @@ function bridgeWatcherFor(net: NetKey): BridgeWatcher {
     w = new BridgeWatcher({
       env,
       attest: async (domain, tx) => parseIris(await irisMessages(env, domain, tx)),
+      burn: async (domain, tx) => {
+        const route = CCTP_ROUTES.find((r) => r.env === env && r.domain === domain)
+        return route ? checkBurn(route, tx) : 'not_burn'
+      },
       mint: async (message, attestation) => {
         const out = await relayer.mint({ message, attestation })
         return out.ok ? { ok: true } : { ok: false, status: out.status }

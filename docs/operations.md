@@ -213,6 +213,8 @@ Backend, in order, per chain:
 2. The provisioned proxy (`RPC_PROXY_BASE_URL`, `RPC_PROXY_TOKEN`, `RPC_PROXY_CHAINS`) when present. It exists only inside Arc Studio.
 3. The public Arc RPC from the chain facts in `src/onchain-facts.ts`.
 
+The bridge's other chains (Ethereum, Base, ...) are read once per followed deposit, to check that the burn exists (`server/bridge-source.ts`, M3-5). They use the chain's public RPC unless `CCTP_RPC_URL_<ROUTE>` is set (`CCTP_RPC_URL_ETHEREUM_SEPOLIA`, `_BASE_SEPOLIA`, `_ARBITRUM_SEPOLIA`, `_OP_SEPOLIA`, `_ETHEREUM`, `_BASE`, `_ARBITRUM`, `_OPTIMISM`, `_POLYGON`); one URL each, not a pool. A source chain that cannot be asked only delays following a deposit (the browser still finishes it).
+
 Browser: the API's read-only proxy (`POST /api/rpc/<network>`, shared cached answers) first, then `VITE_RPC_URL_ARC_TESTNET` or `VITE_RPC_URL_ARC`, then the public endpoint. Provider URLs can embed an API key: keep them out of `VITE_` variables and out of git. Arc lists four public endpoints per network (Circle, Blockdaemon, dRPC, QuickNode); the plan and limits are in [rpc-scaling.md](rpc-scaling.md). Public endpoint rate limits are not documented by this project: measure before relying on them.
 
 ### Frontend defaults stored in the browser
