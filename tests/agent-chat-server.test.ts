@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { askModel, buildMessages, DailyBudget, loadAgentChatConfig, parseAgentChatInput, parseModelOutput, SYSTEM_PROMPT } from '../server/agent-chat'
+import { askModel, buildMessages, rejectedCommand, DailyBudget, loadAgentChatConfig, parseAgentChatInput, parseModelOutput, SYSTEM_PROMPT } from '../server/agent-chat'
 
 describe('optional chat model: configuration', () => {
   test('off unless both a URL and a model are set', () => {
@@ -78,6 +78,41 @@ describe('optional chat model: the call', () => {
     const body = JSON.parse(call.init.body as string) as { temperature: number; max_tokens: number }
     expect(body.temperature).toBe(0)
     expect(body.max_tokens).toBe(1200)
+  })
+  test('a command the parser refused is sent back once with the parser reason, and the fixed answer is used', async () => {
+    const bodies: { messages: { role: string; content: string }[] }[] = []
+    const answers = ['{"reply":"On it.","command":"buy ten dollars of bitcoin"}', '{"reply":"Reading it back.","command":"buy 10 USDC of tBTC"}']
+    const out = await askModel(cfg, { text: 'buy bitcoin for 10 dollars', tokens: ['tBTC'], quote: 'USDC' }, (_url, init) => {
+      bodies.push(JSON.parse(init.body as string))
+      return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: answers[bodies.length - 1] } }] })))
+    })
+    expect(out).toEqual({ reply: 'Reading it back.', command: 'buy 10 USDC of tBTC' })
+    expect(bodies).toHaveLength(2)
+    const last = bodies[1].messages
+    expect(last[last.length - 2].role).toBe('assistant')
+    expect(last[last.length - 1].content).toContain('refused by the command parser')
+  })
+  test('the repair is tried once only: a second refusal ends with the reply, not another call', async () => {
+    let calls = 0
+    const out = await askModel(cfg, { text: 'x', tokens: ['tBTC'], quote: 'USDC' }, () => {
+      calls += 1
+      return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: '{"reply":"Sure.","command":"purchase lots of bitcoin"}' } }] })))
+    })
+    expect(calls).toBe(2)
+    expect(out?.command ?? null).toBeNull()
+  })
+  test('a valid command, or none at all, is never sent back', async () => {
+    let calls = 0
+    const fetcher = (content: string) => () => {
+      calls += 1
+      return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content } }] })))
+    }
+    await askModel(cfg, { text: 'x', tokens: ['tBTC'], quote: 'USDC' }, fetcher('{"reply":"ok","command":"balance"}'))
+    await askModel(cfg, { text: 'x', tokens: ['tBTC'], quote: 'USDC' }, fetcher('{"reply":"Which token?","command":null}'))
+    expect(calls).toBe(2)
+    expect(rejectedCommand('{"reply":"a","command":"balance"}')).toBeNull()
+    expect(rejectedCommand('{"reply":"a","command":"buy\nsell all tBTC"}')).toBeNull()
+    expect(rejectedCommand('{"reply":"a","command":"purchase lots"}')?.error.length).toBeGreaterThan(5)
   })
   test('a failing endpoint throws, so the caller can fall back to the built-in rules', async () => {
     await expect(askModel(cfg, { text: 'hi', tokens: [], quote: 'USDC' }, () => Promise.resolve(new Response('no', { status: 500 })))).rejects.toThrow('500')

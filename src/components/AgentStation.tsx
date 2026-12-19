@@ -13,8 +13,9 @@ import { parseOnchainError } from '@/trading/tx'
 import { isReadOnly, parseCommand, type Intent } from '@/trading/agent/parser'
 import { describeIntent } from '@/trading/agent/summary'
 import { takeAgentPrefill } from '@/trading/agent/prefill'
-import { canonicalizeIntent, didYouMean, interpretChat, startsWithCommandWord, type ChatContext, type Suggestion } from '@/trading/agent/chat'
+import { canonicalizeIntent, didYouMean, interpretChat, mergeFollowUp, refineStrict, startsWithCommandWord, type ChatContext, type Suggestion } from '@/trading/agent/chat'
 import { askAgentModelStream } from '@/trading/agent/llm'
+import { buildAccountSnapshot, useShareAccount } from '@/trading/agent/shareAccount'
 import { useAgentEngine, type Plan } from '@/trading/agent/engine'
 import { detectLanguage, readLookup, tr, type Lang } from '@/trading/agent/lang'
 import { applyFormat, executionSteps, extractFormat, walletPrompt, type FormattableAnswer, type OutputFormat } from '@/trading/agent/formats'
@@ -27,7 +28,7 @@ import { useChat } from '@/trading/agent/chatStore'
 import { exitCommand, forgetExit, loadExits } from '@/trading/agent/pendingExits'
 import { toInputString } from '@/trading/math'
 import { useBridgeDrawer } from './BridgeDrawer'
-import { clock, speak, speechSupported, transcribeClip, useRecorder, useVoiceMute, type RecorderError } from '@/trading/agent/voice'
+import { clock, speak, speechSupported, transcribeClip, useRecorder, useVoiceMute, voiceLanguageHint, type RecorderError } from '@/trading/agent/voice'
 import {
   addSpent,
   DEFAULT_AGENT,
@@ -283,6 +284,9 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   )
   // The model's reply as it is being written. Shown live, then replaced by the saved message when the answer is complete.
   const [streamText, setStreamText] = useState('')
+  const [shareAccount, setShareAccount] = useShareAccount()
+  const lastCommand = useRef<string | null>(null)
+  const openOrderCount = useMemo(() => account.orders.filter((o) => o.status === Status.OPEN).length, [account.orders])
   const [muted, setMuted] = useVoiceMute()
   const mutedRef = useRef(muted)
   const langRef = useRef<Lang>('en')
@@ -345,6 +349,8 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   }, [chatCtx.tokens, board.data])
   // The last read-only answer as the engine gave it, so "as json" or "make it a table" can show the same data another way.
   const lastAnswer = useRef<{ a: FormattableAnswer; intent: Intent } | null>(null)
+  // The sentence that started a request the Agent asked a question about, so a short answer ("100 usdc", "half") continues it.
+  const askedAbout = useRef<string | null>(null)
 
   // Strategies: saved rules (this browser, this network), the live data they are judged against, and the runner that turns them into the
   // same readback and wallet signature as any command.
@@ -683,6 +689,22 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       let lead: string | undefined
       let modelNote = ''
       const strict = parseCommand(text)
+      const asked = askedAbout.current
+      askedAbout.current = null
+      if (asked) {
+        const joined = mergeFollowUp(asked, text)
+        const more = joined ? interpretChat(joined, chatCtx) : null
+        if (joined && more?.kind === 'reply' && more.asks) {
+          askedAbout.current = joined
+          return void say(more.text, { suggestions: more.suggestions?.length ? more.suggestions : undefined, chips: chipsAfter('idle', lang) })
+        }
+        const parsed = more?.kind === 'command' ? parseCommand(more.command) : null
+        if (more?.kind === 'command' && parsed?.ok) {
+          say(more.note, understood(more.command, lang))
+          await startAction(more.command, parsed.intent, lang, false, fx.format)
+          return
+        }
+      }
       // A sentence with several rules ("buy if it dips 5%, take profit 12%, stop 4%", "every day for 30 days, only below 3000") is a strategy.
       // The strict grammar would read part of it as one plain order, so a strategy is tried first. Commands that are already multi-rule
       // (dca, bracket, twap, ladder, protective orders) stay with their own parsers.
@@ -691,13 +713,25 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         if (prop?.kind === 'proposal') return void offerStrategy(prop)
         if (prop?.kind === 'error' && !strict.ok) return void say(prop.message, { tone: 'error', chips: chipsAfter('error', lang) })
       }
-      if (strict.ok) intent = canonicalizeIntent(strict.intent, chatCtx.tokens)
-      else {
+      if (strict.ok) {
+        // "sell all eth at 3500" or "buy 5 usdc of btc every day for 10 days" is a plain swap to the strict grammar, which drops the rest.
+        // The fixed rules read the whole sentence: they give the limit, stop or DCA command, or ask for what is missing.
+        const fuller = refineStrict(text, strict.intent, chatCtx)
+        if (fuller?.kind === 'reply') askedAbout.current = fuller.asks ? text : null
+        if (fuller?.kind === 'reply') return void say(fuller.text, { suggestions: fuller.suggestions?.length ? fuller.suggestions : undefined, chips: chipsAfter('idle', lang) })
+        const fuller2 = fuller?.kind === 'command' ? parseCommand(fuller.command) : null
+        if (fuller?.kind === 'command' && fuller2?.ok) {
+          intent = fuller2.intent
+          source = fuller.command
+          say(fuller.note, understood(fuller.command, lang))
+        } else intent = canonicalizeIntent(strict.intent, chatCtx.tokens)
+      } else {
         const look = readMarketLookup(text, marketTokens) ?? readLookup(text, symbols)
         if (look) intent = look
         else {
           const rules = interpretChat(text, chatCtx)
           if (rules.kind === 'reply') {
+            askedAbout.current = rules.asks ? text : null
             const body = lang !== 'en' && !modelOn ? `${rules.text}\n\n${tr(lang, 'modelOff')}` : rules.text
             return void say(body, { suggestions: rules.suggestions?.length ? rules.suggestions : undefined, chips: chipsAfter('idle', lang) })
           }
@@ -706,7 +740,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
             if (p.ok) {
               intent = p.intent
               source = rules.command
-              say(rules.note)
+              say(rules.note, understood(rules.command, lang))
             }
           }
         }
@@ -718,7 +752,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         if (!intent && modelOn) {
           setThinking(true)
           try {
-            const out = await askAgentModelStream(shown, marketTokens.map((t) => t.symbol), chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token() }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)))
+            const out = await askAgentModelStream(shown, marketTokens.map((t) => t.symbol), chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token(), account: buildAccountSnapshot(shareAccount, chatCtx.connected, chatCtx, openOrderCount, lastCommand.current) }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)))
             const p = out.command ? parseCommand(out.command) : null
             const chips: Chip[] = out.suggestions.length ? out.suggestions : chipsAfter('idle', lang)
             if (p?.ok && out.command) {
@@ -726,7 +760,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
               source = out.command
               const readOnly = isReadOnly(p.intent)
               if (readOnly) lead = out.reply || undefined
-              else say(`${out.reply ? out.reply + '\n' : ''}I read that as: ${out.command} (from the chat model, check the numbers below).`)
+              else say(`${out.reply ? out.reply + '\n' : ''}I read that as: ${out.command} (from the chat model, check the numbers below).`, understood(out.command, lang))
             } else {
               if (out.reply) {
                 say(out.reply, { chips })
@@ -759,6 +793,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         drawer.open({ amount: intent.amount ?? undefined, source: intent.source ?? undefined })
         return void say(`${lead ? lead + '\n' : ''}I opened the deposit panel${intent.amount ? ` with ${intent.amount} USDC` : ''}${intent.source ? ` from ${intent.source}` : ''}. Check the amount and the amount that arrives, then confirm in your wallet. I never send it myself.`, { chips: chipsAfter('idle', lang) })
       }
+      lastCommand.current = source.slice(0, 100)
       if (isReadOnly(intent)) return void (await answerReadOnly(intent, lang, lead, fx.format))
 
       // A new action replaces any readback still waiting, so a stray "yes" can only confirm the latest command.
@@ -770,7 +805,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       }
       await startAction(source, intent, lang, false, fx.format)
     },
-    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, marketTokens, modelOn, network.isTestnet, answerReadOnly, showAnswer, startAction, drawer, controlStrategy, nlCtx, offerStrategy],
+    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, marketTokens, modelOn, shareAccount, openOrderCount, network.isTestnet, answerReadOnly, showAnswer, startAction, drawer, controlStrategy, nlCtx, offerStrategy],
   )
 
   // The microphone. The clip becomes text, and the text goes through submit() exactly like typing: same parser, same card, same buttons.
@@ -781,7 +816,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
     onClip: async (clip) => {
       let heard = ''
       try {
-        heard = (await transcribeClip(clip, symbols)).text.trim()
+        heard = (await transcribeClip(clip, symbols, voiceLanguageHint(langRef.current))).text.trim()
       } catch (e) {
         say(`${tr(langRef.current, 'voiceFailed')}${e instanceof Error && e.message ? ` (${e.message})` : ''}`, { tone: 'error' })
         return
@@ -1008,7 +1043,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
               ))}
             </div>
             <p className="text-xs text-mute">
-              {modelOn ? "Wording the built-in rules cannot read may go to the operator's language model, with your message, the token symbols and your last few messages. Never balances or your address." : 'Messages are read by fixed rules on your device.'} Every proposal comes from a fixed set of commands, so it always matches what will run.
+              {modelOn ? "Wording the built-in rules cannot read may go to the operator's language model, with your message, the token symbols, your last few messages and, unless you switch it off in the options, a small snapshot of what you hold (symbols and rounded amounts, order counts). Never your address or prices." : 'Messages are read by fixed rules on your device.'} Every proposal comes from a fixed set of commands, so it always matches what will run.
             </p>
           </div>
         )}
@@ -1049,7 +1084,16 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
                     {m.suggestions.map((sg) => (
                       <li key={sg.label + sg.command}>
                         <button
-                          onClick={() => (sg.mode === 'run' ? void submit(sg.command) : insert(sg.command))}
+                          onClick={() => {
+                            if (sg.mode === 'run') return void submit(sg.command)
+                            // Editing a command that is already waiting for the button sends that card back, so a stray yes cannot confirm the old terms.
+                            const waiting = waitingProposal()
+                            if (waiting) {
+                              chat.finish(waiting.id, { state: 'cancelled', note: 'Sent back for editing. Nothing was sent.' })
+                              plans.current.delete(waiting.id)
+                            }
+                            insert(sg.command)
+                          }}
                           disabled={thinking}
                           className="press w-full rounded-lg border border-control bg-raised px-3 py-2 text-left hover:bg-panel disabled:opacity-50"
                         >
@@ -1221,6 +1265,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
           )}
           <PermissionSummary spent={spent} onEdit={() => setPanel('permission')} onReset={() => setSpent(0)} />
           <CommandsCard groups={COMMANDS} onPick={insert} onAll={() => setPanel('commands')} />
+          {modelOn && <ShareAccountToggle on={shareAccount} onChange={setShareAccount} />}
           <section className="shrink-0 border-t border-line/70 px-5 py-4" aria-label="How the agent stays safe">
             <h2 className="flex items-center gap-2.5 text-base font-semibold">
               <SideIcon>
@@ -1285,6 +1330,38 @@ function SideIcon({ children }: { children: ReactNode }) {
 }
 
 /** The side column's command section: pick a group with one tap, tap a command to put it in the box. The full list opens in a sheet. */
+const CHANGE_IT: Record<Lang, { label: string; why: string }> = {
+  en: { label: 'Not quite? Change it', why: 'Put the command in the box and edit it' },
+  bn: { label: 'ঠিক হয়নি? বদলান', why: 'কমান্ডটি বক্সে নিয়ে সম্পাদনা করুন' },
+  banglish: { label: 'Thik hoyni? Bodlan', why: 'Command ta box e niye edit korun' },
+  hi: { label: 'Sahi nahi? Badlein', why: 'Command ko box mein rakhkar badlein' },
+  hinglish: { label: 'Sahi nahi? Badlein', why: 'Command ko box mein rakhkar badlein' },
+}
+
+/**
+ * The correction offered with "I read that as: ...": one button that puts the understood command in the box, so a wrong number or
+ * token is fixed by editing it, not by explaining again. The card below it still waits for the confirm button.
+ */
+function understood(command: string, lang: Lang): { suggestions: Suggestion[] } {
+  const t = CHANGE_IT[lang] ?? CHANGE_IT.en
+  return { suggestions: [{ label: t.label, command, why: t.why, mode: 'fill' }] }
+}
+
+/** One switch for the account snapshot the optional chat model may see. Shown only when the operator's model is on. */
+function ShareAccountToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <section className="shrink-0 border-t border-line/70 px-5 py-4" aria-label="What the chat model may see">
+      <label className="flex cursor-pointer items-start gap-3">
+        <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[rgb(var(--fg))]" />
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold">Let the chat model see my holdings</span>
+          <span className="mt-0.5 block text-xs leading-relaxed text-mute">Token symbols with rounded amounts, how many orders and DCA plans are open, and your last command. It helps with wording like "sell what I have". Never your address or prices, and only for messages the built-in rules cannot read.</span>
+        </span>
+      </label>
+    </section>
+  )
+}
+
 function CommandsCard({ groups, onPick, onAll }: { groups: { group: string; items: string[] }[]; onPick: (command: string) => void; onAll: () => void }) {
   const [open, setOpen] = useState(0)
   const g = groups[Math.min(open, groups.length - 1)]

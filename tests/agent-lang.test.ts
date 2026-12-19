@@ -24,7 +24,7 @@ describe('language detection', () => {
 describe('understanding other languages', () => {
   test('digits and buy, sell, dollar words become the words the rules know', () => {
     expect(normalizeForRules('১০ ডলার দিয়ে tBTC কিনব')).toBe('10 usdc দিয়ে tBTC buy')
-    expect(normalizeForRules('tBTC becho')).toBe('tBTC becho')
+    expect(normalizeForRules('tBTC becho')).toBe('tBTC sell')
     expect(normalizeForRules('tBTC bechna hai')).toContain('sell')
   })
 

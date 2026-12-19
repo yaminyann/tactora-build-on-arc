@@ -13,11 +13,11 @@
  */
 import { parseCommand, type Intent } from './parser'
 import { detectLanguage, normalizeForRules, tr } from './lang'
+import { resolveTokenWord, type ChatToken } from './tokenWords'
 
-export interface ChatToken {
-  symbol: string
-  name: string
-}
+export { resolveTokenWord }
+export type { ChatToken }
+
 
 export interface Holding {
   symbol: string
@@ -51,7 +51,7 @@ export interface Suggestion {
 
 export type ChatResult =
   | { kind: 'command'; command: string; note: string }
-  | { kind: 'reply'; text: string; suggestions?: Suggestion[] }
+  | { kind: 'reply'; text: string; suggestions?: Suggestion[]; /** The reply asks for a missing detail, so a short answer next continues this request. */ asks?: boolean }
   | { kind: 'none' }
 
 // ---------- small helpers ----------
@@ -66,26 +66,6 @@ export function fmtPrice(n: number): string {
 
 const fmtAmount = (n: number) => String(Number(n.toFixed(6)))
 const usd = (n: number) => String(Math.floor(n * 100) / 100)
-
-const ALIASES: Record<string, string> = { bitcoin: 'btc', btc: 'btc', wbtc: 'btc', xbt: 'btc', ether: 'eth', ethereum: 'eth', eth: 'eth', weth: 'eth', solana: 'sol', sol: 'sol', euro: 'eurc', eur: 'eurc' }
-
-/** Finds the listed token a word refers to: by symbol, by common name (bitcoin, ether), or by a unique name match. */
-export function resolveTokenWord(word: string, tokens: ChatToken[]): ChatToken | null {
-  const w = word.toLowerCase()
-  const exact = tokens.find((t) => t.symbol.toLowerCase() === w)
-  if (exact) return exact
-  const base = ALIASES[w] ?? w
-  const named = tokens.find((t) => {
-    const s = t.symbol.toLowerCase()
-    return s === base || s === `t${base}` || s === `c${base}` || s.replace(/^[tc]/, '') === base
-  })
-  if (named) return named
-  if (w.length >= 4) {
-    const byName = tokens.filter((t) => t.name.toLowerCase().split(/\s+/).includes(w))
-    if (byName.length === 1) return byName[0]
-  }
-  return null
-}
 
 const BUY_WORDS = new Set(['buy', 'purchase', 'get', 'accumulate', 'invest', 'long', 'grab', 'stack'])
 const SELL_WORDS = new Set(['sell', 'dump', 'exit', 'offload', 'liquidate', 'close'])
@@ -105,6 +85,7 @@ function prep(text: string): string {
     .replace(/\$\s*(\d+(?:\.\d+)?)/g, '$1 usdc ')
     .replace(/\b(dollars?|bucks?|usd|usdt|usdc)\b/g, 'usdc')
     .replace(/(\d)\s*(%|percent|pct)/g, '$1%')
+    .replace(/\busdc\s+(?:a|per|each)\s+(day|week|month|hour)\b/g, 'usdc every $1')
     .replace(/\b(a|an|one)\s+(day|week|month)\b/g, '1 $2')
     .replace(/stop[\s_-]*loss/g, 'stoploss')
     .replace(/take[\s_-]*profit/g, 'takeprofit')
@@ -123,13 +104,15 @@ interface Slots {
   pcts: number[]
   prices: number[]
   days: number | null
+  /** Numbers that no other rule claimed, such as the 130 in "set stop loss all sol 130". */
+  bare: number[]
   all: boolean
   half: boolean
 }
 
 function readSlots(text: string, tokens: ChatToken[]): Slots {
   const words = prep(text).split(' ').filter(Boolean)
-  const s: Slots = { words, token: null, tokenWord: null, usdc: null, tokenAmount: null, pcts: [], prices: [], days: null, all: false, half: false }
+  const s: Slots = { words, token: null, tokenWord: null, usdc: null, tokenAmount: null, pcts: [], prices: [], days: null, bare: [], all: false, half: false }
   for (const w of words) {
     if (/^\d/.test(w) || QUOTE_NOUNS.has(w) || BUY_WORDS.has(w) || SELL_WORDS.has(w)) continue
     const t = resolveTokenWord(w, tokens)
@@ -138,8 +121,10 @@ function readSlots(text: string, tokens: ChatToken[]): Slots {
       s.tokenWord = w
     }
   }
+  let between = 0
   for (let i = 0; i < words.length; i++) {
     const w = words[i]
+    if (w === 'between') between = 2
     if (ALL_WORDS.has(w)) s.all = true
     if (w === 'half') s.half = true
     if (!/^\d+(?:\.\d+)?%?$/.test(w)) continue
@@ -150,11 +135,15 @@ function readSlots(text: string, tokens: ChatToken[]): Slots {
       continue
     }
     const n = Number(w)
-    if (PRICE_PREPS.has(prev) && !(prev === 'of' && QUOTE_NOUNS.has(next))) s.prices.push(n)
-    else if (next in DURATION) s.days = (s.days ?? 0) + n * DURATION[next]
+    if (between > 0) {
+      s.prices.push(n)
+      between -= 1
+    } else if (next in DURATION) s.days = (s.days ?? 0) + n * DURATION[next]
+    else if (PRICE_PREPS.has(prev) && !(prev === 'of' && QUOTE_NOUNS.has(next))) s.prices.push(n)
     else if (QUOTE_NOUNS.has(next) || QUOTE_NOUNS.has(prev)) s.usdc ??= n
     else if (resolveTokenWord(next, tokens)) s.tokenAmount ??= n
     else if (prev === 'for' || next === 'times') s.days ??= n
+    else s.bare.push(n)
   }
   return s
 }
@@ -164,9 +153,9 @@ const has = (words: string[], set: Set<string>) => words.some((w) => set.has(w))
 function frequency(words: string[]): 'hourly' | 'daily' | 'weekly' | 'monthly' | null {
   const t = words.join(' ')
   if (/\b(hourly|every hour|each hour|per hour)\b/.test(t)) return 'hourly'
-  if (/\b(daily|every day|each day|per day|everyday)\b/.test(t)) return 'daily'
-  if (/\b(weekly|every week|each week|per week)\b/.test(t)) return 'weekly'
-  if (/\b(monthly|every month|each month|per month)\b/.test(t)) return 'monthly'
+  if (/\b(daily|every day|each day|per day|everyday)\b/.test(t) || /\busdc 1 day\b/.test(t)) return 'daily'
+  if (/\b(weekly|every week|each week|per week)\b/.test(t) || /\busdc 1 week\b/.test(t)) return 'weekly'
+  if (/\b(monthly|every month|each month|per month)\b/.test(t) || /\busdc 1 month\b/.test(t)) return 'monthly'
   return null
 }
 
@@ -455,7 +444,21 @@ function explain(topic: Topic): ChatResult {
 }
 
 function ask(text: string, example?: string): ChatResult {
-  return { kind: 'reply', text, suggestions: example ? [{ label: example, command: example, why: 'Edit the numbers, then send.', mode: 'fill' }] : undefined }
+  return { kind: 'reply', text, asks: true, suggestions: example ? [{ label: example, command: example, why: 'Edit the numbers, then send.', mode: 'fill' }] : undefined }
+}
+
+/**
+ * The Agent asked for a missing detail ("How much USDC?") and the trader answers in a few words ("100 usdc", "half", "eth"). The answer is
+ * joined to the sentence that started the request, and the fixed rules read the two together. Null when the new message is not a short
+ * answer, for example a new buy or sell, a command word, or a question.
+ */
+export function mergeFollowUp(previous: string, text: string): string | null {
+  const t = text.trim()
+  if (!t || t.length > 60 || t.split(/\s+/).length > 6 || /[?]/.test(t)) return null
+  const lower = normalizeForRules(t).toLowerCase()
+  if (/\b(buy|sell|dca|oco|cancel|balance|orders|price|history|fees|help|stop|take|limit|trailing)\b/.test(lower)) return null
+  if (!/[0-9]|\b(all|half|eth|btc|sol|eurc|usdc)\b|%|\b(hourly|daily|weekly|monthly)\b/.test(lower) && !/^t?[a-z]{2,6}$/i.test(lower)) return null
+  return `${previous.trim()} ${t}`
 }
 
 const done = (command: string, note?: string): ChatResult => {
@@ -521,6 +524,7 @@ function composeAction(s: Slots, ctx: ChatContext, price: (sym: string) => numbe
 
   // A percentage move from the current price, when the price is known: "if it drops 5%".
   let prices = [...s.prices]
+  if (prices.length === 0 && s.pcts.length === 0 && s.bare.length === 1 && protect) prices = [s.bare[0]]
   if (prices.length === 0 && s.pcts.length > 0 && cur !== null && (down || up)) {
     prices = [down ? cur * (1 - s.pcts[0] / 100) : cur * (1 + s.pcts[0] / 100)].map((p) => Number(fmtPrice(p)))
   }
@@ -858,4 +862,23 @@ export function canonicalizeIntent<T extends Intent>(intent: T, tokens: ChatToke
   if (/^0x[0-9a-fA-F]{40}$/.test(name)) return intent
   const hit = resolveTokenWord(name, tokens)
   return hit ? { ...intent, token: hit.symbol } : intent
+}
+
+/**
+ * The strict grammar reads "buy 5 usdc of btc every day for 10 days" as a plain market buy and ignores the rest. When a plain swap
+ * still carries a price level or a schedule, the fixed rules read the whole sentence instead: they give the limit, stop, take-profit
+ * or DCA command, or ask for what is missing. Null means the strict reading stands.
+ */
+export function refineStrict(text: string, intent: Intent, ctx: ChatContext): ChatResult | null {
+  if (intent.kind !== 'swap') return null
+  const t = ` ${normalizeForRules(text).toLowerCase()} `
+  const extra = /\b(at|when|if|every|each|daily|weekly|hourly|monthly|over|within|below|above|under|drops?|falls?|rises?|reaches|hits|dips?|until|once)\b/.test(t) || /\ba (day|week|month|hour)\b/.test(t) || /\bfor\s+\d+\s*(days?|weeks?|months?|hours?)\b/.test(t)
+  if (!extra) return null
+  const r = interpretChat(text, ctx)
+  if (r.kind === 'reply') return r
+  if (r.kind !== 'command') return null
+  const p = parseCommand(r.command)
+  if (!p.ok) return null
+  const same = JSON.stringify(canonicalizeIntent(p.intent, ctx.tokens)) === JSON.stringify(canonicalizeIntent(intent, ctx.tokens))
+  return same ? null : r
 }
