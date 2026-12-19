@@ -41,6 +41,24 @@ describe('rpc pool', () => {
     expect(pool.stats().failovers).toBe(1)
   })
 
+  test('stats name the pool and say when each endpoint last failed and last answered (the watchdog reads them)', async () => {
+    let t = 10_000
+    const n = net({ [A]: (c) => (c === 1 ? 'throw' : ok(A)), [B]: () => ok(B) })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn, now: () => t, name: 'keeper@arc' })
+    await pool.request({ method: 'eth_getBalance' })
+    t = 20_000
+    const s = pool.stats()
+    expect(s.name).toBe('keeper@arc')
+    expect(s.endpoints[0]).toMatchObject({ failures: 1, lastFailAt: 10_000, lastOkAt: 0 })
+    expect(s.endpoints[1]).toMatchObject({ failures: 0, lastFailAt: 0, lastOkAt: 10_000 })
+    // The pool is sticky: B keeps answering, A keeps its old failure time.
+    t = 200_000
+    await pool.request({ method: 'eth_getBalance' })
+    const later = pool.stats()
+    expect(later.endpoints[1]!.lastOkAt).toBe(200_000)
+    expect(later.endpoints[0]!.lastFailAt).toBe(10_000)
+  })
+
   test('the starting endpoint differs per process so roles do not all queue on the first URL', async () => {
     const n = net({ [A]: () => ok(A), [B]: () => ok(B), [C]: () => ok(C) })
     const starts = [0, 1, 2].map((start) => createRpcPool([A, B, C], { fetchFn: n.fetchFn, start }))

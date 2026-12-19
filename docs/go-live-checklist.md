@@ -49,7 +49,7 @@ Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-ke
 | `VITE_CIRCLE_CLIENT_KEY` (`LIVE_API_KEY:...`), `VITE_CIRCLE_CLIENT_URL`, `VITE_CIRCLE_SPONSOR_GAS` | Passkey wallet. Build-time. Needs the Passkey Domain set to your production host, and a Gas Station policy for sponsored fees. A testnet key does not work on mainnet |
 | `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | Agent chat model. Or paste them on the Platform page |
 | `ZEROEX_API_KEY` | Second quote source next to KyberSwap |
-| `ALERT_WEBHOOK_URL` | Slack or Discord alerts for the keeper, indexer and providers |
+| `ALERT_WEBHOOK_URL` | Slack or Discord alerts for the workers, indexer, relayer, RPC and quote providers |
 | `KEEPER_WS_URL`, `KEEPER_ROLE`, `GECKO_CALLS_PER_MIN`, `AGENT_LLM_DAILY_CALLS` | Tuning |
 | `VITE_SOCIAL_*`, `VITE_DOCS_URL`, `VITE_SUPPORT_URL`, `VITE_TERMS_URL`, `VITE_PRIVACY_URL` | Footer links. A social link shows only when set |
 
@@ -71,7 +71,7 @@ In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY_ARC
 ## 5. Operating safely
 
 - **Keys.** Owner, platform admin, fee wallet and keeper should be four different keys. Keeper is a hot key with a small balance; the others are hardware or multisig. Sweep keeper earnings regularly.
-- **Monitoring.** Set `ALERT_WEBHOOK_URL`. Watch keeper gas (the Admin page warns under 1 USDC), indexer lag (the Platform page shows it) and provider health.
+- **Monitoring.** Set `ALERT_WEBHOOK_URL`: it then reports a stopped or crash-looping keeper or indexer, indexer lag, failing orders, a relayer low on gas or near its daily limit, all RPC endpoints failing, low keeper gas and provider breakers (list in [operations.md](operations.md), Alerts). Add an external uptime monitor on `/api/health`: nothing inside the stack can alert that the API itself is down. Send a test: stop one worker container and expect a message within about two minutes.
 - **Token approvals.** The app asks for exact-amount approvals. If you add tokens to the contract, check their feed's heartbeat and decimals first.
 - **Rotating.** Rotate `ADMIN_TOKEN` after anyone who knew it leaves. Remove a wallet from `PLATFORM_ADMIN_ADDRESSES` and restart: its session ends at once.
 - **Incidents.** The owner can pause new orders and fills; cancel and refund keep working while paused, so users are never trapped.
@@ -87,5 +87,5 @@ In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY_ARC
 - **Real aggregator calldata** has not been run through the exact-spend and net-output checks on a fork: `scripts/fork-mainnet-test.ts` exists, but stock anvil cannot move Arc's native-precompile USDC, so it needs Arc's Foundry fork.
 - **Keeper key storage.** Keys are environment variables or mounted files. KMS or HSM signing is not built.
 - **Only plain tokens.** Fee-on-transfer and rebasing tokens are rejected by the contract; list plain tokens and test each real token before adding its feed.
-- **Alerting is partial.** Only provider breakers, an indexer failing, failed keeper ticks and a low keeper balance alert today (M1-1 in [implementation-tracker.md](implementation-tracker.md)).
+- **Alerting needs two things you provide.** A webhook (`ALERT_WEBHOOK_URL`) and an outside uptime monitor on `/api/health`. A worker's own RPC outage reaches you through the keeper and indexer alerts, not the API's RPC alert.
 - Nothing here is financial or legal advice.

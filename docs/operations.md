@@ -38,7 +38,7 @@ KEEPER_ENABLED=true KEEPER_NETWORK=arc-testnet KEEPER_PRIVATE_KEY=<dedicated key
 | Contract build, sizes, tests | `forge build --sizes`, `forge test` (or `bun run contracts:build`, `bun run contracts:test`) |
 | Regenerate the contract ABI | `bun run scripts/gen-abi.ts` after any contract change |
 
-Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 882 pass, 14 skip, 0 fail across 62 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
+Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 909 pass, 14 skip, 0 fail across 63 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
 
 ## Docker and Coolify
 
@@ -122,7 +122,9 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `GECKO_CALLS_PER_MIN` | `24` | GeckoTerminal budget shared by Markets, sparklines and the Trade chart (the chart reserves 8). The free tier allows about 30. DexScreener and GeckoTerminal need no key |
 | `HISTORY_CACHE_MS`, `PNL_CACHE_MS` | `5000`, `10000` | Shared caches of the trade log and profit-and-loss summary |
 | `USER_SESSION_TTL_HOURS` | `168` | Agent wallet sign-in lifetime |
-| `ALERT_WEBHOOK_URL` | none | Receives `{"text": "..."}` for alerts (deduplicated, secrets redacted) |
+| `ALERT_WEBHOOK_URL` | none | Receives `{"text": "..."}` for alerts (deduplicated, secrets redacted). See Alerts below |
+| `WATCHDOG_ENABLED`, `WATCHDOG_INTERVAL_MS` | `true`, `20000` | The watchdog in the API process (minimum interval 5000) |
+| `WATCHDOG_LAG_BLOCKS`, `WATCHDOG_ATTENTION_MIN`, `RELAYER_MIN_BALANCE_USDC` | `200`, `5`, `1` | Indexer lag, failing-item count and relayer balance that alert |
 | `DATABASE_URL` | `sqlite://./data/indexer.db` (Compose: the bundled Postgres) | SQLite file or `postgres://...` |
 | `DATABASE_POOL_MAX` | `10` | Postgres pool size |
 | `REDIS_URL`, `REDIS_PREFIX` | none, `tactora` | Redis enables leader election, shared sessions, shared rate limits and cache |
@@ -209,7 +211,36 @@ Reading a worker's `/healthz`:
 - HTTP 503 with `"stalled"`: no tick finished for `WORKER_STALL_MS`. The worker ends itself after three looks in a row.
 - `"attention": [...]`: orders or DCA plans that keep failing (stale oracle, slippage, balance). They back off alone, appear as Attention needed in the admin System tab, and every other item keeps being served.
 
-Alerts go to `ALERT_WEBHOOK_URL` for: a quote provider's breaker opening, an indexer failing, three failed keeper ticks in a row, and a keeper balance under `KEEPER_MIN_BALANCE_USDC`. Not alerted today: a stale worker heartbeat, a crash loop, relayer gas or daily cap, every RPC endpoint failing (tracked as M1-1 in [implementation-tracker.md](implementation-tracker.md)). Until that is closed, watch the admin System tab or poll `/api/health`.
+### Alerts
+
+Alerts go to `ALERT_WEBHOOK_URL` as `{"text": "..."}` (Slack and Discord-compatible bridges accept it). Each key is sent once, repeated every 15 minutes while it stays bad, and announced again as `RESOLVED` when it clears. Secrets are redacted.
+
+Two senders:
+
+- **The workers and the API** alert from inside their own loops: a quote provider's breaker opening (`gateway:<id>`), an indexer failing (`indexer:<network>`), three failed keeper ticks in a row (`keeper:ticks`) and a keeper balance under `KEEPER_MIN_BALANCE_USDC` (`keeper:balance`).
+- **The watchdog** (`server/watchdog.ts`) runs in the API process and alerts for what a dead process cannot report about itself. It reads the worker heartbeats from Redis (published every 5 s, expire after 30 s) and the API's own view of the relayer and RPC pools. Every 20 s it looks (`WATCHDOG_INTERVAL_MS`), and a condition must hold for a short time before it alerts, so a restart or a Redis blip is not an incident.
+
+| Alert key | Fires when | Holds for | Do |
+| --- | --- | --- | --- |
+| `worker:keeper@<net>:missing`, `worker:indexer@<net>:missing` | The network has an order contract, the worker is not paused and there is no heartbeat (the container is stopped, crashed or cannot reach Redis) | 40 s | Start the container, read its logs. Alert arrives about 1 to 1.5 minutes after it stops |
+| `worker:<kind>@<net>:stuck` | The leader reports but cannot work: missing key, missing contract address or work switched off. The message carries the worker's own reason | 40 s | Fix the variable, `docker compose up -d keeper-testnet` |
+| `worker:<kind>@<net>:restarts` | The leader's process start time changed 3 times in 15 minutes (a crash loop, or the stall check ending the process) | at once | Read the logs of the worker container (`docker compose logs keeper-testnet`) |
+| `lag:<net>` | The indexer is more than `WATCHDOG_LAG_BLOCKS` (200) blocks behind | 2 min | Check the RPC endpoints and the database |
+| `attention:<net>` | At least `WATCHDOG_ATTENTION_MIN` (5) orders or DCA plans keep failing | 5 min | Open Admin, Workers: stale oracle, slippage, balance, no route |
+| `relayer-gas:<net>` | The relayer wallet holds less than `RELAYER_MIN_BALANCE_USDC` (1). Gasless orders and bridge mints stop at 0.05 | at once | Fund the relayer address |
+| `relayer-cap:<net>` | The relayer used 80% or more of `RELAY_DAILY_TX` today | at once | Raise `RELAY_DAILY_TX` or wait for midnight UTC |
+| `rpc:<pool>` | Every endpoint of one of the API's RPC pools failed within the last 2 minutes | 40 s | Check the providers, add an endpoint to `RPC_URL_*` |
+| `redis`, `database` | Redis (when configured) or the database does not answer | 40 s | Check the service. Worker alerts are paused, not cleared, while Redis is down because the heartbeats cannot be read |
+
+`WATCHDOG_ENABLED=false` switches it off. Only one API replica looks at a time (Redis lock `watchdog`). The relayer figures are read from the replica that holds the lock, so with several API replicas the daily count is that replica's own share (see M1-8 in [implementation-tracker.md](implementation-tracker.md)).
+
+What the watchdog cannot see:
+
+- The API process itself being down. Put an external uptime monitor on `https://<domain>/api/health` (any free one works).
+- A worker's own RPC outage. The API sees only its own pools; a keeper or indexer that cannot reach any endpoint is caught by `keeper:ticks`, `indexer:<network>` and `lag:<network>`.
+- Replicas share one heartbeat key, so a standby's heartbeat can overwrite the leader's. The watchdog therefore judges a worker "stuck" or "restarting" only from the leader's heartbeat, and treats any heartbeat as proof the container is alive.
+
+The admin Overview problem list (`findProblems`) shows the same missing-worker condition.
 
 | Signal | Meaning | Action |
 | --- | --- | --- |

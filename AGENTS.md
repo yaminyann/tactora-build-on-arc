@@ -12,7 +12,7 @@ Non-custodial trading terminal on Arc: market swaps through a quote gateway (0x,
 - Frontend: React 18, Vite, TypeScript, Tailwind (class dark mode, CSS variable tokens in `src/index.css`)
 - Web3: wagmi v2 (injected, WalletConnect and a Circle passkey connector), viem
 - Contracts: Solidity + Foundry in `contracts/`, tests in `contracts/test/` (277 tests in 16 suites on 2026-12-19, run with Foundry v1.7.1)
-- Backend: `server/` (Bun). `bun run server`. Vite proxies `/api` to :3001. Quote gateway in `server/gateway/`, event indexer in `server/indexer/` (SQLite or Postgres via Bun SQL). `bun test`: 882 pass, 14 skip (Redis and Postgres suites) on 2026-12-19. Docs: start at `docs/README.md`; `docs/features.md`, `docs/architecture.md` and `docs/operations.md` are the current overview, and `docs/implementation-tracker.md` holds open work
+- Backend: `server/` (Bun). `bun run server`. Vite proxies `/api` to :3001. Quote gateway in `server/gateway/`, event indexer in `server/indexer/` (SQLite or Postgres via Bun SQL). `bun test`: 909 pass, 14 skip (Redis and Postgres suites) on 2026-12-19. Docs: start at `docs/README.md`; `docs/features.md`, `docs/architecture.md` and `docs/operations.md` are the current overview, and `docs/implementation-tracker.md` holds open work
 - Chain: Arc Testnet (5042002) default; Arc mainnet (5042) supported by config
 
 ## Deployed contracts

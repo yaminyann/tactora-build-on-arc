@@ -181,6 +181,12 @@ services:
       RELAY_ENABLED: ${RELAY_ENABLED:-}
       RELAY_DAILY_TX: ${RELAY_DAILY_TX:-}
       RELAY_PER_WALLET_HOURLY: ${RELAY_PER_WALLET_HOURLY:-}
+      # The watchdog (docs/operations.md, Alerts): this process alerts for a worker that stopped, a relayer low on gas and more.
+      WATCHDOG_ENABLED: ${WATCHDOG_ENABLED:-}
+      WATCHDOG_INTERVAL_MS: ${WATCHDOG_INTERVAL_MS:-}
+      WATCHDOG_LAG_BLOCKS: ${WATCHDOG_LAG_BLOCKS:-}
+      WATCHDOG_ATTENTION_MIN: ${WATCHDOG_ATTENTION_MIN:-}
+      RELAYER_MIN_BALANCE_USDC: ${RELAYER_MIN_BALANCE_USDC:-}
       # Agent chat model. The admin picks provider and model in the app; these only supply the keys.
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}

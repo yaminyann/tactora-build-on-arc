@@ -11,6 +11,7 @@ import { serverLog, type LogLevel } from './admin-log'
 import { eventStats, queryEvents, recordEvent, type EventKind, type NewAgentEvent } from './agent-events'
 import { providerOverview, runChain, sanitizeLlmConfig, type LlmConfigStore, type UsageTracker } from './agent-llm'
 import type { ConcurrencyLimit } from './limiter'
+import { LAG_BLOCKS_WARN } from './watchdog'
 import { costOfTokens, parseCatalog, queryCatalog, suggest, type CatalogModel, type CatalogSort } from './openrouter-catalog'
 import { transcribe, type VoiceConfig } from './agent-voice'
 import type { SettingsStore } from './admin-settings'
@@ -37,7 +38,7 @@ export interface VoiceState {
 interface SystemLike {
   redis?: { configured: boolean; ok: boolean; error: string | null }
   database?: { kind: string; ok: boolean; error: string | null }
-  networks?: Record<string, { label: string; chainId: number; keeper?: Record<string, unknown>; indexer?: Record<string, unknown> }>
+  networks?: Record<string, { label: string; chainId: number; contract?: string | null; keeper?: Record<string, unknown>; indexer?: Record<string, unknown> }>
   gateway?: { id: string; configured: boolean; breaker: string }[]
   distributed?: boolean
 }
@@ -130,7 +131,9 @@ export function findProblems(f: {
   database: { ok: boolean; kind?: string } | undefined
   chatDbOk: boolean
   redis: { configured: boolean; ok: boolean } | undefined
-  networks: { label: string; keeper?: Record<string, unknown>; indexer?: Record<string, unknown> }[]
+  /** Workers run in their own containers, so a missing heartbeat means a missing worker. */
+  distributed?: boolean
+  networks: { label: string; contract?: string | null; keeper?: Record<string, unknown>; indexer?: Record<string, unknown> }[]
   llm: { enabled: boolean; calls: number; failures: number }
   voice: { enabled: boolean; calls: number; failures: number }
   logErrors5m: number
@@ -146,10 +149,17 @@ export function findProblems(f: {
   for (const n of f.networks) {
     const k = n.keeper ?? {}
     const i = n.indexer ?? {}
+    // A worker container that is gone publishes nothing, and with no heartbeat the view reports it as switched off, so the two
+    // rules below stay quiet. A network with an order contract must have both workers reporting (unless an operator paused one).
+    if (f.distributed && f.redis?.configured && f.redis.ok && n.contract) {
+      for (const [kind, w] of [['keeper', k], ['indexer', i]] as const) {
+        if (w.worker === false && w.paused !== true) out.push({ id: `${kind}-missing-${n.label}`, severity: 'error', message: `${n.label}: the ${kind} is not reporting. ${kind === 'keeper' ? 'Orders will not execute' : 'History and reports go stale'} until its container runs again.` })
+      }
+    }
     if (k.enabled === true && k.paused !== true && k.running !== true && !waitsForContract(k)) out.push({ id: `keeper-${n.label}`, severity: 'error', message: `${n.label}: the keeper is not running, so orders will not execute.` })
     if (typeof k.balanceUsdc === 'number' && k.balanceUsdc >= 0 && k.balanceUsdc < 1) out.push({ id: `keeper-gas-${n.label}`, severity: 'warn', message: `${n.label}: the keeper wallet holds ${k.balanceUsdc.toFixed(2)} USDC, which is low for gas.` })
     if (i.enabled === true && i.paused !== true && i.running !== true && !waitsForContract(i)) out.push({ id: `indexer-${n.label}`, severity: 'error', message: `${n.label}: the indexer is not running, so history and reports go stale.` })
-    if (typeof i.lagBlocks === 'number' && i.lagBlocks > 200) out.push({ id: `lag-${n.label}`, severity: 'warn', message: `${n.label}: the indexer is ${i.lagBlocks} blocks behind the chain.` })
+    if (typeof i.lagBlocks === 'number' && i.lagBlocks > LAG_BLOCKS_WARN) out.push({ id: `lag-${n.label}`, severity: 'warn', message: `${n.label}: the indexer is ${i.lagBlocks} blocks behind the chain.` })
   }
   if (f.llm.enabled && f.llm.calls >= 5 && f.llm.failures / f.llm.calls >= 0.5) out.push({ id: 'llm-failing', severity: 'error', message: `The chat model failed ${f.llm.failures} of ${f.llm.calls} calls today.` })
   if (f.voice.enabled && f.voice.calls >= 5 && f.voice.failures / f.voice.calls >= 0.5) out.push({ id: 'voice-failing', severity: 'warn', message: `Voice transcription failed ${f.voice.failures} of ${f.voice.calls} clips today.` })
@@ -231,6 +241,7 @@ export function createAdminApi(d: AdminDeps) {
       database: system.database,
       chatDbOk,
       redis: system.redis,
+      distributed: system.distributed === true,
       networks,
       llm: { enabled: cfg.enabled, calls, failures },
       voice: { enabled: voice.config !== null, calls: vstats?.total ?? 0, failures: vstats?.failed ?? 0 },

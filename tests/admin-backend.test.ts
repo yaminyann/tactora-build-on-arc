@@ -270,6 +270,17 @@ describe('what is wrong right now', () => {
   test('redis that is not configured is fine', () => {
     expect(findProblems({ ...healthy, redis: { configured: false, ok: false } })).toEqual([])
   })
+  test('a worker container that stopped publishes nothing, and that is reported (it used to look "switched off")', () => {
+    const dead = { enabled: false, running: false, worker: false, paused: false, leader: false }
+    const split = { ...healthy, distributed: true, networks: [{ label: 'Arc Testnet', contract: '0xabc', keeper: dead, indexer: { ...dead } }] }
+    expect(findProblems(split).map((x) => x.id)).toEqual(['keeper-missing-Arc Testnet', 'indexer-missing-Arc Testnet'])
+    expect(findProblems(split).every((x) => x.severity === 'error')).toBe(true)
+    // Not for a network with no contract yet, a paused worker, one process, or while redis itself is down.
+    expect(findProblems({ ...split, networks: [{ label: 'Arc Mainnet', contract: null, keeper: dead, indexer: dead }] })).toEqual([])
+    expect(findProblems({ ...split, networks: [{ label: 'Arc Testnet', contract: '0xabc', keeper: { ...dead, paused: true }, indexer: { enabled: true, running: true, worker: true } }] })).toEqual([])
+    expect(findProblems({ ...split, distributed: false })).toEqual([])
+    expect(findProblems({ ...split, redis: { configured: true, ok: false } }).map((x) => x.id)).toEqual(['redis'])
+  })
 })
 
 describe('speech test clip', () => {
