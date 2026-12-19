@@ -7,6 +7,7 @@ import { arbitrum, arbitrumSepolia, base, baseSepolia, mainnet, optimism, optimi
 import { arc, arcTestnet } from 'viem/chains'
 import { injected, walletConnect } from 'wagmi/connectors'
 import { getChain } from './onchain-facts'
+import { CONFIG_CHAINS } from './chainList'
 import { circleEnabled } from './wallet/circle'
 import { circlePasskey } from './wallet/circleConnector'
 import { env } from './runtimeEnv'
@@ -57,7 +58,7 @@ export const walletConnectEnabled = Boolean(walletConnectId)
 export const config = createConfig({
   // The other chains are the places a bridge deposit can come from (src/trading/cctp.ts). The wallet is asked to switch to one only
   // while a deposit is being sent, and Ethereum mainnet also serves ENS names.
-  chains: [arcTestnet, arc, mainnet, sepolia, base, baseSepolia, arbitrum, arbitrumSepolia, optimism, optimismSepolia, polygon],
+  chains: CONFIG_CHAINS,
   // The passkey wallet is offered only when the operator has set a Circle Client Key. Browser wallets always work.
   connectors: [injected(), ...(walletConnectId ? [walletConnect({ projectId: walletConnectId, showQrModal: true, metadata: { name: 'Tactora', description: 'Non-custodial trading terminal on Arc', url: typeof window === 'undefined' ? 'https://tactora.xyz' : window.location.origin, icons: [] } })] : []), ...(circleEnabled ? [circlePasskey({ rpcUrls: { [arcTestnet.id]: passkeyRpc(testnetUrls, 'arc-testnet'), [arc.id]: passkeyRpc(mainnetUrls, 'arc') } })] : [])],
   // viem splits a multicall into requests of at most 1 KB of calldata by default, so one table refresh became

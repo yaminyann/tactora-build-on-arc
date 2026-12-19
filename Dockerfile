@@ -30,13 +30,18 @@ COPY index.html vite.config.ts tailwind.config.js postcss.config.js tsconfig.jso
 COPY src ./src
 COPY public ./public
 RUN node node_modules/vite/bin/vite.js build
+# The hosts the browser app connects to (RPC endpoints of every chain in the wagmi config, Coinbase, Circle, WalletConnect), for the optional strict connect-src.
+COPY scripts/csp-hosts.ts ./scripts/csp-hosts.ts
+RUN bun scripts/csp-hosts.ts /app/csp-hosts.txt
 
 # ---------- web (nginx) ----------
 FROM nginx:1.27-alpine AS web
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY deploy/security-headers.conf /etc/nginx/security-headers.conf
 COPY deploy/40-runtime-env.sh /docker-entrypoint.d/40-runtime-env.sh
-RUN chmod +x /docker-entrypoint.d/40-runtime-env.sh
+COPY deploy/41-csp-connect.sh /docker-entrypoint.d/41-csp-connect.sh
+COPY --from=build /app/csp-hosts.txt /etc/nginx/csp-hosts.txt
+RUN chmod +x /docker-entrypoint.d/40-runtime-env.sh /docker-entrypoint.d/41-csp-connect.sh && : > /etc/nginx/csp-connect.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80
 HEALTHCHECK --interval=15s --timeout=3s --retries=5 CMD wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1

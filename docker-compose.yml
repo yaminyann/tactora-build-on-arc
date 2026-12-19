@@ -327,6 +327,9 @@ services:
       VITE_SUPPORT_URL: ${VITE_SUPPORT_URL:-}
       VITE_TERMS_URL: ${VITE_TERMS_URL:-}
       VITE_PRIVACY_URL: ${VITE_PRIVACY_URL:-}
+      # Strict connect-src (docs/operations.md "Security headers"): off (default), report (browser console only) or enforce.
+      CSP_CONNECT_MODE: ${CSP_CONNECT_MODE:-off}
+      CSP_CONNECT_EXTRA: ${CSP_CONNECT_EXTRA:-}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
       interval: 15s
