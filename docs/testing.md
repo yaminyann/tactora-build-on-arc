@@ -104,6 +104,8 @@ The app is checked with `tsc` and type-aware oxlint. Server and tests use Bun ty
 
 `tests/redis-deadline.test.ts` points the Redis helpers at a fake server that answers and can be frozen: a frozen Redis gives "not answering" within `REDIS_COMMAND_TIMEOUT_MS`, the connection is dropped, the next calls fail at once, and a new connection works after the pause.
 
+`tests/rpc-batch.test.ts` pins the browser RPC batch size: 50 for the server proxy, 10 for the public endpoints (dRPC answers a larger batch with HTTP 400). A fake `fetch` receives 35 concurrent reads through `getClient` and the test checks that no request carries more than 10.
+
 ## Load test
 
 `scripts/load-test.ts` simulates many wallets asking for prices on a few pairs and reports throughput, latency percentiles, rate-limit hits, cache hit ratio and which provider answered. Start the backend with a high `RATE_LIMIT_SCALE` (every simulated wallet shares one IP), then:

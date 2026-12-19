@@ -20,9 +20,15 @@ function rpcUrls(custom: string | undefined, fromFacts: string | undefined, viem
   return own.length ? own : [fromFacts ?? viemDefault]
 }
 
+/**
+ * Requests per JSON-RPC batch. The server's own proxy takes 50. The public endpoints are not all that generous: dRPC refuses a batch of
+ * more than 10 with HTTP 400, so a visitor who fell back to it saw a failed request (and a console error) before the next endpoint answered.
+ */
+export const RPC_BATCH_SIZE = { proxy: 50, direct: 10 } as const
+
 /** JSON-RPC batching turns the many small reads a page makes into a few requests, which keeps rate limits away. */
 function transportFor(urls: string[], proxyNetwork: 'arc-testnet' | 'arc') {
-  const one = (u: string) => http(u, { batch: { wait: 25, batchSize: 50 }, retryCount: 2, retryDelay: 400, timeout: 12_000 })
+  const one = (u: string, batchSize: number) => http(u, { batch: { wait: 25, batchSize }, retryCount: 2, retryDelay: 400, timeout: 12_000 })
   // With several endpoints each visitor starts at a random one (so thousands of visitors spread over all of them) and moves
   // on to the next when one refuses.
   const start = urls.length > 1 ? Math.floor(Math.random() * urls.length) : 0
@@ -31,7 +37,8 @@ function transportFor(urls: string[], proxyNetwork: 'arc-testnet' | 'arc') {
   // down or refuses, the visitor falls back to the providers directly. VITE_RPC_PROXY=false turns it off.
   const proxied = env.VITE_RPC_PROXY !== 'false' && typeof window !== 'undefined'
   const all = proxied ? [new URL(`/api/rpc/${proxyNetwork}`, window.location.origin).href, ...rotated] : rotated
-  return all.length > 1 ? fallback(all.map(one), { rank: false }) : one(all[0])
+  const size = (i: number) => (proxied && i === 0 ? RPC_BATCH_SIZE.proxy : RPC_BATCH_SIZE.direct)
+  return all.length > 1 ? fallback(all.map((u, i) => one(u, size(i))), { rank: false }) : one(all[0], size(0))
 }
 
 /** The passkey wallet reads the chain through the same server proxy and endpoint list as the rest of the app, so one rate-limited endpoint cannot break it. */
