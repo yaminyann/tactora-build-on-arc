@@ -115,7 +115,7 @@ Off until the admin switches it on in **Platform > Agent chat model** (platform 
 | Test button | Sends one fixed sample message through a provider and model and shows whether it answered, how fast, and the command it produced |
 | `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | Backend environment. A provider with no key cannot be chosen |
 | `AGENT_LLM_URL`, `AGENT_LLM_MODEL`, `AGENT_LLM_API_KEY` | The "Custom" provider: any OpenAI-compatible server, for example a local Ollama (no fee). If the admin has saved nothing, this pair alone still switches the model on, as before |
-| `AGENT_LLM_DAILY_CALLS` | Global cap per UTC day (default 2000) across both models, so a free tier is never exhausted |
+| `AGENT_LLM_DAILY_CALLS` | Global cap per UTC day (default 2000) across both models, so a free tier is never exhausted. The day is reserved per wallet first: one signed-in wallet may use `AGENT_BUDGET_WALLET_PERCENT` of it (default 10) and all callers with no sign-in together `AGENT_BUDGET_ANON_PERCENT` (default 25), the same for voice clips (`AGENT_STT_DAILY_CALLS`) |
 
 The admin's choice is saved in `DATA_DIR/agent-llm.json`, which never contains keys, and survives restarts.
 

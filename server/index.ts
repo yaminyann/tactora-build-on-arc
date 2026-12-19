@@ -71,7 +71,7 @@ import { createTokenList } from './gateway/tokens'
 import { DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
 import { activityFor, buildBoard, sparkFor, trendFor } from './market/board'
 import { parsePlatformFee } from './gateway/fee'
-import { cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
+import { budgetMessage, budgetShares, cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
 import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './agent-voice'
 import { captureConsole } from './admin-log'
 import { createAdminApi, type VoiceState } from './admin-api'
@@ -165,8 +165,9 @@ function rpcProxyFor(net: NetKey): RpcProxy {
 // Which chat model is used is the admin's choice, kept in the data directory. Keys come from the environment.
 const llmStore = new LlmConfigStore(`${process.env.DATA_DIR ?? './data'}/agent-llm.json`)
 const llmUsage = new UsageTracker()
-const voiceBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_STT_DAILY_CALLS ?? 500)) || 500))
-const chatBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_LLM_DAILY_CALLS ?? 2000)) || 2000))
+const shares = budgetShares()
+const voiceBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_STT_DAILY_CALLS ?? 500)) || 500), Date.now, shares)
+const chatBudget = new DailyBudget(Math.max(1, Math.floor(Number(process.env.AGENT_LLM_DAILY_CALLS ?? 2000)) || 2000), Date.now, shares)
 let openRouterModels: { at: number; models: ReturnType<typeof pickCheapModels> } | null = null
 let catalogCache: { at: number; models: CatalogModel[] } | null = null
 /** OpenRouter's whole public model list, parsed and kept for an hour. A failed refresh keeps serving the old list. */
@@ -697,12 +698,15 @@ const server = Bun.serve({
       const audio = new Uint8Array(await req.arrayBuffer())
       if (audio.byteLength < 1_000) return json({ text: '', language: null })
       if (audio.byteLength > voice.maxBytes) return json({ error: { code: 'AUDIO_TOO_LARGE', message: `Keep it under ${voice.maxSeconds} seconds.` } }, 413)
-      if (!voiceBudget.take()) return json({ error: { code: 'AGENT_VOICE_BUDGET', message: 'Voice input has reached its daily limit. Typing still works.' } }, 429)
+      // Who is asking comes first: the day's clips are reserved per wallet (a signed-in wallet up to its share, callers with no
+      // sign-in together up to theirs), so an anonymous script cannot use up the day for everyone (M3-4).
       const speaker = await userSessions.verify(bearerToken(req.headers.get('authorization')))
       if (speaker) {
         const w = await allowRequest('voiceWallet', speaker.address)
         if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many voice clips from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
       }
+      const slot = voiceBudget.reserve(speaker?.address)
+      if (slot !== 'ok') return json({ error: { code: 'AGENT_VOICE_BUDGET', message: budgetMessage('voice', slot) } }, 429)
       const symbols = (url.searchParams.get('symbols') ?? '').split(',').slice(0, 20)
       const heard = Date.now()
       try {
@@ -756,7 +760,8 @@ const server = Bun.serve({
         const w = await allowRequest('chatWallet', who.address)
         if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many questions from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
       }
-      if (!chatBudget.take()) return json({ error: { code: 'AGENT_CHAT_BUDGET', message: 'The chat model has reached its daily limit. The built-in rules still work.' } }, 429)
+      const slot = chatBudget.reserve(who?.address)
+      if (slot !== 'ok') return json({ error: { code: 'AGENT_CHAT_BUDGET', message: budgetMessage('chat', slot) } }, 429)
 
       const asked = Date.now()
       // Streaming (Accept: text/event-stream): the reply text is sent word by word as the model writes it, then one "done" event with

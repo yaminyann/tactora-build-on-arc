@@ -1,7 +1,29 @@
 import { describe, expect, test } from 'bun:test'
-import { clock, pickMime, plainForSpeech, speechLang } from '../src/trading/agent/voice'
+import { clock, pickMime, plainForSpeech, speechLang, transcribeClip } from '../src/trading/agent/voice'
 import { fromStored, toStored, type Msg } from '../src/trading/agent/messages'
 import { tr, type Lang } from '../src/trading/agent/lang'
+
+describe('a clip is sent with the sign-in of its wallet', () => {
+  const sent = async (token?: string | null) => {
+    const real = globalThis.fetch
+    let headers: Record<string, string> = {}
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      headers = (init?.headers ?? {}) as Record<string, string>
+      return new Response(JSON.stringify({ text: 'buy one', language: 'en' }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch
+    try {
+      await transcribeClip(new Blob([new Uint8Array(2000)], { type: 'audio/webm' }), ['tBTC'], undefined, undefined, token)
+    } finally {
+      globalThis.fetch = real
+    }
+    return headers
+  }
+  test('the bearer header is added when there is a sign-in, so the day\'s clips are counted for that wallet (M3-4)', async () => {
+    expect((await sent('abc'))['authorization']).toBe('Bearer abc')
+    expect((await sent(null))['authorization']).toBeUndefined()
+    expect((await sent())['authorization']).toBeUndefined()
+  })
+})
 
 describe('recorder format', () => {
   test('prefers WebM with Opus, falls back to MP4 (Safari), and gives null when nothing records', () => {

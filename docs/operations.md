@@ -159,6 +159,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `GROQ_API_KEY` | none | Turns voice input on. Can be saved from the admin API keys tab |
 | `AGENT_STT_PROVIDER`, `AGENT_STT_URL`, `AGENT_STT_MODEL` | auto | `groq`, `openai` (paid, only when named) or `off`; another Whisper-compatible endpoint and model |
 | `AGENT_STT_DAILY_CALLS`, `AGENT_STT_MAX_SECONDS` | `500`, `60` | Daily clip cap, longest clip |
+| `AGENT_BUDGET_WALLET_PERCENT`, `AGENT_BUDGET_ANON_PERCENT` | `10`, `25` | How the two daily caps above are shared (M3-4): one signed-in wallet may use at most this percent of the day's model calls and clips, and all callers with no sign-in together at most the second percent. A script that never signs in cannot use up the day; the counts are per process like the caps |
 
 ### Relayer (`api` service, gasless and bridge mint)
 

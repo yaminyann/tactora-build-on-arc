@@ -216,6 +216,9 @@ services:
       AGENT_STT_MODEL: ${AGENT_STT_MODEL:-}
       AGENT_STT_DAILY_CALLS: ${AGENT_STT_DAILY_CALLS:-500}
       AGENT_STT_MAX_SECONDS: ${AGENT_STT_MAX_SECONDS:-60}
+      # How the daily model and voice caps are shared: one signed-in wallet, and all callers with no sign-in together (percent of the day).
+      AGENT_BUDGET_WALLET_PERCENT: ${AGENT_BUDGET_WALLET_PERCENT:-10}
+      AGENT_BUDGET_ANON_PERCENT: ${AGENT_BUDGET_ANON_PERCENT:-25}
       # Free market data (DexScreener, GeckoTerminal) needs no key. Keep under GeckoTerminal's limit (about 30 a minute): the Markets
       # page, the sparklines and the Trade chart share this budget, and the chart always keeps 8 of it.
       GECKO_CALLS_PER_MIN: ${GECKO_CALLS_PER_MIN:-24}
