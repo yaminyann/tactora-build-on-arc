@@ -53,7 +53,8 @@ import harness from '../src/trading/testnet-harness.json'
 import { publicClientFor } from './rpc'
 import { indexedChainIds, indexerDb, indexerProblem, indexerStatus, initIndexerReadonly, startIndexer, type IndexerHandle } from './indexer/runtime'
 import { NET_KEYS, NETS, netByChainId, ordersAddressFor, parseNetKey, scoped, type NetKey } from './networks'
-import { isPaused, pushCommand, readHeartbeat, redisConfigured, redisHealthy, redisLastError, releaseLock, setPaused, sharedAllow, tryLock, type Component } from './redis'
+import { isPaused, pushCommand, readHeartbeat, redisConfigured, redisHealthy, redisLastError, releaseLock, renewLock, setPaused, sharedAllow, tryLock, type Component } from './redis'
+import { factsFrom, startWatchdog, type RelayerFacts } from './watchdog'
 import { openDb, type Db } from './indexer/db'
 import { redisSessionStore, redisUserSessionStore } from './session-store'
 import { defaultVerify, UserSessions } from './user-auth'
@@ -313,7 +314,7 @@ async function keeperView(net: NetKey = defaultNet) {
   const hb = await readHeartbeat(id)
   const base = { ...keeperStatus(), network: net, running: false, enabled: false, keeperAddress: null as string | null, lastTick: null as number | null, executed: 0, openOrders: 0, openDcas: 0, backedOff: 0, notes: [] as string[] }
   if (!hb) return { ...base, lastError: NO_WORKER, leader: false, paused: await isPaused(id), worker: false, heartbeatAgeSec: null as number | null }
-  return { ...base, ...(hb.status as Partial<typeof base>), leader: hb.leader, paused: hb.paused, worker: true, heartbeatAgeSec: hb.ageSec as number | null, instance: hb.instance }
+  return { ...base, ...(hb.status as Partial<typeof base>), leader: hb.leader, paused: hb.paused, worker: true, heartbeatAgeSec: hb.ageSec as number | null, instance: hb.instance, bootedAt: hb.bootedAt ?? null }
 }
 
 async function indexerView(net: NetKey = defaultNet) {
@@ -327,19 +328,19 @@ async function indexerView(net: NetKey = defaultNet) {
   const hb = await readHeartbeat(id)
   const base = { ...indexerStatus(), chainId, contract }
   if (!hb) return { ...base, running: false, lastError: indexerProblem(net) ?? NO_WORKER, leader: false, paused: await isPaused(id), worker: false, heartbeatAgeSec: null as number | null }
-  return { ...base, ...(hb.status as Partial<typeof base>), leader: hb.leader, paused: hb.paused, worker: true, heartbeatAgeSec: hb.ageSec as number | null, instance: hb.instance }
+  return { ...base, ...(hb.status as Partial<typeof base>), leader: hb.leader, paused: hb.paused, worker: true, heartbeatAgeSec: hb.ageSec as number | null, instance: hb.instance, bootedAt: hb.bootedAt ?? null }
 }
 
 async function databaseView() {
   const idx = indexerDb()
   const url = process.env.DATABASE_URL ?? 'sqlite://./data/indexer.db'
   const kind = url.startsWith('postgres') ? 'postgres' : 'sqlite'
-  if (!idx) return { kind, ok: false, error: 'The database is not open in this process (the indexer is off, or no network has a contract address yet).' }
+  if (!idx) return { kind, ok: false, open: false, error: 'The database is not open in this process (the indexer is off, or no network has a contract address yet).' }
   try {
     await idx.db`select 1`
-    return { kind, ok: true, error: null as string | null }
+    return { kind, ok: true, open: true, error: null as string | null }
   } catch (e) {
-    return { kind, ok: false, error: e instanceof Error ? e.message.slice(0, 160) : 'query failed' }
+    return { kind, ok: false, open: true, error: e instanceof Error ? e.message.slice(0, 160) : 'query failed' }
   }
 }
 
@@ -1327,6 +1328,31 @@ setInterval(() => {
     if (p.configured) void alerter.set(`gateway:${p.id}`, p.breaker === 'open', `quote provider ${p.id} is failing and has been taken out of rotation`)
   }
 }, 15_000).unref()
+
+// Alerts for what a dead process cannot report about itself (a worker that stopped or keeps restarting, indexer lag, relayer gas,
+// every RPC endpoint failing). One API replica looks at a time; the others find the lock taken.
+const WATCHDOG_MS = Math.max(5_000, Number(process.env.WATCHDOG_INTERVAL_MS) || 20_000)
+let relayerFactsCache: { at: number; facts: RelayerFacts[] } = { at: 0, facts: [] }
+/** The relayer's wallet balance is an RPC read, so it is refreshed once a minute. */
+async function relayerFacts(): Promise<RelayerFacts[]> {
+  if (Date.now() - relayerFactsCache.at < 60_000) return relayerFactsCache.facts
+  const rows = await Promise.all(
+    apiNets.map(async (n): Promise<RelayerFacts | null> => {
+      const st = await (relayers.get(n) ?? relayers.set(n, new Relayer(n)).get(n)!).status()
+      return st.relayer ? { net: n, label: NETS[n].label, balanceUsdc: st.balanceUsdc, usedToday: st.usedToday, dailyCap: st.dailyCap } : null
+    }),
+  )
+  relayerFactsCache = { at: Date.now(), facts: rows.filter((r): r is RelayerFacts => r !== null) }
+  return relayerFactsCache.facts
+}
+if (process.env.WATCHDOG_ENABLED !== 'false') {
+  startWatchdog({
+    intervalMs: WATCHDOG_MS,
+    mayRun: async () => (await renewLock('watchdog', lockOwner, WATCHDOG_MS * 3)) || (await tryLock('watchdog', lockOwner, WATCHDOG_MS * 3)),
+    collect: async () => factsFrom(await systemView(), await relayerFacts(), rpcPoolStats()),
+  })
+}
+
 if (monolith) {
   void startLocalIndexer()
   startLocalKeeper()

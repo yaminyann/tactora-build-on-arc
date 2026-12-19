@@ -156,18 +156,22 @@ export type Component = 'keeper' | 'indexer'
 /** A worker is named by kind and network (for example keeper@arc), so testnet and mainnet never share a lock, a heartbeat or a command. */
 export type WorkerId = string
 export const WORKER_INSTANCE = `${process.env.HOSTNAME ?? 'local'}:${process.pid}`
+/** When this process started, to the second. A container restart keeps its hostname and often its pid, so only this tells two runs apart (the watchdog counts them). */
+export const BOOTED_AT = Math.round((Date.now() - process.uptime() * 1000) / 1000) * 1000
 
 export interface Heartbeat<T = Record<string, unknown>> {
   at: number
   instance: string
+  /** Start time of the publishing process. Absent in heartbeats written before this field existed. */
+  bootedAt?: number
   leader: boolean
   paused: boolean
   status: T
 }
 
 /** A worker publishes its status; it expires after 30 seconds, so a dead worker shows as missing, never as healthy. */
-export async function publishHeartbeat(component: WorkerId, hb: Omit<Heartbeat, 'at' | 'instance'>): Promise<void> {
-  await setJson(rkey('hb', component), { ...hb, at: Date.now(), instance: WORKER_INSTANCE }, 30_000)
+export async function publishHeartbeat(component: WorkerId, hb: Omit<Heartbeat, 'at' | 'instance' | 'bootedAt'>): Promise<void> {
+  await setJson(rkey('hb', component), { ...hb, at: Date.now(), instance: WORKER_INSTANCE, bootedAt: BOOTED_AT }, 30_000)
 }
 
 export async function readHeartbeat(component: WorkerId): Promise<(Heartbeat & { ageSec: number }) | null> {

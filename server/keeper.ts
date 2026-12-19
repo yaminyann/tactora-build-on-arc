@@ -129,7 +129,10 @@ interface DcaLite {
 type Check = readonly [boolean, number, bigint, bigint]
 type Wallet = ReturnType<typeof createWalletClient>
 
-interface Ctx {
+/** What the keeper needs from the quote gateway. Tests pass a fake; the running keeper uses the process-wide one. */
+export type QuoteSource = Pick<typeof gateway, 'supportsChain' | 'rank'>
+
+export interface Ctx {
   publicClient: PublicClient
   wallet: Wallet
   address: Address
@@ -164,6 +167,8 @@ interface Ctx {
   /** True when the contract has executeMany (v2) and batching is not disabled. Unknown until the first check. */
   batch: boolean | undefined
   batchMax: number
+  /** Quote source. Default: the process-wide gateway. */
+  quotes?: QuoteSource
 }
 
 /**
@@ -414,8 +419,10 @@ interface Candidate {
   slippageBps: number
 }
 
-async function tick(ctx: Ctx) {
+/** One pass: read what changed, decide what is actionable, send the transactions. Exported so tests can drive it with a fake chain. */
+export async function tick(ctx: Ctx) {
   const { publicClient, address } = ctx
+  const quotes: QuoteSource = ctx.quotes ?? gateway
   const [nextOrderId, nextDcaId] = await Promise.all([
     publicClient.readContract({ address, abi: ordersAbi, functionName: 'nextOrderId' }),
     publicClient.readContract({ address, abi: ordersAbi, functionName: 'nextDcaId' }),
@@ -566,7 +573,7 @@ async function tick(ctx: Ctx) {
 
   const jobs: Job[] = acting.maintenance.slice(0, ctx.maxActions).map((m) => ({ fn: m.fn, args: [m.id], key: mKey(m), maintenance: true }))
 
-  const swapsPossible = gateway.supportsChain(ctx.chainId)
+  const swapsPossible = quotes.supportsChain(ctx.chainId)
   if (swapsPossible && acting.candidates.length > 0) {
     const batch = acting.candidates.slice(0, Math.max(0, ctx.maxActions - jobs.length))
     const allowed = new Map<string, boolean>()
@@ -577,7 +584,7 @@ async function tick(ctx: Ctx) {
     const built = await mapLimit(batch, ctx.quoteConcurrency, async (c): Promise<Job | null> => {
       const key = keyOf(c)
       try {
-        const { ranked } = await gateway.rank('quote', { chainId: ctx.chainId, sellToken: c.sellToken, buyToken: c.buyToken, sellAmount: swapAmountAfterPlatformFee(c.sellAmount, ctx.platformBps, c.sellToken.toLowerCase() === quoteToken.toLowerCase(), ctx.keeperFlatFee).toString(), taker: address, slippageBps: Math.min(c.slippageBps, 100) }, { simulate: false })
+        const { ranked } = await quotes.rank('quote', { chainId: ctx.chainId, sellToken: c.sellToken, buyToken: c.buyToken, sellAmount: swapAmountAfterPlatformFee(c.sellAmount, ctx.platformBps, c.sellToken.toLowerCase() === quoteToken.toLowerCase(), ctx.keeperFlatFee).toString(), taker: address, slippageBps: Math.min(c.slippageBps, 100) }, { simulate: false })
         // Every quote whose target the contract owner has allowlisted, best first. The first that simulates
         // successfully is used, so a provider that is out of liquidity or failing does not block the order.
         const options: JobOption[] = []

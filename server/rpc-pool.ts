@@ -23,6 +23,8 @@
 import { custom, keccak256, type Hex, type Transport } from 'viem'
 
 export interface PoolOptions {
+  /** Shown in the pool's stats and in alerts, for example "proxy:Arc". */
+  name?: string
   /** Where in the list this process starts (reduced modulo the list length). */
   start?: number
   timeoutMs?: number
@@ -40,6 +42,9 @@ interface Endpoint {
   skip: Map<string, number>
   requests: number
   limited: number
+  /** When this endpoint last failed and when it last answered (ms since the epoch, 0 = never). */
+  lastFailAt: number
+  lastOkAt: number
 }
 
 export interface EndpointStats {
@@ -47,11 +52,15 @@ export interface EndpointStats {
   requests: number
   limited: number
   resting: boolean
+  /** Failures in a row since the last answer. */
+  failures: number
+  lastFailAt: number
+  lastOkAt: number
 }
 
 export interface RpcPool {
   request: (args: { method: string; params?: unknown }) => Promise<unknown>
-  stats: () => { failovers: number; endpoints: EndpointStats[] }
+  stats: () => { name: string; failovers: number; endpoints: EndpointStats[] }
 }
 
 const PLAN_LIMIT_TEXT = /free plan|upgrade (your )?plan|plan limit|not supported on (the )?(free|current|your) (plan|tier)/i
@@ -92,7 +101,7 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
   const base = opts.cooldownMs ?? 5_000
   const max = opts.maxCooldownMs ?? 120_000
   const timeoutMs = opts.timeoutMs ?? 10_000
-  const endpoints: Endpoint[] = urls.map((url) => ({ url, restUntil: 0, failures: 0, skip: new Map<string, number>(), requests: 0, limited: 0 }))
+  const endpoints: Endpoint[] = urls.map((url) => ({ url, restUntil: 0, failures: 0, skip: new Map<string, number>(), requests: 0, limited: 0, lastFailAt: 0, lastOkAt: 0 }))
   if (endpoints.length === 0) throw new Error('an RPC pool needs at least one URL')
   let current = (opts.start ?? 0) % endpoints.length
   let failovers = 0
@@ -102,6 +111,7 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
   const rest = (e: Endpoint) => {
     e.failures += 1
     e.limited += 1
+    e.lastFailAt = now()
     e.restUntil = now() + Math.min(max, base * 2 ** (e.failures - 1))
   }
 
@@ -178,6 +188,7 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
           }
           // The caller's answer (a revert, a bad request): not a reason to ask another endpoint.
           e.failures = 0
+          e.lastOkAt = now()
           throw Object.assign(new Error(out.error.message ?? 'RPC error'), { code: out.error.code, data: out.error.data, rpcAnswer: true })
         }
         if (isTransient(null, out.status)) {
@@ -187,6 +198,7 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
           continue
         }
         e.failures = 0
+        e.lastOkAt = now()
         if (e !== endpoints[current]) current = endpoints.indexOf(e)
         return out.result
       } catch (err) {
@@ -203,8 +215,9 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
   return {
     request,
     stats: () => ({
+      name: opts.name ?? '',
       failovers,
-      endpoints: endpoints.map((e) => ({ url: e.url.replace(/\/\/([^/@]+@)?([^/]+).*/, '//$2'), requests: e.requests, limited: e.limited, resting: e.restUntil > now() })),
+      endpoints: endpoints.map((e) => ({ url: e.url.replace(/\/\/([^/@]+@)?([^/]+).*/, '//$2'), requests: e.requests, limited: e.limited, resting: e.restUntil > now(), failures: e.failures, lastFailAt: e.lastFailAt, lastOkAt: e.lastOkAt })),
     }),
   }
 }
@@ -225,7 +238,7 @@ export function rpcPoolStats() {
 
 /** A viem transport over a pool. One URL still works (it just has nothing to fail over to). */
 export function makePool(urls: readonly string[], name: string, opts: PoolOptions = {}): RpcPool {
-  const pool = createRpcPool(urls, { start: spreadStart(name), ...opts })
+  const pool = createRpcPool(urls, { start: spreadStart(name), name, ...opts })
   pools.push(pool)
   return pool
 }
