@@ -98,6 +98,8 @@ The app is checked with `tsc` and type-aware oxlint. Server and tests use Bun ty
 
 `tests/worker-run.test.ts` covers `server/worker-run.ts`, the logic behind `server/worker.ts`, with a fake election, fake Redis calls and a manual timer: leadership starts and stops the work, a failed or unconfigured start is retried with pauses that double up to the cap (and not once leadership is gone), the heartbeat contents, pause then resume (the worker must start again), restart, a start that finishes after leadership was lost, shutdown, the stall rules and the three-strike exit, item claims in memory while Redis is down, and every branch of the `/healthz` answer. 15 deliberate breakages each fail it.
 
+`tests/keeper-loop.test.ts` covers the keeper loop and its supervisor (`runKeeperLoop`) with a fake tick, the alerts through a fake alerter, and what `startKeeper` wires up against a local JSON-RPC node that refuses every call. `tests/indexer-runtime.test.ts` covers `server/indexer/runtime.ts`: the viem readers on a fake client, the indexing loop (status, alert, recovery, stop) and the start from the environment with an in-memory database. Tests that move the clock with `setSystemTime` wait on `performance.now()`, because `Date.now()` stops after it.
+
 ## Load test
 
 `scripts/load-test.ts` simulates many wallets asking for prices on a few pairs and reports throughput, latency percentiles, rate-limit hits, cache hit ratio and which provider answered. Start the backend with a high `RATE_LIMIT_SCALE` (every simulated wallet shares one IP), then:

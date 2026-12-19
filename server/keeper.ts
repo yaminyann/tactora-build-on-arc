@@ -29,7 +29,7 @@ import { applyGasFloor, expectedFeeUsdc6, isProfitable, loadKeeperKey, NonceTrac
 import { Backoff, chunk, inShard, mapLimit, metrics } from './scale'
 import { redactSecrets } from './security'
 import harness from '../src/trading/testnet-harness.json'
-import { NETS, ordersAddressFor, parseNetKey, wsUrlFor } from './networks'
+import { NETS, ordersAddressFor, parseNetKey, wsUrlFor, type NetKey } from './networks'
 
 const OPEN = 0
 const ACTIVE_DCA = 0
@@ -277,6 +277,61 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
 
   // Event wake: a new order or DCA plan ends the idle sleep early instead of waiting out the interval.
   // Polling stays as the fallback, so a dropped socket only costs latency, never correctness.
+  const wsUrl = wsUrlFor(net)
+  if (wsUrl) status.notes.push('Event wake enabled (WebSocket). Polling remains the fallback.')
+  // Testnet only: the test price feeds go stale after a few hours, and a stale feed makes the contract refuse
+  // every new order. Re-stamping them (price unchanged) is free for users and keeps the testnet usable.
+  const keepFeedsFresh = !mainnet && process.env.KEEPER_REFRESH_TEST_FEEDS !== 'false'
+  return runKeeperLoop(ctx, {
+    net,
+    keeperAddress: account.address,
+    interval,
+    minTickGap,
+    keepFeedsFresh,
+    tick,
+    refreshFeeds: refreshStaleTestFeeds,
+    watch: wsUrl
+      ? (wake) =>
+          startEventWake(ctx, chain, wsUrl, () => {
+            metrics.keeper.wakeups += 1
+            wake()
+          })
+      : undefined,
+    crashPause: crashPauseMs,
+  })
+}
+
+/** How long the supervisor waits after a pass of the loop crashed: 2 s, doubling to a minute, plus up to a second of jitter. */
+export function crashPauseMs(crashes: number, rand: () => number = Math.random): number {
+  return Math.min(60_000, 1_000 * 2 ** Math.min(crashes, 6)) + Math.floor(rand() * 1_000)
+}
+
+export interface LoopDeps {
+  net: NetKey
+  /** The keeper wallet, for the low-balance alert. */
+  keeperAddress: Address
+  interval: number
+  minTickGap: number
+  keepFeedsFresh: boolean
+  tick: (ctx: Ctx) => Promise<unknown>
+  refreshFeeds: (ctx: Ctx) => Promise<void>
+  /** Starts the event wake. Calling `wake` ends the idle sleep early. Returns what stops it. */
+  watch?: (wake: () => void) => (() => void) | null
+  /** Pause after a pass of the loop crashed (milliseconds). */
+  crashPause: (crashes: number) => number
+  /** Where the failing-ticks and low-balance alerts go. Default: the process-wide alerter. */
+  alerts?: Pick<typeof alerter, 'set'>
+}
+
+/**
+ * The keeper's loop and its supervisor, apart from how the context is built, so tests can run it with a fake tick.
+ * Each pass runs `tick`, publishes the status, then sleeps until the interval ends or a wake call. A tick that throws is
+ * counted and the loop goes on. A pass that throws outside a tick (a bug) is counted in `loopRestarts` and restarted after a
+ * growing pause, so a bug in one pass cannot leave a keeper that looks alive and does nothing.
+ */
+export function runKeeperLoop(ctx: Ctx, d: LoopDeps): KeeperHandle {
+  const { net, interval, minTickGap } = d
+  const alerts = d.alerts ?? alerter
   let wakeIdle: (() => void) | null = null
   const idle = (ms: number) =>
     new Promise<void>((resolve) => {
@@ -289,18 +344,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
       wakeIdle = done
     })
   let stopped = false
-  let unwatch: (() => void) | null = null
-  const wsUrl = wsUrlFor(net)
-  if (wsUrl) {
-    status.notes.push('Event wake enabled (WebSocket). Polling remains the fallback.')
-    unwatch = startEventWake(ctx, chain, wsUrl, () => {
-      metrics.keeper.wakeups += 1
-      wakeIdle?.()
-    })
-  }
-  // Testnet only: the test price feeds go stale after a few hours, and a stale feed makes the contract refuse
-  // every new order. Re-stamping them (price unchanged) is free for users and keeps the testnet usable.
-  const keepFeedsFresh = !mainnet && process.env.KEEPER_REFRESH_TEST_FEEDS !== 'false'
+  const unwatch = d.watch ? d.watch(() => wakeIdle?.()) : null
   let lastFeedCheck = 0
   let lastIdleLog = 0
   const loop = async () => {
@@ -308,10 +352,10 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
       const started = Date.now()
       try {
         status.tickStartedAt = started
-        await tick(ctx)
-        if (keepFeedsFresh && started - lastFeedCheck > 10 * 60_000) {
+        await d.tick(ctx)
+        if (d.keepFeedsFresh && started - lastFeedCheck > 10 * 60_000) {
           lastFeedCheck = started
-          await refreshStaleTestFeeds(ctx).catch((e: unknown) => {
+          await d.refreshFeeds(ctx).catch((e: unknown) => {
             status.notes = status.notes.filter((n) => !n.startsWith('Test feed refresh'))
             status.notes.push(`Test feed refresh failed: ${e instanceof Error ? redactSecrets(e.message).slice(0, 120) : 'unknown error'}`)
           })
@@ -324,9 +368,9 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
         metrics.keeper.consecutiveTickErrors += 1
       }
       status.tickStartedAt = null
-      void alerter.set('keeper:ticks', metrics.keeper.consecutiveTickErrors >= 3, `${NETS[net].label} keeper ticks are failing (${metrics.keeper.consecutiveTickErrors} in a row): ${status.lastError ?? ''}`)
+      void alerts.set('keeper:ticks', metrics.keeper.consecutiveTickErrors >= 3, `${NETS[net].label} keeper ticks are failing (${metrics.keeper.consecutiveTickErrors} in a row): ${status.lastError ?? ''}`)
       const minBalance = Number(process.env.KEEPER_MIN_BALANCE_USDC ?? 1)
-      void alerter.set('keeper:balance', metrics.keeper.balanceUsdc >= 0 && metrics.keeper.balanceUsdc < minBalance, `${NETS[net].label} keeper wallet is low: ${metrics.keeper.balanceUsdc} USDC (minimum ${minBalance}). Fund ${account.address}.`)
+      void alerts.set('keeper:balance', metrics.keeper.balanceUsdc >= 0 && metrics.keeper.balanceUsdc < minBalance, `${NETS[net].label} keeper wallet is low: ${metrics.keeper.balanceUsdc} USDC (minimum ${minBalance}). Fund ${d.keeperAddress}.`)
       metrics.keeper.ticks += 1
       metrics.keeper.lastTickMs = Date.now() - started
       status.lastTick = Date.now()
@@ -348,8 +392,6 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
       await idle(Math.max(0, interval - (Date.now() - started)))
     }
   }
-  // The loop must never end by itself. An error that escapes one pass is logged, counted, and the loop starts again after a growing,
-  // jittered pause, so a bug in one pass cannot leave a keeper that looks alive and does nothing.
   const supervise = async () => {
     let crashes = 0
     while (!stopped) {
@@ -365,7 +407,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
       }
       // A pass that ran for a minute before failing is not a crash loop: reset the pause.
       crashes = Date.now() - began > 60_000 ? 1 : crashes + 1
-      await sleep(Math.min(60_000, 1_000 * 2 ** Math.min(crashes, 6)) + Math.floor(Math.random() * 1_000))
+      await sleep(d.crashPause(crashes))
     }
   }
   void supervise()
