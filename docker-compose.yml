@@ -15,7 +15,7 @@
 #
 # Every ${VARIABLE} below is set in Coolify's Environment Variables tab (or in an .env file next to this file for
 # plain docker compose). Secrets (ADMIN_TOKEN, KEEPER_PRIVATE_KEY, database and Redis passwords, API keys) only reach the
-# containers that need them. Full guide: docs/deployment-coolify.md and docs/mainnet-runbook.md
+# containers that need them. Full guide: docs/operations.md and docs/mainnet-runbook.md
 
 # Every service: restart on any crash or reboot, a real init process (clean signals, no zombies), time to stop cleanly (a keeper hands
 # its leader lock back on SIGTERM), and log rotation so the disk never fills up (5 files of 10 MB per service).

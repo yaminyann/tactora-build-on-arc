@@ -8,7 +8,7 @@
  *
  * REQUIREMENT: the fork client must support Arc's native-USDC precompile. Stock Foundry (anvil) can read
  * USDC balances and set allowances on a fork but every USDC transfer reverts with empty data, so this script
- * stops early with exit code 2 and says so. Use Arc's Foundry fork (see docs/deployment.md) to run it fully.
+ * stops early with exit code 2 and says so. Use Arc's Foundry fork (see docs/mainnet-runbook.md) to run it fully.
  *
  * Everything happens on a local fork with throwaway accounts that exist only in this process. Nothing is sent to mainnet,
  * and the script refuses to run against a non-local RPC. Needs contracts/out (run `forge build`).

@@ -203,7 +203,7 @@ async function checkNet(net: NetKey) {
         const paused = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'paused' })
         const delay = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'configDelay' })
         ok(`${label}: order contract found, owner ${owner}${paused ? ' (PAUSED)' : ''}, config delay ${Number(delay) / 3600} h`)
-        if (isMain && Number(delay) < 48 * 3600) warn('mainnet config delay is under 48 hours (see docs/mainnet-readiness-checklist.md)')
+        if (isMain && Number(delay) < 48 * 3600) warn('mainnet config delay is under 48 hours (see docs/go-live-checklist.md)')
         if (!env[`VITE_ORDERS_DEPLOY_TX_${NETS[net].suffix}`]) warn(`${label}: deploy tx not set, the indexer will start from the last 50,000 blocks only`)
         if (keyValue && /^0x[0-9a-fA-F]{64}$/.test(keyValue) && privateKeyToAddress(keyValue as Hex).toLowerCase() === owner.toLowerCase()) {
           bad(`${label}: the keeper key is the contract owner key. Use a separate low-balance wallet`)

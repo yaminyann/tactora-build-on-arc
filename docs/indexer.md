@@ -64,7 +64,7 @@ A wrong or forged hash can therefore only fail verification. `POST /swaps` has i
 | `indexer.lastError` set | The last pass failed | An alert is sent once per 15 minutes when `ALERT_WEBHOOK_URL` is set; most RPC failures clear on the next pass |
 | Cursor stuck | A single block range keeps failing | Check the RPC; the indexer halves the range down to one block before giving up |
 
-Configuration: `INDEXER_ENABLED`, `INDEXER_NETWORK` (`arc-testnet` or `arc`), `INDEXER_INTERVAL_MS`, `INDEXER_START_BLOCK`, `DATABASE_URL`. See [configuration.md](configuration.md).
+Configuration: `INDEXER_ENABLED`, `INDEXER_NETWORK` (`arc-testnet` or `arc`), `INDEXER_INTERVAL_MS`, `INDEXER_START_BLOCK`, `DATABASE_URL`. See [operations.md](operations.md#configuration-reference).
 
 ## Limits
 

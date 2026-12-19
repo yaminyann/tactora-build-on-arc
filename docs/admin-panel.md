@@ -4,7 +4,7 @@
 
 **A full page of its own.** The admin has no app header, footer or bottom bar. A thin top bar holds the status pill ("All working" or how many problems; it opens the Overview), the **Mainnet / Testnet switch** (every number follows it), the signed-in wallet, a link back to the app and Sign out. Below it are a navigation column (a scrolling row of pills on a phone) and one screen. The page itself never scrolls: the navigation and the screen scroll on their own, with a reserved scrollbar gutter, so nothing jumps when a list grows.
 
-**Every screen has its own address:** `#/admin/overview`, `#/admin/users`, `#/admin/stats`, `#/admin/bridge`, `#/admin/logs`, `#/admin/agent`, `#/admin/models`, `#/admin/voice`, `#/admin/workers`, `#/admin/keys`, `#/admin/contract`, and one wallet at `#/admin/users/0x...`. They can be linked, reloaded and reached with the back button. The old `#/admin/platform` opens Statistics.
+**Every screen has its own address:** `#/admin/overview`, `#/admin/users`, `#/admin/stats`, `#/admin/bridge`, `#/admin/logs`, `#/admin/agent`, `#/admin/models`, `#/admin/voice`, `#/admin/wallets`, `#/admin/markets`, `#/admin/workers`, `#/admin/keys`, `#/admin/contract`, and one wallet at `#/admin/users/0x...`. They can be linked, reloaded and reached with the back button. The old `#/admin/platform` opens Statistics.
 
 | Tab | What it is for |
 | --- | --- |
@@ -13,12 +13,54 @@
 | Agent and chat | Conversation counts, conversations per wallet (counts and times, never text) and the model-call log. |
 | Models | Choose, test and cost the chat model (below). |
 | Voice | Speech to text: the on/off switch, a test, daily limit and the clip log. |
+| Wallets | Wallet connections and passkey sign-up and sign-in results as reported by the app (`POST /wallet/event`, fixed words only, kept 30 days). Numbers are labelled as reported by the app, so they miss visitors whose browser blocked the report. |
+| Coin data | Token registry against the pools found, per-service counters and a live probe of DexScreener, GeckoTerminal, Coinbase, the token registry and Circle (`server/admin-markets.ts`). |
 | Workers | Keeper and indexer status, restart, pause, resume (unchanged). |
 | Users | Every wallet that has used the platform: totals (users, active and new in 7 days), a list **sorted** (most volume, recently active, newest, most orders and DCA, most swaps) and **searched** by address, paged by the server. Open a wallet for its own page (below). |
 | Statistics | Volume, revenue and the fee wallet, orders, DCA and swaps, a daily volume chart (7, 30 or 90 days), latest activity (each wallet links to its page) and orders by type. |
 | API keys | Model, speech and quote keys: set, replace, remove. Values are never shown again. |
 | Bridge | The CCTP bridge: every deposit the receiver contract has finished and the fee each one paid (read from the chain, not estimated), volume, fees earned, depositors, deposits by fee level, a daily chart (7, 30 or 90 days), the receiver's settings (fee now, the 1% ceiling, treasury, owner, USDC it holds, which should be 0), Circle's live Fast fee per source chain and the relayer that mints for travellers. `GET /admin/bridge?network=&days=`; the ledger starts at the receiver's deployment transaction (`VITE_BRIDGE_RECEIVER_DEPLOY_TX_*`) and is kept in `DATA_DIR/bridge-ledger-<chain>.json`. |
 | Contract | The owner's contract controls (the owner wallet signs every change), including the bridge fee: one transaction, no redeploy. |
+
+## Contract tab (owner wallet)
+
+Two roles control the platform, and they are checked separately. The **contract owner** is the wallet that owns `ArcTradeOrders`; it signs every change on the Contract tab and can never touch escrow, upgrade the contract or renounce ownership. The **platform admin** is a wallet in `PLATFORM_ADMIN_ADDRESSES`; it manages the dashboard, keys and workers and cannot change the contract. One person can hold both, but ownership must be transferred to the admin wallet for that. The tab is visible to everyone who can open the admin page, but every action is a contract call that reverts for any other wallet.
+
+| Control | Effect | Timelock | Reversible |
+| --- | --- | --- | --- |
+| Pause trading | Stops new orders, DCA plans and executions. Cancel, refund, expiry and DCA pause or cancel keep working | None | Yes, Resume |
+| Minimum order size | Rejects new orders below the minimum. Keeps dust out so keepers are paid for gas | None | Yes |
+| Fees (protocol, keeper flat fee, bridge fee) | Owner settings with compiled-in ceilings. Raises are queued behind the timelock, drops are instant | Raise only | Yes |
+| Treasury | Where the protocol fee goes | None | Yes |
+| Transfer ownership | Two steps: the owner offers, the new owner accepts. `renounceOwnership` is disabled | None | Yes until accepted |
+| Disable a token feed or a swap router | Takes effect at once; existing orders can still be refunded | None | Re-adding is queued |
+| Queue a token feed or swap router | Becomes applicable after the contract's delay and expires 14 days after it is ready. Listed with a countdown, with Apply and Cancel | Yes | Cancel before apply |
+
+Rules of thumb: allow only audited aggregator routers and never allow a token, or any contract with privileges over the orders contract, as a swap target. Set a feed's staleness a little above its heartbeat (Chainlink feeds on Arc: 24 hours). Use a multisig as owner and a delay of 48 hours or more on mainnet, and rehearse every change on testnet. The queued-changes list and the recent owner actions come from the indexer and are confirmed against the chain, so they need `INDEXER_ENABLED=true`. Contract details: [contract-reference.md](contract-reference.md).
+
+### Swap fee and where it goes
+
+The platform swap fee is a server setting, not a contract setting: `PLATFORM_FEE_BPS` (max 100) and `PLATFORM_FEE_RECIPIENT`, in USDC, taken by the aggregator inside the swap and shown in the readback before signing. It is off until both are valid; an invalid pair turns it off and logs a warning. It is not charged on orders or DCA (those pay the protocol fee and the keeper fee to the contract's treasury and the executing wallet). Keep the recipient a multisig or cold wallet: a compromised backend could redirect fee revenue, not user funds. The 0x fee parameters were never run against a live 0x key; KyberSwap's were (a 0.30% fee cut the quoted output by 0.30% on a live mainnet quote).
+
+## Statistics: what the figures mean
+
+Statistics come from the indexer of one chain, so `INDEXER_ENABLED=true` must be on for the network you look at, and they cover one chain at a time.
+
+| Figure | How it is measured |
+| --- | --- |
+| Total volume | The USDC leg of every trade: USDC spent on a buy order or DCA buy, USDC received on a sell order, USDC sold or bought in a market swap. A swap between two non-USDC tokens is counted but not valued. Nothing is priced from outside |
+| Users | Distinct wallets that placed an order, started a DCA plan, had a fill or reported a swap. Active and new users are counted over 7 days |
+| Swap fees earned | An estimate: the current fee rate applied to swaps that sold USDC. The real money is paid by the aggregator inside each swap to `PLATFORM_FEE_RECIPIENT` |
+| Fee wallet balance | Read live from the chain. This is the number to trust |
+| Keeper fees | Paid to the keeper wallet, not the fee wallet |
+
+A market swap appears only after the user's browser reports it. The server re-derives the amounts from the chain receipt, so a forged report cannot add false data, but a swap whose report never arrived (browser closed right after signing) is missing. The figures are cached for 20 seconds and the page refreshes every 30; a very large history is read up to 200,000 rows per table (see M2-1 in [implementation-tracker.md](implementation-tracker.md)).
+
+## API keys tab
+
+Lists every key the server can use, where each comes from (saved here, the environment, or not set) and the last four characters of a saved one. Saving needs `SECRETS_ENCRYPTION_KEY`; without it nothing is written. Saved keys are AES-256-GCM encrypted in `DATA_DIR/secrets.json`, never returned by any route, and win over the same key in the environment (removing one brings the environment value back). A change applies to the next request on the replica that handled the save, so run one `api` replica (see [architecture.md](architecture.md)). Back up the `api-data` volume and keep a copy of `SECRETS_ENCRYPTION_KEY`. The Circle Client Key is public and compiled into the web build, so it is not here. Where to get each key: [api-keys.md](api-keys.md).
+
+Sign-in needs a plain wallet: a smart-contract wallet, including the passkey wallet, cannot sign in because its signature cannot be checked without an onchain call.
 
 ## One wallet
 

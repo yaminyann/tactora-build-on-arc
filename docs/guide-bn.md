@@ -228,7 +228,7 @@ Preflight দেখে: RPC ঠিক নেটওয়ার্কের ক�
 
 ## ৬. Mainnet এ যাওয়ার আগে (এখনো করা হয়নি, আপনার কাজ)
 
-বিস্তারিত: `docs/mainnet-readiness-checklist.md`। সংক্ষেপে বাকি আছে:
+বিস্তারিত: `docs/go-live-checklist.md`। সংক্ষেপে বাকি আছে:
 
 1. **স্বাধীন অডিট** (blocker)। v2 কন্ট্রাক্ট unaudited।
 2. **Oracle পরিকল্পনা:** Chainlink feed এর heartbeat 24 ঘণ্টা, stop-loss পিছিয়ে থাকা দামে চলতে পারে।

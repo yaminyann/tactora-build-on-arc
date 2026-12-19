@@ -110,7 +110,7 @@ API_NETWORKS=arc-testnet,arc
 # ---- Order contract (public values, read by the web container at start) ------------------------------------
 VITE_ORDERS_ADDRESS_ARC_TESTNET=${carry('VITE_ORDERS_ADDRESS_ARC_TESTNET')}
 VITE_ORDERS_DEPLOY_TX_ARC_TESTNET=${carry('VITE_ORDERS_DEPLOY_TX_ARC_TESTNET')}
-# Fill these after YOU deploy ArcTradeOrders on mainnet (see docs/mainnet-readiness-checklist.md).
+# Fill these after YOU deploy ArcTradeOrders on mainnet (see docs/go-live-checklist.md).
 VITE_ORDERS_ADDRESS_ARC_MAINNET=
 VITE_ORDERS_DEPLOY_TX_ARC_MAINNET=
 # Extra reviewed swap routers the browser may use on mainnet (comma-separated). Usually empty.

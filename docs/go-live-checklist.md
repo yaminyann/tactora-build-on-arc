@@ -1,10 +1,10 @@
 # Go-live checklist (production on Arc mainnet)
 
-Do these in order. Items marked **you** cannot be done by the code or by an assistant: they need your wallets, your accounts or a decision only you can make. The older [mainnet-readiness-checklist.md](mainnet-readiness-checklist.md) covers the contract in more depth; this page is the whole launch.
+Do these in order. Items marked **you** cannot be done by the code or by an assistant: they need your wallets, your accounts or a decision only you can make. This page is the whole launch; the contract's review history and test coverage are in [security.md](security.md) and [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md).
 
 ## 1. Decisions only you can make
 
-- [ ] **Audit.** `ArcTradeOrders` has 191 automated tests and a live testnet run, but **no independent audit**. Decide whether to launch without one, cap the size, or commission one first. Say so to users: the landing page already states it.
+- [ ] **Audit.** `ArcTradeOrders` has an automated Foundry suite (277 tests across all contracts on 2026-12-19) and live testnet runs, but **no independent audit**. Decide whether to launch without one, cap the size, or commission one first. Say so to users: the landing page already states it.
 - [ ] **Fee rate.** `PLATFORM_FEE_BPS` is a business decision (30 = 0.30%, maximum 100). It is off until you set it. The code does not pick one.
 - [ ] **Legal pages.** Terms of Service and Privacy Policy must exist before you take real users (`VITE_TERMS_URL`, `VITE_PRIVACY_URL`). Until set, the footer opens a plain placeholder. Check what applies where you and your users are (money services, sanctions, consumer rules). This project does not provide legal advice.
 - [ ] **Who holds which key** (all **you**): contract owner, platform admin wallet, fee wallet, keeper wallet. Keep them separate (see section 5).
@@ -13,32 +13,34 @@ Do these in order. Items marked **you** cannot be done by the code or by an assi
 
 The mainnet contract is deployed and operated by you; nothing in this repo deploys it for you.
 
-1. Deploy `contracts/ArcTradeOrders.sol` from your own wallet with a config delay of 48 hours or more (`docs/deployment.md`). Record the deployment transaction hash.
+1. Deploy `contracts/ArcTradeOrders.sol` from your own wallet with a config delay of 48 hours or more (the kit in [mainnet-runbook.md](mainnet-runbook.md) does this: `scripts/mainnet/deploy.ts`, dry run by default). Record the deployment transaction hash.
 2. Configure tokens with their Chainlink feeds (`docs/oracle-and-pricing.md`; feeds exist on Arc mainnet only, 24 h heartbeat), the swap targets (the KyberSwap router is `0x6131B5fae19EA4f9D964eAc0408E4408b66337b5`), the minimum order size and the keeper fee. These changes are timelocked.
 3. Move ownership to a hardware wallet or multisig (two-step offer and accept). The owner can pause, lower the keeper fee and queue config changes; it cannot take escrowed funds.
 4. If you want the Platform dashboard and the Admin page on one wallet, make the owner the same wallet you list in `PLATFORM_ADMIN_ADDRESSES`. They are otherwise independent.
 
 ## 3. Environment
 
-Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key` (writes `deploy/coolify/production.env` with fresh `ADMIN_TOKEN` and `SECRETS_ENCRYPTION_KEY`). Then check it: `bun run scripts/coolify/preflight.ts deploy/coolify/production.env`. Details for each variable: [configuration.md](configuration.md), keys: [api-keys.md](api-keys.md).
+Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key` (writes `deploy/coolify/production.env` with fresh `ADMIN_TOKEN` and `SECRETS_ENCRYPTION_KEY`). Then check it: `bun run scripts/coolify/preflight.ts deploy/coolify/production.env`. Details for each variable: [operations.md](operations.md#configuration-reference), keys: [api-keys.md](api-keys.md).
 
 **Required**
 
 | Variable | Value |
 | --- | --- |
-| `VITE_DEFAULT_NETWORK`, `KEEPER_NETWORK`, `INDEXER_NETWORK` | `arc` |
+| `VITE_DEFAULT_NETWORK` | `arc` when mainnet should be the page people open on. The mainnet keeper and indexer already exist in `docker-compose.yml` (`KEEPER_NETWORK=arc`, `INDEXER_NETWORK=arc`) and start working once the contract address is set |
 | `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET` | Your mainnet contract and its deployment transaction |
 | `ADMIN_TOKEN` | Long random string (at least 24 characters). Break-glass key |
 | `PLATFORM_ADMIN_ADDRESSES` | The wallet(s) that open the Platform dashboard. Currently `0x378862A20B312298dc54585CbabC531D70F9baE9` |
 | `PLATFORM_FEE_RECIPIENT` | Where swap fees are paid. Currently `0x378862A20B312298dc54585CbabC531D70F9baE9` |
 | `PLATFORM_FEE_BPS` | Your chosen rate (0 keeps the fee off) |
 | `SECRETS_ENCRYPTION_KEY` | 16+ random characters. Needed to save API keys from the dashboard. Keep a copy |
-| `KEEPER_PRIVATE_KEY` | A dedicated low-balance wallet with a little USDC for gas. Never the owner or admin key |
+| `KEEPER_PRIVATE_KEY_ARC` | A dedicated low-balance wallet with a little USDC for gas. Never the owner or admin key, never the testnet keeper's key. `KEEPER_PRIVATE_KEY` is a testnet-only fallback and is never used on mainnet |
+| `RELAYER_PRIVATE_KEY_ARC` | Only if you offer gasless orders: its own low-balance wallet, also used to mint bridge deposits for travellers |
+| `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | 16+ characters from `A-Za-z0-9._~-`; compose refuses to start without them |
 | `INDEXER_ENABLED` | `true` (the dashboard and history need it) |
 | `RPC_URL_Arc`, `VITE_RPC_URL_ARC` | Your own RPC provider URLs (comma-separated for failover). The public endpoint rate-limits. The `VITE_` one is public: restrict it to your domain |
 | `TRUSTED_PROXY_HOPS` | `2` behind Coolify's proxy and nginx (add 1 behind Cloudflare) |
 | `ALLOWED_ORIGINS` | Your public origin, for example `https://app.example.com` |
-| `DATABASE_URL` | SQLite on the `api-data` volume (default) or Postgres |
+| `DATABASE_URL` | Compose builds it for the bundled Postgres (`pg-data` volume). A plain `bun run server` defaults to SQLite |
 
 **Optional**
 
@@ -51,12 +53,12 @@ Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-ke
 | `KEEPER_WS_URL`, `KEEPER_ROLE`, `GECKO_CALLS_PER_MIN`, `AGENT_LLM_DAILY_CALLS` | Tuning |
 | `VITE_SOCIAL_*`, `VITE_DOCS_URL`, `VITE_SUPPORT_URL`, `VITE_TERMS_URL`, `VITE_PRIVACY_URL` | Footer links. A social link shows only when set |
 
-In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY`, `DATABASE_URL`, `ZEROEX_API_KEY` and the chat model keys as **runtime only**. Only `VITE_*` values belong at build time. Run **one** api container: the keeper and indexer hold state.
+In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY_ARC`, `RELAYER_PRIVATE_KEY_ARC`, the database and Redis passwords, `ZEROEX_API_KEY` and the chat model keys as **runtime only**. The images are prebuilt, so `VITE_*` values are read by `web` when it starts and nothing is built on the host. Run **one** `api` container: the relayer, bridge watch and saved API keys hold per-process state (see [architecture.md](architecture.md)).
 
 ## 4. Verify before you announce
 
-- [ ] `bun run check`, `bun test`, and `forge test` in `contracts/` all pass on the commit you deploy.
-- [ ] `docker compose build` succeeds, and the preflight script prints no `FAIL`.
+- [ ] `bun run check`, `bun test` and `forge test` all pass on the commit you deploy, and the Images workflow is green for it.
+- [ ] The preflight script prints no `FAIL`.
 - [ ] Open the site over HTTPS. Landing, Trade, Dashboard, Agent and Platform load. No console errors.
 - [ ] **Platform sign-in:** connect the admin wallet, sign in, see statistics. Try a different wallet: it must be refused.
 - [ ] **Fee path (real money, small):** make one market swap of a few dollars on mainnet. Confirm the fee wallet's balance rose by about the fee rate, and that the readback showed the fee before signing. The Platform page shows the fee wallet balance live.
@@ -80,5 +82,10 @@ In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY`, `
 - The swap fee is paid by the aggregator inside the swap. Swap statistics depend on the user's browser reporting the swap; the fee wallet balance is the figure that cannot miss.
 - 21 of the 60 listed tokens have no liquid pool, so they show a quote and no chart. Orders need a price feed for the token on the contract.
 - The passkey wallet needs two fingerprint prompts for an approve-then-order flow, loses access if the passkey is lost without sync, and cannot be a platform admin.
-- Statistics cover one chain (the indexed one). Run one api container.
+- Statistics cover one chain at a time. Run one `api` container.
+- **Oracle quality.** Chainlink feeds on Arc have a 24 hour heartbeat and about a 0.5% deviation threshold, so stop-loss and trailing triggers follow a lagging price. A second or low-latency oracle with a deviation guard is not built.
+- **Real aggregator calldata** has not been run through the exact-spend and net-output checks on a fork: `scripts/fork-mainnet-test.ts` exists, but stock anvil cannot move Arc's native-precompile USDC, so it needs Arc's Foundry fork.
+- **Keeper key storage.** Keys are environment variables or mounted files. KMS or HSM signing is not built.
+- **Only plain tokens.** Fee-on-transfer and rebasing tokens are rejected by the contract; list plain tokens and test each real token before adding its feed.
+- **Alerting is partial.** Only provider breakers, an indexer failing, failed keeper ticks and a low keeper balance alert today (M1-1 in [implementation-tracker.md](implementation-tracker.md)).
 - Nothing here is financial or legal advice.

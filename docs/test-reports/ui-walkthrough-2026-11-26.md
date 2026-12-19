@@ -38,7 +38,7 @@ Every feature was driven through the browser UI on Arc Testnet against the unaud
 6. **Swap calldata from the backend was only checked for its target.** Now decoded and verified before the wallet is asked: for KyberSwap the tokens, receiver (must be the user), amount and a minimum return no looser than the user's slippage; for 0x the token and amount. Anything unrecognised on a known router is refused. Tested against a real captured quote and tampered copies. The public Arc RPCs do not support simulation, which is why the calldata is read directly.
 7. A paused DCA plan showed a countdown ("in 53m"); it now says "On resume".
 8. Dead Arc Studio code (`tracing.ts`, `console-capture.ts`) removed from the bundle; package renamed `lumarc`.
-9. Dependencies: five unused `@circle-fin` packages removed and two deploy-script-only ones moved to `devDependencies`; the Dockerfile no longer copies `node_modules` between stages and has no `syntax` line (see [deployment-coolify.md](../deployment-coolify.md)).
+9. Dependencies: five unused `@circle-fin` packages removed and two deploy-script-only ones moved to `devDependencies`; the Dockerfile no longer copies `node_modules` between stages and has no `syntax` line (see [operations.md](../operations.md)).
 
 ## Not covered
 
