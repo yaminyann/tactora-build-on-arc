@@ -15,8 +15,8 @@
 import { RedisClient } from 'bun'
 import { redactSecrets } from './security'
 
-const PREFIX = process.env.REDIS_PREFIX ?? 'tactora'
-export const rkey = (...parts: string[]) => [PREFIX, ...parts].join(':')
+/** Every key starts with REDIS_PREFIX (default tactora). Read on each call, so a test can give one run its own namespace. */
+export const rkey = (...parts: string[]) => [process.env.REDIS_PREFIX ?? 'tactora', ...parts].join(':')
 
 let client: RedisClient | null = null
 let connecting: Promise<RedisClient | null> | null = null
@@ -188,15 +188,73 @@ export async function lockHolder(name: string): Promise<string | null> {
 
 // ---------- rate limit ----------
 
+/**
+ * Counts one more use of a key and gives it a lifetime when it has none. One script, so the count and its expiry are set together:
+ * with INCR and PEXPIRE as two commands, a connection lost between them left a counter that never expired and blocked its client for ever.
+ * The lifetime is also restored when a key is found without one (a counter written by the older two-step code).
+ */
+const COUNT_WINDOW =
+  "local n = redis.call('INCR', KEYS[1]) local t = redis.call('PTTL', KEYS[1]) if t < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) t = tonumber(ARGV[1]) end return {n, t}"
+
 /** Fixed-window counter shared by every API replica. Returns null when Redis cannot decide, so the caller uses its own. */
 export async function sharedAllow(bucket: string, who: string, limit: number, windowMs: number): Promise<{ allowed: boolean; retryAfter: number } | null> {
-  const key = rkey('rl', bucket, who)
-  const n = await cmd('INCR', [key])
-  if (typeof n !== 'number') return null
-  if (n === 1) await cmd('PEXPIRE', [key, Math.floor(windowMs)])
-  if (n <= limit) return { allowed: true, retryAfter: 0 }
-  const ttl = await cmd('PTTL', [key])
-  return { allowed: false, retryAfter: Math.max(1, Math.ceil((typeof ttl === 'number' && ttl > 0 ? ttl : windowMs) / 1000)) }
+  const res = await cmd('EVAL', [COUNT_WINDOW, 1, rkey('rl', bucket, who), Math.floor(windowMs)])
+  if (!Array.isArray(res) || typeof res[0] !== 'number') return null
+  if (res[0] <= limit) return { allowed: true, retryAfter: 0 }
+  const ttl = typeof res[1] === 'number' && res[1] > 0 ? res[1] : windowMs
+  return { allowed: false, retryAfter: Math.max(1, Math.ceil(ttl / 1000)) }
+}
+
+// ---------- bounded counters, claims and shared numbers (the relayer, server/relay-state.ts) ----------
+// Each of these is one script, so a check and its change can never be split by another replica. They take a full key
+// and answer null when Redis cannot decide (not configured, down, too slow): the caller then uses its own memory.
+
+const COUNT_UP =
+  "local n = tonumber(redis.call('GET', KEYS[1])) or 0 if n >= tonumber(ARGV[1]) then return {0, n, redis.call('PTTL', KEYS[1])} end n = redis.call('INCR', KEYS[1]) local t = redis.call('PTTL', KEYS[1]) if t < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[2]) t = tonumber(ARGV[2]) end return {1, n, t}"
+const COUNT_DOWN = "local n = tonumber(redis.call('GET', KEYS[1])) or 0 if n > 0 then return redis.call('DECR', KEYS[1]) end return 0"
+const COUNT_OF = "return tonumber(redis.call('GET', KEYS[1])) or 0"
+const CLAIM = "if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then return 1 end return 0"
+const RAISE_TO = "local cur = tonumber(redis.call('GET', KEYS[1])) or -1 if tonumber(ARGV[1]) > cur then redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2]) return 1 end return 0"
+const NUMBER_OF = "return tonumber(redis.call('GET', KEYS[1])) or -1"
+
+/** Counts one use of `key` unless it is already at `limit` (then nothing is counted). `ttlMs` is the time left in the window. */
+export async function countUp(key: string, limit: number, windowMs: number): Promise<{ ok: boolean; used: number; ttlMs: number } | null> {
+  const res = await cmd('EVAL', [COUNT_UP, 1, key, Math.floor(limit), Math.floor(windowMs)])
+  if (!Array.isArray(res) || typeof res[0] !== 'number' || typeof res[1] !== 'number') return null
+  return { ok: res[0] === 1, used: res[1], ttlMs: typeof res[2] === 'number' && res[2] > 0 ? res[2] : windowMs }
+}
+
+/** Gives one use back. A counter at zero stays at zero. */
+export async function countDown(key: string): Promise<void> {
+  await cmd('EVAL', [COUNT_DOWN, 1, key])
+}
+
+/** The count of `key` (0 when it does not exist), or null when Redis cannot say. */
+export async function countOf(key: string): Promise<number | null> {
+  const n = await cmd('EVAL', [COUNT_OF, 1, key])
+  return typeof n === 'number' ? n : null
+}
+
+/** Takes `key` for `owner` if nobody holds it: true taken, false held by someone else, null when Redis cannot say. */
+export async function claimKey(key: string, owner: string, ttlMs: number): Promise<boolean | null> {
+  const res = await cmd('EVAL', [CLAIM, 1, key, owner, Math.floor(ttlMs)])
+  return typeof res === 'number' ? res === 1 : null
+}
+
+/** Lets go of `key` when `owner` still holds it. */
+export async function unclaimKey(key: string, owner: string): Promise<void> {
+  await cmd('EVAL', [RELEASE, 1, key, owner])
+}
+
+/** Stores `value` under `key` only when it is larger than what is there, so a slow writer can never move a number backwards. */
+export async function raiseTo(key: string, value: number, ttlMs: number): Promise<void> {
+  await cmd('EVAL', [RAISE_TO, 1, key, Math.floor(value), Math.floor(ttlMs)])
+}
+
+/** The number stored under `key`, -1 when there is none, null when Redis cannot say. */
+export async function numberOf(key: string): Promise<number | null> {
+  const n = await cmd('EVAL', [NUMBER_OF, 1, key])
+  return typeof n === 'number' ? n : null
 }
 
 // ---------- heartbeats and commands ----------

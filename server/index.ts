@@ -667,7 +667,7 @@ const server = Bun.serve({
         return json({ ok: true, watching: true })
       }
       if (url.pathname === '/relay/mint') {
-        const minted = await relayer.mint(body)
+        const minted = await relayer.mint(body, { ip: key })
         if (!minted.ok) {
           logEvent({ kind: 'error', ok: false, detail: `mint ${net}: ${minted.message}`.slice(0, 200) })
           return json({ error: { code: minted.status === 409 ? 'ALREADY_MINTED' : 'MINT_REFUSED', message: minted.message } }, minted.status)
@@ -675,7 +675,7 @@ const server = Bun.serve({
         logEvent({ kind: 'admin', ok: true, detail: `relay ${net}: minted bridged USDC` })
         return json({ ok: true, hash: minted.hash, recipient: minted.recipient, amount: minted.amount.toString() })
       }
-      const out = await relayer.submit(body)
+      const out = await relayer.submit(body, { ip: key })
       if (!out.ok) {
         logEvent({ kind: 'error', ok: false, detail: `relay ${net}: ${out.message}`.slice(0, 200) })
         return json({ error: { code: out.status === 422 ? 'WOULD_REVERT' : 'RELAY_REFUSED', message: out.message } }, out.status)

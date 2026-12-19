@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { Address, Hex } from 'viem'
 import { assertSafeSwapQuote, AggregatorError, type SwapQuote } from '../src/trading/aggregator'
-import { bearerMatches, isOperator, originAllowed, parseList, redactSecrets, resolveClientIp } from '../server/security'
+import { bearerMatches, clientNetwork, isOperator, originAllowed, parseList, redactSecrets, resolveClientIp } from '../server/security'
 import { RateLimiter } from '../server/scale'
 
 const HOLDER = '0x0000000000001fF3684f28c67538d4D072C22734' as Address
@@ -42,6 +42,45 @@ describe('client address resolution', () => {
     let allowed = 0
     for (let i = 0; i < 20; i++) if (limiter.allow(resolveClientIp(`10.0.0.${i}`, '198.51.100.9', 0))) allowed++
     expect(allowed).toBe(3)
+  })
+})
+
+describe('the client network a daily share is counted on', () => {
+  test('an IPv4 address is its own network', () => {
+    expect(clientNetwork('203.0.113.7')).toBe('203.0.113.7')
+    expect(clientNetwork(' 203.0.113.7 ')).toBe('203.0.113.7')
+    expect(clientNetwork('203.0.113.8')).not.toBe(clientNetwork('203.0.113.7'))
+  })
+
+  test('an IPv4-mapped IPv6 address is the IPv4 address it carries', () => {
+    expect(clientNetwork('::ffff:203.0.113.7')).toBe('203.0.113.7')
+    expect(clientNetwork('::FFFF:203.0.113.7')).toBe('203.0.113.7')
+  })
+
+  test('an IPv6 address is its /64, however it is written', () => {
+    const net = '2001:0db8:0001:0002::/64'
+    expect(clientNetwork('2001:db8:1:2::1')).toBe(net)
+    expect(clientNetwork('2001:DB8:1:2:ffff:ffff:ffff:ffff')).toBe(net)
+    expect(clientNetwork('2001:db8:1:2:0:0:0:9')).toBe(net)
+    expect(clientNetwork('2001:db8:1:2::')).toBe(net)
+    expect(clientNetwork('2001:db8:1:2::1%eth0')).toBe(net) // a zone id is not part of the address
+    expect(clientNetwork('2001:db8:1:3::1')).not.toBe(net)
+    expect(clientNetwork('::1')).toBe('0000:0000:0000:0000::/64')
+    expect(clientNetwork('::')).toBe('0000:0000:0000:0000::/64')
+  })
+
+  test('a compressed address in front of the zeros is read the same as the written-out one', () => {
+    expect(clientNetwork('fe80::1:2:3:4')).toBe(clientNetwork('fe80:0:0:0:1:2:3:4'))
+    expect(clientNetwork('fe80::1:2:3:4')).toBe('fe80:0000:0000:0000::/64')
+    expect(clientNetwork('1:2:3:4::')).toBe('0001:0002:0003:0004::/64')
+  })
+
+  test('anything that is not an address is kept as it is, and cut to a sane length', () => {
+    expect(clientNetwork('local')).toBe('local')
+    expect(clientNetwork('1:2:3')).toBe('1:2:3') // not eight groups, not compressed
+    expect(clientNetwork('a::b::c')).toBe('a::b::c') // two compressions
+    expect(clientNetwork('2001:db8:zz::1')).toBe('2001:db8:zz::1')
+    expect(clientNetwork('x'.repeat(200))).toHaveLength(64)
   })
 })
 

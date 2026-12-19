@@ -6,7 +6,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { AdminSessions } from '../server/admin-auth'
 import { LeaderElection } from '../server/leader'
-import { COMMANDS, delKey, getJson, isPaused, lockHolder, popCommand, publishHeartbeat, pushCommand, readHeartbeat, redisHealthy, releaseLock, renewLock, rkey, setJson, setPaused, sharedAllow, takeJson, tryLock } from '../server/redis'
+import { claimKey, COMMANDS, countDown, countOf, countUp, delKey, getJson, isPaused, lockHolder, numberOf, popCommand, publishHeartbeat, pushCommand, raiseTo, readHeartbeat, redis, redisHealthy, releaseLock, renewLock, rkey, setJson, setPaused, sharedAllow, takeJson, tryLock, unclaimKey } from '../server/redis'
+import { Relayer } from '../server/relay'
+import { RedisRelayState } from '../server/relay-state'
+import { fakeChain, RELAY_NOW, relayEnv, relayRequest } from './fixtures/fake-relay-chain'
 import { redisSessionStore } from '../server/session-store'
 import { parseSnapshot, redisSnapshotStore, takeSnapshot } from '../server/keeper-state'
 import { TtlCache } from '../server/scale'
@@ -25,6 +28,7 @@ describe.skipIf(!REDIS)('redis', () => {
   })
   afterAll(() => {
     delete process.env.REDIS_URL
+    delete process.env.REDIS_PREFIX
   })
 
   test('answers a ping', async () => {
@@ -56,8 +60,9 @@ describe.skipIf(!REDIS)('redis', () => {
   test('only one of two elections leads, and the other takes over when it stops', async () => {
     const name = `lead-${uniq()}`
     const log: string[] = []
-    const a = new LeaderElection(name, (l) => log.push(`a:${l}`), 900)
-    const b = new LeaderElection(name, (l) => log.push(`b:${l}`), 900)
+    // A lease renews at most once a second (see leader.ts stepMs), so the TTL must outlast one step.
+    const a = new LeaderElection(name, (l) => log.push(`a:${l}`), 3000)
+    const b = new LeaderElection(name, (l) => log.push(`b:${l}`), 3000)
     a.start()
     await wait(150)
     b.start()
@@ -77,6 +82,91 @@ describe.skipIf(!REDIS)('redis', () => {
     for (let i = 0; i < 4; i++) results.push(await sharedAllow('t', who, 3, 5000))
     expect(results.map((r) => r?.allowed)).toEqual([true, true, true, false])
     expect(results[3]?.retryAfter).toBeGreaterThan(0)
+  })
+
+  test('the rate limit counter always has a lifetime, even one written without it, and a window ends', async () => {
+    const who = uniq()
+    const key = rkey('rl', 't2', who)
+    const c = (await redis())!
+    await c.send('SET', [key, '9']) // a counter an older version left without an expiry
+    expect(Number(await c.send('PTTL', [key]))).toBe(-1)
+    expect((await sharedAllow('t2', who, 3, 5000))?.allowed).toBe(false)
+    const ttl = Number(await c.send('PTTL', [key]))
+    expect(ttl).toBeGreaterThan(0)
+    expect(ttl).toBeLessThanOrEqual(5000)
+    const brief = uniq()
+    expect((await sharedAllow('t3', brief, 1, 300))?.allowed).toBe(true)
+    expect((await sharedAllow('t3', brief, 1, 300))?.allowed).toBe(false)
+    await wait(450)
+    expect((await sharedAllow('t3', brief, 1, 300))?.allowed).toBe(true)
+  })
+
+  test('a bounded counter lets exactly its limit through when many ask at once, gives uses back, and never goes below zero', async () => {
+    const key = rkey('t', `c-${uniq()}`)
+    const asked = await Promise.all(Array.from({ length: 30 }, () => countUp(key, 7, 5000)))
+    expect(asked.filter((r) => r?.ok)).toHaveLength(7)
+    expect(await countOf(key)).toBe(7)
+    const full = await countUp(key, 7, 5000)
+    expect(full).toMatchObject({ ok: false, used: 7 })
+    expect(full!.ttlMs).toBeGreaterThan(0)
+    expect(full!.ttlMs).toBeLessThanOrEqual(5000)
+    await countDown(key)
+    expect(await countOf(key)).toBe(6)
+    expect((await countUp(key, 7, 5000))?.ok).toBe(true)
+    for (let i = 0; i < 10; i++) await countDown(key)
+    expect(await countOf(key)).toBe(0)
+    expect(await countOf(rkey('t', `none-${uniq()}`))).toBe(0)
+    const c = (await redis())!
+    expect(Number(await c.send('PTTL', [key]))).toBeGreaterThan(0) // it expires by itself
+  })
+
+  test('a claim has one holder at a time, and only its holder can let it go', async () => {
+    const key = rkey('t', `claim-${uniq()}`)
+    const got = await Promise.all(['a', 'b', 'c', 'd'].map((o) => claimKey(key, o, 5000)))
+    expect(got.filter((g) => g === true)).toHaveLength(1)
+    expect(got.filter((g) => g === false)).toHaveLength(3)
+    const owner = ['a', 'b', 'c', 'd'][got.indexOf(true)]
+    await unclaimKey(key, owner === 'a' ? 'b' : 'a') // not the holder
+    expect(await claimKey(key, 'z', 5000)).toBe(false)
+    await unclaimKey(key, owner)
+    expect(await claimKey(key, 'z', 200)).toBe(true)
+    await wait(350)
+    expect(await claimKey(key, 'y', 5000)).toBe(true) // the first one expired by itself
+  })
+
+  test('a shared number only goes up, and a missing one reads as -1', async () => {
+    const key = rkey('t', `n-${uniq()}`)
+    expect(await numberOf(key)).toBe(-1)
+    await raiseTo(key, 5, 5000)
+    await raiseTo(key, 3, 5000)
+    expect(await numberOf(key)).toBe(5)
+    await raiseTo(key, 12, 5000)
+    expect(await numberOf(key)).toBe(12)
+    await raiseTo(key, 0, 200)
+    await wait(350)
+    expect(await numberOf(key)).toBe(12) // a lower write did not shorten or replace it
+  })
+
+  test('two relayers on one Redis: 20 submits at once are all sent with their own nonce, and the daily limit is the limit', async () => {
+    const net = `n-${uniq()}`
+    const chain = fakeChain({ lag: true })
+    const mk = (extra: Record<string, string> = {}) => new Relayer('arc-testnet', { ...relayEnv, ...extra }, { publicClient: chain.client as never, now: () => RELAY_NOW * 1000, write: chain.write, state: new RedisRelayState(net) })
+    const [a, b] = [mk(), mk()]
+    const out = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).submit(relayRequest(i))))
+    expect(out.filter((o) => o.ok)).toHaveLength(20)
+    expect(chain.rejected).toBe(0)
+    expect([...chain.sent].sort((x, y) => x - y)).toEqual(Array.from({ length: 20 }, (_, i) => i))
+    expect((await a.status()).usedToday).toBe(20)
+    const c = (await redis())!
+    expect(Number(await c.send('EXISTS', [rkey('relay', net, 'send-lock')]))).toBe(0) // the turn was given back
+
+    const capNet = `n-${uniq()}`
+    const chain2 = fakeChain()
+    const mk2 = () => new Relayer('arc-testnet', { ...relayEnv, RELAY_DAILY_TX: '5', RELAY_PER_WALLET_HOURLY: '100' }, { publicClient: chain2.client as never, now: () => RELAY_NOW * 1000, write: chain2.write, state: new RedisRelayState(capNet) })
+    const [c1, c2] = [mk2(), mk2()]
+    const capped = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? c1 : c2).submit(relayRequest(i))))
+    expect(capped.filter((o) => o.ok)).toHaveLength(5)
+    expect(chain2.sent).toHaveLength(5)
   })
 
   test('JSON values expire, and takeJson reads once', async () => {

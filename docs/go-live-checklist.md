@@ -53,7 +53,7 @@ Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-ke
 | `KEEPER_WS_URL`, `KEEPER_ROLE`, `GECKO_CALLS_PER_MIN`, `AGENT_LLM_DAILY_CALLS` | Tuning |
 | `VITE_SOCIAL_*`, `VITE_DOCS_URL`, `VITE_SUPPORT_URL`, `VITE_TERMS_URL`, `VITE_PRIVACY_URL` | Footer links. A social link shows only when set |
 
-In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY_ARC`, `RELAYER_PRIVATE_KEY_ARC`, the database and Redis passwords, `ZEROEX_API_KEY` and the chat model keys as **runtime only**. The images are prebuilt, so `VITE_*` values are read by `web` when it starts and nothing is built on the host. Run **one** `api` container: the relayer, bridge watch and saved API keys hold per-process state (see [architecture.md](architecture.md)).
+In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY_ARC`, `RELAYER_PRIVATE_KEY_ARC`, the database and Redis passwords, `ZEROEX_API_KEY` and the chat model keys as **runtime only**. The images are prebuilt, so `VITE_*` values are read by `web` when it starts and nothing is built on the host. Run **one** `api` container to start: the chat-model call counter, the saved API keys and the followed bridge burns hold per-process state (see [architecture.md](architecture.md)). The relayer (counters, send turn, nonce) is shared through Redis, so a second replica does not collide on nonces or double the daily limit.
 
 ## 4. Verify before you announce
 

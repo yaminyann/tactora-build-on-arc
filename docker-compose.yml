@@ -5,8 +5,10 @@
 # Services
 # Two images (api and web). The four workers run the api image.
 #   web             nginx: the app on port 80 and /api -> api. Give THIS service your domain in Coolify (port 80).
-#   api             Bun API only (ROLE=api): quote gateway, admin API, history. Safe to scale: sessions, rate limits
-#                   and the response cache live in Redis.
+#   api             Bun API only (ROLE=api): quote gateway, admin API, history. Sessions, rate limits, the response cache and
+#                   the relayer (counters, send turn, nonce) live in Redis, so replicas agree on them. Still per process:
+#                   the chat-model call counter, API keys saved from the admin page and followed bridge burns
+#                   (docs/architecture.md): run one api until those move (M2-5).
 #   keeper-testnet / keeper-mainnet     Bun workers (ROLE=keeper), one per network: send the order and DCA executions. Run 1
 #                   each, or 2 for a hot standby; only the leader (a Redis lock) works and a claim per order stops double fills.
 #   indexer-testnet / indexer-mainnet   Bun workers (ROLE=indexer), one per network: write contract events to Postgres.
@@ -191,6 +193,7 @@ services:
       RELAY_ENABLED: ${RELAY_ENABLED:-}
       RELAY_DAILY_TX: ${RELAY_DAILY_TX:-}
       RELAY_PER_WALLET_HOURLY: ${RELAY_PER_WALLET_HOURLY:-}
+      RELAY_PER_IP_DAILY: ${RELAY_PER_IP_DAILY:-}
       # The watchdog (docs/operations.md, Alerts): this process alerts for a worker that stopped, a relayer low on gas and more.
       WATCHDOG_ENABLED: ${WATCHDOG_ENABLED:-}
       WATCHDOG_INTERVAL_MS: ${WATCHDOG_INTERVAL_MS:-}

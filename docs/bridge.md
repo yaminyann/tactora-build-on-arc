@@ -13,7 +13,7 @@ asks for an Ethereum wallet (MetaMask, Rabby, WalletConnect) in both directions.
 
 The platform charges **0%** on bridging: the Arc Testnet receiver was set to 0 with `scripts/set-bridge-fee.ts 0`, the mainnet config defaults to `bridgeFeeBps: 0`, and the Bridge page shows a "0.00 Protocol Fee · Free Bridge" badge whenever the receiver reports 0. Circle's own Fast Transfer fee still applies and is shown. The fee setting stays in the contract (ceiling 1%), so it can be turned on again without a redeploy.
 
-A deposit is also followed **on the server** (`server/bridge-watch.ts`, `POST /api/relay/watch`): the browser hands over the burn and the relayer mints on Arc even if the tab is closed. The list is in memory; the Bridge page hands waiting burns over again after a restart. A passkey wallet works on Arc only, so it cannot be the source of a deposit.
+A deposit is also followed **on the server** (`server/bridge-watch.ts`, `POST /api/relay/watch`): the browser hands over the burn and the relayer mints on Arc even if the tab is closed. The list is in memory (per replica); the Bridge page hands waiting burns over again after a restart. A burn is submitted once even when the browser and the watcher, or two replicas, both ask: a claim in Redis (`server/relay-state.ts`) makes the second wait and see that it is already minted. A passkey wallet works on Arc only, so it cannot be the source of a deposit.
 
 ## What happens
 

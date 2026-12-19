@@ -74,11 +74,11 @@ The browser asks `GET /api/price` and `/api/quote`. The gateway (`server/gateway
 
 ### Gasless order
 
-The app signs an EIP-712 request in `src/trading/gasless.ts` and posts it to `POST /api/relay/submit`. `server/relay.ts` simulates first, applies a daily cap per network (`RELAY_DAILY_TX`, default 500) and a per-wallet hourly cap (`RELAY_PER_WALLET_HOURLY`, default 30), then sends it from its own wallet (`RELAYER_PRIVATE_KEY_ARC_TESTNET` or `_ARC`). If the relayer is off or refuses, the app falls back to the normal wallet route. Details: [gasless.md](gasless.md).
+The app signs an EIP-712 request in `src/trading/gasless.ts` and posts it to `POST /api/relay/submit`. `server/relay.ts` simulates first, applies a daily cap per network (`RELAY_DAILY_TX`, default 500), a per-wallet hourly cap (`RELAY_PER_WALLET_HOURLY`, default 30) and a daily share per client network (`RELAY_PER_IP_DAILY`, default a tenth of the daily cap), then sends it from its own wallet (`RELAYER_PRIVATE_KEY_ARC_TESTNET` or `_ARC`). With `REDIS_URL` the counters, the send turn and the nonce are shared (`server/relay-state.ts`), so several `api` replicas on one relayer key act as one. If the relayer is off or refuses, the app falls back to the normal wallet route. Details: [gasless.md](gasless.md).
 
 ### Bridge (CCTP V2)
 
-Deposits to Arc: `src/trading/bridge.ts` burns USDC on the source chain, the API proxies Circle's fee and attestation routes (`/api/cctp/*`), and `POST /api/relay/mint` lets the relayer mint on Arc for the trader (only for a USDC burn addressed to Arc's token messenger). With `VITE_BRIDGE_RECEIVER_ADDRESS_*` set, deposits go through `ArcBridgeReceiver`. The reverse direction (Arc to another chain) is minted by the trader's own wallet on the other chain. `server/bridge-watch.ts` follows burns in memory and the browser hands them over again after a restart. Details: [bridge.md](bridge.md).
+Deposits to Arc: `src/trading/bridge.ts` burns USDC on the source chain, the API proxies Circle's fee and attestation routes (`/api/cctp/*`), and `POST /api/relay/mint` lets the relayer mint on Arc for the trader (only for a USDC burn addressed to Arc's token messenger). With `VITE_BRIDGE_RECEIVER_ADDRESS_*` set, deposits go through `ArcBridgeReceiver`. The reverse direction (Arc to another chain) is minted by the trader's own wallet on the other chain. `server/bridge-watch.ts` follows burns in memory (per replica) and the browser hands them over again after a restart; a burn is submitted once even when two replicas hold it. Details: [bridge.md](bridge.md).
 
 ### Agent
 
@@ -103,16 +103,15 @@ Worker behaviour (`server/worker.ts`, `server/leader.ts`):
 
 ### State that is not shared between API replicas
 
-`AGENTS.md` and `docker-compose.yml` describe `api` as safe to scale because sessions, rate limits and the response cache live in Redis. Reading the code on 2026-12-19 shows exceptions, so run one `api` replica until these are moved:
+Sessions, rate limits and the response cache live in Redis. Since M1-8 so do the relayer's counters (daily cap, a trader's hourly share, a client network's daily share), its send turn and its next nonce (`server/relay-state.ts`, keys `relay:<network>:*`), and a claim on each bridge mint, so two replicas on one relayer key do not reuse a nonce, do not double the cap, and do not mint one deposit twice. Without `REDIS_URL` they stay in the process, which is right for one process only. Reading the code on 2026-12-19 shows what is still per process, so run one `api` replica until these are moved:
 
 | State | Where | Effect with several replicas |
 | --- | --- | --- |
-| Relayer daily and per-wallet counters, and the send queue that keeps nonces apart | in memory, `server/relay.ts` | Each replica enforces its own caps, and two replicas using one relayer wallet can reuse a nonce because sends are serialised inside one process only |
-| Followed bridge burns | in memory, `server/bridge-watch.ts` | A deposit is watched by one replica only |
+| Followed bridge burns | in memory, `server/bridge-watch.ts` | Each replica follows the burns the browser handed to it, and a restart forgets them (the browser hands them over again). A burn two replicas both hold is minted once |
 | Chat-model daily call count | per process, `AGENT_LLM_DAILY_CALLS` | The total can reach N times the setting |
 | API keys saved from the admin page | `DATA_DIR/secrets.json`, copied into one process's `process.env` (`server/secrets.ts`) | Other replicas do not see the change until they restart |
 
-Tracked as M1-8 and M2-5 in [implementation-tracker.md](implementation-tracker.md).
+The last two are tracked as M2-5 in [implementation-tracker.md](implementation-tracker.md).
 
 ## Networks
 

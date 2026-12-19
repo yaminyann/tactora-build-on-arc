@@ -38,7 +38,7 @@ KEEPER_ENABLED=true KEEPER_NETWORK=arc-testnet KEEPER_PRIVATE_KEY=<dedicated key
 | Contract build, sizes, tests | `forge build --sizes`, `forge test` (or `bun run contracts:build`, `bun run contracts:test`) |
 | Regenerate the contract ABI | `bun run scripts/gen-abi.ts` after any contract change |
 
-Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 1232 pass, 15 skip, 0 fail across 74 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
+Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 1301 pass, 20 skip, 0 fail across 75 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
 
 ## Docker and Coolify
 
@@ -166,6 +166,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `RELAYER_PRIVATE_KEY_ARC_TESTNET`, `RELAYER_PRIVATE_KEY_ARC` | none | One wallet per network, separate from the keeper and the owner, holding only gas money. `RELAYER_PRIVATE_KEY_FILE_<suffix>` reads it from a file |
 | `RELAY_ENABLED` | on | `false` turns gasless off everywhere |
 | `RELAY_DAILY_TX`, `RELAY_PER_WALLET_HOURLY` | `500`, `30` | Relayed transactions per network per UTC day, requests per trader per hour |
+| `RELAY_PER_IP_DAILY` | a tenth of `RELAY_DAILY_TX`, at least 5 | Relayed transactions per client network (an IPv4 address or an IPv6 /64) per UTC day: the day's limit cannot be used up from one place. Needs a right `TRUSTED_PROXY_HOPS` behind a proxy |
 | `RELAY_MIN_GAS_PRICE_GWEI` | `20` | Fee floor; Arc drops transactions priced below it |
 
 ### Keeper and indexer workers
@@ -354,7 +355,7 @@ Rules for replicas:
 
 - **Keeper and indexer**: up to two replicas per network (`KEEPER_REPLICAS=2`, `INDEXER_REPLICAS=2`) as leader plus hot standby. A replica above two adds nothing, because only the lock holder works.
 - **Keeper sharding** (`KEEPER_SHARD_COUNT`, `KEEPER_SHARD_INDEX`) is implemented inside the keeper, but under `server/worker.ts` every replica of a network competes for one lock named `keeper@<network>`, so shards cannot run as separate workers of one network today. Use a standby instead, or run shards as separate `ROLE=all` processes on different keys. Tracked as M1-4.
-- **API**: run one replica until the state listed under "State that is not shared between API replicas" in [architecture.md](architecture.md) is moved to Redis (M1-8, M2-5). The compose file and `AGENTS.md` still say the API is safe to scale: that is true for sessions, rate limits and cache, not for the relayer, bridge watch, model call counter and saved API keys.
+- **API**: sessions, rate limits, the response cache and the relayer (its counters, send turn and nonce, since M1-8) are shared through Redis, so those replicas agree. Run one replica until the rest of the state listed under "State that is not shared between API replicas" in [architecture.md](architecture.md) is moved to Redis (M2-5): the chat-model call counter, API keys saved from the admin page and the followed bridge burns are per process.
 - **Web**: stateless; more replicas are fine.
 
 Capacity worksheet:
@@ -408,6 +409,8 @@ Mainnet steps (owner wallet, contract deploy, timelocked config, env, verificati
 | Orders never fill | Keeper off, out of gas, unprofitable, or trigger not met | Admin System tab; fund the keeper; read the order's status text. Testnet: move the test price |
 | Keeper log says `no saved state used` and a start takes minutes on a busy contract | Redis is unreachable, the copy expired or was wiped, or it belongs to another contract or shard | Check Redis; the keeper reads the whole history once and then saves a new copy. Nothing is lost |
 | Keeper log says `were missing from the saved state` | The saved copy lacked open items (a bug, or the key was edited) | The keeper already serves them. Report it with the log line; delete the `keeper-state:*` key to start clean |
+| Gasless says "This network has used its share of gasless transactions today" | One client network (address) used `RELAY_PER_IP_DAILY` sent transactions today, or `TRUSTED_PROXY_HOPS` is too low and every visitor shares one address | Raise `RELAY_PER_IP_DAILY`, or fix `TRUSTED_PROXY_HOPS`. The trader's app already falls back to a normal wallet transaction |
+| Gasless says "The relayer is busy" (503) | Another replica holds the send turn for more than 20 s (a stuck RPC call), or Redis is slow | Check the RPC pool and Redis; the turn is released after 30 s by itself |
 | System shows "No worker reporting" | Worker container down, or it cannot reach Redis or Postgres | `docker compose logs keeper-mainnet` (or the other three workers) |
 | "Owner history needs the indexer" | `INDEXER_ENABLED` is not `true`, or still syncing | Enable it; check indexer lag |
 | Token list empty on mainnet | KyberSwap registry unreachable from the server | Check outbound HTTPS from the container |

@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { concat, encodeFunctionData, keccak256, numberToHex, pad, toBytes, type Address, type Hex } from 'viem'
 import { ARC_CCTP, encodeHook } from '../src/trading/cctp'
-import { bridgeReceiverFor, checkRelayBody, FORWARDABLE, forwarderAddressFor, Relayer, relayerKeyFor } from '../server/relay'
+import { bridgeReceiverFor, checkRelayBody, FORWARDABLE, forwarderAddressFor, Relayer, relayerKeyFor, type WriteRequest } from '../server/relay'
+import { MemoryRelayState, RedisRelayState } from '../server/relay-state'
+import { FakeRelayKv } from './fixtures/fake-relay-kv'
+import { fakeChain } from './fixtures/fake-relay-chain'
 import { ordersAbi } from '../src/trading/ordersAbi'
 
 const ORDERS = `0x${'a1'.repeat(20)}` as Address
@@ -309,5 +312,375 @@ describe('minting bridged USDC on Arc', () => {
     const second = await r.mint({ message: message(), attestation: att })
     expect(second.ok).toBe(false)
     if (!second.ok) expect(second.status).toBe(429)
+  })
+
+  describe('one burn is submitted once, however many ask', () => {
+    const replica = (kv: FakeRelayKv, chain: ReturnType<typeof fakeChain>, over: Record<string, string> = {}) =>
+      new Relayer('arc-testnet', { ...env, ...over }, { publicClient: chain.client as never, now: () => NOW * 1000, write: chain.write, state: new RedisRelayState('arc-testnet', kv, () => NOW * 1000, { pollMs: 2 }) })
+
+    test('the browser and the watcher (or two replicas) asking at once: one mints, the other is told it is under way', async () => {
+      const kv = new FakeRelayKv()
+      const chain = fakeChain({ simulateMs: 30 })
+      const [a, b] = [replica(kv, chain), replica(kv, chain)]
+      const out = await Promise.all([a.mint({ message: message(), attestation: att }), b.mint({ message: message(), attestation: att })])
+      expect(out.filter((o) => o.ok)).toHaveLength(1)
+      const other = out.find((o) => !o.ok)
+      expect(other && !other.ok && [other.status, other.message]).toEqual([429, 'This transfer is being minted right now. Check again in a moment.'])
+      expect(chain.sent).toHaveLength(1)
+      expect(kv.keys().filter((k) => k.includes(':claim:'))).toEqual([]) // let go once it was done
+    })
+
+    test('two different deposits are not in each other\'s way', async () => {
+      const kv = new FakeRelayKv()
+      const chain = fakeChain({ simulateMs: 20 })
+      const [a, b] = [replica(kv, chain), replica(kv, chain)]
+      const out = await Promise.all([a.mint({ message: message({ amount: 1_000_000n }), attestation: att }), b.mint({ message: message({ amount: 2_000_000n }), attestation: att })])
+      expect(out.every((o) => o.ok)).toBe(true)
+      expect(chain.sent.sort()).toEqual([0, 1])
+    })
+
+    test('a mint that fails lets go of the burn, so the next try is not told it is under way', async () => {
+      const kv = new FakeRelayKv()
+      const chain = fakeChain({ simulateFails: 'execution reverted' })
+      const a = replica(kv, chain)
+      const first = await a.mint({ message: message(), attestation: att })
+      const second = await a.mint({ message: message(), attestation: att })
+      expect([first.ok, second.ok]).toEqual([false, false])
+      if (!first.ok && !second.ok) expect([first.status, second.status]).toEqual([422, 422]) // not 429: the claim was let go
+    })
+
+    test('a burn that is being minted costs the trader nothing from their hourly share', async () => {
+      const kv = new FakeRelayKv()
+      const chain = fakeChain({ simulateMs: 30 })
+      const a = replica(kv, chain, { RELAY_PER_WALLET_HOURLY: '2' })
+      const b = replica(kv, chain, { RELAY_PER_WALLET_HOURLY: '2' })
+      const [first, second] = await Promise.all([a.mint({ message: message(), attestation: att }), b.mint({ message: message(), attestation: att })])
+      expect([first.ok, second.ok].filter(Boolean)).toHaveLength(1)
+      const third = await a.mint({ message: message({ amount: 3_000_000n }), attestation: att })
+      expect(third.ok).toBe(true) // two are allowed an hour: the first used one, the clash used none
+      const clash = [first, second].find((o) => !o.ok)
+      expect(clash && !clash.ok && clash.message).toMatch(/being minted/)
+    })
+
+    test('a mint counts against the day and the client network, like an order does', async () => {
+      const kv = new FakeRelayKv()
+      const chain = fakeChain()
+      const a = replica(kv, chain, { RELAY_PER_IP_DAILY: '1' })
+      expect((await a.mint({ message: message({ amount: 1_000_000n }), attestation: att }, { ip: '198.51.100.7' })).ok).toBe(true)
+      const second = await a.mint({ message: message({ amount: 2_000_000n }), attestation: att }, { ip: '198.51.100.7' })
+      expect(second.ok).toBe(false)
+      if (!second.ok) expect(second.status).toBe(429)
+      expect((await a.status()).usedToday).toBe(1)
+      // the server's own call for a deposit (the watcher) has no client address and is not held to a network's share
+      expect((await a.mint({ message: message({ amount: 3_000_000n }), attestation: att })).ok).toBe(true)
+    })
+  })
+})
+
+// ---------------------------------------------------------------- several API replicas on one relayer key
+
+describe('several API replicas on one relayer key', () => {
+  const env = { VITE_ORDERS_ADDRESS_ARC_TESTNET: ORDERS, VITE_FORWARDER_ADDRESS_ARC_TESTNET: FWD, RELAYER_PRIVATE_KEY_ARC_TESTNET: KEY }
+  const send = (i: number, over: Record<string, unknown> = {}) => good({ nonce: String(i), ...over })
+
+  const replica = (kv: FakeRelayKv, chain: ReturnType<typeof fakeChain>, over: Record<string, string> = {}, opts: { lockWaitMs?: number } = {}) =>
+    new Relayer('arc-testnet', { ...env, ...over }, { publicClient: chain.client as never, now: () => NOW * 1000, write: chain.write, state: new RedisRelayState('arc-testnet', kv, () => NOW * 1000, { pollMs: 2, ...opts }) })
+  const two = (over: Record<string, string> = {}, chainOpts: Parameters<typeof fakeChain>[0] = {}) => {
+    const kv = new FakeRelayKv()
+    const chain = fakeChain(chainOpts)
+    return { kv, chain, a: replica(kv, chain, over), b: replica(kv, chain, over) }
+  }
+
+  describe('the nonce', () => {
+    test('20 submits at once across two replicas: all are sent, with consecutive nonces and no nonce error', async () => {
+      const { chain, a, b } = two({}, { lag: true })
+      const out = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).submit(send(i))))
+      expect(out.filter((o) => o.ok)).toHaveLength(20)
+      expect(chain.rejected).toBe(0) // nobody had to be told to try again
+      expect([...chain.sent].sort((x, y) => x - y)).toEqual(Array.from({ length: 20 }, (_, i) => i))
+    })
+
+    test('the same 20 without shared state do collide, which is why it is shared', async () => {
+      const chain = fakeChain({ lag: true })
+      const alone = () => new Relayer('arc-testnet', env, { publicClient: chain.client as never, now: () => NOW * 1000, write: chain.write, state: new MemoryRelayState(() => NOW * 1000) })
+      const [a, b] = [alone(), alone()]
+      await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).submit(send(i))))
+      expect(chain.rejected).toBeGreaterThan(0)
+    })
+
+    test('a node that is a moment behind does not make a replica reuse a nonce', async () => {
+      const { chain, a, b } = two({}, { lag: true })
+      for (let i = 0; i < 6; i++) expect((await (i % 2 ? a : b).submit(send(i))).ok).toBe(true)
+      expect(chain.rejected).toBe(0)
+      expect(chain.sent).toEqual([0, 1, 2, 3, 4, 5])
+    })
+
+    test('a nonce error from the node is retried with the next nonce, and the transaction is counted once', async () => {
+      const chain = fakeChain()
+      const seen: number[] = []
+      let first = true
+      const r = new Relayer('arc-testnet', env, {
+        publicClient: chain.client as never,
+        now: () => NOW * 1000,
+        state: new MemoryRelayState(() => NOW * 1000),
+        write: async (w) => {
+          seen.push(w.nonce)
+          if (first) {
+            first = false
+            throw new Error('nonce too low')
+          }
+          return chain.write(w)
+        },
+      })
+      const out = await r.submit(send(1))
+      expect(out.ok).toBe(true)
+      expect(seen).toEqual([0, 1])
+      expect((await r.status()).usedToday).toBe(1)
+    })
+
+    test('three nonce errors in a row end in a failure that costs nothing', async () => {
+      const chain = fakeChain()
+      let calls = 0
+      const r = new Relayer('arc-testnet', env, {
+        publicClient: chain.client as never,
+        now: () => NOW * 1000,
+        state: new MemoryRelayState(() => NOW * 1000),
+        write: async () => {
+          calls += 1
+          throw new Error('nonce too low')
+        },
+      })
+      const out = await r.submit(send(1), { ip: '203.0.113.5' })
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.status).toBe(502)
+      expect(calls).toBe(3)
+      expect((await r.status()).usedToday).toBe(0)
+    })
+
+    test('any other send error is not retried', async () => {
+      let calls = 0
+      const r = new Relayer('arc-testnet', env, {
+        publicClient: fakeChain().client as never,
+        now: () => NOW * 1000,
+        state: new MemoryRelayState(() => NOW * 1000),
+        write: async () => {
+          calls += 1
+          throw new Error('insufficient funds for gas')
+        },
+      })
+      expect((await r.submit(send(1))).ok).toBe(false)
+      expect(calls).toBe(1)
+    })
+
+    test('the fee floor and a margin on the gas estimate reach the node', async () => {
+      const seen: WriteRequest[] = []
+      const chain = fakeChain()
+      const r = new Relayer('arc-testnet', { ...env, RELAY_MIN_GAS_PRICE_GWEI: '50' }, { publicClient: chain.client as never, now: () => NOW * 1000, state: new MemoryRelayState(), write: async (w) => (seen.push(w), chain.write(w)) })
+      await r.submit(send(1))
+      expect(seen[0].gas).toBe(130_000n) // 100,000 estimated, plus 30%
+      expect(seen[0].fees.maxFeePerGas).toBe(50_000_000_000n) // the estimate (30 gwei) is under the floor
+      expect(seen[0].address).toBe(FWD)
+      expect(seen[0].functionName).toBe('execute')
+    })
+  })
+
+  describe('the send turn', () => {
+    test('waiting for a receipt does not hold the turn: the next send goes while the last one confirms', async () => {
+      const { chain, a, b } = two({}, { receiptMs: 40 })
+      await Promise.all(Array.from({ length: 6 }, (_, i) => (i % 2 ? a : b).submit(send(i))))
+      expect(chain.receipts.most).toBeGreaterThan(1)
+      expect(chain.sent).toHaveLength(6)
+    })
+
+    test('a turn that does not come in time is a busy answer, and nothing is used up', async () => {
+      const kv = new FakeRelayKv()
+      const chain = fakeChain()
+      kv.seed('tactora:relay:arc-testnet:send-lock', 'someone-slow', 60_000)
+      const r = replica(kv, chain, { RELAY_PER_IP_DAILY: '1' }, { lockWaitMs: 30 })
+      const out = await r.submit(send(1), { ip: '203.0.113.5' })
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect([out.status, out.message]).toEqual([503, 'The relayer is busy with other requests. Try again in a moment, or send it from your own wallet.'])
+      expect((await r.status()).usedToday).toBe(0)
+      expect(chain.writes).toBe(0)
+      // the network's share was given back: once the turn is free, the same client goes through
+      kv.seed('tactora:relay:arc-testnet:send-lock', 'x', 1)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect((await r.submit(send(2), { ip: '203.0.113.5' })).ok).toBe(true)
+    })
+
+    test('with Redis not answering, sending goes on from this process', async () => {
+      const { kv, chain, a } = two({}, { lag: true })
+      kv.down = true
+      for (let i = 0; i < 4; i++) expect((await a.submit(send(i))).ok).toBe(true)
+      expect(chain.sent).toEqual([0, 1, 2, 3])
+      expect(chain.rejected).toBe(0)
+    })
+  })
+
+  describe('the daily limit', () => {
+    test('is the limit, not a multiple of it: 20 at once across two replicas, 5 allowed, exactly 5 sent', async () => {
+      const { chain, a, b } = two({ RELAY_DAILY_TX: '5' })
+      const out = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).submit(send(i))))
+      expect(out.filter((o) => o.ok)).toHaveLength(5)
+      const refused = out.filter((o) => !o.ok)
+      expect(refused).toHaveLength(15)
+      for (const o of refused) if (!o.ok) expect([o.status, o.message]).toEqual([503, 'The daily limit of gasless transactions is used up. Send it yourself instead.'])
+      expect(chain.sent).toHaveLength(5)
+    })
+
+    test('either replica reports what both have used, and says when it is used up', async () => {
+      const { a, b } = two({ RELAY_DAILY_TX: '3' })
+      for (let i = 0; i < 3; i++) await a.submit(send(i))
+      const st = await b.status()
+      expect(st.usedToday).toBe(3)
+      expect(st.enabled).toBe(false)
+      expect(st.reason).toMatch(/daily limit/)
+      expect(st.mint.enabled).toBe(false)
+    })
+
+    test('a transaction that was not sent gives its place back', async () => {
+      const chain = fakeChain()
+      let fail = true
+      const r = new Relayer('arc-testnet', { ...env, RELAY_DAILY_TX: '1' }, {
+        publicClient: chain.client as never,
+        now: () => NOW * 1000,
+        state: new MemoryRelayState(() => NOW * 1000),
+        write: async (w) => {
+          if (fail) throw new Error('rpc down')
+          return chain.write(w)
+        },
+      })
+      expect((await r.submit(send(1))).ok).toBe(false)
+      expect((await r.status()).usedToday).toBe(0)
+      fail = false
+      expect((await r.submit(send(2))).ok).toBe(true)
+      expect((await r.status()).usedToday).toBe(1)
+    })
+
+    test('a request the chain would refuse takes nothing from the day', async () => {
+      const kv = new FakeRelayKv()
+      const r = replica(kv, fakeChain({ simulateFails: 'execution reverted' }), { RELAY_DAILY_TX: '1' })
+      for (let i = 0; i < 3; i++) {
+        const out = await r.submit(send(i))
+        if (!out.ok) expect(out.status).toBe(422)
+      }
+      expect((await r.status()).usedToday).toBe(0)
+    })
+
+    test('a new UTC day starts at zero', async () => {
+      let now = NOW * 1000
+      const chain = fakeChain()
+      const r = new Relayer('arc-testnet', { ...env, RELAY_DAILY_TX: '1' }, { publicClient: chain.client as never, now: () => now, write: chain.write, state: new MemoryRelayState(() => now) })
+      expect((await r.submit(send(1))).ok).toBe(true)
+      expect((await r.submit(send(2))).ok).toBe(false)
+      now += 86_400_000
+      expect((await r.submit(send(3, { deadline: String(NOW + 87_000) }))).ok).toBe(true)
+    })
+
+    test('a trader\'s hourly share is shared too: two replicas cannot give them twice the number', async () => {
+      const { a, b } = two({ RELAY_PER_WALLET_HOURLY: '3' })
+      const out = await Promise.all(Array.from({ length: 8 }, (_, i) => (i % 2 ? a : b).submit(send(i))))
+      expect(out.filter((o) => o.ok)).toHaveLength(3)
+      const refused = out.filter((o) => !o.ok)
+      for (const o of refused) if (!o.ok) expect(o.status).toBe(429)
+    })
+  })
+
+  describe('the share of one client network', () => {
+    test('one network gets a tenth of the day by default; the rest of the day stays for others', async () => {
+      const { chain, a, b } = two({ RELAY_DAILY_TX: '100' })
+      const out = []
+      for (let i = 0; i < 15; i++) out.push(await (i % 2 ? a : b).submit(send(i), { ip: '203.0.113.9' }))
+      expect(out.filter((o) => o.ok)).toHaveLength(10)
+      for (const o of out.filter((x) => !x.ok)) if (!o.ok) expect([o.status, o.message]).toEqual([429, 'This network has used its share of gasless transactions today. Send it yourself, or try again tomorrow.'])
+      expect((await a.submit(send(99), { ip: '203.0.113.10' })).ok).toBe(true) // another network is not affected
+      expect(chain.sent).toHaveLength(11)
+      expect((await b.status()).usedToday).toBe(11) // the refused ones took nothing from the day
+    })
+
+    test('the share is a tenth of the cap, never less than five, and can be set', async () => {
+      const take = async (over: Record<string, string>) => {
+        const { a } = two(over)
+        let ok = 0
+        for (let i = 0; i < 60; i++) if ((await a.submit(send(i), { ip: '203.0.113.9' })).ok) ok += 1
+        return ok
+      }
+      expect(await take({ RELAY_DAILY_TX: '200' })).toBe(20)
+      expect(await take({ RELAY_DAILY_TX: '20' })).toBe(5)
+      expect(await take({ RELAY_DAILY_TX: '200', RELAY_PER_IP_DAILY: '7' })).toBe(7)
+      expect(await take({ RELAY_DAILY_TX: '200', RELAY_PER_IP_DAILY: 'lots' })).toBe(20) // not a number: the default
+    })
+
+    test('the two replicas count one network together', async () => {
+      const { chain, a, b } = two({ RELAY_PER_IP_DAILY: '4' })
+      const out = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? a : b).submit(send(i), { ip: '198.51.100.20' })))
+      expect(out.filter((o) => o.ok)).toHaveLength(4)
+      expect(chain.sent).toHaveLength(4)
+    })
+
+    test('an IPv6 address counts as its /64, and an IPv4-mapped one as its IPv4 address', async () => {
+      const { a } = two({ RELAY_PER_IP_DAILY: '1' })
+      expect((await a.submit(send(1), { ip: '2001:db8:1:2::1' })).ok).toBe(true)
+      expect((await a.submit(send(2), { ip: '2001:db8:1:2:aaaa:bbbb:cccc:5' })).ok).toBe(false) // same /64
+      expect((await a.submit(send(3), { ip: '2001:db8:1:3::1' })).ok).toBe(true) // another /64
+      expect((await a.submit(send(4), { ip: '203.0.113.7' })).ok).toBe(true)
+      expect((await a.submit(send(5), { ip: '::ffff:203.0.113.7' })).ok).toBe(false) // the same client over IPv6
+    })
+
+    test('the server\'s own calls have no client address and are held only to the day', async () => {
+      const { chain, a } = two({ RELAY_PER_IP_DAILY: '1' })
+      for (let i = 0; i < 4; i++) expect((await a.submit(send(i))).ok).toBe(true)
+      expect(chain.sent).toHaveLength(4)
+    })
+
+    test('a send that failed gives the network its place back', async () => {
+      const chain = fakeChain()
+      let fail = true
+      const r = new Relayer('arc-testnet', { ...env, RELAY_PER_IP_DAILY: '1' }, {
+        publicClient: chain.client as never,
+        now: () => NOW * 1000,
+        state: new MemoryRelayState(() => NOW * 1000),
+        write: async (w) => {
+          if (fail) throw new Error('rpc down')
+          return chain.write(w)
+        },
+      })
+      expect((await r.submit(send(1), { ip: '203.0.113.5' })).ok).toBe(false)
+      fail = false
+      expect((await r.submit(send(2), { ip: '203.0.113.5' })).ok).toBe(true)
+    })
+
+    test('a request the chain would refuse does not use the network\'s share', async () => {
+      const sim = { fails: true }
+      const chain = fakeChain()
+      const client = { ...chain.client, estimateContractGas: async () => { if (sim.fails) throw new Error('execution reverted'); return 100_000n } }
+      const r = new Relayer('arc-testnet', { ...env, RELAY_PER_IP_DAILY: '1' }, { publicClient: client as never, now: () => NOW * 1000, write: chain.write, state: new MemoryRelayState(() => NOW * 1000) })
+      for (let i = 0; i < 3; i++) expect((await r.submit(send(i), { ip: '203.0.113.5' })).ok).toBe(false)
+      sim.fails = false
+      expect((await r.submit(send(9), { ip: '203.0.113.5' })).ok).toBe(true)
+    })
+
+    test('when the day runs out while a network\'s share was being taken, the share goes back', async () => {
+      const kv = new FakeRelayKv()
+      const chain = fakeChain()
+      const a = replica(kv, chain, { RELAY_DAILY_TX: '1', RELAY_PER_IP_DAILY: '3' })
+      const b = replica(kv, chain, { RELAY_DAILY_TX: '1', RELAY_PER_IP_DAILY: '3' })
+      const out = await Promise.all([a.submit(send(1), { ip: '203.0.113.1' }), b.submit(send(2), { ip: '203.0.113.2' })])
+      expect(out.filter((o) => o.ok)).toHaveLength(1)
+      const day = new Date(NOW * 1000).toISOString().slice(0, 10)
+      const state = new RedisRelayState('arc-testnet', kv)
+      const held = [await state.count('ip-day', `${day}:203.0.113.1`), await state.count('ip-day', `${day}:203.0.113.2`)]
+      expect(held.sort()).toEqual([0, 1]) // only the one that was sent holds a place
+    })
+
+    test('a network at its limit does not use up the day, even when it keeps asking', async () => {
+      const { a, b } = two({ RELAY_DAILY_TX: '20', RELAY_PER_IP_DAILY: '2' })
+      for (let i = 0; i < 10; i++) await (i % 2 ? a : b).submit(send(i), { ip: '203.0.113.5' })
+      expect((await a.status()).usedToday).toBe(2)
+      // other networks still have the other 18
+      let ok = 0
+      for (let i = 0; i < 18; i++) if ((await a.submit(send(100 + i), { ip: `198.51.100.${i + 1}` })).ok) ok += 1
+      expect(ok).toBe(18)
+    })
   })
 })
