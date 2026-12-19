@@ -18,6 +18,7 @@ import { bridgeReceiverAbi } from '../../src/trading/bridgeReceiverAbi'
 const looseReceiverAbi: Abi = bridgeReceiverAbi
 import { ARC_CCTP } from '../../src/trading/cctp'
 import { bridgeReceiverFor, forwarderAddressFor, relayerKeyFor } from '../../server/relay'
+import { checkAllowedOrigins } from './origins'
 
 const file = process.argv[2]
 if (!file) {
@@ -63,7 +64,13 @@ else ok(`${admins.length} platform admin wallet(s)`)
 
 if (env.INDEXER_ENABLED !== 'true') warn('INDEXER_ENABLED is not true: the admin page cannot list tokens, routers or queued changes')
 if ((env.TRUSTED_PROXY_HOPS ?? '') === '0') warn('TRUSTED_PROXY_HOPS=0 makes every user share one rate-limit bucket behind the proxy; use 2')
-if (!env.ALLOWED_ORIGINS) warn('ALLOWED_ORIGINS is empty: any website can call your quote service')
+// Mainnet is live when it has an order contract or the app opens on it. From then on a missing or wrong ALLOWED_ORIGINS is a FAIL.
+const mainnetLive = Boolean(ordersAddressFor('arc', env)) || defaultNet === 'arc'
+for (const f of checkAllowedOrigins(env.ALLOWED_ORIGINS, { mainnetLive, admins: admins.length })) {
+  if (f.level === 'ok') ok(f.message)
+  else if (f.level === 'warn') warn(f.message)
+  else bad(f.message)
+}
 
 // --- fee
 const fee = parsePlatformFee(env)

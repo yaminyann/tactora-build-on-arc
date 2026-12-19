@@ -89,7 +89,7 @@ Fill in by hand:
 
 - `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET`
 - `PLATFORM_ADMIN_ADDRESSES` (admins plus the owner)
-- `ALLOWED_ORIGINS` (your public URL)
+- `ALLOWED_ORIGINS` (your public origin, scheme and host only, for example `https://tactora.xyz`; the preflight fails on it once mainnet is configured if it is empty, has a path or a default port, or is plain http)
 - `RPC_URL_Arc`, `VITE_RPC_URL_ARC` (your own provider, with a second URL after a comma for failover)
 - `KEEPER_WS_URL_ARC` (WebSocket RPC) if your provider offers one
 - `PLATFORM_FEE_BPS` and `PLATFORM_FEE_RECIPIENT` if you want a swap fee (together; max 100)
