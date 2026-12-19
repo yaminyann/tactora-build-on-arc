@@ -38,7 +38,7 @@ KEEPER_ENABLED=true KEEPER_NETWORK=arc-testnet KEEPER_PRIVATE_KEY=<dedicated key
 | Contract build, sizes, tests | `forge build --sizes`, `forge test` (or `bun run contracts:build`, `bun run contracts:test`) |
 | Regenerate the contract ABI | `bun run scripts/gen-abi.ts` after any contract change |
 
-Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 909 pass, 14 skip, 0 fail across 63 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
+Result on 2026-12-19: typecheck and `oxlint` clean, `bun test` 950 pass, 14 skip, 0 fail across 64 files, `forge test` 277 passed in 16 suites. [testing.md](testing.md) lists the suites.
 
 ## Docker and Coolify
 

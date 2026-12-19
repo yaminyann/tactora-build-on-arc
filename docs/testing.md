@@ -90,6 +90,12 @@ The app is checked with `tsc` and type-aware oxlint. Server and tests use Bun ty
 
 `tests/server.integration.test.ts` starts the real backend as a child process (no providers, keeper or indexer, so no network) and checks the abuse controls end to end: rotating `x-forwarded-for` cannot bypass the rate limit, `/metrics` needs the operator token, public `/health` hides the keeper address, and `POST /swaps` needs a running indexer.
 
+## Keeper and watchdog tests
+
+`tests/keeper-tick.test.ts` drives the keeper's `tick()` (`server/keeper.ts`) against a fake chain and a fake quote source, so nothing touches a network or a key. It covers discovery (new ids, a failed read retried, shards, finished orders dropped, settings and balance read once), execution (sell, buy, DCA with the protocol and flat fee taken off the quoted amount, a reverted transaction, a refused send), items that cannot be filled (a simulation that reverts and its doubling backoff, no quote, a target the owner has not allowlisted, a fallback to the second provider, fees that would not cover gas, one unreadable order, expired orders, trailing and stop-limit maintenance, no swap provider, the per-pass cap), the keeper allowlist, `executeMany` (batching, one member skipped, fallback to single sends, batch size, v1 detection), item claims between keepers, the standby grace period, and the start-up refusals (off, no contract address, no key). The tick takes its quote source from `Ctx.quotes`, which defaults to the process-wide gateway. Breaking the nonce, the claims, the standby gate, the allowlist block, the gas padding or the failed-simulation backoff makes these tests fail.
+
+`tests/watchdog.test.ts` covers the alert rules with an injected clock and a fake webhook (hold times, one message per condition, the recovery message, a Redis outage leaving worker alerts as they are, a crash loop counted from the leader only). Not covered by any automated test: `server/worker.ts`, `server/indexer/runtime.ts` and the keeper's `startKeeper` loop (supervision, stall exit, event wake), and the alert path against a real Redis, which was checked by hand (see M1-1 in [implementation-tracker.md](implementation-tracker.md)).
+
 ## Load test
 
 `scripts/load-test.ts` simulates many wallets asking for prices on a few pairs and reports throughput, latency percentiles, rate-limit hits, cache hit ratio and which provider answered. Start the backend with a high `RATE_LIMIT_SCALE` (every simulated wallet shares one IP), then:
