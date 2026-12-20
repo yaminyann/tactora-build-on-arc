@@ -5,7 +5,8 @@ import { useSettings } from '@/trading/settings'
 
 /*
  * A brand film (public/brand/video, built by scripts/brand/video/build-video.ts) as a silent, looping, decorative background.
- * `autoplay muted loop playsInline` is what lets it start by itself on a phone. It stands still on its poster when motion is
+ * `autoplay muted loop playsInline` is what lets it start by itself on a phone. A film that is not `priority` (not the first thing on
+ * the page) loads nothing until it scrolls into view. It stands still on its poster when motion is
  * reduced or off (Settings > Motion, or the device asking for less), and it pauses while it is scrolled out of view.
  */
 
@@ -40,12 +41,12 @@ export function BrandVideo({ id, className, priority = false }: { id: FilmId; cl
       poster={poster}
       width={film.w}
       height={film.h}
-      autoPlay
+      autoPlay={priority}
       muted
       loop
       playsInline
       disablePictureInPicture
-      preload={priority ? 'auto' : 'metadata'}
+      preload={priority ? 'auto' : 'none'}
       aria-hidden="true"
       tabIndex={-1}
       className={clsx('pointer-events-none select-none', className)}

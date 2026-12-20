@@ -1,35 +1,40 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { clsx } from 'clsx'
-import { ArrowLeftRight, ArrowRight, BookOpen, Bot, Braces, Cpu, ExternalLink, Fingerprint, LayoutDashboard, Package, Workflow, type LucideIcon } from 'lucide-react'
+import { faArrowRight, faArrowUpRightFromSquare } from '@fortawesome/free-solid-svg-icons'
 import { BRAND } from '@/brand'
 import { buildAddressExplorerUrl } from '@/onchain-facts'
+import { pagePath } from '@/lib/route'
 import { NETWORKS } from '@/trading/networks'
-import { useSettings } from '@/trading/settings'
+import { useSettings, type Page } from '@/trading/settings'
 import { setAgentPrefill } from '@/trading/agent/prefill'
 import { parseCommand } from '@/trading/agent/parser'
-import { interpretChat, type ChatContext } from '@/trading/agent/chat'
+import { interpretChat, refineStrict, type ChatContext } from '@/trading/agent/chat'
 import { describeIntent } from '@/trading/agent/summary'
 import { fetchCandles, fetchStats, priceDecimals } from '@/trading/market'
 import { shortAddr } from '@/trading/format'
 import { useBackendHealth } from '@/trading/hooks'
+import { BrandVideo } from './BrandVideo'
+import { Icon } from './Icon'
 import { TokenBase } from './TokenIcon'
 import { Badge } from './ui'
 import { Reveal } from './motion'
 
 /*
- * A short page that shows the product instead of describing it. Only live or plain facts: prices come from a public
- * market feed, the proposal card runs the real command parser in the browser, and the contract links are read from
- * the chain config. No user counts, volume, partners, testimonials or audit claims. The page says what is not done.
- * Colours are the brand kit palette (src/brand/palette.ts): indigo primary, light periwinkle text on dark, deep indigo ink.
- * Liquidity Hub is not live: its section says so and shows no figures.
+ * The landing page, set as an editorial page: large type, hairline rules instead of boxes, one indigo accent, and the
+ * brand films (public/brand/video) where a section wants atmosphere. Only live or plain facts: prices come from a public
+ * market feed, the proposal runs the real command parser in the browser, and the contract links are read from the chain
+ * config. No user counts, volume, partners, testimonials or audit claims. Liquidity Hub is not live: its section says so
+ * and shows no figures. The page background is the app wash; nothing here repaints it.
+ *
+ * Text on the wash uses ink at 70 to 75 percent (not the muted token, which is a little light on the wash), and flips
+ * with the theme. The deep bands keep their colour in both themes.
  */
 
-const INK = '#0A0A29'
-const PRIMARY = '#5131FA'
-const ON_DARK = '#9DB4FF'
-
 const wrap = 'mx-auto w-full max-w-[1320px]'
+const h2 = 'text-4xl font-medium leading-[1.04] tracking-tight sm:text-5xl lg:text-6xl'
+const lead = 'text-lg leading-relaxed text-ink/75 sm:text-xl'
+const cta = 'press inline-flex min-h-[52px] items-center justify-center gap-2.5 rounded-2xl bg-tactora-indigo px-7 text-[15px] font-semibold text-white hover:bg-tactora-indigo-600'
 
 // ---------- the agent reading (real parser, real chat rules) ----------
 
@@ -44,11 +49,21 @@ type Reading = { kind: 'proposal'; command: string; label: string; fields: [stri
 function read(text: string, ethPrice: number | null): Reading | null {
   const t = text.trim()
   if (!t) return null
+  // A trigger like "drops 5%" is worked out from the live price. Without it the fixed rules would quietly read the sentence as a market order, so say so instead.
+  if (ethPrice === null && /\b(drops?|falls?|dips?|rises?|jumps?|above|below|reaches|hits)\b|%/i.test(t)) return { kind: 'ask', text: 'The agent works out a trigger price from the live ETH price, which has not arrived yet. It will appear in a moment.' }
+  const ctx: ChatContext = { tokens: TOKENS, quote: 'USDC', connected: false, holdings: [], prices: ethPrice ? { ETH: ethPrice } : {}, freeQuote: 0, protectedSymbols: [], activeDca: 0 }
   const strict = parseCommand(t)
   let command = t
   let parsed = strict
-  if (!strict.ok) {
-    const ctx: ChatContext = { tokens: TOKENS, quote: 'USDC', connected: false, holdings: [], prices: ethPrice ? { ETH: ethPrice } : {}, freeQuote: 0, protectedSymbols: [], activeDca: 0 }
+  if (strict.ok) {
+    // "Buy 100 of ETH when it drops 5%" is a plain swap to the strict grammar, which drops the condition. The Agent reads the whole sentence, so this does too.
+    const fuller = refineStrict(t, strict.intent, ctx)
+    if (fuller?.kind === 'reply') return { kind: 'ask', text: fuller.text }
+    if (fuller?.kind === 'command') {
+      command = fuller.command
+      parsed = parseCommand(fuller.command)
+    }
+  } else {
     const chat = interpretChat(t, ctx)
     if (chat.kind === 'reply') return { kind: 'ask', text: chat.text }
     if (chat.kind !== 'command') return { kind: 'error', text: `${strict.error}${strict.example ? ` Example: ${strict.example}` : ''}` }
@@ -65,305 +80,257 @@ function useStats(product: string) {
   return useQuery({ queryKey: ['landing-stats', product], queryFn: () => fetchStats(product), refetchInterval: 60_000, staleTime: 30_000, retry: 1 })
 }
 
-// ---------- hero art: stacked cards, built from the live reading ----------
+// ---------- hero ----------
 
-function HeroArt({ reading, onOpen }: { reading: Reading | null; onOpen: () => void }) {
-  const proposal = reading?.kind === 'proposal' ? reading : null
-  // The first field that names an amount is the headline number; the rest are shown small.
-  const main = proposal?.fields.find(([k]) => /spend|amount|sell|buy|size/i.test(k)) ?? proposal?.fields[0]
-  const rest = proposal ? proposal.fields.filter((f) => f !== main).slice(0, 3) : []
+/** What the agent made of the sentence. It is the real parser's answer; nothing is sent from here. */
+function ReadingOut({ reading, onOpen }: { reading: Reading | null; onOpen: () => void }) {
   return (
-    <div className="relative mx-auto h-[430px] w-full max-w-[540px] sm:h-[480px]" aria-label="How the agent reads your prompt">
-      {/* back sheet */}
-      <div className="absolute left-[8%] top-[6%] h-[74%] w-[62%] rotate-[9deg] rounded-[34px] bg-white/60 ring-1 ring-white/80 backdrop-blur" aria-hidden="true" />
-      {/* indigo tab with the coins the terminal starts with */}
-      <div className="absolute right-0 top-[12%] h-[66%] w-[34%] rotate-[5deg] rounded-[30px]" style={{ background: PRIMARY }} aria-hidden="true">
-        <span className="absolute left-[24%] top-[5%] h-[90%] w-px bg-black/60" />
-        <span className="absolute left-[34%] top-[5%] h-[90%] w-px bg-black/60" />
-        <div className="absolute right-[12%] top-1/2 flex -translate-y-1/2 flex-col gap-4">
-          {['BTC', 'ETH', 'SOL'].map((s) => (
-            <span key={s} className="grid h-11 w-11 place-items-center rounded-full bg-white shadow-md">
-              <TokenBase token={{ symbol: s }} size={26} />
-            </span>
-          ))}
-        </div>
-      </div>
-      {/* white strip under the card */}
-      <div className="absolute left-[1%] top-[62%] z-10 w-[66%] -rotate-[5deg] rounded-[26px] bg-white p-4 pt-16 shadow-[0_30px_60px_-30px_rgba(40,20,120,0.5)]">
-        <p className="text-xs text-[#686876]">{proposal ? 'Proposal, nothing sent' : 'Waiting for a strategy'}</p>
-        <button type="button" onClick={onOpen} className="press mt-2 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl text-sm font-semibold text-white" style={{ background: PRIMARY }}>
-          Review it in the Agent <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-      {/* the card */}
-      <div className="absolute left-0 top-[6%] z-20 w-[66%] -rotate-[5deg] rounded-[30px] p-5 text-white shadow-[0_40px_80px_-30px_rgba(20,10,80,0.8)]" style={{ background: INK }}>
-        <div className="flex items-center justify-between text-xs text-white/60">
-          <span>{proposal ? proposal.label : 'Agent'}</span>
-          <span aria-hidden="true">ETH / USDC</span>
-        </div>
-        <div className="mt-4 grid place-items-center">
-          <span className="grid h-[76px] w-[76px] place-items-center rounded-full" style={{ background: 'rgba(157,180,255,0.16)' }}>
-            <TokenBase token={{ symbol: 'ETH' }} size={44} />
-          </span>
-        </div>
-        <div className="mt-3 text-center">
-          {reading?.kind === 'ask' || reading?.kind === 'error' ? (
-            <p className="mx-auto max-w-[16rem] text-sm leading-snug text-white/70">{reading.text}</p>
-          ) : (
-            <p className="num break-words text-[34px] font-medium leading-none tracking-tight sm:text-[40px]" style={{ color: ON_DARK }}>
-              {main ? main[1] : '...'}
-            </p>
-          )}
-          {main && <p className="mt-1 text-[11px] text-white/50">{main[0]}</p>}
-        </div>
-        {rest.length > 0 && (
-          <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
-            {rest.map(([k, v]) => (
-              <div key={k} className="min-w-0 rounded-xl bg-white/[0.07] px-1.5 py-2">
-                <dt className="truncate text-[10px] text-white/50">{k}</dt>
-                <dd className="num mt-0.5 truncate text-[11px] font-semibold">{v}</dd>
+    <div className="mt-6 min-h-[196px] border-t border-white/15 pt-5" aria-live="polite">
+      {reading?.kind === 'proposal' ? (
+        <>
+          <p className="flex items-baseline justify-between gap-4">
+            <span className="text-xl font-medium">{reading.label}</span>
+            <span className="shrink-0 text-xs text-white/65">Proposal, nothing sent</span>
+          </p>
+          <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+            {reading.fields.slice(0, 4).map(([k, v]) => (
+              <div key={k} className="min-w-0 border-b border-white/10 pb-2">
+                <dt className="text-white/65">{k}</dt>
+                <dd className="num mt-0.5 truncate font-medium" title={v}>
+                  {v}
+                </dd>
               </div>
             ))}
           </dl>
-        )}
-      </div>
+          <button type="button" onClick={onOpen} className="mt-4 inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold underline underline-offset-4 hover:text-white/80">
+            Review it in the Agent <Icon icon={faArrowRight} className="text-xs" />
+          </button>
+        </>
+      ) : reading ? (
+        <p className="max-w-md text-sm leading-relaxed text-white/80">{reading.text}</p>
+      ) : (
+        <p className="text-sm text-white/65">Type an order above and the agent shows what it understood.</p>
+      )}
     </div>
   )
 }
 
-function Hero({ onTrade, onAgent, onOpenAgent }: { onTrade: () => void; onAgent: () => void; onOpenAgent: (t: string) => void }) {
+function Hero({ onTrade, onOpenAgent }: { onTrade: () => void; onOpenAgent: (t: string) => void }) {
   const eth = useStats('ETH-USD')
   const price = eth.data?.last ?? null
   const [text, setText] = useState(SAMPLES[0])
   const reading = useMemo(() => read(text, price), [text, price])
   return (
-    <section className={clsx(wrap, 'pt-6 sm:pt-10 lg:pt-14')}>
-      <div className="grid items-center gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-6">
-        <div className="min-w-0">
-          <h1 className="text-[2.6rem] font-medium leading-[1.06] tracking-tight sm:text-6xl lg:text-[4.4rem]">
-            Trade on Arc
-            <br />
-            with an{' '}
-            <span className="relative inline-block whitespace-nowrap px-3" style={{ color: PRIMARY }}>
-              AI agent
-              <svg viewBox="0 0 300 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
-                <ellipse cx="150" cy="50" rx="146" ry="46" fill="none" stroke={PRIMARY} strokeWidth="2" vectorEffect="non-scaling-stroke" />
-              </svg>
-            </span>
-          </h1>
-          <p className="mt-6 text-lg text-mute sm:text-xl">Describe it, review it, approve it in your wallet.</p>
+    <section className={clsx(wrap, 'pt-6 sm:pt-12 lg:pt-16')}>
+      <div className="grid items-end gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-12">
+        <h1 className="text-[2.9rem] font-medium leading-[1.02] tracking-tight sm:text-7xl lg:text-[5.6rem]">
+          Trade on Arc
+          <br />
+          with an <span className="text-brand">AI agent</span>.
+        </h1>
+        <div className="lg:pb-3">
+          <p className={lead}>Describe a strategy in plain words. The agent turns it into one proposal you can read, and your wallet signs it.</p>
+          <div className="mt-6 flex flex-wrap items-center gap-x-7 gap-y-3">
+            <button type="button" onClick={onTrade} className={cta}>
+              Open the terminal
+            </button>
+            <a href={pagePath('agent')} className="inline-flex min-h-[44px] items-center text-[15px] font-semibold underline underline-offset-4 hover:text-brand">
+              Open the Agent
+            </a>
+          </div>
+        </div>
+      </div>
 
+      <div className="relative isolate mt-10 overflow-hidden rounded-[32px] bg-tactora-deep text-white sm:mt-14">
+        <BrandVideo id="hero-loop" priority className="absolute inset-0 -z-20 h-full w-full object-cover object-[80%_center]" />
+        <div className="absolute inset-0 -z-10 bg-gradient-to-r from-tactora-deep via-tactora-deep/85 to-tactora-deep/50 lg:via-tactora-deep/50 lg:to-transparent" aria-hidden="true" />
+        <div className="p-6 sm:p-10 lg:max-w-[52%] lg:p-12">
           <form
-            className="mt-6 flex max-w-xl flex-col gap-2 sm:mt-8 sm:flex-row"
             onSubmit={(e) => {
               e.preventDefault()
               onOpenAgent(text)
             }}
           >
-            <label htmlFor="hero-prompt" className="sr-only">
+            <label htmlFor="hero-prompt" className="text-sm text-white/75">
               Tell the agent what you want
             </label>
-            <input
-              id="hero-prompt"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              className="min-h-[56px] min-w-0 flex-1 rounded-full bg-panel px-5 text-[15px] text-ink shadow-card placeholder:text-mute"
-              placeholder="Buy $100 worth of ETH when the price drops 5%"
-              autoComplete="off"
-            />
-            <button type="submit" className="press min-h-[56px] rounded-full px-7 text-[15px] font-semibold text-white" style={{ background: PRIMARY }}>
-              Try it
-            </button>
+            <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
+              <input
+                id="hero-prompt"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                className="min-h-[56px] min-w-0 flex-1 rounded-2xl bg-white/10 px-5 text-[15px] text-white ring-1 ring-white/20 placeholder:text-white/50"
+                placeholder="Buy $100 worth of ETH when the price drops 5%"
+                autoComplete="off"
+              />
+              <button type="submit" className="press min-h-[56px] rounded-2xl bg-white px-6 text-[15px] font-semibold text-tactora-deep hover:bg-white/90">
+                Show the proposal
+              </button>
+            </div>
           </form>
-          <ul className="mt-3 hidden max-w-xl flex-wrap gap-2 sm:flex" aria-label="Examples">
+          <ul className="mt-3 flex flex-wrap gap-2" aria-label="Examples">
             {SAMPLES.map((s) => (
               <li key={s}>
-                <button type="button" onClick={() => setText(s)} className={clsx('min-h-[36px] rounded-full px-3.5 text-xs font-medium', text === s ? 'bg-accent text-accent-ink' : 'bg-panel/70 text-mute hover:text-ink')}>
+                <button
+                  type="button"
+                  onClick={() => setText(s)}
+                  className={clsx('min-h-[36px] rounded-full px-3.5 text-xs font-medium ring-1', text === s ? 'bg-white text-tactora-deep ring-white' : 'text-white/80 ring-white/25 hover:bg-white/10')}
+                >
                   {s.length > 26 ? `${s.slice(0, 24)}...` : s}
                 </button>
               </li>
             ))}
           </ul>
-
-          <div className="mt-6 grid grid-cols-2 gap-3 sm:mt-8 sm:flex sm:flex-wrap sm:items-center">
-            <button onClick={onTrade} className="press min-h-[52px] rounded-full bg-accent px-4 sm:px-7 text-[15px] font-semibold text-accent-ink hover:opacity-90">
-              Open the terminal
-            </button>
-            <button onClick={onAgent} className="press min-h-[52px] rounded-full bg-panel px-4 text-[15px] font-semibold shadow-card hover:bg-raised sm:px-7">
-              Open the Agent
-            </button>
-          </div>
+          <ReadingOut reading={reading} onOpen={() => onOpenAgent(text)} />
         </div>
-
-        <HeroArt reading={reading} onOpen={() => onOpenAgent(text)} />
       </div>
     </section>
   )
 }
 
-// ---------- live market prices ----------
+// ---------- every order type ----------
 
-function Line({ points, up }: { points: number[]; up: boolean }) {
-  if (points.length < 2) return <div className="h-10" aria-hidden="true" />
-  const W = 160
-  const H = 40
+const ORDER_TYPES = ['Market', 'Limit', 'Stop-loss', 'Take-profit', 'Stop-limit', 'Trailing stop', 'OCO', 'DCA']
+
+function Orders() {
+  return (
+    <section className={clsx(wrap, 'mt-24 sm:mt-36')} aria-labelledby="orders-title">
+      <Reveal>
+        <div className="grid gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
+          <h2 id="orders-title" className={h2}>
+            Every order type, one screen.
+          </h2>
+          <div>
+            <p className="text-2xl font-medium leading-snug tracking-tight sm:text-3xl">
+              <span className="block">Connect your wallet.</span>
+              <span className="block">Describe the order, or fill it in.</span>
+              <span className="block text-brand">Review it and sign.</span>
+            </p>
+            <p className={clsx(lead, 'mt-6 max-w-xl')}>Orders wait in an escrow contract and a keeper fills them at your price. Cancel any time for a refund.</p>
+            <ul className="mt-10 grid grid-cols-2 gap-x-6 border-t border-ink/15 sm:grid-cols-4" aria-label="Order types">
+              {ORDER_TYPES.map((o) => (
+                <li key={o} className="border-b border-ink/15 py-4 text-lg font-medium">
+                  {o}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </Reveal>
+    </section>
+  )
+}
+
+// ---------- live prices ----------
+
+function Line({ points }: { points: number[] }) {
+  if (points.length < 2) return <div className="h-14" aria-hidden="true" />
+  const W = 200
+  const H = 56
   const lo = Math.min(...points)
   const span = Math.max(...points) - lo || 1
-  const d = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${((i / (points.length - 1)) * W).toFixed(1)} ${(3 + (1 - (p - lo) / span) * (H - 6)).toFixed(1)}`).join(' ')
+  const d = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${((i / (points.length - 1)) * W).toFixed(1)} ${(4 + (1 - (p - lo) / span) * (H - 8)).toFixed(1)}`).join(' ')
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-10 w-full" aria-hidden="true">
-      <path d={d} fill="none" strokeWidth="1.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke" stroke={up ? ON_DARK : '#FF6B6B'} />
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-14 w-full text-tactora-indigo dark:text-[#9DB4FF]" aria-hidden="true">
+      <path d={d} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
     </svg>
   )
 }
 
-function PriceTile({ symbol, product }: { symbol: string; product: string }) {
+function PriceColumn({ symbol, product }: { symbol: string; product: string }) {
   const stats = useStats(product)
   const candles = useQuery({ queryKey: ['landing-candles', product], queryFn: () => fetchCandles(product, '1h', 1), refetchInterval: 120_000, staleTime: 60_000, retry: 1 })
   const points = useMemo(() => (candles.data ?? []).slice(-72).map((c) => c.close), [candles.data])
   const s = stats.data
   const up = (s?.changePct ?? 0) >= 0
-  const abs = s ? s.last - s.last / (1 + s.changePct) : 0
   const dec = priceDecimals(s?.last ?? null)
   return (
-    <div className="grid grid-cols-[92px_minmax(0,1fr)] overflow-hidden rounded-2xl bg-white/[0.06]">
-      <div className="flex flex-col items-center justify-center gap-2 border-r border-white/10 py-5">
-        <span className="grid h-12 w-12 place-items-center rounded-full" style={{ background: 'rgba(157,180,255,0.16)' }}>
-          <TokenBase token={{ symbol }} size={30} />
-        </span>
-        <span className="text-xs font-medium" style={{ color: ON_DARK }}>
-          {symbol}
-        </span>
-      </div>
-      <div className="min-w-0 p-4">
-        {s ? (
-          <>
-            <p className="num truncate text-lg font-medium">
-              {s.last.toLocaleString(undefined, { maximumFractionDigits: dec })} <span className="text-xs font-normal text-white/50">USD</span>
-            </p>
-            <div className="mt-1 flex items-center gap-2">
-              <span className="num text-2xl font-normal" style={{ color: up ? ON_DARK : '#FF6B6B' }}>
-                {up ? '+' : ''}
-                {(s.changePct * 100).toFixed(2)}%
-              </span>
-              <span className="num hidden rounded-md px-1.5 py-0.5 text-[10px] sm:inline" style={{ background: up ? 'rgba(157,180,255,0.16)' : 'rgba(255,107,107,0.16)', color: up ? ON_DARK : '#FF6B6B' }}>
-                {up ? '+' : ''}
-                {abs.toLocaleString(undefined, { maximumFractionDigits: Math.min(dec, 2) })}
-              </span>
-            </div>
-            <div className="mt-2">
-              <Line points={points} up={up} />
-            </div>
-          </>
-        ) : (
-          <div className="space-y-3" aria-label="Loading price">
-            <div className="h-5 w-24 animate-pulse rounded bg-white/10" />
-            <div className="h-7 w-20 animate-pulse rounded bg-white/10" />
-            <div className="h-10 animate-pulse rounded bg-white/10" />
+    <div className="min-w-0 py-6 first:pt-0 last:pb-0 md:px-8 md:py-0 md:first:pl-0 md:last:pr-0">
+      <p className="flex items-center gap-2.5 text-base font-medium">
+        <TokenBase token={{ symbol }} size={26} />
+        {symbol}
+      </p>
+      {s ? (
+        <>
+          <p className="num mt-4 truncate text-4xl font-medium tracking-tight">
+            {s.last.toLocaleString(undefined, { maximumFractionDigits: dec })} <span className="text-sm font-normal text-ink/65">USD</span>
+          </p>
+          <p className={clsx('num mt-1 text-lg', up ? 'text-[#0B6B53] dark:text-up' : 'text-[#B3202D] dark:text-down')}>
+            {up ? '+' : ''}
+            {(s.changePct * 100).toFixed(2)}% <span className="text-sm text-ink/65">24h</span>
+          </p>
+          <div className="mt-4">
+            <Line points={points} />
           </div>
-        )}
-      </div>
+        </>
+      ) : stats.isError ? (
+        <p className="mt-4 text-sm text-ink/75">The price feed did not answer. It will try again in a minute.</p>
+      ) : (
+        <div className="mt-4 space-y-3" aria-label="Loading price">
+          <div className="h-10 w-40 animate-pulse rounded bg-ink/10" />
+          <div className="h-6 w-24 animate-pulse rounded bg-ink/10" />
+          <div className="h-14 animate-pulse rounded bg-ink/10" />
+        </div>
+      )}
     </div>
   )
 }
 
-function Markets({ onTrade }: { onTrade: () => void }) {
+function Prices() {
   return (
-    <section className="mt-14 sm:mt-20">
+    <section className={clsx(wrap, 'mt-20 sm:mt-28')} aria-labelledby="prices-title">
       <Reveal>
-        <div className="mx-auto w-full max-w-[1320px] rounded-[32px] p-5 text-white sm:p-10" style={{ background: INK }}>
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <h2 className="text-2xl font-normal sm:text-3xl">
-              <span className="font-medium" style={{ color: ON_DARK }}>
-                Live
-              </span>{' '}
-              market prices
+        <div className="relative isolate overflow-hidden rounded-[32px] bg-[#EEF0FF] px-6 py-10 text-ink dark:bg-tactora-deep sm:px-10 sm:py-14 lg:px-14">
+          <BrandVideo id="blades-light" className="absolute inset-0 -z-20 h-full w-full object-cover dark:hidden" />
+          <div className="absolute inset-0 -z-10 bg-white/30 dark:hidden" aria-hidden="true" />
+          <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+            <h2 id="prices-title" className="text-3xl font-medium tracking-tight sm:text-4xl">
+              Live prices
             </h2>
-            <button onClick={onTrade} className="inline-flex min-h-[44px] items-center gap-1.5 text-sm text-white/70 hover:text-white">
-              Open the markets <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </button>
+            <a href={pagePath('markets')} className="inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold underline underline-offset-4 hover:text-brand">
+              Open the markets <Icon icon={faArrowRight} className="text-xs" />
+            </a>
           </div>
-          <div className="mt-6 grid gap-4 md:grid-cols-3">
-            <PriceTile symbol="BTC" product="BTC-USD" />
-            <PriceTile symbol="ETH" product="ETH-USD" />
-            <PriceTile symbol="SOL" product="SOL-USD" />
+          <div className="mt-8 grid divide-y divide-ink/15 md:mt-10 md:grid-cols-3 md:divide-x md:divide-y-0">
+            <PriceColumn symbol="BTC" product="BTC-USD" />
+            <PriceColumn symbol="ETH" product="ETH-USD" />
+            <PriceColumn symbol="SOL" product="SOL-USD" />
           </div>
-          <p className="mt-5 text-[11px] text-white/45">Reference prices from Coinbase Exchange, not Arc pool prices.</p>
+          <p className="mt-8 text-xs text-ink/70">Reference prices from Coinbase Exchange, not Arc pool prices.</p>
         </div>
       </Reveal>
     </section>
   )
 }
 
-// ---------- what you get, in one card ----------
+// ---------- around the order ----------
 
-const ORDER_TYPES = ['Market', 'Limit', 'Stop-loss', 'Take-profit', 'Stop-limit', 'Trailing stop', 'OCO', 'DCA']
-const STEPS = ['Connect your wallet', 'Describe the order, or fill it in', 'Review it and sign']
-
-function Product({ onAgent }: { onAgent: () => void }) {
-  return (
-    <section className={clsx(wrap, 'mt-14 sm:mt-20')}>
-      <Reveal>
-        <div className="grid gap-8 rounded-[32px] bg-panel p-6 shadow-card sm:p-10 lg:grid-cols-2 lg:gap-14">
-          <div>
-            <h2 className="text-3xl font-medium leading-tight tracking-tight sm:text-4xl">Every order type, one screen.</h2>
-            <ul className="mt-6 flex flex-wrap gap-2" aria-label="Order types">
-              {ORDER_TYPES.map((o) => (
-                <li key={o} className="rounded-full bg-raised px-4 py-2 text-sm font-medium">
-                  {o}
-                </li>
-              ))}
-            </ul>
-            <p className="mt-6 max-w-md text-mute">Orders wait in an escrow contract and a keeper fills them at your price. Cancel any time for a refund.</p>
-          </div>
-          <div className="flex flex-col justify-between gap-8">
-            <ol className="space-y-3">
-              {STEPS.map((s, i) => (
-                <li key={s} className="flex items-center gap-4 rounded-2xl bg-raised px-4 py-3.5">
-                  <span className="num grid h-9 w-9 shrink-0 place-items-center rounded-full text-sm font-semibold text-white" style={{ background: PRIMARY }}>
-                    {i + 1}
-                  </span>
-                  <span className="font-medium">{s}</span>
-                </li>
-              ))}
-            </ol>
-            <button onClick={onAgent} className="press inline-flex min-h-[52px] items-center justify-center gap-2 self-start rounded-full bg-accent px-7 text-[15px] font-semibold text-accent-ink hover:opacity-90">
-              Try the Agent <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </Reveal>
-    </section>
-  )
-}
-
-// ---------- more than orders ----------
-
-const FEATURES: { icon: LucideIcon; title: string; body: string }[] = [
-  { icon: Bot, title: 'Agent', body: 'Plain words become one proposal you can read. It understands English, Bangla and Hindi.' },
-  { icon: Workflow, title: 'Strategy Builder', body: 'Write the rules once: entries, exits and DCA. The Agent turns them into one confirmation.' },
-  { icon: Cpu, title: 'Execution engine', body: 'Orders wait in escrow and a keeper fills them at your price. Anyone can run a keeper.' },
-  { icon: ArrowLeftRight, title: 'Bridge', body: 'Move USDC to Arc and back with Circle CCTP. You sign each step in your own wallet.' },
-  { icon: Fingerprint, title: 'Passkey wallet', body: 'An optional smart wallet you open with a passkey, where the operator has turned it on.' },
-  { icon: LayoutDashboard, title: 'Dashboard', body: 'Balances, open orders, history and fees in one place, read from the chain and the indexer.' },
+const AROUND: { title: string; body: string }[] = [
+  { title: 'Agent', body: 'Plain words become one proposal you can read. It understands English, Bangla and Hindi.' },
+  { title: 'Strategy Builder', body: 'Write the rules once: entries, exits and DCA. The Agent turns them into one confirmation.' },
+  { title: 'Execution engine', body: 'Orders wait in escrow and a keeper fills them at your price. Anyone can run a keeper.' },
+  { title: 'Bridge', body: 'Move USDC to Arc and back with Circle CCTP. You sign each step in your own wallet.' },
+  { title: 'Passkey wallet', body: 'An optional smart wallet you open with a passkey, where the operator has turned it on.' },
+  { title: 'Dashboard', body: 'Balances, open orders, history and fees in one place, read from the chain and the indexer.' },
 ]
 
-function Features() {
+function Around() {
   return (
-    <section className={clsx(wrap, 'mt-14 sm:mt-20')}>
+    <section className={clsx(wrap, 'mt-24 sm:mt-36')} aria-labelledby="around-title">
       <Reveal>
-        <h2 className="max-w-xl text-3xl font-medium leading-tight tracking-tight sm:text-4xl">Everything around the order.</h2>
-        <ul className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {FEATURES.map((f) => (
-            <li key={f.title} className="rounded-[28px] bg-panel p-6 shadow-card">
-              <span className="grid h-11 w-11 place-items-center rounded-2xl text-white" style={{ background: PRIMARY }}>
-                <f.icon className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <h3 className="mt-5 text-lg font-semibold">{f.title}</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-mute">{f.body}</p>
-            </li>
-          ))}
-        </ul>
+        <div className="grid gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
+          <h2 id="around-title" className={h2}>
+            Everything around the order.
+          </h2>
+          <ul className="border-t border-ink/15">
+            {AROUND.map((f) => (
+              <li key={f.title} className="grid gap-1.5 border-b border-ink/15 py-6 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-8">
+                <h3 className="text-xl font-medium sm:text-2xl">{f.title}</h3>
+                <p className="leading-relaxed text-ink/75">{f.body}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
       </Reveal>
     </section>
   )
@@ -373,35 +340,30 @@ function Features() {
 
 const HUB_PLANS = ['Pools you can read before you deposit.', 'Your positions next to your orders in the Dashboard.', 'The same rule as the rest: your wallet signs, nothing is held for you.']
 
-function LiquidityHub({ onChangelog }: { onChangelog: () => void }) {
+function LiquidityHub() {
   return (
-    <section id="liquidity-hub" className={clsx(wrap, 'mt-14 sm:mt-20')} aria-labelledby="hub-title">
+    <section id="liquidity-hub" className={clsx(wrap, 'mt-20 sm:mt-28')} aria-labelledby="hub-title">
       <Reveal>
-        <div className="relative overflow-hidden rounded-[32px] p-6 text-white sm:p-10 lg:p-14" style={{ background: INK }}>
-          <img
-            src="/brand/images/tactora-001-blades-dark.svg"
-            alt=""
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-40 [mask-image:linear-gradient(to_right,transparent_10%,black_75%)] sm:opacity-70 lg:opacity-100"
-          />
-          <div className="relative max-w-xl">
-            <Badge tone="accent">Coming soon</Badge>
-            <h2 id="hub-title" className="mt-5 text-3xl font-medium leading-tight tracking-tight sm:text-5xl">
+        <div className="grid gap-10 rounded-[32px] bg-tactora-deep px-6 py-12 text-white sm:px-10 sm:py-16 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] lg:gap-16 lg:px-14 lg:py-20">
+          <div>
+            <span className="inline-flex rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white">Coming soon</span>
+            <h2 id="hub-title" className="mt-6 text-5xl font-medium leading-[1.02] tracking-tight sm:text-6xl lg:text-7xl">
               Liquidity Hub
             </h2>
-            <p className="mt-4 text-lg text-white/75">A place to provide liquidity on Arc. It is not live yet, so there is nothing to deposit into today.</p>
-            <ul className="mt-6 space-y-2.5">
+            <p className="mt-6 max-w-lg text-lg leading-relaxed text-white/80">A place to provide liquidity on Arc. It is not live yet, so there is nothing to deposit into today.</p>
+            <a href={pagePath('changelog')} className="press mt-8 inline-flex min-h-[48px] items-center gap-2.5 rounded-2xl bg-white px-6 text-sm font-semibold text-tactora-deep hover:bg-white/90">
+              Follow progress in the changelog <Icon icon={faArrowRight} className="text-xs" />
+            </a>
+          </div>
+          <div className="flex flex-col justify-end">
+            <ul className="border-t border-white/20">
               {HUB_PLANS.map((t) => (
-                <li key={t} className="flex gap-3 text-sm text-white/80 sm:text-base">
-                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: ON_DARK }} aria-hidden="true" />
+                <li key={t} className="border-b border-white/20 py-5 text-base leading-relaxed text-white/85 sm:text-lg">
                   {t}
                 </li>
               ))}
             </ul>
-            <p className="mt-6 text-xs text-white/55">No yields, volumes or dates are shown because none exist yet. This is a plan, not an offer.</p>
-            <button onClick={onChangelog} className="press mt-6 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-white px-6 text-sm font-semibold" style={{ color: INK }}>
-              Follow progress in the changelog <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </button>
+            <p className="mt-5 text-xs leading-relaxed text-white/65">No yields, volumes or dates are shown because none exist yet. This is a plan, not an offer.</p>
           </div>
         </div>
       </Reveal>
@@ -411,33 +373,33 @@ function LiquidityHub({ onChangelog }: { onChangelog: () => void }) {
 
 // ---------- for builders ----------
 
-function Developers({ go }: { go: (p: 'docs' | 'api' | 'sdk') => void }) {
-  const cards: { page: 'docs' | 'api' | 'sdk'; icon: LucideIcon; title: string; body: string; badge?: string }[] = [
-    { page: 'docs', icon: BookOpen, title: 'Docs', body: 'How swaps, orders, DCA, the Agent and the bridge work, and what they cost.' },
-    { page: 'api', icon: Braces, title: 'API reference', body: 'Quotes, tokens, market data and the Agent chat route, with sample requests.' },
-    { page: 'sdk', icon: Package, title: 'SDK', body: 'The plan for a typed client. Not published yet, so use the REST API for now.', badge: 'Preview' },
-  ]
+const BUILD: { page: Extract<Page, 'docs' | 'api' | 'sdk'>; title: string; body: string; badge?: string }[] = [
+  { page: 'docs', title: 'Docs', body: 'How swaps, orders, DCA, the Agent and the bridge work, and what they cost.' },
+  { page: 'api', title: 'API reference', body: 'Quotes, tokens, market data and the Agent chat route, with sample requests.' },
+  { page: 'sdk', title: 'SDK', body: 'The plan for a typed client. Not published yet, so use the REST API for now.', badge: 'Preview' },
+]
+
+function Developers() {
   return (
-    <section className={clsx(wrap, 'mt-14 sm:mt-20')}>
+    <section className={clsx(wrap, 'mt-24 sm:mt-36')} aria-labelledby="build-title">
       <Reveal>
-        <h2 className="max-w-xl text-3xl font-medium leading-tight tracking-tight sm:text-4xl">Build on it.</h2>
-        <div className="mt-8 grid gap-3 md:grid-cols-3">
-          {cards.map((c) => (
-            <button key={c.page} onClick={() => go(c.page)} className="press group flex flex-col items-start rounded-[28px] bg-panel p-6 text-left shadow-card hover:bg-raised">
-              <span className="flex w-full items-center justify-between">
-                <span className="grid h-11 w-11 place-items-center rounded-2xl bg-raised text-ink group-hover:bg-panel">
-                  <c.icon className="h-5 w-5" aria-hidden="true" />
+        <h2 id="build-title" className={h2}>
+          Build on it.
+        </h2>
+        <ul className="mt-10 border-t border-ink/15 sm:mt-14">
+          {BUILD.map((c) => (
+            <li key={c.page} className="border-b border-ink/15">
+              <a href={pagePath(c.page)} className="group grid items-center gap-2 py-7 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:gap-10 sm:py-9">
+                <span className="flex items-center gap-3 text-3xl font-medium tracking-tight transition-colors group-hover:text-brand sm:text-5xl">
+                  {c.title}
+                  {c.badge && <Badge tone="mute">{c.badge}</Badge>}
                 </span>
-                {c.badge && <Badge tone="mute">{c.badge}</Badge>}
-              </span>
-              <span className="mt-5 text-lg font-semibold">{c.title}</span>
-              <span className="mt-1.5 text-sm leading-relaxed text-mute">{c.body}</span>
-              <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold">
-                Open <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </span>
-            </button>
+                <span className="leading-relaxed text-ink/75">{c.body}</span>
+                <Icon icon={faArrowRight} className="hidden text-lg transition-transform group-hover:translate-x-1 sm:block" />
+              </a>
+            </li>
           ))}
-        </div>
+        </ul>
       </Reveal>
     </section>
   )
@@ -450,8 +412,8 @@ function Trust() {
   const health = useBackendHealth()
   const fee = health.data?.platformFee
   const link = (href: string, label: ReactNode) => (
-    <a className="num inline-flex items-center gap-1 underline underline-offset-2" href={href} target="_blank" rel="noopener noreferrer">
-      {label} <ExternalLink className="h-3 w-3" aria-hidden="true" />
+    <a className="num inline-flex items-center gap-1.5 font-medium underline underline-offset-2 hover:text-brand" href={href} target="_blank" rel="noopener noreferrer">
+      {label} <Icon icon={faArrowUpRightFromSquare} className="text-[10px]" />
     </a>
   )
   const cells: { title: string; body: ReactNode }[] = [
@@ -464,17 +426,20 @@ function Trust() {
     { title: 'Not audited', body: 'There are automated tests and a live testnet run, but no independent audit yet. Risk only what you can lose.' },
   ]
   return (
-    <section className={clsx(wrap, 'mt-14 sm:mt-20')}>
+    <section className={clsx(wrap, 'mt-20 sm:mt-28')} aria-labelledby="trust-title">
       <Reveal>
-        <div className="grid gap-px overflow-hidden rounded-[28px] bg-line sm:grid-cols-2 lg:grid-cols-4">
+        <h2 id="trust-title" className="text-3xl font-medium tracking-tight sm:text-4xl">
+          What to know before you trade.
+        </h2>
+        <div className="mt-8 grid gap-x-8 gap-y-8 sm:grid-cols-2 lg:grid-cols-4">
           {cells.map((c) => (
-            <div key={c.title} className="bg-panel p-6">
-              <h3 className="text-base font-semibold">{c.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-mute">{c.body}</p>
+            <div key={c.title} className="border-t border-ink/15 pt-5">
+              <h3 className="text-lg font-semibold">{c.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-ink/75">{c.body}</p>
             </div>
           ))}
         </div>
-        <p className="mt-4 px-2 text-sm text-mute">
+        <p className="mt-8 max-w-3xl text-sm leading-relaxed text-ink/75">
           Free to use. {health.isLoading ? 'Market swaps may carry a small operator fee' : fee ? `Market swaps carry a ${(fee.bps / 100).toFixed(2)}% operator fee` : 'Market swaps carry no operator fee right now'}, and orders pay a keeper fee that the order form shows before you confirm. Gas is paid in USDC.
         </p>
       </Reveal>
@@ -493,23 +458,25 @@ const FAQ: { q: string; a: string }[] = [
 
 function Faq() {
   return (
-    <section className={clsx(wrap, 'mt-14 sm:mt-20')}>
+    <section className={clsx(wrap, 'mt-24 sm:mt-36')} aria-labelledby="faq-title">
       <Reveal>
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:gap-16">
-          <h2 className="text-3xl font-medium leading-tight tracking-tight sm:text-4xl">Before you start.</h2>
-          <div className="divide-y divide-line overflow-hidden rounded-[28px] bg-panel shadow-card">
+        <div className="grid gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
+          <h2 id="faq-title" className={h2}>
+            Before you start.
+          </h2>
+          <div className="border-t border-ink/15">
             {FAQ.map((f) => (
-              <details key={f.q} className="group px-6">
-                <summary className="flex min-h-[60px] cursor-pointer list-none items-center justify-between gap-4 py-4 text-base font-semibold">
+              <details key={f.q} className="group border-b border-ink/15">
+                <summary className="flex min-h-[68px] cursor-pointer list-none items-center justify-between gap-6 py-4 text-lg font-medium sm:text-xl">
                   {f.q}
-                  <span className="num text-xl text-mute group-open:hidden" aria-hidden="true">
+                  <span className="num text-2xl font-normal text-ink/65 group-open:hidden" aria-hidden="true">
                     +
                   </span>
-                  <span className="num hidden text-xl text-mute group-open:inline" aria-hidden="true">
+                  <span className="num hidden text-2xl font-normal text-ink/65 group-open:inline" aria-hidden="true">
                     -
                   </span>
                 </summary>
-                <p className="pb-5 pr-6 text-mute">{f.a}</p>
+                <p className="max-w-2xl pb-6 leading-relaxed text-ink/75">{f.a}</p>
               </details>
             ))}
           </div>
@@ -523,14 +490,21 @@ function Faq() {
 
 function Closing({ onTrade }: { onTrade: () => void }) {
   return (
-    <section className={clsx(wrap, 'mt-14 sm:mt-20')}>
+    <section className={clsx(wrap, 'mb-6 mt-24 sm:mt-36')} aria-labelledby="closing-title">
       <Reveal>
-        <div className="rounded-[32px] px-6 py-12 text-center text-white sm:px-12 sm:py-16" style={{ background: PRIMARY }}>
-          <h2 className="mx-auto max-w-xl text-3xl font-medium leading-tight tracking-tight sm:text-5xl">Try it on Arc Testnet first.</h2>
-          <p className="mx-auto mt-3 max-w-md text-white/80">Test tokens have no value. Place an order and watch it fill.</p>
-          <button onClick={onTrade} className="press mt-8 min-h-[54px] rounded-full bg-white px-8 text-[15px] font-semibold hover:bg-white/90" style={{ color: INK }}>
-            Open the terminal
-          </button>
+        <div className="grid items-center gap-10 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-16">
+          <div>
+            <h2 id="closing-title" className="text-5xl font-medium leading-[1.02] tracking-tight sm:text-7xl">
+              Try it on Arc Testnet first.
+            </h2>
+            <p className={clsx(lead, 'mt-6 max-w-md')}>Test tokens have no value. Place an order and watch it fill.</p>
+            <button type="button" onClick={onTrade} className={clsx(cta, 'mt-8')}>
+              Open the terminal
+            </button>
+          </div>
+          <div className="relative isolate mx-auto aspect-square w-full max-w-[420px] overflow-hidden rounded-[32px] bg-tactora-indigo lg:max-w-none">
+            <BrandVideo id="mark-indigo" className="absolute inset-0 h-full w-full object-cover" />
+          </div>
         </div>
       </Reveal>
     </section>
@@ -540,19 +514,18 @@ function Closing({ onTrade }: { onTrade: () => void }) {
 export function Landing() {
   const { setPage } = useSettings()
   const trade = () => setPage('trade')
-  const agent = () => setPage('agent')
   const openAgent = (text: string) => {
     setAgentPrefill(text)
-    agent()
+    setPage('agent')
   }
   return (
     <div className="w-full pb-4">
-      <Hero onTrade={trade} onAgent={agent} onOpenAgent={openAgent} />
-      <Markets onTrade={trade} />
-      <Product onAgent={agent} />
-      <Features />
-      <LiquidityHub onChangelog={() => setPage('changelog')} />
-      <Developers go={(p) => setPage(p)} />
+      <Hero onTrade={trade} onOpenAgent={openAgent} />
+      <Orders />
+      <Prices />
+      <Around />
+      <LiquidityHub />
+      <Developers />
       <Trust />
       <Faq />
       <Closing onTrade={trade} />
