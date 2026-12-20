@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SYMBOL, WORDMARK_METRICS } from './logo-geometry.ts'
-import { COLORS, GAP, GRADIENTS, MARK_H, MARK_W, SM, WM, colorPaths, r, svg, symbolGroup, wordPaths, type SymbolFill } from './shared.ts'
+import { COLORS, GAP, GRADIENTS, MARK_H, MARK_W, SM, WM, colorPaths, r, svg, symbolGroup, wordPaths, type SymbolFill, type Tone } from './shared.ts'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const OUT = join(ROOT, 'public', 'brand')
@@ -41,10 +41,10 @@ const sw = (x: number, y: number, w: number) => {
 const place = (id: string, fill: SymbolFill, cx: number, cy: number, w: number) => symbolGroup(id, fill, sw(cx, cy, w).t)
 
 // ---------------------------------------------------------------- backgrounds
-const glow = (id: string, W: number, H: number, a = 0.6, b = 0.28) =>
-  `<defs><radialGradient id="${id}a" gradientUnits="userSpaceOnUse" cx="${r(W * 0.8)}" cy="${r(H * 0.05)}" r="${r(Math.max(W, H) * 0.55)}"><stop offset="0" stop-color="#5131FA" stop-opacity="${a}"/><stop offset="1" stop-color="#5131FA" stop-opacity="0"/></radialGradient>` +
-  `<radialGradient id="${id}b" gradientUnits="userSpaceOnUse" cx="${r(W * 0.06)}" cy="${r(H * 1.04)}" r="${r(Math.max(W, H) * 0.45)}"><stop offset="0" stop-color="#A04FFA" stop-opacity="${b}"/><stop offset="1" stop-color="#A04FFA" stop-opacity="0"/></radialGradient></defs>` +
-  `<rect width="${W}" height="${H}" fill="${COLORS.deep}"/><rect width="${W}" height="${H}" fill="url(#${id}a)"/><rect width="${W}" height="${H}" fill="url(#${id}b)"/>`
+/** The deep field with one soft indigo light in the top right corner. */
+const glow = (id: string, W: number, H: number, a = 0.34) =>
+  `<defs><radialGradient id="${id}a" gradientUnits="userSpaceOnUse" cx="${r(W * 0.8)}" cy="${r(H * 0.05)}" r="${r(Math.max(W, H) * 0.55)}"><stop offset="0" stop-color="#5131FA" stop-opacity="${a}"/><stop offset="1" stop-color="#5131FA" stop-opacity="0"/></radialGradient></defs>` +
+  `<rect width="${W}" height="${H}" fill="${COLORS.deep}"/><rect width="${W}" height="${H}" fill="url(#${id}a)"/>`
 
 const wash = (id: string, W: number, H: number) =>
   `<defs><linearGradient id="${id}w" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${W}" y2="${H}"><stop offset="0" stop-color="#DDE2F6"/><stop offset=".46" stop-color="#E6E1EE"/><stop offset="1" stop-color="#DCE0F4"/></linearGradient>` +
@@ -53,11 +53,11 @@ const wash = (id: string, W: number, H: number) =>
   `<rect width="${W}" height="${H}" fill="url(#${id}w)"/><rect width="${W}" height="${H}" fill="url(#${id}p)"/><rect width="${W}" height="${H}" fill="url(#${id}l)"/>`
 
 /** The three blades as a faded, oversized shape (the watermark look). */
-const blades = (id: string, x: number, y: number, scale: number, opacity: number, flat?: string) =>
+const blades = (id: string, x: number, y: number, scale: number, opacity: number, tone: Tone = 'dark', flat?: string) =>
   `<g transform="translate(${r(x)} ${r(y)}) scale(${scale})" opacity="${opacity}">` +
   (flat
     ? `<path d="${SYMBOL.all}" fill="${flat}"/>`
-    : `${GRADIENTS(id)}${colorPaths(id)}`) +
+    : `${GRADIENTS(id, tone)}${colorPaths(id)}`) +
   `</g>`
 
 // ================================================================ MOTION
@@ -65,8 +65,8 @@ const PAD = 70
 const MV = { x: -PAD, y: BOX.y - PAD, w: BOX.w + PAD * 2, h: BOX.h + PAD * 2 }
 
 /** The symbol as three animatable pieces (the facet travels with the stem). */
-const pieces = (id: string) =>
-  `${GRADIENTS(id)}<g class="p bar"><path d="${SYMBOL.bar}" fill="url(#${id}-bar)"/></g><g class="p stem"><path d="${SYMBOL.stem}" fill="url(#${id}-stem)"/><path d="${SYMBOL.facet}" fill="url(#${id}-facet)"/></g><g class="p shard"><path d="${SYMBOL.shard}" fill="url(#${id}-shard)"/></g>`
+const pieces = (id: string, tone: Tone) =>
+  `${GRADIENTS(id, tone)}<g class="p bar"><path d="${SYMBOL.bar}" fill="url(#${id}-bar)"/></g><g class="p stem"><path d="${SYMBOL.stem}" fill="url(#${id}-stem)"/><path d="${SYMBOL.facet}" fill="url(#${id}-facet)"/></g><g class="p shard"><path d="${SYMBOL.shard}" fill="url(#${id}-shard)"/></g>`
 
 const REDUCED = '@media (prefers-reduced-motion:reduce){.p,.wd{animation:none!important;opacity:1!important;transform:none!important}.sw{display:none}}'
 const BASE = '.p,.wd{transform-box:fill-box;transform-origin:50% 50%}'
@@ -86,14 +86,8 @@ interface Clip {
 
 const EASE = 'cubic-bezier(.22,1,.36,1)'
 
+// Two symbol clips and the two intros: a reveal, a shine and a full opener are all a team needs from an animated SVG.
 const symbolClips: Clip[] = [
-  {
-    seconds: 1,
-    slug: 'pulse',
-    name: 'Pulse',
-    note: 'The three blades pop in one after another. A quick sting for an icon, a loader or a button.',
-    css: `.p{animation:pop 1s ${EASE} infinite both}.stem{animation-delay:.07s}.shard{animation-delay:.14s}@keyframes pop{0%{opacity:0;transform:scale(.8)}28%{opacity:1;transform:scale(1.05)}42%{transform:scale(1)}82%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1)}}`,
-  },
   {
     seconds: 2,
     slug: 'assemble',
@@ -113,27 +107,19 @@ const symbolClips: Clip[] = [
     css: `.sw{animation:sweep 3s cubic-bezier(.45,0,.2,1) infinite both}@keyframes sweep{0%{transform:translateX(0)}42%{transform:translateX(1300px)}100%{transform:translateX(1300px)}}`,
     extra: (id) => shineDefs(id),
   },
-  {
-    seconds: 4,
-    slug: 'drift',
-    name: 'Drift',
-    note: 'The blades float slightly out of step and return. A seamless loop for backgrounds and idle states.',
-    css:
-      `.bar{animation:dBar 4s ease-in-out infinite}.stem{animation:dStem 4s ease-in-out infinite}.shard{animation:dShard 4s ease-in-out infinite}` +
-      `@keyframes dBar{0%,100%{transform:translateX(0)}50%{transform:translateX(16px)}}@keyframes dStem{0%,100%{transform:translateY(0)}50%{transform:translateY(-16px)}}@keyframes dShard{0%,100%{transform:translate(0,0)}50%{transform:translate(8px,20px)}}`,
-  },
 ]
 
 function symbolClipSvg(c: Clip, animated: boolean) {
+  // The symbol clips sit on the deep field in the library, so they use the lifted tones.
   const id = `m${c.seconds}`
   const style = animated ? `<style>${BASE}${c.css}${REDUCED}</style>` : ''
   const extra = animated && c.extra ? c.extra(id) : ''
   const sweep = animated && c.slug === 'shine' ? shineRect(id) : ''
-  return svg(MV.w, MV.h, `${MV.x} ${MV.y} ${MV.w} ${MV.h}`, `${style}<defs>${extra}</defs>${pieces(id)}${sweep}`, `Tactora motion, ${c.seconds} second ${c.name.toLowerCase()}`)
+  return svg(MV.w, MV.h, `${MV.x} ${MV.y} ${MV.w} ${MV.h}`, `${style}<defs>${extra}</defs>${pieces(id, 'dark')}${sweep}`, `Tactora motion, ${c.seconds} second ${c.name.toLowerCase()}`)
 }
 
 /** The 5 second intro: the mark assembles, the wordmark slides in, a shine passes, it holds and fades. */
-function introSvg(word: string, animated: boolean, id: string) {
+function introSvg(word: string, animated: boolean, id: string, tone: Tone) {
   const cap = WORDMARK_METRICS.cap
   const capCenter = -cap / 2
   const top = capCenter - MARK_H / 2
@@ -154,7 +140,7 @@ function introSvg(word: string, animated: boolean, id: string) {
   const inner =
     (animated ? `<style>${css}</style>` : '') +
     `<defs>${animated ? shineDefs(id) : ''}</defs>` +
-    `<g transform="${markT}">${pieces(id)}${animated ? shineRect(id) : ''}</g>` +
+    `<g transform="${markT}">${pieces(id, tone)}${animated ? shineRect(id) : ''}</g>` +
     `<g transform="translate(${r(MARK_W + GAP)} 0)"><g class="wd">${wordPaths(word)}</g></g>`
   return svg(w + pad * 2, bottom - top + pad * 2, vb, inner, 'Tactora motion, 5 second intro')
 }
@@ -167,8 +153,9 @@ for (const c of symbolClips) {
 }
 for (const [theme, word] of [['light', COLORS.ink], ['dark', COLORS.white]] as const) {
   const file = `motion/tactora-motion-5s-intro-${theme}`
-  write(`${file}.svg`, introSvg(word, true, `i5${theme[0]}`))
-  write(`${file}-poster.svg`, introSvg(word, false, `i5${theme[0]}p`))
+  const tone: Tone = theme === 'dark' ? 'dark' : 'light'
+  write(`${file}.svg`, introSvg(word, true, `i5${theme[0]}`, tone))
+  write(`${file}-poster.svg`, introSvg(word, false, `i5${theme[0]}p`, tone))
   assets.push({
     id: theme === 'light' ? 'M5' : 'M5D',
     kind: 'motion',
@@ -192,7 +179,7 @@ interface Still {
   body: (id: string) => string
 }
 
-const lockupGroup = (id: string, wordFill: string, cx: number, cy: number, capH: number) => {
+const lockupGroup = (id: string, wordFill: string, cx: number, cy: number, capH: number, tone: Tone) => {
   const k = capH / WORDMARK_METRICS.cap
   const lw = (MARK_W + GAP + WM.width) * k
   const x0 = cx - lw / 2
@@ -200,7 +187,7 @@ const lockupGroup = (id: string, wordFill: string, cx: number, cy: number, capH:
   const top = capCenter - MARK_H / 2
   const base = cy + capH / 2 // baseline so that the caps centre on cy
   return (
-    symbolGroup(id, 'color', `translate(${r(x0)} ${r(base + top * k - BOX.y * SM * k)}) scale(${r(SM * k)})`) +
+    symbolGroup(id, tone === 'dark' ? 'color-dark' : 'color', `translate(${r(x0)} ${r(base + top * k - BOX.y * SM * k)}) scale(${r(SM * k)})`) +
     `<g transform="translate(${r(x0 + (MARK_W + GAP) * k)} ${r(base)}) scale(${r(k)})">${wordPaths(wordFill)}</g>`
   )
 }
@@ -208,83 +195,30 @@ const lockupGroup = (id: string, wordFill: string, cx: number, cy: number, capH:
 const stills: Still[] = [
   {
     id: '001',
-    slug: 'blades-dark',
-    name: 'Blades, dark',
-    note: 'Deep indigo field with the three blades blown up and faded. Hero and wallpaper.',
+    slug: 'hero-dark',
+    name: 'Hero, dark',
+    note: 'The deep field with the three blades blown up and faded. Hero banners and wallpaper.',
     w: 1920,
     h: 1080,
     body: (id) => glow(id, 1920, 1080) + blades(id + 'b', 1000, 140, 1.55, 0.16),
   },
   {
     id: '002',
-    slug: 'wash-light',
-    name: 'Lavender wash',
-    note: 'The app background: lavender and peach, with a pale watermark. Light hero and slides.',
+    slug: 'hero-light',
+    name: 'Hero, light',
+    note: 'The app background: pale wash with a faint watermark. Light heroes and slides.',
     w: 1920,
     h: 1080,
-    body: (id) => wash(id, 1920, 1080) + blades(id + 'b', 1060, 250, 1.4, 0.2),
+    body: (id) => wash(id, 1920, 1080) + blades(id + 'b', 1060, 250, 1.4, 0.2, 'light'),
   },
   {
     id: '003',
-    slug: 'pattern-dark',
-    name: 'Pattern, dark',
-    note: 'The symbol repeated on a half-drop grid. Panels, covers and packaging.',
-    w: 1920,
-    h: 1080,
-    body: (id) => {
-      let s = glow(id, 1920, 1080, 0.35, 0.18)
-      const cw = 240
-      const ch = 200
-      for (let row = -1; row < 7; row++) for (let col = -1; col < 9; col++) {
-        const x = col * cw + (row % 2 ? cw / 2 : 0) + 60
-        const y = row * ch + 40
-        s += `<g transform="translate(${x} ${y}) scale(0.19)" opacity="0.2"><path d="${SYMBOL.all}" fill="#fff"/></g>`
-      }
-      return s
-    },
-  },
-  {
-    id: '004',
-    slug: 'macro-bar',
-    name: 'Macro bar',
-    note: 'A close crop of the top blade and its gradient. Abstract backgrounds and section dividers.',
-    w: 1920,
-    h: 1080,
-    body: (id) =>
-      glow(id, 1920, 1080, 0.3, 0.12) +
-      `${GRADIENTS(id)}<g transform="translate(-380 90) scale(3.6) rotate(-6 325 70)"><path d="${SYMBOL.bar}" fill="url(#${id}-bar)"/></g>` +
-      `<g transform="translate(-200 640) scale(2.3) rotate(-6 325 70)" opacity=".35"><path d="${SYMBOL.bar}" fill="url(#${id}-bar)"/></g>`,
-  },
-  {
-    id: '005',
     slug: 'share-card',
     name: 'Share card',
     note: '1200 by 630 link preview with the lockup. Open Graph and X link cards.',
     w: 1200,
     h: 630,
-    body: (id) => glow(id, 1200, 630) + blades(id + 'b', 760, 70, 0.95, 0.12) + lockupGroup(id + 'l', COLORS.white, 600, 315, 74),
-  },
-  {
-    id: '006',
-    slug: 'square-dark',
-    name: 'Square, dark',
-    note: '1080 by 1080 post. The symbol large on the deep field.',
-    w: 1080,
-    h: 1080,
-    body: (id) => glow(id, 1080, 1080) + place(id + 's', 'color', 540, 540, 640),
-  },
-  {
-    id: '007',
-    slug: 'story-dark',
-    name: 'Story, dark',
-    note: '1080 by 1920 vertical for stories and reels covers: symbol above, wordmark below.',
-    w: 1080,
-    h: 1920,
-    body: (id) =>
-      glow(id, 1080, 1920) +
-      blades(id + 'b', -250, 1000, 1.4, 0.1) +
-      place(id + 's', 'color', 540, 780, 660) +
-      `<g transform="translate(${r(540 - (WM.width * 0.62) / 2)} 1340) scale(0.62)">${wordPaths(COLORS.white)}</g>`,
+    body: (id) => glow(id, 1200, 630) + blades(id + 'b', 760, 70, 0.95, 0.12) + lockupGroup(id + 'l', COLORS.white, 600, 315, 74, 'dark'),
   },
 ]
 for (const s of stills) {
@@ -294,25 +228,18 @@ for (const s of stills) {
 }
 
 // ================================================================ AVATARS
-type Bg = { flat: string } | { from: string; to: string }
-const AVATARS: { name: string; bg: Bg; mark: SymbolFill; scale?: number }[] = [
-  { name: 'Deep', bg: { flat: COLORS.deep }, mark: 'color' },
-  { name: 'Mist', bg: { flat: '#EEEBFF' }, mark: 'color' },
-  { name: 'Indigo', bg: { flat: '#5131FA' }, mark: '#FFFFFF' },
-  { name: 'Violet gradient', bg: { from: '#5131FA', to: '#A04FFA' }, mark: '#FFFFFF' },
+const AVATARS: { name: string; bg: { flat: string }; mark: SymbolFill; scale?: number }[] = [
+  { name: 'Deep', bg: { flat: COLORS.deep }, mark: 'color-dark' },
+  { name: 'Pale', bg: { flat: COLORS.pale }, mark: 'color' },
+  { name: 'Indigo', bg: { flat: COLORS.brand }, mark: '#FFFFFF' },
   { name: 'Ink', bg: { flat: COLORS.ink }, mark: '#FFFFFF' },
-  { name: 'White', bg: { flat: '#FFFFFF' }, mark: '#5131FA' },
-  { name: 'Orchid', bg: { flat: '#C577F9' }, mark: COLORS.deep },
-  { name: 'Periwinkle', bg: { flat: '#859EF9' }, mark: '#FFFFFF' },
-  { name: 'Night gradient', bg: { from: COLORS.deep, to: '#3A1BC4' }, mark: '#FFFFFF' },
-  { name: 'Slate', bg: { flat: '#DDE0F0' }, mark: COLORS.ink },
-  { name: 'Orchid gradient', bg: { from: '#4F2DFA', to: '#E0A3FF' }, mark: '#FFFFFF' },
-  { name: 'Small mark', bg: { flat: COLORS.deep }, mark: 'color', scale: 0.4 },
+  { name: 'White', bg: { flat: '#FFFFFF' }, mark: COLORS.brand },
+  { name: 'Periwinkle', bg: { flat: '#7FA0FA' }, mark: COLORS.deep },
 ]
 AVATARS.forEach((a, i) => {
   const id = String(i + 1).padStart(2, '0')
   const S = 1000
-  const bg = 'flat' in a.bg ? `<rect width="${S}" height="${S}" fill="${a.bg.flat}"/>` : `<defs><linearGradient id="av${id}" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="${a.bg.from}"/><stop offset="1" stop-color="${a.bg.to}"/></linearGradient></defs><rect width="${S}" height="${S}" fill="url(#av${id})"/>`
+  const bg = `<rect width="${S}" height="${S}" fill="${a.bg.flat}"/>`
   const file = `avatars/tactora-avatar-${id}`
   write(`${file}.svg`, svg(S, S, `0 0 ${S} ${S}`, bg + place(`a${id}`, a.mark, 500, 500, S * (a.scale ?? 0.56)), `Tactora avatar ${id}`))
   assets.push({ id: `A${id}`, kind: 'avatar', name: a.name, note: 'Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.', file, w: 512, h: 512 })
@@ -325,8 +252,8 @@ function partnerBanner(theme: 'dark' | 'light', partner: 'Arc' | 'Circle' | null
   const dark = theme === 'dark'
   const fg = dark ? COLORS.white : COLORS.ink
   const sub = dark ? 'rgba(255,255,255,.55)' : 'rgba(24,23,26,.5)'
-  const bg = dark ? glow(id, W, H, 0.5, 0.2) : wash(id, W, H)
-  const left = lockupGroup(id + 'l', fg, 470, 250, 56)
+  const bg = dark ? glow(id, W, H, 0.3) : wash(id, W, H)
+  const left = lockupGroup(id + 'l', fg, 470, 250, 56, dark ? 'dark' : 'light')
   const cross = `<path d="M730 230L770 270M770 230L730 270" stroke="${sub}" stroke-width="5" stroke-linecap="round"/>`
   const right = partner
     ? `<text x="1030" y="282" text-anchor="middle" font-family="Geist, Inter, system-ui, sans-serif" font-size="92" font-weight="600" letter-spacing="-2" fill="${fg}">${partner}</text>`

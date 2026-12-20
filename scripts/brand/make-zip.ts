@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
-import { BRAND_COLORS, BRAND_GRADIENT, hexToRgb } from '../../src/brand/palette.ts'
+import { BRAND_COLORS, INDIGO_SCALE, hexToRgb } from '../../src/brand/palette.ts'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const B = join(ROOT, 'public', 'brand')
@@ -54,7 +54,7 @@ add(
   JSON.stringify(
     {
       brand: BRAND_COLORS.map((c) => ({ name: c.name, hex: c.hex, rgb: hexToRgb(c.hex), tailwind: c.token })),
-      gradient: BRAND_GRADIENT,
+      indigoScale: INDIGO_SCALE,
       fonts: { sans: 'Geist', mono: 'Geist Mono', source: 'https://fonts.google.com/specimen/Geist' },
     },
     null,
@@ -68,9 +68,9 @@ add(
     '',
     'logo/        the symbol, the wordmark and the lockups as SVG (colour, black, white, one brand colour); logo/png has the same as PNG',
     'x/           the X (Twitter) profile picture (1000 x 1000) and cover (3000 x 1000, shown at 1500 x 500)',
-    'motion/      animated SVG clips, 1 to 5 seconds, and a still of each (posters/). Drop them into an <img> tag',
-    'images/      still brand images (wallpaper, pattern, share card, square, story)',
-    'avatars/     twelve square avatars',
+    'motion/      animated SVG clips (a reveal, a shine and two 5 second intros) and a still of each (posters/). Drop them into an <img> tag',
+    'images/      still brand images (hero dark and light, share card, square, story)',
+    'avatars/     six square avatars',
     'partners/    partner banner templates (Arc and Circle are plain text; use their official marks only with their approval)',
     'mobile/      two showcase images (light, dark) and, in screens/, real phone screenshots of the app on Arc Testnet (390 x 844 at 2x)',
     'desktop/     two showcase images (light, dark) and, in screens/, real desktop screenshots of the app (1440 x 900 at 1.5x; Trade is on Arc Mainnet, the rest on Arc Testnet)',

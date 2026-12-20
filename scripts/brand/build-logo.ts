@@ -10,7 +10,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SYMBOL, WORDMARK_METRICS } from './logo-geometry.ts'
-import { COLORS, GRADIENT_DEFS, MARK_H, MARK_W, GAP, SM, WM, horizontal, stacked, symbolGroup, svg, r, wordPaths, type SymbolFill } from './shared.ts'
+import { COLORS, GRADIENT_DEFS, GRADIENT_DEFS_ON_DARK, GRADIENTS, colorPaths, MARK_H, MARK_W, GAP, SM, WM, horizontal, stacked, symbolGroup, svg, r, wordPaths, type SymbolFill } from './shared.ts'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const OUT = join(ROOT, 'public', 'brand', 'logo')
@@ -45,7 +45,7 @@ function wordmarkFile(fill: string) {
 /** dark/light: rounded tile for favicons and web. square: full bleed (iOS applies its own mask). maskable: full bleed, mark inside the safe circle. */
 function appIcon(kind: 'dark' | 'light' | 'square' | 'maskable') {
   const size = 1024
-  const bg = kind === 'light' ? '#F4F2FF' : COLORS.deep
+  const bg = kind === 'light' ? COLORS.pale : COLORS.deep
   const inner = kind === 'maskable' ? 0.5 : 0.66 // share of the tile the mark may fill
   const sm = (size * inner) / SYMBOL.box.w
   const mw = SYMBOL.box.w * sm
@@ -54,7 +54,7 @@ function appIcon(kind: 'dark' | 'light' | 'square' | 'maskable') {
   const ty = (size - mh) / 2 - SYMBOL.box.y * sm
   const radius = kind === 'dark' || kind === 'light' ? 228 : 0
   const tile = `<rect width="${size}" height="${size}" rx="${radius}" fill="${bg}"/>`
-  const inner2 = tile + symbolGroup('ic' + kind, 'color', `translate(${r(tx)} ${r(ty)}) scale(${r(sm)})`)
+  const inner2 = tile + symbolGroup('ic' + kind, kind === 'light' ? 'color' : 'color-dark', `translate(${r(tx)} ${r(ty)}) scale(${r(sm)})`)
   return svg(size, size, `0 0 ${size} ${size}`, inner2, 'Tactora app icon')
 }
 
@@ -62,15 +62,11 @@ function appIcon(kind: 'dark' | 'light' | 'square' | 'maskable') {
 /** Profile picture: square, full bleed. X crops it to a circle, so the mark stays inside the inner 66 percent. */
 function xAvatar(kind: 'dark' | 'light') {
   const size = 1000
-  const bg = kind === 'dark' ? COLORS.deep : '#F4F2FF'
+  const bg = kind === 'dark' ? COLORS.deep : COLORS.pale
   const sm = (size * 0.56) / SYMBOL.box.w
   const tx = (size - SYMBOL.box.w * sm) / 2
   const ty = (size - SYMBOL.box.h * sm) / 2 - SYMBOL.box.y * sm
-  const glow =
-    kind === 'dark'
-      ? `<defs><radialGradient id="xg${kind}" cx=".5" cy=".5" r=".6"><stop offset="0" stop-color="#5131FA" stop-opacity=".38"/><stop offset="1" stop-color="#5131FA" stop-opacity="0"/></radialGradient></defs><rect width="${size}" height="${size}" fill="url(#xg${kind})"/>`
-      : ''
-  const inner = `<rect width="${size}" height="${size}" fill="${bg}"/>${glow}` + symbolGroup('xa' + kind, 'color', `translate(${r(tx)} ${r(ty)}) scale(${r(sm)})`)
+  const inner = `<rect width="${size}" height="${size}" fill="${bg}"/>` + symbolGroup('xa' + kind, kind === 'dark' ? 'color-dark' : 'color', `translate(${r(tx)} ${r(ty)}) scale(${r(sm)})`)
   return svg(size, size, `0 0 ${size} ${size}`, inner, 'Tactora on X')
 }
 
@@ -89,17 +85,10 @@ function xCover() {
   const bigSm = 1.5
   const bigX = W - 650 * bigSm * 0.62
   const bigY = H * 0.5 - SYMBOL.box.h * bigSm * 0.34 - SYMBOL.box.y * bigSm
-  const lockMark = symbolGroup('xcm', 'color', `translate(${r(lockX)} ${r(baseY + top * k - SYMBOL.box.y * SM * k)}) scale(${r(SM * k)})`)
-  const defs = `<defs>
-<radialGradient id="xc-a" gradientUnits="userSpaceOnUse" cx="1180" cy="60" r="760"><stop offset="0" stop-color="#5131FA" stop-opacity=".62"/><stop offset="1" stop-color="#5131FA" stop-opacity="0"/></radialGradient>
-<radialGradient id="xc-b" gradientUnits="userSpaceOnUse" cx="120" cy="520" r="620"><stop offset="0" stop-color="#A04FFA" stop-opacity=".30"/><stop offset="1" stop-color="#A04FFA" stop-opacity="0"/></radialGradient>
-<linearGradient id="xc-bar" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="650" y2="0"><stop offset="0" stop-color="#4F2DFA"/><stop offset="1" stop-color="#E0A3FF"/></linearGradient>
-</defs>`
-  const faded = `<g transform="translate(${r(bigX)} ${r(bigY)}) scale(${bigSm})" opacity=".13"><path d="${SYMBOL.bar}" fill="url(#xc-bar)"/><path d="${SYMBOL.stem}" fill="#7233FA"/><path d="${SYMBOL.shard}" fill="#8A6BFB"/></g>`
+  const lockMark = symbolGroup('xcm', 'color-dark', `translate(${r(lockX)} ${r(baseY + top * k - SYMBOL.box.y * SM * k)}) scale(${r(SM * k)})`)
+  const faded = `<g transform="translate(${r(bigX)} ${r(bigY)}) scale(${bigSm})" opacity=".14">${GRADIENTS('xcf', 'dark')}${colorPaths('xcf')}</g>`
   const inner =
     `<rect width="${W}" height="${H}" fill="${COLORS.deep}"/>` +
-    defs +
-    `<rect width="${W}" height="${H}" fill="url(#xc-a)"/><rect width="${W}" height="${H}" fill="url(#xc-b)"/>` +
     faded +
     lockMark +
     `<g transform="translate(${r(lockX + (MARK_W + GAP) * k)} ${r(baseY)}) scale(${r(k)})">${wordPaths(COLORS.white)}</g>`
@@ -116,12 +105,11 @@ const files: Record<string, string> = {
   'tactora-wordmark-white.svg': wordmarkFile(COLORS.white),
   'tactora-wordmark-brand.svg': wordmarkFile(COLORS.brand),
   'tactora-logo.svg': horizontal('color', COLORS.ink, 'hl', 'Tactora'),
-  'tactora-logo-dark.svg': horizontal('color', COLORS.white, 'hd', 'Tactora'),
+  'tactora-logo-dark.svg': horizontal('color-dark', COLORS.white, 'hd', 'Tactora'),
   'tactora-logo-black.svg': horizontal(COLORS.ink, COLORS.ink, 'hk', 'Tactora'),
   'tactora-logo-white.svg': horizontal(COLORS.white, COLORS.white, 'hw', 'Tactora'),
   'tactora-logo-brand.svg': horizontal(COLORS.brand, COLORS.brand, 'hr', 'Tactora'),
   'tactora-logo-stacked.svg': stacked('color', COLORS.ink, 'tl', 'Tactora'),
-  'tactora-logo-stacked-dark.svg': stacked('color', COLORS.white, 'td', 'Tactora'),
   'tactora-logo-stacked-black.svg': stacked(COLORS.ink, COLORS.ink, 'tk', 'Tactora'),
   'tactora-logo-stacked-white.svg': stacked(COLORS.white, COLORS.white, 'tw', 'Tactora'),
   'tactora-app-icon.svg': appIcon('dark'),
@@ -154,6 +142,7 @@ export const SYMBOL_PATHS = {
   all: ${JSON.stringify(SYMBOL.all)},
 } as const
 export const SYMBOL_GRADIENTS = ${JSON.stringify(GRADIENT_DEFS)} as const
+export const SYMBOL_GRADIENTS_ON_DARK = ${JSON.stringify(GRADIENT_DEFS_ON_DARK)} as const
 export const WORDMARK_WIDTH = ${r(WM.width)}
 export const WORDMARK_CAP = ${WORDMARK_METRICS.cap}
 export const WORDMARK_PATHS: readonly { d: string; evenodd: boolean }[] = ${JSON.stringify(WM.paths.map((p) => ({ d: p.d, evenodd: !!p.evenodd })))}

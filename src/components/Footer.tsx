@@ -57,7 +57,7 @@ export function Footer() {
         <div className="relative grid gap-10 px-6 py-12 sm:px-10 lg:grid-cols-[1.2fr_2.8fr] lg:px-14">
           <div>
             <button onClick={go('home')} className="flex min-h-[44px] items-center rounded-full" aria-label={`${BRAND.name} home`}>
-              <Logo size={30} />
+              <Logo size={30} tone="dark" />
             </button>
             <p className="mt-4 max-w-xs text-sm leading-relaxed text-white/60">
               Non-custodial trading on Arc. Your wallet signs everything, and {BRAND.name} never holds your funds.

@@ -34,7 +34,7 @@ Tokens live in `src/index.css` (`:root` light, `.dark` dark) as space-separated 
 | `--candle-up` / `--candle-down` | `62 199 165` / `247 209 103` | Candles and sparklines |
 | `--brand` | `81 49 250` (dark `127 160 250`) | Brand indigo, and periwinkle on dark where indigo is too dark for text. Allowed as text and in the logo |
 
-The accent is chosen in Settings: Ink (default), or one of the brand colours Indigo `#5131FA`, Violet `#7233FA`, Lilac `#E0A3FF`, Periwinkle `#7FA0FA` (`src/brand/palette.ts`, the same palette as the Brand kit page; moved from the older `#7138FF` set on 2026-12-20, the saved keys did not change). It always carries its own text colour (`ACCENTS` in `settings.tsx`). Names from older builds map to the brand purple. Both light and dark ship; light is the default. Dark is obsidian and slate (page 8 9 12, card 16 18 23, raised 26 29 36, hairline 40 44 54, brand periwinkle 127 160 250), neutral rather than violet, with one faint indigo glow.
+The accent is chosen in Settings: Ink (default), or one of the indigo tones Indigo `#5131FA`, Deep indigo `#3B1BDA`, Pale indigo `#C2C4FE`, Periwinkle `#7FA0FA` (`src/brand/palette.ts`, the same palette as the Brand kit page; one hue, no purple; the saved keys `violet` and `lavender` now point at the deep and the pale indigo, so saved choices survive). It always carries its own text colour (`ACCENTS` in `settings.tsx`). Names from older builds map to the brand indigo. Both light and dark ship; light is the default. Dark is obsidian and slate (page 8 9 12, card 16 18 23, raised 26 29 36, hairline 40 44 54, brand periwinkle 127 160 250), neutral rather than violet, with one faint indigo glow.
 
 ## Rules
 

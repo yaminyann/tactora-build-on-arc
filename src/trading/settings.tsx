@@ -26,16 +26,15 @@ export type ToastMode = 'all' | 'errors' | 'off'
 export const PAGES = Object.keys(PAGE_SLUG) as Page[]
 
 /**
- * Accent colours as a flat fill (RGB), all taken from the Tactora logo. `fg` is the text colour on that fill: white on
- * the two saturated purples (5.7:1 and 4.8:1), near-black on the two light ones (7.5:1 and 12.4:1). The accent is never
- * used as text colour.
+ * Accent colours as a flat fill (RGB), all tones of the Tactora indigo (src/brand/palette.ts). `fg` is the text colour on
+ * that fill: white on the two deep ones, near-black on the two light ones. The accent is never used as text colour.
  */
 export const ACCENTS: Record<Accent, { label: string; rgb: string; fg: string }> = {
   ink: { label: 'Ink', rgb: '27 26 29', fg: '255 255 255' },
-  // The brand palette (src/brand/palette.ts). The keys stay the same so a saved choice survives; text on each fill is at least 5.9:1.
+  // The keys are older than the names: they stay so a saved choice survives. `violet` is now the deeper indigo and `lavender` the pale one. Text on each fill is at least 7:1.
   primary: { label: 'Indigo', rgb: '81 49 250', fg: '255 255 255' },
-  violet: { label: 'Violet', rgb: '114 51 250', fg: '255 255 255' },
-  lavender: { label: 'Lilac', rgb: '224 163 255', fg: '17 14 36' },
+  violet: { label: 'Deep indigo', rgb: '59 27 218', fg: '255 255 255' },
+  lavender: { label: 'Pale indigo', rgb: '194 196 254', fg: '17 14 36' },
   glow: { label: 'Periwinkle', rgb: '127 160 250', fg: '17 14 36' },
 }
 

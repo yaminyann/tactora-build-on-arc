@@ -27,7 +27,13 @@ export default {
         'pill-up': token('pill-up'),
         'pill-down': token('pill-down'),
         // The brand palette (src/brand/palette.ts, shown on the Brand Kit page).
-        tactora: { indigo: '#5131FA', violet: '#7233FA', orchid: '#A04FFA', lilac: '#E0A3FF', periwinkle: '#7FA0FA', deep: '#0D0828', ink: '#18171A', mist: '#DDE0F0' },
+        tactora: {
+          indigo: { DEFAULT: '#5131FA', 50: '#F0F1FF', 100: '#E0E2FF', 200: '#C2C4FE', 300: '#9696FD', 400: '#6C65FB', 500: '#5131FA', 600: '#3B1BDA', 700: '#351BA7', 800: '#261575', 900: '#140F48', 950: '#0A0A29' },
+          periwinkle: '#7FA0FA',
+          deep: '#0A0A29',
+          ink: '#18171A',
+          mist: '#DDE0F0',
+        },
       },
       boxShadow: {
         // The old names are kept so every component follows: soft lifts only.

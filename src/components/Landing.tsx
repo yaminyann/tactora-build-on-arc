@@ -21,13 +21,13 @@ import { Reveal } from './motion'
  * A short page that shows the product instead of describing it. Only live or plain facts: prices come from a public
  * market feed, the proposal card runs the real command parser in the browser, and the contract links are read from
  * the chain config. No user counts, volume, partners, testimonials or audit claims. The page says what is not done.
- * Colours are the brand kit palette (src/brand/palette.ts): indigo primary, lilac text on dark, deep navy ink.
+ * Colours are the brand kit palette (src/brand/palette.ts): indigo primary, light periwinkle text on dark, deep indigo ink.
  * Liquidity Hub is not live: its section says so and shows no figures.
  */
 
-const INK = '#0D0828'
+const INK = '#0A0A29'
 const PRIMARY = '#5131FA'
-const LAVENDER = '#E0A3FF'
+const ON_DARK = '#9DB4FF'
 
 const wrap = 'mx-auto w-full max-w-[1320px]'
 
@@ -76,7 +76,7 @@ function HeroArt({ reading, onOpen }: { reading: Reading | null; onOpen: () => v
     <div className="relative mx-auto h-[430px] w-full max-w-[540px] sm:h-[480px]" aria-label="How the agent reads your prompt">
       {/* back sheet */}
       <div className="absolute left-[8%] top-[6%] h-[74%] w-[62%] rotate-[9deg] rounded-[34px] bg-white/60 ring-1 ring-white/80 backdrop-blur" aria-hidden="true" />
-      {/* purple tab with the coins the terminal starts with */}
+      {/* indigo tab with the coins the terminal starts with */}
       <div className="absolute right-0 top-[12%] h-[66%] w-[34%] rotate-[5deg] rounded-[30px]" style={{ background: PRIMARY }} aria-hidden="true">
         <span className="absolute left-[24%] top-[5%] h-[90%] w-px bg-black/60" />
         <span className="absolute left-[34%] top-[5%] h-[90%] w-px bg-black/60" />
@@ -102,7 +102,7 @@ function HeroArt({ reading, onOpen }: { reading: Reading | null; onOpen: () => v
           <span aria-hidden="true">ETH / USDC</span>
         </div>
         <div className="mt-4 grid place-items-center">
-          <span className="grid h-[76px] w-[76px] place-items-center rounded-full" style={{ background: 'rgba(224,163,255,0.16)' }}>
+          <span className="grid h-[76px] w-[76px] place-items-center rounded-full" style={{ background: 'rgba(157,180,255,0.16)' }}>
             <TokenBase token={{ symbol: 'ETH' }} size={44} />
           </span>
         </div>
@@ -110,7 +110,7 @@ function HeroArt({ reading, onOpen }: { reading: Reading | null; onOpen: () => v
           {reading?.kind === 'ask' || reading?.kind === 'error' ? (
             <p className="mx-auto max-w-[16rem] text-sm leading-snug text-white/70">{reading.text}</p>
           ) : (
-            <p className="num break-words text-[34px] font-medium leading-none tracking-tight sm:text-[40px]" style={{ color: LAVENDER }}>
+            <p className="num break-words text-[34px] font-medium leading-none tracking-tight sm:text-[40px]" style={{ color: ON_DARK }}>
               {main ? main[1] : '...'}
             </p>
           )}
@@ -212,7 +212,7 @@ function Line({ points, up }: { points: number[]; up: boolean }) {
   const d = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${((i / (points.length - 1)) * W).toFixed(1)} ${(3 + (1 - (p - lo) / span) * (H - 6)).toFixed(1)}`).join(' ')
   return (
     <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-10 w-full" aria-hidden="true">
-      <path d={d} fill="none" strokeWidth="1.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke" stroke={up ? LAVENDER : '#FF6B6B'} />
+      <path d={d} fill="none" strokeWidth="1.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke" stroke={up ? ON_DARK : '#FF6B6B'} />
     </svg>
   )
 }
@@ -228,10 +228,10 @@ function PriceTile({ symbol, product }: { symbol: string; product: string }) {
   return (
     <div className="grid grid-cols-[92px_minmax(0,1fr)] overflow-hidden rounded-2xl bg-white/[0.06]">
       <div className="flex flex-col items-center justify-center gap-2 border-r border-white/10 py-5">
-        <span className="grid h-12 w-12 place-items-center rounded-full" style={{ background: 'rgba(224,163,255,0.16)' }}>
+        <span className="grid h-12 w-12 place-items-center rounded-full" style={{ background: 'rgba(157,180,255,0.16)' }}>
           <TokenBase token={{ symbol }} size={30} />
         </span>
-        <span className="text-xs font-medium" style={{ color: LAVENDER }}>
+        <span className="text-xs font-medium" style={{ color: ON_DARK }}>
           {symbol}
         </span>
       </div>
@@ -242,11 +242,11 @@ function PriceTile({ symbol, product }: { symbol: string; product: string }) {
               {s.last.toLocaleString(undefined, { maximumFractionDigits: dec })} <span className="text-xs font-normal text-white/50">USD</span>
             </p>
             <div className="mt-1 flex items-center gap-2">
-              <span className="num text-2xl font-normal" style={{ color: up ? LAVENDER : '#FF6B6B' }}>
+              <span className="num text-2xl font-normal" style={{ color: up ? ON_DARK : '#FF6B6B' }}>
                 {up ? '+' : ''}
                 {(s.changePct * 100).toFixed(2)}%
               </span>
-              <span className="num hidden rounded-md px-1.5 py-0.5 text-[10px] sm:inline" style={{ background: up ? 'rgba(224,163,255,0.16)' : 'rgba(255,107,107,0.16)', color: up ? LAVENDER : '#FF6B6B' }}>
+              <span className="num hidden rounded-md px-1.5 py-0.5 text-[10px] sm:inline" style={{ background: up ? 'rgba(157,180,255,0.16)' : 'rgba(255,107,107,0.16)', color: up ? ON_DARK : '#FF6B6B' }}>
                 {up ? '+' : ''}
                 {abs.toLocaleString(undefined, { maximumFractionDigits: Math.min(dec, 2) })}
               </span>
@@ -274,7 +274,7 @@ function Markets({ onTrade }: { onTrade: () => void }) {
         <div className="mx-auto w-full max-w-[1320px] rounded-[32px] p-5 text-white sm:p-10" style={{ background: INK }}>
           <div className="flex flex-wrap items-end justify-between gap-3">
             <h2 className="text-2xl font-normal sm:text-3xl">
-              <span className="font-medium" style={{ color: LAVENDER }}>
+              <span className="font-medium" style={{ color: ON_DARK }}>
                 Live
               </span>{' '}
               market prices
@@ -393,7 +393,7 @@ function LiquidityHub({ onChangelog }: { onChangelog: () => void }) {
             <ul className="mt-6 space-y-2.5">
               {HUB_PLANS.map((t) => (
                 <li key={t} className="flex gap-3 text-sm text-white/80 sm:text-base">
-                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: LAVENDER }} aria-hidden="true" />
+                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: ON_DARK }} aria-hidden="true" />
                   {t}
                 </li>
               ))}

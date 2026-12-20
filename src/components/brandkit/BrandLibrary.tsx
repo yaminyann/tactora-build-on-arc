@@ -21,12 +21,12 @@ const url = (p: string) => `/brand/${p}`
 // ---------------------------------------------------------------- imagery
 export function ImagerySection() {
   return (
-    <Section id="imagery" title="Imagery" intro="Still images for hero banners, wallpapers, share cards and posts. They are numbered so a design file can say 'use 003'. Each has a vector source and a PNG.">
+    <Section id="imagery" title="Imagery" intro="Still images for hero banners, wallpapers and link share cards. They are numbered so a design file can say 'use 003'. Each has a vector source and a PNG.">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {of('image').map((a) => (
           <figure key={a.id} className="flex flex-col overflow-hidden rounded-[22px] bg-panel shadow-card">
-            <div className={clsx('grid place-items-center bg-tactora-deep', a.h > a.w ? 'px-12 py-5' : 'p-0')}>
-              <img src={url(`${a.file}.png`)} alt={a.name} width={a.w} height={a.h} loading="lazy" decoding="async" draggable={false} className={clsx('block h-auto select-none', a.h > a.w ? 'max-h-[340px] w-auto rounded-xl' : 'w-full')} />
+            <div className="bg-tactora-deep">
+              <img src={url(`${a.file}.png`)} alt={a.name} width={a.w} height={a.h} loading="lazy" decoding="async" draggable={false} className="block h-auto w-full select-none" />
             </div>
             <figcaption className="flex flex-1 flex-col gap-3 px-4 py-4">
               <span>
@@ -58,8 +58,8 @@ export function MotionSection() {
   const sample = of('motion').find((a) => a.seconds === 2)
   const snippet = `<img src="${'https://tactora.xyz'}/brand/${sample?.file ?? 'motion/tactora-motion-2s-assemble'}.svg" width="240" alt="Tactora">`
   return (
-    <Section id="motion" title="Motion" intro="Short loops built from the three blades, one to five seconds. They are small animated SVG files: they stay sharp at any size, weigh a few kilobytes, and drop into any image tag.">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <Section id="motion" title="Motion" intro="Short loops built from the three blades, two to five seconds. They are small animated SVG files: they stay sharp at any size, weigh a few kilobytes, and drop into any image tag.">
+      <div className="grid gap-4 sm:grid-cols-2">
         {of('motion').map((a) => {
           const bg = bgFor(a)
           const wide = a.w > 1000
@@ -106,7 +106,7 @@ export function MotionSection() {
 // ---------------------------------------------------------------- avatars
 export function AvatarsSection() {
   return (
-    <Section id="avatars" title="Avatars" intro="Twelve square avatars for profiles, communities and team accounts. Platforms crop them to a circle: the mark stays inside the safe area.">
+    <Section id="avatars" title="Avatars" intro="Six square avatars for profiles, communities and team accounts. Platforms crop them to a circle: the mark stays inside the safe area.">
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
         {of('avatar').map((a) => (
           <figure key={a.id} className="overflow-hidden rounded-[22px] bg-panel shadow-card">

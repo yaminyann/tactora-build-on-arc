@@ -6,11 +6,11 @@ Checked against the code on 2026-12-20. The Brand kit page is `/brand-kit`. The 
 
 | Part | Where |
 | --- | --- |
-| Logo, 21 SVG variants (symbol, wordmark, horizontal and stacked lockups, app icons) | `public/brand/logo/` |
+| Logo, 20 SVG variants (symbol, wordmark, horizontal and stacked lockups, app icons) | `public/brand/logo/` |
 | PNG exports (logos, symbols, wordmarks, app icons, X avatar 1000x1000 and cover 3000x1000) | `public/brand/png/` |
 | X profile and cover art | `public/brand/x/` (SVG), `public/brand/png/tactora-x-*.png` |
-| Static images (7), motion clips (1 s, 2 s, 3 s, 4 s and a 5 s intro in light and dark) | `public/brand/images/`, `public/brand/motion/` |
-| Avatars (12) | `public/brand/avatars/` |
+| Static images (3: hero dark, hero light, share card), motion clips (2 s assemble, 3 s shine and a 5 s intro in light and dark) | `public/brand/images/`, `public/brand/motion/` |
+| Avatars (6) | `public/brand/avatars/` |
 | Partner banner templates (Arc, Circle, Partner, light and dark) | `public/brand/partners/` |
 | Mobile: five real phone screens in light and dark (390 by 844 at 2x) and two showcase images (2400 by 1350) | `public/brand/mobile/screens/`, `public/brand/mobile/` |
 | Desktop: four real desktop screens in light and dark (1440 by 900 at 1.5x) and two showcase images (2400 by 1350) | `public/brand/desktop/screens/`, `public/brand/desktop/` |
@@ -64,7 +64,9 @@ bun scripts/brand/make-zip.ts
 
 Geist and Geist Mono load from Google Fonts in `index.html`, like DM Sans did, so the CSP is unchanged and nothing is bundled. Geist has working tabular numerals, which DM Sans did not (measured in the browser: "1111" and "0000" have the same width). `--font-sans` and `--font-mono` are in `src/index.css`; the chart axis font string in `PriceChart.tsx` was changed to Geist as part of this.
 
-The brand palette (`src/brand/palette.ts`) is indigo `#5131FA`, violet `#7233FA`, orchid `#A04FFA`, lilac `#E0A3FF`, periwinkle `#7FA0FA`, deep `#0D0828`, ink `#18171A` and mist `#DDE0F0`, with `tactora-*` Tailwind tokens. The app's own tokens were moved to this palette on 2026-12-20: light `--brand` is indigo, dark `--brand` and `--ring` are periwinkle (7.4:1 on the dark card), and the Settings accents are Ink, Indigo, Violet, Lilac and Periwinkle (the saved keys did not change). Dark surfaces stay neutral obsidian. `DESIGN.md` has the table.
+The brand palette (`src/brand/palette.ts`) has one hue. Indigo `#5131FA` is the brand colour, indigo dark `#3B1BDA` and the scale `INDIGO_SCALE` (50 to 950, 500 is the brand colour, also `tactora-indigo-50` to `-950` in Tailwind) are its tints and shades, periwinkle `#7FA0FA` is the cool light blue beside it, and deep `#0A0A29`, ink `#18171A` and mist `#DDE0F0` are the neutrals. Violet, orchid, lilac and the gradient between them were removed on 2026-12-20 (Phase 2 of the routing and indigo work): the mark gets its depth from tone alone. The app's own tokens follow the same palette: light `--brand` is indigo, dark `--brand` and `--ring` are periwinkle (7.4:1 on the dark card), and the Settings accents are Ink, Indigo, Deep indigo, Pale indigo and Periwinkle (the saved keys `violet` and `lavender` did not change, they now point at the two indigo tones, so saved choices survive). Dark surfaces stay neutral obsidian and the page background wash is unchanged. `DESIGN.md` has the table.
+
+The colour mark has two tone sets in `scripts/brand/shared.ts`: `light` (brand tones, for white, mist and pale backgrounds) and `dark` (each tone lifted, for the deep field). `Logo.tsx` draws both and shows the right one by theme (`tone="auto"`), a card that is always dark passes `tone="dark"`. There is no stacked dark lockup any more: the stacked mark is shown in colour on light and in white on indigo. `scripts/brand/make-ico.ts` writes `public/favicon.ico` (16, 32 and 48 px) from the app icon.
 
 ## Rules the pages follow
 

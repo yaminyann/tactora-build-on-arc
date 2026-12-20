@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, Download } from 'lucide-react'
 import { clsx } from 'clsx'
+import { toast } from 'sonner'
 import { BRAND } from '@/brand'
-import { BRAND_COLORS, BRAND_GRADIENT, UI_COLORS, contrast, hexToRgb, readableOn, rgbText } from '@/brand/palette'
+import { BRAND_COLORS, INDIGO_SCALE, UI_COLORS, contrast, hexToRgb, readableOn, rgbText } from '@/brand/palette'
 import { useSettings } from '@/trading/settings'
 import { Badge, Panel } from '../ui'
 import { Reveal } from '../motion'
 import { AvatarsSection, ImagerySection, MotionSection, PartnershipsSection } from './BrandLibrary'
 import { DesktopSection } from './BrandDesktop'
 import { MobileSection } from './BrandMobile'
-import { CopyButton, Section, SubHead, Tile, ValueRow } from './parts'
+import { CopyButton, Section, SubHead, Tile, ValueRow, copyText } from './parts'
 
 const SECTIONS = [
   { id: 'overview', label: 'Overview' },
@@ -114,7 +115,6 @@ export function BrandKitPage() {
 function Hero({ onLogo, animate }: { onLogo: () => void; animate: boolean }) {
   return (
     <header className="relative overflow-hidden rounded-[32px] bg-tactora-deep text-white shadow-hard">
-      <div className="pointer-events-none absolute inset-0" aria-hidden="true" style={{ background: 'radial-gradient(60% 70% at 85% 0%, rgba(81,49,250,.55) 0%, transparent 70%), radial-gradient(50% 60% at 5% 105%, rgba(160,79,250,.28) 0%, transparent 70%)' }} />
       <div className="relative grid items-center gap-8 px-6 py-12 sm:px-10 md:grid-cols-[1.1fr_1fr] md:py-16">
         <div>
           <h1 className="text-5xl font-semibold tracking-tight md:text-6xl">Brand guidelines</h1>
@@ -252,10 +252,10 @@ function LogoSection() {
         <Tile title="Indigo" src={L('tactora-logo-brand')} files={files('tactora-logo-brand', 'tactora-logo-brand')} bg="mist" imgClass="max-h-12" />
       </div>
 
-      <SubHead note="For square and narrow spaces.">Stacked</SubHead>
+      <SubHead note="For square and narrow spaces. Use the colour version on a light field and the white one on indigo.">Stacked</SubHead>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Tile title="Stacked, light" src={L('tactora-logo-stacked')} files={files('tactora-logo-stacked', 'tactora-logo-stacked')} bg="light" imgClass="max-h-40" minH="min-h-[240px]" />
-        <Tile title="Stacked, dark" src={L('tactora-logo-stacked-dark')} files={files('tactora-logo-stacked-dark', 'tactora-logo-stacked-dark')} bg="dark" imgClass="max-h-40" minH="min-h-[240px]" />
+        <Tile title="Stacked" sub="Colour mark, ink wordmark" src={L('tactora-logo-stacked')} files={files('tactora-logo-stacked', 'tactora-logo-stacked')} bg="light" imgClass="max-h-40" minH="min-h-[240px]" />
+        <Tile title="Stacked, white on indigo" src={L('tactora-logo-stacked-white')} files={files('tactora-logo-stacked-white', 'tactora-logo-stacked-white')} bg="indigo" imgClass="max-h-40" minH="min-h-[240px]" />
       </div>
 
       <SubHead note="The symbol works alone as an icon, avatar or watermark. The wordmark works alone where the symbol already appears.">Symbol and wordmark</SubHead>
@@ -353,8 +353,8 @@ function Misuse() {
 // ---------------------------------------------------------------- colour
 function ColourSection() {
   return (
-    <Section id="colour" title="Colour" intro="Indigo to lilac along the top blade, with a deep field and a quiet ink. Click the copy button beside any value.">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <Section id="colour" title="Colour" intro="One hue. Indigo carries the brand, a cool light blue sits beside it on dark, and the rest is deep field, ink and mist. Click the copy button beside any value.">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {BRAND_COLORS.map((c) => {
           const on = readableOn(c.hex)
           const white = contrast(c.hex, '#FFFFFF')
@@ -375,18 +375,8 @@ function ColourSection() {
         })}
       </div>
 
-      <SubHead note="The top blade of the mark, left to right. Use it for one large surface at a time: a hero, a card edge, a button glow.">Gradient</SubHead>
-      <Panel className="overflow-hidden">
-        <div className="h-28 sm:h-36" style={{ background: BRAND_GRADIENT.css }} role="img" aria-label="The Tactora gradient, from indigo to lilac" />
-        <div className="grid gap-x-8 px-5 pb-2 pt-3 md:grid-cols-2">
-          <div>
-            <ValueRow label="CSS" value={BRAND_GRADIENT.css} />
-          </div>
-          <div>
-            <ValueRow label="Tailwind" value={BRAND_GRADIENT.tailwind} />
-          </div>
-        </div>
-      </Panel>
+      <SubHead note="Tints and shades of the brand colour for borders, hover states and quiet fills. 500 is the brand colour. Click a step to copy it; in Tailwind it is bg-tactora-indigo-300 and so on.">Indigo scale</SubHead>
+      <IndigoScale />
 
       <SubHead note="What the app itself paints with, in both themes. These are CSS variables, so a class follows the theme on its own.">Interface colours</SubHead>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -414,6 +404,32 @@ function ColourSection() {
   )
 }
 
+function IndigoScale() {
+  const copy = async (hex: string) => {
+    const ok = await copyText(hex)
+    if (ok) toast.success(`Copied ${hex}`, { duration: 1600 })
+    else toast.error('Copy is blocked in this browser')
+  }
+  return (
+    <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-11">
+      {INDIGO_SCALE.map((s) => (
+        <li key={s.step}>
+          <button
+            type="button"
+            onClick={() => void copy(s.hex)}
+            aria-label={`Copy indigo ${s.step}, ${s.hex}`}
+            className={clsx('press flex h-24 w-full flex-col justify-between rounded-2xl p-3 text-left shadow-card', s.step === 500 && 'ring-2 ring-ink ring-offset-2 ring-offset-canvas')}
+            style={{ background: s.hex, color: readableOn(s.hex) }}
+          >
+            <span className="num text-sm font-semibold">{s.step}</span>
+            <span className="num text-[11px] opacity-80">{s.hex}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 // ---------------------------------------------------------------- typography
 const WEIGHTS = [
   { w: 400, name: 'Regular', use: 'Body text, big numbers' },
@@ -433,13 +449,40 @@ const SCALE = [
   { name: 'Caption', px: 12, lh: 1.4, w: 500, track: 0, sample: 'Prices update every few seconds.' },
 ]
 
+const TYPE_ON = [
+  { name: 'Ink', hex: '#18171A', on: '#FFFFFF', use: 'Headings and body on light surfaces' },
+  { name: 'Indigo', hex: '#5131FA', on: '#FFFFFF', use: 'Links and selected text on light surfaces' },
+  { name: 'Periwinkle', hex: '#7FA0FA', on: '#0A0A29', use: 'Links and accents on the deep field' },
+]
+
+function TypeColours() {
+  return (
+    <div className="grid gap-3 sm:grid-cols-3">
+      {TYPE_ON.map((t) => (
+        <Panel key={t.name} className="overflow-hidden">
+          <div className="px-4 py-5" style={{ background: t.on, color: t.hex }}>
+            <p className="text-2xl font-semibold tracking-tight">{t.name}</p>
+            <p className="mt-1 text-sm">Review the plan, then sign.</p>
+          </div>
+          <div className="px-4 py-3">
+            <p className="text-xs text-mute">{t.use}</p>
+            <p className="num mt-1 text-xs">
+              {t.hex} on {t.on}, {contrast(t.hex, t.on).toFixed(1)}:1
+            </p>
+          </div>
+        </Panel>
+      ))}
+    </div>
+  )
+}
+
 function TypeSection() {
   return (
     <Section id="type" title="Typography" intro="Geist for everything you read, Geist Mono for code. Numbers always use tabular figures so columns line up.">
       <div className="grid gap-4 lg:grid-cols-[1fr_1.2fr]">
         <Panel className="flex flex-col justify-between overflow-hidden p-6 sm:p-8">
           <div>
-            <p className="text-[9rem] font-semibold leading-none tracking-tight sm:text-[11rem]" aria-hidden="true">
+            <p className="text-[9rem] font-semibold leading-none tracking-tight text-tactora-indigo dark:text-brand sm:text-[11rem]" aria-hidden="true">
               Aa
             </p>
             <h3 className="mt-2 text-3xl font-semibold tracking-tight">Geist</h3>
@@ -497,6 +540,9 @@ function TypeSection() {
           </Panel>
         ))}
       </div>
+
+      <SubHead note="Text is ink on light and near-white on dark. Indigo is for links and selected text, never for body copy. Contrast is measured against the surface it sits on.">Type colours</SubHead>
+      <TypeColours />
 
       <SubHead note="Sizes in pixels at the default interface size. The app scales them with Settings.">Hierarchy</SubHead>
       <Panel className="divide-y divide-line">

@@ -59,7 +59,7 @@ const targets: Target[] = [
   { src: logo('tactora-wordmark-white.svg'), out: png('tactora-wordmark-white.png'), w: 2000, h: 280 },
   // lockups (the viewBox sets the ratio: width / height ~ 4.3)
   ...['', '-dark', '-black', '-white', '-brand'].map((s) => ({ src: logo(`tactora-logo${s}.svg`), out: png(`tactora-logo${s}.png`), w: 2400, h: 556 })),
-  ...['', '-dark', '-black', '-white'].map((s) => ({ src: logo(`tactora-logo-stacked${s}.svg`), out: png(`tactora-logo-stacked${s}.png`), w: 1600, h: 0 })),
+  ...['', '-black', '-white'].map((s) => ({ src: logo(`tactora-logo-stacked${s}.svg`), out: png(`tactora-logo-stacked${s}.png`), w: 1600, h: 0 })),
   // app icons
   { src: logo('tactora-app-icon.svg'), out: png('tactora-app-icon-1024.png'), w: 1024, h: 1024 },
   { src: logo('tactora-app-icon.svg'), out: png('tactora-app-icon-512.png'), w: 512, h: 512 },

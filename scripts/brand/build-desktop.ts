@@ -32,8 +32,8 @@ const SHOW = [
 function page(theme: 'light' | 'dark'): string {
   const dark = theme === 'dark'
   const bg = dark
-    ? 'radial-gradient(1300px 900px at 85% -10%, rgba(81,49,250,0.55), transparent 70%), radial-gradient(900px 700px at 0% 110%, rgba(160,79,250,0.28), transparent 70%), #0D0828'
-    : 'radial-gradient(1300px 900px at 85% -10%, rgba(160,79,250,0.30), transparent 70%), radial-gradient(900px 700px at 0% 110%, rgba(127,160,250,0.30), transparent 70%), #EEF0FB'
+    ? 'radial-gradient(1300px 900px at 85% -10%, rgba(81,49,250,0.42), transparent 70%), #0A0A29'
+    : 'radial-gradient(1300px 900px at 85% -10%, rgba(127,160,250,0.34), transparent 70%), #EEF0FB'
   const ink = dark ? '#FFFFFF' : '#18171A'
   const mute = dark ? 'rgba(255,255,255,0.68)' : 'rgba(24,23,26,0.66)'
   const logo = fileUrl(join(LOGO, dark ? 'tactora-logo-dark.svg' : 'tactora-logo.svg'))
@@ -47,14 +47,14 @@ function page(theme: 'light' | 'dark'): string {
   return `<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
 <style>
-  html,body{margin:0;width:${W}px;height:${H}px;overflow:hidden;background:#0D0828}
+  html,body{margin:0;width:${W}px;height:${H}px;overflow:hidden;background:#0A0A29}
   .stage{position:relative;width:${W}px;height:${H}px;background:${bg};font-family:'Geist',system-ui,sans-serif;color:${ink}}
   .logo{position:absolute;left:150px;top:150px;height:76px}
   h1{position:absolute;left:150px;top:420px;width:700px;margin:0;font-size:100px;line-height:1.02;font-weight:600;letter-spacing:-0.025em}
   p{position:absolute;left:150px;top:760px;width:600px;margin:0;font-size:36px;line-height:1.4;font-weight:400;color:${mute}}
   .note{position:absolute;left:150px;bottom:130px;width:620px;font-size:26px;line-height:1.4;color:${mute}}
-  .win{position:absolute;border-radius:30px;overflow:hidden;background:${dark ? '#14112B' : '#FFFFFF'};box-shadow:0 0 0 2px rgba(255,255,255,${dark ? '0.14' : '0.55'}),0 70px 120px -30px rgba(13,8,40,${dark ? '0.9' : '0.45'})}
-  .bar{height:${BAR}px;display:flex;align-items:center;justify-content:center;background:${dark ? '#1D1940' : '#F3F4FC'}}
+  .win{position:absolute;border-radius:30px;overflow:hidden;background:${dark ? '#101230' : '#FFFFFF'};box-shadow:0 0 0 2px rgba(255,255,255,${dark ? '0.14' : '0.55'}),0 70px 120px -30px rgba(10,10,41,${dark ? '0.9' : '0.45'})}
+  .bar{height:${BAR}px;display:flex;align-items:center;justify-content:center;background:${dark ? '#191B45' : '#F3F4FC'}}
   .addr{padding:6px 30px;border-radius:999px;font-size:22px;color:${mute};background:${dark ? 'rgba(255,255,255,0.08)' : 'rgba(24,23,26,0.06)'}}
   .win img{display:block}
 </style></head><body><div class="stage">
