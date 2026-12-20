@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAccount, useSwitchChain } from 'wagmi'
-import { BookOpen, ChevronDown, Menu, Moon, Settings as SettingsIcon, ShieldCheck, Sun, X } from 'lucide-react'
+import { ChevronDown, Menu, Moon, Settings as SettingsIcon, ShieldCheck, Sun, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { BRAND } from '@/brand'
+import { RESOURCES } from '@/content/nav'
 import { ConnectWalletButton } from '@/wallet/ConnectDialog'
 import { NETWORK_LIST, type NetworkConfig } from '@/trading/networks'
 import { useSettings, type Page } from '@/trading/settings'
@@ -10,7 +11,8 @@ import { useBalances } from '@/trading/hooks'
 import { useKnownAdminWallet } from '@/trading/platform'
 import { formatToken } from '@/trading/math'
 import { Logo } from './Logo'
-import { Skeleton } from './ui'
+import { ResourcesMenu } from './ResourcesMenu'
+import { Badge, Skeleton } from './ui'
 
 /** The page links shared by the desktop header and the mobile tab bar, in one place. */
 export function usePageLinks(): { id: Page; label: string }[] {
@@ -77,6 +79,7 @@ export function Header({ network }: { network: NetworkConfig }) {
               </button>
             )
           })}
+          <ResourcesMenu />
         </nav>
 
         <div className="ml-auto flex min-w-0 items-center gap-2">
@@ -121,7 +124,7 @@ export function Header({ network }: { network: NetworkConfig }) {
             aria-label="Open settings"
             aria-current={s.page === 'settings' ? 'page' : undefined}
             onClick={() => go('settings')}
-            className={clsx(iconBtn, 'hidden md:grid', s.page === 'settings' && 'bg-accent text-accent-ink hover:bg-accent')}
+            className={clsx(iconBtn, 'hidden lg:grid', s.page === 'settings' && 'bg-accent text-accent-ink hover:bg-accent')}
           >
             <SettingsIcon className="h-4 w-4" />
           </button>
@@ -134,7 +137,7 @@ export function Header({ network }: { network: NetworkConfig }) {
       {menu && (
         <>
           <div className="fixed inset-0 top-14 z-30 bg-black/30 lg:hidden" onClick={() => setMenu(false)} aria-hidden="true" />
-          <div id="mobile-menu" ref={menuRef} className="absolute inset-x-3 top-full z-40 rounded-[26px] bg-panel p-3 shadow-hard-lg lg:hidden">
+          <div id="mobile-menu" ref={menuRef} className="absolute inset-x-3 top-full z-40 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[26px] bg-panel p-3 shadow-hard-lg lg:hidden">
             <div className="mx-auto max-w-md space-y-1">
               {isConnected && (
                 <div className="flex min-h-[48px] items-center justify-between rounded-2xl bg-raised px-4 text-sm">
@@ -147,22 +150,33 @@ export function Header({ network }: { network: NetworkConfig }) {
                   <ShieldCheck className="h-4 w-4 text-brand" /> {p.label}
                 </button>
               ))}
-              <button onClick={() => go('settings')} className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl px-4 text-left text-sm font-semibold hover:bg-raised">
-                <SettingsIcon className="h-4 w-4 text-brand" /> Settings
-              </button>
-              <button
-                onClick={() => {
-                  s.toggleTheme()
-                  setMenu(false)
-                }}
-                className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl px-4 text-left text-sm font-semibold hover:bg-raised"
-              >
-                {s.theme === 'dark' ? <Sun className="h-4 w-4 text-brand" /> : <Moon className="h-4 w-4 text-brand" />}
-                {s.theme === 'dark' ? 'Light theme' : 'Dark theme'}
-              </button>
-              <a href={BRAND.links.docs} target="_blank" rel="noopener noreferrer" className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl px-4 text-sm font-semibold hover:bg-raised">
-                <BookOpen className="h-4 w-4 text-brand" /> Documentation
-              </a>
+              <div className="grid grid-cols-2 gap-1">
+                <button onClick={() => go('settings')} className="flex min-h-[48px] items-center gap-3 rounded-2xl px-4 text-left text-sm font-semibold hover:bg-raised">
+                  <SettingsIcon className="h-4 w-4 text-brand" /> Settings
+                </button>
+                <button
+                  onClick={() => {
+                    s.toggleTheme()
+                    setMenu(false)
+                  }}
+                  className="flex min-h-[48px] items-center gap-3 rounded-2xl px-4 text-left text-sm font-semibold hover:bg-raised"
+                >
+                  {s.theme === 'dark' ? <Sun className="h-4 w-4 text-brand" /> : <Moon className="h-4 w-4 text-brand" />}
+                  {s.theme === 'dark' ? 'Light' : 'Dark'}
+                </button>
+              </div>
+              <p className="px-4 pt-3 text-xs font-semibold text-mute">Resources</p>
+              <div className="grid grid-cols-2 gap-1">
+                {RESOURCES.map((r) => (
+                  <button key={r.page} onClick={() => go(r.page)} aria-current={s.page === r.page ? 'page' : undefined} className={clsx('flex min-h-[48px] items-center justify-between gap-2 rounded-2xl px-4 text-left text-sm font-semibold hover:bg-raised', s.page === r.page && 'bg-raised')}>
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+              <div aria-disabled="true" className="flex min-h-[48px] items-center justify-between gap-2 rounded-2xl px-4 text-sm font-semibold opacity-80">
+                Liquidity Hub
+                <Badge tone="accent">Soon</Badge>
+              </div>
             </div>
           </div>
         </>

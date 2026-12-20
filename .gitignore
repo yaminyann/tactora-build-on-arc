@@ -33,3 +33,6 @@ tactora-promo/
 
 # Scratch files from local end-to-end runs
 .tmp-e2e*
+
+# Brand kit zip: built from public/brand by scripts/brand/make-zip.ts (the web image build runs it)
+public/brand/tactora-brand-kit.zip

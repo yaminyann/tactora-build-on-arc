@@ -15,7 +15,7 @@ const MUTE = '#686876'
 
 function Cover() {
   return (
-    <div id="art" className="app-bg relative overflow-hidden" style={{ width: 1500, height: 500, minHeight: 500, backgroundAttachment: 'scroll', fontFamily: "'DM Sans', sans-serif", color: INK }}>
+    <div id="art" className="app-bg relative overflow-hidden" style={{ width: 1500, height: 500, minHeight: 500, backgroundAttachment: 'scroll', fontFamily: "'Geist', sans-serif", color: INK }}>
       <div className="absolute" style={{ left: 96, top: 74 }}>
         <h1 style={{ margin: 0, fontSize: 86, lineHeight: 1.05, fontWeight: 500, letterSpacing: '-0.035em' }}>
           Trade on Arc

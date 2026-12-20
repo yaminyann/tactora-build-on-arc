@@ -38,6 +38,7 @@ Each page names the date it was checked against the code. Facts about third-part
 | [markets.md](markets.md) | The Markets page and the free market-data sources |
 | [admin-panel.md](admin-panel.md) | The admin dashboard, the owner's contract controls, statistics and API keys |
 | [frontend.md](frontend.md) | Pages, components, data flow, state and theming |
+| [brand-kit.md](brand-kit.md) | The logo as code, the brand assets, how to rebuild them, and the content pages (docs, API, SDK, changelog, announcements) |
 
 ## Quality and testing
 

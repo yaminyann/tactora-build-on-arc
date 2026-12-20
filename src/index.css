@@ -28,7 +28,8 @@
   --candle-down: 247 209 103; /* butter */
   --pill-up: 226 245 239;
   --pill-down: 251 230 230;
-  --font-sans: 'DM Sans', system-ui, sans-serif;
+  --font-sans: 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   color-scheme: light;
 }
 

@@ -87,7 +87,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
         : null
 
   return (
-    <div className="space-y-4 pb-14">
+    <div className="space-y-4 lg:pb-14">
       <NetworkBanner network={network} />
       <div className="lg:hidden">
         <Segmented className="w-full" value={pane} onChange={choosePane} options={[{ id: 'order', label: 'Order' }, { id: 'chart', label: 'Chart' }, ...(network.ordersAddress ? [{ id: 'orders' as const, label: 'Orders' }] : []), { id: 'account', label: 'Account' }]} />

@@ -29,6 +29,9 @@ RUN bun install --frozen-lockfile
 COPY index.html vite.config.ts tailwind.config.js postcss.config.js tsconfig.json ./
 COPY src ./src
 COPY public ./public
+# The Brand Kit page offers one zip of public/brand; it is built here, not stored in git.
+COPY scripts/brand ./scripts/brand
+RUN bun scripts/brand/make-zip.ts
 RUN node node_modules/vite/bin/vite.js build
 # The hosts the browser app connects to (RPC endpoints of every chain in the wagmi config, Coinbase, Circle, WalletConnect), for the optional strict connect-src.
 COPY scripts/csp-hosts.ts ./scripts/csp-hosts.ts

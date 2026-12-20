@@ -10,13 +10,13 @@ Design read: a soft glass trading terminal. A lavender and peach wash across the
 | --- | --- |
 | Page | `.app-bg`: a pale lavender to peach wash that fills the full width and height. Header, page and footer sit directly on it; there is no outer frame or inset |
 | Panels | `.glass` (Panel `glass`): frosted white at 55 to 60 percent, blurred, no hard border. Inside it, plain white cards (`bg-panel`, 18 to 22px radius, `shadow-card`) hold inputs, tiles and tables |
-| Header | Logo left, centred pill nav (the active page is a white pill with a soft shadow), right side: wallet pill, network chip, round icon buttons. On phones: compact bar with a menu, and a floating bottom tab bar (`BottomNav.tsx`) |
+| Header | Logo left, centred pill nav (the active page is a white pill with a soft shadow), right side: wallet pill, network chip, round icon buttons. A Resources menu (`ResourcesMenu.tsx`, from lg up) holds the information pages and Liquidity Hub as Soon. On phones: compact bar with a menu, and a floating bottom tab bar (`BottomNav.tsx`): four pages plus More, the current page grows into a named pill (flex-grow easing, off with Settings > Motion), the rest show icons only; Bridge, Settings, resources and the theme sit in the More sheet |
 | Controls | Everything tappable is a pill (`rounded-full`): tabs, timeframe chips, quick percentages, buttons. The selected state is a near-black fill with white text (`bg-accent text-accent-ink`) |
 | Primary action | Full-width near-black pill (`Button` variant `primary`, `buy`, `sell`). It greys out until the form is valid |
-| Type | DM Sans for everything, regular weight for big numbers (price is 44 to 56px), tabular numerals (`.num`). No monospace, no tracked capitals |
+| Type | Geist for everything (Geist Mono only for code in the docs, SDK and API pages), regular weight for big numbers (price is 44 to 56px), tabular numerals (`.num`, real `tnum` support, which DM Sans lacked). No tracked capitals |
 | Numbers | Big amount fields with the unit on the right (`Field`), plain label and value rows (`Row`), no boxes around summaries |
 | Charts | Candles in mint (`--candle-up`) and butter (`--candle-down`), a faint horizontal grid only, a dashed black crosshair with a black price label |
-| Price tape | The Markets page's marquee (`MarketTicker.tsx`) fixed along the bottom of Trade and Markets: logo, symbol, price and 24h change, pauses under the pointer, every coin a button that loads it into the terminal (`MarketTradeTicker.tsx`) |
+| Price tape | The Markets page's marquee (`MarketTicker.tsx`) fixed along the bottom of Trade and Markets, **desktop only (lg and up)**: hidden on phones and tablets by request. Logo, symbol, price and 24h change, pauses under the pointer, every coin a button that loads it into the terminal (`MarketTradeTicker.tsx`) |
 
 ## Colour
 
@@ -38,10 +38,12 @@ The accent is chosen in Settings: Ink (default), or one of the logo colours `#71
 
 ## Rules
 
-- The footer is shown to visitors only. A connected wallet never sees it. It carries no backend or keeper status text.
+- The footer is shown on the landing page and on the information pages (Docs, API reference, SDK, Changelog, Announcements, Brand kit), never on an app screen. It carries no backend or keeper status text.
+- Brand assets (logo, colours, type, images, motion, avatars, partner banners) live in the Brand kit page (`#/brand-kit`) and are built by scripts, see `docs/brand-kit.md`. Do not redraw the logo by hand: change `scripts/brand/logo-geometry.ts` and rebuild.
+- Anything that is not live says so where it appears: Liquidity Hub is Coming soon (no figures, no notify form), the SDK is a preview, announcements are demo data, API samples are marked sample responses.
 - The Trade page has no inner scrollbars: the right column is sticky on tall screens, the order tabs run full width under both columns, and the market row fills its grid (eight cards).
 - Pages start at the top, fade in without sliding, and phones never slide content (Reveal only fades on screens under 768px).
-- The landing page is short and visual: headline with the circled word, a prompt that runs the real parser into stacked cards, a dark live-prices band, one product card, a trust row that says the contract is not audited, four questions, a closing card.
+- The landing page is visual and honest: headline with the circled word, a prompt that runs the real parser into stacked cards, a dark live-prices band, one product card, a grid of what surrounds the order, the Liquidity Hub card (Coming soon), docs, API and SDK cards, a trust row that says the contract is not audited, four questions, a closing card.
 - Soft depth only: glass frames and white cards with `shadow-card`. No glow, no neon, no gradient fills on controls.
 - No emoji, no em dashes, no tracked or all-caps labels, no eyebrows above headings, no decorative status dots (a dot marks a real state, such as testnet or mainnet).
 - Every number on the landing page is live or a plain fact about the product. No invented users, volume, TVL, partners, audits or testimonials. Where something is not done (an audit, a mainnet contract), the page says so.

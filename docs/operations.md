@@ -93,7 +93,7 @@ What the policy does **not** do: `connect-src` is open to every https and wss ho
 
 Turn it on in this order: `report`, then use the live site (connect each wallet type, trade, bridge a deposit and a withdrawal), read the browser console for violations, add what is missing to `CSP_CONNECT_EXTRA`, and only then `enforce`. Checked on 2026-12-20 in the built image and a browser, in `report` and `enforce`: Markets, Trade (Coinbase prices, the API's RPC proxy), Dashboard, Agent, Bridge and Settings load with no violation; the WalletConnect dialog opens and loads its wallet list with no violation (hosts seen: `pulse.walletconnect.org`, `api.web3modal.org`); a fetch and a WebSocket to an unlisted host are blocked under `enforce`. **Not run**, which is why it is not the default: a connected wallet of any kind, the passkey wallet, a bridge deposit or withdrawal, a read that falls back to the providers directly (every RPC read here went through the proxy), mainnet.
 
-Third-party features: the DM Sans font comes from Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`) and the wallet dialog uses WalletConnect (`*.walletconnect.com` and `.org`, over https and wss). To add another host (a new analytics script, a new frame), add it to `deploy/security-headers.conf` and rebuild the web image; the header must stay on one line.
+Third-party features: the Geist and Geist Mono fonts come from Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`) and the wallet dialog uses WalletConnect (`*.walletconnect.com` and `.org`, over https and wss). To add another host (a new analytics script, a new frame), add it to `deploy/security-headers.conf` and rebuild the web image; the header must stay on one line.
 
 ## Configuration reference
 

@@ -1,0 +1,293 @@
+[
+  {
+    "id": "M1",
+    "kind": "motion",
+    "name": "1s Pulse",
+    "note": "The three blades pop in one after another. A quick sting for an icon, a loader or a button.",
+    "file": "motion/tactora-motion-1s-pulse",
+    "w": 1000,
+    "h": 776,
+    "seconds": 1
+  },
+  {
+    "id": "M2",
+    "kind": "motion",
+    "name": "2s Assemble",
+    "note": "Each blade slides in from its own side and locks into the T. The standard logo reveal.",
+    "file": "motion/tactora-motion-2s-assemble",
+    "w": 1000,
+    "h": 776,
+    "seconds": 2
+  },
+  {
+    "id": "M3",
+    "kind": "motion",
+    "name": "3s Shine",
+    "note": "A soft light sweeps across the mark and rests. For a hero, a splash screen or a hover.",
+    "file": "motion/tactora-motion-3s-shine",
+    "w": 1000,
+    "h": 776,
+    "seconds": 3
+  },
+  {
+    "id": "M4",
+    "kind": "motion",
+    "name": "4s Drift",
+    "note": "The blades float slightly out of step and return. A seamless loop for backgrounds and idle states.",
+    "file": "motion/tactora-motion-4s-drift",
+    "w": 1000,
+    "h": 776,
+    "seconds": 4
+  },
+  {
+    "id": "M5",
+    "kind": "motion",
+    "name": "5s Intro, for light backgrounds",
+    "note": "Mark assembles, the wordmark slides in, a shine passes, then it holds and fades. The full lockup reveal for a video opener or a splash.",
+    "file": "motion/tactora-motion-5s-intro-light",
+    "w": 1600,
+    "h": 517,
+    "seconds": 5
+  },
+  {
+    "id": "M5D",
+    "kind": "motion",
+    "name": "5s Intro, for dark backgrounds",
+    "note": "Mark assembles, the wordmark slides in, a shine passes, then it holds and fades. The full lockup reveal for a video opener or a splash.",
+    "file": "motion/tactora-motion-5s-intro-dark",
+    "w": 1600,
+    "h": 517,
+    "seconds": 5
+  },
+  {
+    "id": "001",
+    "kind": "image",
+    "name": "Blades, dark",
+    "note": "Deep indigo field with the three blades blown up and faded. Hero and wallpaper.",
+    "file": "images/tactora-001-blades-dark",
+    "w": 1920,
+    "h": 1080
+  },
+  {
+    "id": "002",
+    "kind": "image",
+    "name": "Lavender wash",
+    "note": "The app background: lavender and peach, with a pale watermark. Light hero and slides.",
+    "file": "images/tactora-002-wash-light",
+    "w": 1920,
+    "h": 1080
+  },
+  {
+    "id": "003",
+    "kind": "image",
+    "name": "Pattern, dark",
+    "note": "The symbol repeated on a half-drop grid. Panels, covers and packaging.",
+    "file": "images/tactora-003-pattern-dark",
+    "w": 1920,
+    "h": 1080
+  },
+  {
+    "id": "004",
+    "kind": "image",
+    "name": "Macro bar",
+    "note": "A close crop of the top blade and its gradient. Abstract backgrounds and section dividers.",
+    "file": "images/tactora-004-macro-bar",
+    "w": 1920,
+    "h": 1080
+  },
+  {
+    "id": "005",
+    "kind": "image",
+    "name": "Share card",
+    "note": "1200 by 630 link preview with the lockup. Open Graph and X link cards.",
+    "file": "images/tactora-005-share-card",
+    "w": 1200,
+    "h": 630
+  },
+  {
+    "id": "006",
+    "kind": "image",
+    "name": "Square, dark",
+    "note": "1080 by 1080 post. The symbol large on the deep field.",
+    "file": "images/tactora-006-square-dark",
+    "w": 1080,
+    "h": 1080
+  },
+  {
+    "id": "007",
+    "kind": "image",
+    "name": "Story, dark",
+    "note": "1080 by 1920 vertical for stories and reels covers: symbol above, wordmark below.",
+    "file": "images/tactora-007-story-dark",
+    "w": 1080,
+    "h": 1920
+  },
+  {
+    "id": "A01",
+    "kind": "avatar",
+    "name": "Deep",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-01",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "A02",
+    "kind": "avatar",
+    "name": "Mist",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-02",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "A03",
+    "kind": "avatar",
+    "name": "Indigo",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-03",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "A04",
+    "kind": "avatar",
+    "name": "Violet gradient",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-04",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "A05",
+    "kind": "avatar",
+    "name": "Ink",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-05",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "A06",
+    "kind": "avatar",
+    "name": "White",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-06",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "A07",
+    "kind": "avatar",
+    "name": "Orchid",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-07",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "A08",
+    "kind": "avatar",
+    "name": "Periwinkle",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-08",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "A09",
+    "kind": "avatar",
+    "name": "Night gradient",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-09",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "A10",
+    "kind": "avatar",
+    "name": "Slate",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-10",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "A11",
+    "kind": "avatar",
+    "name": "Orchid gradient",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-11",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "A12",
+    "kind": "avatar",
+    "name": "Small mark",
+    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
+    "file": "avatars/tactora-avatar-12",
+    "w": 512,
+    "h": 512
+  },
+  {
+    "id": "P-arc-dark",
+    "kind": "partner",
+    "name": "Tactora x Arc, dark",
+    "note": "For announcements about the Arc network. Arc is set as plain text: use the official Arc mark from Arc’s own brand page and only with their approval.",
+    "file": "partners/tactora-x-arc-dark",
+    "w": 1500,
+    "h": 500,
+    "text": true
+  },
+  {
+    "id": "P-arc-light",
+    "kind": "partner",
+    "name": "Tactora x Arc, light",
+    "note": "For announcements about the Arc network. Arc is set as plain text: use the official Arc mark from Arc’s own brand page and only with their approval.",
+    "file": "partners/tactora-x-arc-light",
+    "w": 1500,
+    "h": 500,
+    "text": true
+  },
+  {
+    "id": "P-circle-dark",
+    "kind": "partner",
+    "name": "Tactora x Circle, dark",
+    "note": "For announcements about USDC, CCTP and the passkey wallet. Circle is set as plain text: use the official Circle mark from Circle’s own brand page and only with their approval.",
+    "file": "partners/tactora-x-circle-dark",
+    "w": 1500,
+    "h": 500,
+    "text": true
+  },
+  {
+    "id": "P-circle-light",
+    "kind": "partner",
+    "name": "Tactora x Circle, light",
+    "note": "For announcements about USDC, CCTP and the passkey wallet. Circle is set as plain text: use the official Circle mark from Circle’s own brand page and only with their approval.",
+    "file": "partners/tactora-x-circle-light",
+    "w": 1500,
+    "h": 500,
+    "text": true
+  },
+  {
+    "id": "P-partner-dark",
+    "kind": "partner",
+    "name": "Tactora x Partner, dark",
+    "note": "A blank slot for any partner. Drop their official logo into the dashed box.",
+    "file": "partners/tactora-x-partner-dark",
+    "w": 1500,
+    "h": 500,
+    "text": true
+  },
+  {
+    "id": "P-partner-light",
+    "kind": "partner",
+    "name": "Tactora x Partner, light",
+    "note": "A blank slot for any partner. Drop their official logo into the dashed box.",
+    "file": "partners/tactora-x-partner-light",
+    "w": 1500,
+    "h": 500,
+    "text": true
+  }
+]
