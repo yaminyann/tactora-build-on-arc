@@ -29,19 +29,20 @@ export async function copyText(text: string): Promise<boolean> {
 /** One click copies `value`. `label` names it for screen readers and the toast. */
 export function CopyButton({ value, label, className }: { value: string; label: string; className?: string }) {
   const [done, setDone] = useState(false)
+  const copy = async () => {
+    const ok = await copyText(value)
+    if (ok) {
+      setDone(true)
+      toast.success(`Copied ${label}`, { duration: 1600 })
+      setTimeout(() => setDone(false), 1400)
+    } else toast.error('Copy is blocked in this browser')
+  }
   return (
     <button
       type="button"
       aria-label={`Copy ${label}`}
       title={`Copy ${label}`}
-      onClick={async () => {
-        const ok = await copyText(value)
-        if (ok) {
-          setDone(true)
-          toast.success(`Copied ${label}`, { duration: 1600 })
-          setTimeout(() => setDone(false), 1400)
-        } else toast.error('Copy is blocked in this browser')
-      }}
+      onClick={() => void copy()}
       className={clsx('press grid h-9 w-9 shrink-0 place-items-center rounded-full text-mute hover:bg-raised hover:text-ink', className)}
     >
       {done ? <Check className="h-4 w-4 text-up" /> : <Copy className="h-4 w-4" />}

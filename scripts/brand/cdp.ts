@@ -117,7 +117,7 @@ export async function captureScreens(opts: { base: string; outDir: string; width
         await b.send('Page.navigate', { url: `${opts.base}/${s.hash}` })
         await sleep(2000)
         const at = await b.evaluate('location.hash')
-        if (at !== s.hash) throw new Error(`${s.name}: expected ${s.hash}, the page is at ${at}`)
+        if (at !== s.hash) throw new Error(`${s.name}: expected ${s.hash}, the page is at ${String(at)}`)
         for (const step of s.steps ?? []) {
           if (step.click) {
             const ok = await b.evaluate(

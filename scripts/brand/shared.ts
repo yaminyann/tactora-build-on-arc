@@ -30,7 +30,7 @@ export const colorPaths = (id: string) =>
   `<path d="${SYMBOL.bar}" fill="url(#${id}-bar)"/><path d="${SYMBOL.stem}" fill="url(#${id}-stem)"/><path d="${SYMBOL.facet}" fill="url(#${id}-facet)"/><path d="${SYMBOL.shard}" fill="url(#${id}-shard)"/>`
 export const monoPaths = (fill: string) => `<path d="${SYMBOL.all}" fill="${fill}"/>`
 
-export type SymbolFill = 'color' | string // 'color' = gradient, anything else is a flat colour
+export type SymbolFill = string // 'color' = gradient, anything else is a flat colour
 
 export const symbolGroup = (id: string, fill: SymbolFill, transform: string) =>
   fill === 'color'

@@ -24,7 +24,7 @@ const CRC = (() => {
 })()
 function crc32(buf: Uint8Array): number {
   let c = 0xffffffff
-  for (const b of buf) c = CRC[(c ^ b) & 0xff]! ^ (c >>> 8)
+  for (const b of buf) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8)
   return (c ^ 0xffffffff) >>> 0
 }
 

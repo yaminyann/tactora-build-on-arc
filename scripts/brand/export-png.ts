@@ -97,8 +97,8 @@ if (existsSync(assetsPath)) {
 function viewBoxRatio(src: string): number {
   const m = /viewBox="([-\d.\s]+)"/.exec(readFileSync(src, 'utf8'))
   if (!m) throw new Error('no viewBox in ' + src)
-  const [, , w, h] = m[1]!.trim().split(/\s+/).map(Number)
-  return h! / w!
+  const [, , w, h] = m[1].trim().split(/\s+/).map(Number)
+  return h / w
 }
 
 const filter = process.argv[2]
