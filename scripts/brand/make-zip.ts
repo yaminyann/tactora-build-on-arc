@@ -46,6 +46,8 @@ addDir('avatars', join(B, 'avatars'), /\.(svg|png)$/)
 addDir('partners', join(B, 'partners'), /\.(svg|png)$/)
 addDir('mobile', join(B, 'mobile'), /\.png$/)
 addDir('mobile/screens', join(B, 'mobile', 'screens'), /\.png$/)
+addDir('desktop', join(B, 'desktop'), /\.png$/)
+addDir('desktop/screens', join(B, 'desktop', 'screens'), /\.png$/)
 
 add(
   'colors.json',
@@ -71,6 +73,7 @@ add(
     'avatars/     twelve square avatars',
     'partners/    partner banner templates (Arc and Circle are plain text; use their official marks only with their approval)',
     'mobile/      two showcase images (light, dark) and, in screens/, real phone screenshots of the app on Arc Testnet (390 x 844 at 2x)',
+    'desktop/     two showcase images (light, dark) and, in screens/, real desktop screenshots of the app (1440 x 900 at 1.5x; Trade is on Arc Mainnet, the rest on Arc Testnet)',
     'colors.json  the palette',
     '',
     'Fonts: Geist and Geist Mono (SIL Open Font License) from Google Fonts. The wordmark is drawn as shapes and needs no font.',

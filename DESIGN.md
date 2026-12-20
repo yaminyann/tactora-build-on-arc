@@ -32,9 +32,9 @@ Tokens live in `src/index.css` (`:root` light, `.dark` dark) as space-separated 
 | `--up` / `--down` | `20 128 104` / `200 55 66` | Text for gain and loss, always next to a sign or word |
 | `--pill-up` / `--pill-down` | `226 245 239` / `251 230 230` | Change pill backgrounds |
 | `--candle-up` / `--candle-down` | `62 199 165` / `247 209 103` | Candles and sparklines |
-| `--brand` | `91 63 208` | The Tactora purple, allowed as text and in the logo |
+| `--brand` | `81 49 250` (dark `127 160 250`) | Brand indigo, and periwinkle on dark where indigo is too dark for text. Allowed as text and in the logo |
 
-The accent is chosen in Settings: Ink (default), or one of the logo colours `#7138FF`, `#963BFF`, `#C18AFF`, `#E5C5FF`. It always carries its own text colour (`ACCENTS` in `settings.tsx`). Names from older builds map to the brand purple. Both light and dark ship; light is the default. Dark is obsidian and slate (page 8 9 12, card 16 18 23, raised 26 29 36, hairline 40 44 54, soft indigo brand 143 153 255), neutral rather than violet, with one faint indigo glow.
+The accent is chosen in Settings: Ink (default), or one of the brand colours Indigo `#5131FA`, Violet `#7233FA`, Lilac `#E0A3FF`, Periwinkle `#7FA0FA` (`src/brand/palette.ts`, the same palette as the Brand kit page; moved from the older `#7138FF` set on 2026-12-20, the saved keys did not change). It always carries its own text colour (`ACCENTS` in `settings.tsx`). Names from older builds map to the brand purple. Both light and dark ship; light is the default. Dark is obsidian and slate (page 8 9 12, card 16 18 23, raised 26 29 36, hairline 40 44 54, brand periwinkle 127 160 250), neutral rather than violet, with one faint indigo glow.
 
 ## Rules
 

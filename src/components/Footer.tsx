@@ -53,7 +53,7 @@ export function Footer() {
   return (
     <footer className="px-3 pb-28 sm:px-6 md:pb-6 lg:px-8">
       <div className="relative overflow-hidden rounded-[32px] bg-[#0b0919] text-white dark:bg-[#10131a] dark:ring-1 dark:ring-white/[0.07]">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-[#7138ff]/25 blur-3xl dark:bg-[#6370ff]/15" aria-hidden="true" />
+        <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-tactora-indigo/25 blur-3xl dark:bg-tactora-periwinkle/15" aria-hidden="true" />
         <div className="relative grid gap-10 px-6 py-12 sm:px-10 lg:grid-cols-[1.2fr_2.8fr] lg:px-14">
           <div>
             <button onClick={go('home')} className="flex min-h-[44px] items-center rounded-full" aria-label={`${BRAND.name} home`}>

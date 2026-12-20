@@ -6,8 +6,8 @@
 
 ## কাজের সীমা (ব্যবহারকারীর নির্দেশ)
 
-- ওয়েবসাইটের ডেস্কটপ বা ল্যাপটপ স্ক্রিনশট মকআপ এখন বানানো হবে না। UI/UX শেষ হওয়ার পরের ধাপে।
-- মোবাইল স্ক্রিনশট মকআপ শুধু Phase 4 যাচাই হওয়ার পরে, শর্তসাপেক্ষে।
+- ডেস্কটপ স্ক্রিনশট মকআপ প্রথমে বাদ ছিল। ব্যবহারকারী পরে বলায় (2026-12-20) আসল স্ক্রিনশট দিয়ে বানানো হয়েছে, Phase 6 দেখুন। ল্যাপটপ ফ্রেম বা আঁকা ড্যাশবোর্ড এখনো নেই।
+- মোবাইল স্ক্রিনশট মকআপ Phase 4 যাচাইয়ের পরে বানানো হয়েছে।
 - Leaderboard পেজ এই ধাপে নেই।
 - লোগো কাজ `logo-design` skill অনুযায়ী (Python স্ক্রিপ্ট `py -3` দিয়ে চলে, কারণ `python3` এই মেশিনে Microsoft Store stub).
 - ইউআই লেখায় ইমোজি ও em dash নেই (`AGENTS.md`, `DESIGN.md`).
@@ -43,7 +43,7 @@
 - [x] মডুলার ইমেজ ও মোশন লাইব্রেরি: ৭টি স্ট্যাটিক ইমেজ (SVG ও PNG), ৬টি অ্যানিমেটেড ক্লিপ (`1s` pulse, `2s` assemble, `3s` shine, `4s` drift, `5s` intro হালকা ও গাঢ়), প্রতিটির পোস্টার ও embed স্নিপেট। ক্লিপগুলো অ্যানিমেটেড SVG (CSS keyframes ভেতরে), `prefers-reduced-motion` মানে। এই মেশিনে ভিডিও এনকোডার (ffmpeg) নেই, তাই MP4 বানানো হয়নি
 - [x] Avatars লাইব্রেরি: ১২টি (A01 থেকে A12), PNG 512 ও SVG
 - [x] Partnership banner টেমপ্লেট: Tactora x Arc, Tactora x Circle, Tactora x Partner, প্রতিটি গাঢ় ও হালকা, PNG 1500x500 ও SVG। "Template" চিহ্নিত। Arc ও Circle শুধু সাধারণ লেখা, তাদের অফিসিয়াল লোগো অংশীদারের কাছ থেকে নিতে হবে (আমি বানাইনি)
-- [x] ডাউনলোড বান্ডেল: `public/brand/tactora-brand-kit.zip` (১১৪টি ফাইল, প্রায় ১০ MB)। ফাইলটি git-এ নেই (`.gitignore`), Docker-এ web ইমেজ বানানোর সময় `bun scripts/brand/make-zip.ts` দিয়ে তৈরি হয়
+- [x] ডাউনলোড বান্ডেল: `public/brand/tactora-brand-kit.zip` (এখন ১৩৬টি ফাইল, প্রায় ২২ MB: মোবাইল ও ডেস্কটপ স্ক্রিনশট সহ)। ফাইলটি git-এ নেই (`.gitignore`), Docker-এ web ইমেজ বানানোর সময় `bun scripts/brand/make-zip.ts` দিয়ে তৈরি হয়
 
 ## Phase 3: Landing page, নেভিগেশন, নতুন পেজ
 
@@ -65,7 +65,7 @@
 - [x] Active-state অ্যানিমেশন: সক্রিয় ট্যাব নামসহ পিল হয়ে বড় হয়, বাকিগুলো শুধু আইকন, flex-grow এর ০.৩ সেকেন্ডের মসৃণ পরিবর্তন (স্ক্রিপ্ট ছাড়া), Settings > Motion বন্ধ বা `prefers-reduced-motion` হলে বন্ধ। প্রতিটি টার্গেট ৪৮px, safe-area মানা
 - [x] Brand Kit-এর সেকশন নেভিগেশন এখন স্ক্রল থেকে সক্রিয় সেকশন বের করে (আগের IntersectionObserver বড় লাফে ভুল ট্যাব দেখাত) এবং ফোনে সক্রিয় ট্যাবকে দৃশ্যমান রাখে
 - [x] ৩৭৫ ও ৭৬৮ প্রস্থে যাচাই: সব পেজে (home, markets, trade, dashboard, agent, bridge, settings, docs, api, sdk, changelog, announcements, brand-kit) বাইরে-উপচে-পড়া উপাদান নেই। এই পরীক্ষায় Docs ও API-র গ্রিড ট্র্যাক ফোনে ৯০০px এ ফুলে যাচ্ছিল, `minmax(0,1fr)` দিয়ে ঠিক করা
-- [x] মোবাইল স্ক্রিনশট ও মকআপ সেকশন (শর্তসাপেক্ষ ধাপ, Phase 4 যাচাইয়ের পর): ব্যাকএন্ড চালু রেখে `scripts/brand/capture-mobile.ts` দিয়ে আসল অ্যাপের ৫টি স্ক্রিন (Home, Markets, Trade, Agent, More) হালকা ও গাঢ় থিমে তোলা (৩৯০x৮৪৪, ২x), `build-mobile.ts` দিয়ে দুটি showcase ছবি (২৪০০x১৩৫০), Brand Kit-এ নতুন "Mobile" সেকশন (`BrandMobile.tsx`), zip-এ `mobile/`। স্ক্রিনশটগুলো আসল (Arc Testnet, ওয়ালেট সংযুক্ত নয়, তোলার সময়ের লাইভ দাম) এবং পেজে তা স্পষ্ট লেখা। ডেস্কটপ বা ল্যাপটপ স্ক্রিনশট মকআপ এখনো বানানো হয়নি (আপনার নির্দেশ)
+- [x] মোবাইল স্ক্রিনশট ও মকআপ সেকশন (শর্তসাপেক্ষ ধাপ, Phase 4 যাচাইয়ের পর): ব্যাকএন্ড চালু রেখে `scripts/brand/capture-mobile.ts` দিয়ে আসল অ্যাপের ৫টি স্ক্রিন (Home, Markets, Trade, Agent, More) হালকা ও গাঢ় থিমে তোলা (৩৯০x৮৪৪, ২x), `build-mobile.ts` দিয়ে দুটি showcase ছবি (২৪০০x১৩৫০), Brand Kit-এ নতুন "Mobile" সেকশন (`BrandMobile.tsx`), zip-এ `mobile/`। স্ক্রিনশটগুলো আসল (Arc Testnet, ওয়ালেট সংযুক্ত নয়, তোলার সময়ের লাইভ দাম) এবং পেজে তা স্পষ্ট লেখা। ডেস্কটপের জন্য Phase 6 দেখুন
 
 ## Phase 5: যাচাই ও ডকুমেন্ট
 
@@ -74,6 +74,14 @@
 - [x] ব্রাউজারে প্রতিটি নতুন পেজ খোলা হয়েছে, console এ আমাদের কোডের কোনো নতুন error নেই (শুধু ব্যাকএন্ড বন্ধ থাকায় `/api/health` 500)। Docs পেজে একটি effect-এর ভুল ধরা পড়েছিল ও ঠিক হয়েছে
 - [x] `docs/`, `DESIGN.md`, `AGENTS.md` হালনাগাদ (`docs/brand-kit.md` নতুন)
 - [x] চূড়ান্ত রিপোর্ট (বাংলায়, চ্যাটে)
+
+## Phase 6: অ্যাপের রং নতুন প্যালেটে, ডেস্কটপ স্ক্রিনশট, Docker (2026-12-20)
+
+- [x] অ্যাপের নিজস্ব রং টোকেন নতুন প্যালেটে: হালকা থিমে `--brand` Indigo `81 49 250` (কার্ডের ওপর ৬.৬:১), গাঢ় থিমে `--brand` ও `--ring` Periwinkle `127 160 250` (কার্ডের ওপর ৭.৪:১)। গাঢ় থিমের পৃষ্ঠতল আগের মতো নিরপেক্ষ obsidian, কারণ সেটা আগের সিদ্ধান্ত
+- [x] Settings-এর অ্যাকসেন্ট: Ink, Indigo, Violet, Lilac, Periwinkle। সংরক্ষিত কী (`primary`, `violet`, `lavender`, `glow`) বদলায়নি, তাই আগে বেছে রাখা পছন্দ নষ্ট হয়নি। `DESIGN.md`, `palette.ts`, `cover.tsx`, `Footer.tsx` ও Settings-এর ব্যাখ্যা-লেখা মিলিয়ে দেওয়া হয়েছে
+- [x] ডেস্কটপ স্ক্রিনশট: `scripts/brand/cdp.ts` (ভাগ করা DevTools সহায়ক, মোবাইল ক্যাপচারও এখন এটাই ব্যবহার করে), `capture-desktop.ts` দিয়ে ৪টি স্ক্রিন (Home, Markets, Trade, Agent) হালকা ও গাঢ় থিমে, ১৪৪০x৯০০, ১.৫x। Trade Arc **Mainnet**-এ তোলা, কারণ চার্টের আসল পুল সেখানেই; বাকিগুলো Arc Testnet। পেজে এটা স্পষ্ট লেখা। ওয়ালেট সংযুক্ত নয়, তোলার সময়ের লাইভ দাম
+- [x] `build-desktop.ts` দিয়ে দুটি showcase ছবি (২৪০০x১৩৫০): দুটি ব্রাউজার উইন্ডো, সাধারণ ঠিকানা-বার, কোনো সাজানো ট্রাফিক-লাইট ডট নেই। Brand Kit-এ নতুন "Desktop" সেকশন (`BrandDesktop.tsx`), zip-এ `desktop/` (এখন ১৩৬টি ফাইল, প্রায় ২২ MB)
+- [x] Docker `tactora-local` নতুন কোডে: `docker compose --env-file .env.stack -f docker-compose.yml -f docker-compose.local.yml -p tactora-local up -d --build`। web ইমেজের `make-zip.ts` ধাপ পাস (১৩৬টি ফাইল, ২২.১৪ MB), `vite build` পাস। ছয়টি কনটেইনার নতুন ইমেজে আবার চালু, Postgres ও Redis আগের ডেটাসহ অপরিবর্তিত, সব আটটি healthy। `http://localhost:8080` এ নতুন Brand kit (Desktop ট্যাব), zip (লোকাল বিল্ডের সাথে বাইট-বাইট একই আকার), `/api/health` 200। নতুন লগে কোনো error নেই
 
 ## সিদ্ধান্ত ও টীকা
 

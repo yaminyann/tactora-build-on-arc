@@ -13,6 +13,7 @@ Checked against the code on 2026-12-20. The Brand kit page is `#/brand-kit`. The
 | Avatars (12) | `public/brand/avatars/` |
 | Partner banner templates (Arc, Circle, Partner, light and dark) | `public/brand/partners/` |
 | Mobile: five real phone screens in light and dark (390 by 844 at 2x) and two showcase images (2400 by 1350) | `public/brand/mobile/screens/`, `public/brand/mobile/` |
+| Desktop: four real desktop screens in light and dark (1440 by 900 at 1.5x) and two showcase images (2400 by 1350) | `public/brand/desktop/screens/`, `public/brand/desktop/` |
 | Download bundle | `public/brand/tactora-brand-kit.zip` (not in git, built by Docker) |
 | Colours | `src/brand/palette.ts` |
 | Site icons and manifest | `public/` (`favicon.ico`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) |
@@ -39,19 +40,23 @@ bun scripts/brand/make-zip.ts
 | `export-png.ts` | every PNG, by rendering the SVGs in headless Chrome or Edge (`chrome.exe` must exist) |
 | `capture-mobile.ts` | the phone screenshots, taken from the running app over the DevTools protocol (needs the API and the web app running, see below) |
 | `build-mobile.ts` | the two showcase images, three phones on the brand field, rendered by Chrome |
+| `capture-desktop.ts` | the desktop screenshots (Home, Markets, Trade on Arc Mainnet, Agent), same method and the same `cdp.ts` helper |
+| `build-desktop.ts` | the two desktop showcase images, two browser windows with a plain address bar, rendered by Chrome |
 | `make-zip.ts` | `public/brand/tactora-brand-kit.zip`, with its own small zip writer (no dependency) |
 
-The mobile images are not part of the four commands above, because they need the app running. When the mobile UI changes, retake them:
+The mobile and desktop images are not part of the four commands above, because they need the app running. When the UI changes, retake them:
 
 ```powershell
 bun run server
 bunx vite --port 5173
 bun scripts/brand/capture-mobile.ts
 bun scripts/brand/build-mobile.ts
+bun scripts/brand/capture-desktop.ts
+bun scripts/brand/build-desktop.ts
 bun scripts/brand/make-zip.ts
 ```
 
-`capture-mobile.ts` starts its own headless Chrome (set `CAPTURE_BASE` for another address), seeds the real Settings key (light or dark, Arc Testnet) and takes each screen from a fresh page load with no wallet connected. The Brand kit page frames the screens with CSS and says what they are.
+`capture-mobile.ts` and `capture-desktop.ts` start their own headless Chrome through `cdp.ts` (set `CAPTURE_BASE` for another address, `CHROME_PATH` if Chrome or Edge is not in a usual place), seed the real Settings key (light or dark, the network) and take each screen from a fresh page load with no wallet connected. Trade is taken on Arc Mainnet in the desktop set because the chart has real pools there; the page says so. The Brand kit page frames the screens with CSS and says what they are.
 
 `src/brand/logoPaths.ts` and `src/brand/assets.json` are generated: do not edit them. The web Dockerfile stage copies `scripts/brand` and runs `make-zip.ts` before `vite build`, so the zip exists in the image without being committed.
 
@@ -59,13 +64,13 @@ bun scripts/brand/make-zip.ts
 
 Geist and Geist Mono load from Google Fonts in `index.html`, like DM Sans did, so the CSP is unchanged and nothing is bundled. Geist has working tabular numerals, which DM Sans did not (measured in the browser: "1111" and "0000" have the same width). `--font-sans` and `--font-mono` are in `src/index.css`; the chart axis font string in `PriceChart.tsx` was changed to Geist as part of this.
 
-The brand palette (`src/brand/palette.ts`) is indigo `#5131FA`, violet `#7233FA`, orchid `#A04FFA`, lilac `#E0A3FF`, periwinkle `#7FA0FA`, deep `#0D0828`, ink `#18171A` and mist `#DDE0F0`, with `tactora-*` Tailwind tokens. The app's own CSS tokens (`--brand`, the accent choices in Settings) were not moved to this palette: only the landing page and the brand and content pages use it. Decide separately whether to move the whole app.
+The brand palette (`src/brand/palette.ts`) is indigo `#5131FA`, violet `#7233FA`, orchid `#A04FFA`, lilac `#E0A3FF`, periwinkle `#7FA0FA`, deep `#0D0828`, ink `#18171A` and mist `#DDE0F0`, with `tactora-*` Tailwind tokens. The app's own tokens were moved to this palette on 2026-12-20: light `--brand` is indigo, dark `--brand` and `--ring` are periwinkle (7.4:1 on the dark card), and the Settings accents are Ink, Indigo, Violet, Lilac and Periwinkle (the saved keys did not change). Dark surfaces stay neutral obsidian. `DESIGN.md` has the table.
 
 ## Rules the pages follow
 
 - Nothing that is not live looks live. Liquidity Hub is "Coming soon" with no figures and no notify form. The SDK page says `@tactora/sdk` does not exist. Announcements are labelled demo data and API samples are labelled sample responses.
 - Partner banners are templates. Arc and Circle appear as plain text; use the partners' official marks when a real partnership banner is made.
-- The Mobile section shows real screenshots of the app (Arc Testnet, no wallet, live prices at capture time) and says so. There are no website, desktop or laptop screenshot mockups in the kit; add them only when asked.
+- The Mobile section shows real screenshots of the app (Arc Testnet, no wallet, live prices at capture time) and says so. The Desktop section does the same for a wide screen (Trade on Arc Mainnet, the rest on Arc Testnet) and says so. There are no laptop frames or drawn dashboards in the kit; add them only when asked.
 - No Leaderboard page.
 
 ## Information pages

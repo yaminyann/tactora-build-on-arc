@@ -7,6 +7,7 @@ import { useSettings } from '@/trading/settings'
 import { Badge, Panel } from '../ui'
 import { Reveal } from '../motion'
 import { AvatarsSection, ImagerySection, MotionSection, PartnershipsSection } from './BrandLibrary'
+import { DesktopSection } from './BrandDesktop'
 import { MobileSection } from './BrandMobile'
 import { CopyButton, Section, SubHead, Tile, ValueRow } from './parts'
 
@@ -20,6 +21,7 @@ const SECTIONS = [
   { id: 'avatars', label: 'Avatars' },
   { id: 'partners', label: 'Partnerships' },
   { id: 'mobile', label: 'Mobile' },
+  { id: 'desktop', label: 'Desktop' },
 ] as const
 
 const L = (n: string) => `/brand/logo/${n}.svg`
@@ -102,6 +104,7 @@ export function BrandKitPage() {
         <AvatarsSection />
         <PartnershipsSection />
         <MobileSection />
+        <DesktopSection />
       </div>
     </div>
   )

@@ -11,26 +11,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { findChrome } from './cdp'
 
 const ROOT = join(import.meta.dir, '..', '..')
 const MOBILE = join(ROOT, 'public', 'brand', 'mobile')
 const SCREENS = join(MOBILE, 'screens')
 const LOGO = join(ROOT, 'public', 'brand', 'logo')
-
-function findChrome(): string {
-  const candidates = [
-    process.env.CHROME_PATH,
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-  ]
-  for (const c of candidates) if (c && existsSync(c)) return c
-  throw new Error('No Chrome or Edge found. Set CHROME_PATH.')
-}
 
 const fileUrl = (p: string) => 'file:///' + p.replace(/\\/g, '/')
 

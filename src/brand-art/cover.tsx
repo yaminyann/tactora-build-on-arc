@@ -9,7 +9,7 @@ import { BRAND } from '@/brand'
  * little from the top and bottom, so the headline sits high and the bottom-left stays empty.
  */
 
-const PRIMARY = '#7138FF'
+const PRIMARY = '#5131FA'
 const INK = '#18171a'
 const MUTE = '#686876'
 

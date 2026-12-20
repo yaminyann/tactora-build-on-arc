@@ -155,7 +155,7 @@ export function SettingsPage({ network }: { network: NetworkConfig }) {
                   <Group title="Theme">
                     <Segmented className="w-full" value={s.themePref} onChange={(v: ThemePref) => s.setThemePref(v)} options={[{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'System' }]} />
                   </Group>
-                  <Group title="Accent colour" hint="Used for the main button and the active tab. All four come from the Tactora logo.">
+                  <Group title="Accent colour" hint="Used for the main button and the active tab. All four come from the Tactora brand palette.">
                     <div className="flex flex-wrap gap-3">
                       {(Object.keys(ACCENTS) as Accent[]).map((a) => (
                         <button

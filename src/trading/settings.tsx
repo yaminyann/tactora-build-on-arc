@@ -29,10 +29,11 @@ export const PAGES: Page[] = ['home', 'markets', 'trade', 'dashboard', 'agent', 
  */
 export const ACCENTS: Record<Accent, { label: string; rgb: string; fg: string }> = {
   ink: { label: 'Ink', rgb: '27 26 29', fg: '255 255 255' },
-  primary: { label: 'Tactora purple', rgb: '113 56 255', fg: '255 255 255' },
-  violet: { label: 'Electric violet', rgb: '150 59 255', fg: '255 255 255' },
-  lavender: { label: 'Lavender', rgb: '193 138 255', fg: '17 14 36' },
-  glow: { label: 'Light highlight', rgb: '229 197 255', fg: '17 14 36' },
+  // The brand palette (src/brand/palette.ts). The keys stay the same so a saved choice survives; text on each fill is at least 5.9:1.
+  primary: { label: 'Indigo', rgb: '81 49 250', fg: '255 255 255' },
+  violet: { label: 'Violet', rgb: '114 51 250', fg: '255 255 255' },
+  lavender: { label: 'Lilac', rgb: '224 163 255', fg: '17 14 36' },
+  glow: { label: 'Periwinkle', rgb: '127 160 250', fg: '17 14 36' },
 }
 
 /** Names used by earlier builds, mapped to the nearest brand colour so a saved choice survives. */

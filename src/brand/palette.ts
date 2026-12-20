@@ -45,7 +45,7 @@ export const UI_COLORS: UiSwatch[] = [
   { name: 'Raised', light: '#F2F2F7', dark: '#1A1D24', cls: 'bg-raised', role: 'Chips, inputs, hover.' },
   { name: 'Ink', light: '#18171A', dark: '#EDF0F6', cls: 'text-ink', role: 'Text.' },
   { name: 'Mute', light: '#686876', dark: '#949DAD', cls: 'text-mute', role: 'Secondary text.' },
-  { name: 'Brand', light: '#5B3FD0', dark: '#8F99FF', cls: 'text-brand', role: 'Small links and marks.' },
+  { name: 'Brand', light: '#5131FA', dark: '#7FA0FA', cls: 'text-brand', role: 'Small links and marks.' },
   { name: 'Up', light: '#148068', dark: '#34D399', cls: 'text-up', role: 'Gains, buy, success.' },
   { name: 'Down', light: '#C83742', dark: '#F87181', cls: 'text-down', role: 'Losses, sell, errors.' },
   { name: 'Warn', light: '#966400', dark: '#F5B942', cls: 'text-warn', role: 'Cautions.' },

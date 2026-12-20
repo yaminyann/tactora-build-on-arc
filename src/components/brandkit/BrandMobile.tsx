@@ -32,7 +32,7 @@ export function MobileSection() {
   return (
     <Section id="mobile" title="Mobile" intro="The app on a phone: a compact header, a floating tab bar with four pages and More, and the page you are on shown by name. These are real screenshots, not drawings.">
       <Notice tone="info" title="What these are">
-        Taken from the running app on Arc Testnet with no wallet connected, at 390 by 844 and twice the pixels. Prices were live when the screens were taken. Test tokens have no value. Desktop screenshots are not part of the kit yet.
+        Taken from the running app on Arc Testnet with no wallet connected, at 390 by 844 and twice the pixels. Prices were live when the screens were taken. Test tokens have no value.
       </Notice>
 
       <div className="mt-5 overflow-hidden rounded-[22px] bg-panel shadow-card">
