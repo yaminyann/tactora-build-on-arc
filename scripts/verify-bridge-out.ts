@@ -24,7 +24,7 @@ const until = async (fn: () => Promise<boolean>, ms = 25_000) => {
 console.log('trader balance on Arc Testnet:', await fundTrader(), 'USDC')
 const s = await openSession(1280, 720, 1)
 try {
-  await s.go('#/bridge', 5000)
+  await s.go('/bridge', 5000)
   await s.c.eval(`localStorage.setItem('tactora-bridge-direction', 'out'); localStorage.setItem('tactora-bridge-source', 'base-sepolia'); localStorage.removeItem('tactora-cctp-transfers-v1'); location.reload()`)
   await wait(4000)
   const body = () => s.c.eval(`document.body.innerText`) as Promise<string>

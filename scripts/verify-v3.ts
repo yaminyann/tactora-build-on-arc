@@ -58,7 +58,7 @@ async function ask(q: string): Promise<string> {
 
 try {
   // 1. trade page, the market swap
-  await s.go('#/trade', 8000)
+  await s.go('/trade', 8000)
   let t = await text()
   check('trade page opens on Testnet with the wallet connected', /Testnet/.test(t) && /0x[0-9a-fA-F]{4}/.test(t))
   const viaProxy = (await s.c.eval(`performance.getEntriesByType('resource').filter((r) => r.name.includes('/api/rpc/')).length`)) as number
@@ -75,7 +75,7 @@ try {
   check('market swap through the test router completes', swapDone)
 
   // 2. limit order: the form states both fees, then the order is placed
-  await s.go('#/trade', 5000)
+  await s.go('/trade', 5000)
   await s.click('Limit')
   await wait(700)
   const p = await nowPrice()
@@ -90,7 +90,7 @@ try {
   await wait(3500)
 
   // 3. open orders: the testnet note, then cancel from the UI
-  await s.go('#/trade', 6000)
+  await s.go('/trade', 6000)
   await s.c.eval(`document.querySelector('[role=tablist][aria-label=Orders]').scrollIntoView({ block: 'center' }); true`)
   await s.click('Open orders')
   await wait(1500)
@@ -109,7 +109,7 @@ try {
   check('cancel from the UI refunds and the order shows as Cancelled in history', cancelled && /Cancelled/.test(t))
 
   // 4. DCA
-  await s.go('#/trade', 5000)
+  await s.go('/trade', 5000)
   await s.click('DCA')
   await wait(700)
   await s.click('Daily')
@@ -117,14 +117,14 @@ try {
   await wait(2500)
   check('DCA plan is reviewed and created', (await s.click('Review DCA plan')) && (await confirmDialog()))
   await wait(3500)
-  await s.go('#/trade', 5000)
+  await s.go('/trade', 5000)
   await s.c.eval(`document.querySelector('[role=tablist][aria-label=Orders]').scrollIntoView({ block: 'center' }); true`)
   await s.click('DCA plans')
   await wait(1500)
   check('the DCA plan is listed', /Daily|Every day|Active/i.test(await text()))
 
   // 5. Agent answers
-  await s.go('#/agent', 5000)
+  await s.go('/agent', 5000)
   const cases: [string, RegExp][] = [
     ['why is my order not executing?', /Why an order is waiting|oracle/i],
     ['amar order keno execute hocche na', /Why an order is waiting|oracle/i],
@@ -141,17 +141,17 @@ try {
   await shot('agent')
 
   // 6. Dashboard
-  await s.go('#/dashboard', 7000)
+  await s.go('/dashboard', 7000)
   t = await text()
   check('dashboard opens with positions or orders', /Open orders|Positions|Portfolio/.test(t))
 
   // 7. Statistics: revenue lines (the test wallet must be a platform admin on this API)
-  await s.go('#/admin', 4000)
+  await s.go('/admin', 4000)
   if (/Admin sign-in/.test(await text())) {
     await s.click('Sign in with wallet')
     await wait(4000)
   }
-  await s.go('#/admin/stats', 4500)
+  await s.go('/admin/stats', 4500)
   await wait(4500)
   t = await text()
   await shot('platform')

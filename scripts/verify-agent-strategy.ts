@@ -71,10 +71,10 @@ const asksCard = async (message: string) => {
 
 try {
   // ---------------------------------------------------------------- switching
-  await s.go('#/agent', 6000)
+  await s.go('/agent', 6000)
   check('one wallet signature opens the conversation', await until(async () => ev<boolean>(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`), 30_000))
   await wipeAccount((code) => s.c.eval(code))
-  await s.go('#/agent', 500)
+  await s.go('/agent', 500)
   await ev(`location.reload(); true`)
   await wait(3500)
   check('the Agent page opens on the chat with the two-way toggle', (await has('#agent-command')) && (await tab('Strategy Builder')) )
@@ -236,8 +236,8 @@ try {
   await wait(7000)
   check('the saved strategies survive a reload', (await saved()).length === n && n >= 3, `${n} saved`)
   check('the proposal cards come back in the conversation after a reload', (await cards()) >= 3, `${await cards()} cards`)
-  await s.go('#/trade', 2500)
-  await s.go('#/agent', 4000)
+  await s.go('/trade', 2500)
+  await s.go('/agent', 4000)
   await tab('Strategy Builder')
   await wait(800)
   check('they are still in the list after leaving the page and coming back', (await rows()).length === n, `${(await rows()).length} rows`)
@@ -329,7 +329,7 @@ try {
 // ---------------------------------------------------------------- no wallet
 const anon: Session = await openSession(1280, 900, 1, { wallet: false })
 try {
-  await anon.go('#/agent', 4000)
+  await anon.go('/agent', 4000)
   await anon.c.eval(`[...document.querySelectorAll('[role=tab]')].find((x) => x.getAttribute('aria-label') === 'Strategy Builder')?.click(); true`)
   await wait(700)
   await anon.c.eval(`document.querySelector('[data-template=dip-hunter]')?.click(); true`)
@@ -343,7 +343,7 @@ try {
 // ---------------------------------------------------------------- phone
 const phone: Session = await openSession(390, 844, 2)
 try {
-  await phone.go('#/agent', 6000)
+  await phone.go('/agent', 6000)
   await phone.c.eval(`[...document.querySelectorAll('[role=tab]')].find((x) => x.getAttribute('aria-label') === 'Strategy Builder')?.click(); true`)
   await wait(900)
   const noOverflow = (await phone.c.eval(`document.documentElement.scrollWidth <= window.innerWidth + 1`)) as boolean

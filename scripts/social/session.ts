@@ -159,8 +159,10 @@ export async function openSession(width: number, height: number, dsf: number, op
   }
   await c.goto(SITE + '/')
   await c.eval(`localStorage.setItem('lumarc-settings-v2', JSON.stringify({networkKey:'arc-testnet', themePref:'light', motion:'off', toasts:'bottom-right'})); localStorage.setItem('arc-terminal-banner-arc-testnet','1'); true`)
-  const go = async (hash: string, ms = 5000) => {
-    await c.eval(`history.scrollRestoration='manual'; location.hash='${hash}'; true`)
+  // `route` is written as '/trade' (or the old '#/trade'); the app has clean addresses, so it is opened like a click on a link.
+  const go = async (route: string, ms = 5000) => {
+    const path = route.replace(/^#/, '')
+    await c.eval(`history.scrollRestoration='manual'; history.pushState(null, '', ${JSON.stringify(path)}); dispatchEvent(new PopStateEvent('popstate')); true`)
     await wait(ms)
     await c.eval('window.scrollTo(0,0); true')
   }

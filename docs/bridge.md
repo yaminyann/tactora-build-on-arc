@@ -1,6 +1,6 @@
 # Depositing USDC with Circle CCTP
 
-Tactora is a trading terminal first. The deposit has two small entry points and no more: the **Bridge** page (`#/bridge`, one link in the header after Agent) and a **quick-deposit drawer** that opens from the Account box on the Trade page ("Deposit via CCTP" when free USDC is low, "Deposit USDC" otherwise), so a trader never leaves the chart. The Agent can open the same drawer ("bridge 1000 USDC from arbitrum").
+Tactora is a trading terminal first. The deposit has two small entry points and no more: the **Bridge** page (`/bridge`, one link in the header after Agent) and a **quick-deposit drawer** that opens from the Account box on the Trade page ("Deposit via CCTP" when free USDC is low, "Deposit USDC" otherwise), so a trader never leaves the chart. The Agent can open the same drawer ("bridge 1000 USDC from arbitrum").
 
 ## Arc to another chain: the receiver is always the connected wallet
 

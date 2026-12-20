@@ -140,7 +140,7 @@ export function SettingsPage({ network }: { network: NetworkConfig }) {
             <div className="space-y-5">
               {active === 'general' && (
                 <>
-                  <Group title="Open the app on" hint="A link such as /#/agent always wins. A connected wallet always opens Trade, never the landing page.">
+                  <Group title="Open the app on" hint="A link such as /agent always wins. A connected wallet always opens Trade, never the landing page.">
                     <Segmented className="w-full" value={s.startPage} onChange={(v: StartPage) => s.set('startPage', v)} options={[{ id: 'home', label: 'Home' }, { id: 'trade', label: 'Trade' }, { id: 'dashboard', label: 'Dashboard' }]} />
                   </Group>
                   <Group title="Network" hint="The network the app reads and trades on right now.">
@@ -155,7 +155,7 @@ export function SettingsPage({ network }: { network: NetworkConfig }) {
                   <Group title="Theme">
                     <Segmented className="w-full" value={s.themePref} onChange={(v: ThemePref) => s.setThemePref(v)} options={[{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'System' }]} />
                   </Group>
-                  <Group title="Accent colour" hint="Used for the main button and the active tab. All four come from the Tactora brand palette.">
+                  <Group title="Accent colour" hint="Used for the main button and the active tab. All of them are tones of the Tactora indigo.">
                     <div className="flex flex-wrap gap-3">
                       {(Object.keys(ACCENTS) as Accent[]).map((a) => (
                         <button

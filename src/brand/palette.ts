@@ -11,23 +11,33 @@ export interface Swatch {
   role: string
 }
 
+/*
+ * One hue. Indigo is the brand colour; everything else is a tone of it, a cool light blue beside it, or a neutral.
+ * There is no purple, orchid or lilac in the system, and no gradient between hues.
+ */
 export const BRAND_COLORS: Swatch[] = [
-  { name: 'Indigo', hex: '#5131FA', token: 'tactora-indigo', role: 'The brand colour. Actions on dark, links, selected states, the left end of the mark.' },
-  { name: 'Violet', hex: '#7233FA', token: 'tactora-violet', role: 'The stem of the mark and the middle of the gradient.' },
-  { name: 'Orchid', hex: '#A04FFA', token: 'tactora-orchid', role: 'Highlights and the warm end of the gradient.' },
-  { name: 'Lilac', hex: '#E0A3FF', token: 'tactora-lilac', role: 'The tip of the top blade. Soft fills and glows.' },
-  { name: 'Periwinkle', hex: '#7FA0FA', token: 'tactora-periwinkle', role: 'The shard. A cool counterpoint to the violets.' },
-  { name: 'Deep', hex: '#0D0828', token: 'tactora-deep', role: 'The dark field behind the logo, covers and app icons.' },
+  { name: 'Indigo', hex: '#5131FA', token: 'tactora-indigo', role: 'The brand colour. Actions, links, selected states and the top blade of the mark.' },
+  { name: 'Indigo dark', hex: '#3B1BDA', token: 'tactora-indigo-600', role: 'Pressed states and the stem of the mark.' },
+  { name: 'Periwinkle', hex: '#7FA0FA', token: 'tactora-periwinkle', role: 'The brand colour on dark surfaces, and the shard of the mark.' },
+  { name: 'Deep', hex: '#0A0A29', token: 'tactora-deep', role: 'The dark field behind the logo, covers and app icons.' },
   { name: 'Ink', hex: '#18171A', token: 'tactora-ink', role: 'Text and the wordmark on light backgrounds.' },
-  { name: 'Mist', hex: '#DDE0F0', token: 'tactora-mist', role: 'The lavender wash behind the app. Quiet surfaces.' },
+  { name: 'Mist', hex: '#DDE0F0', token: 'tactora-mist', role: 'The pale wash behind the app. Quiet surfaces.' },
 ]
 
-/** The mark's top blade, left to right. */
-export const BRAND_GRADIENT = {
-  css: 'linear-gradient(90deg, #4F2DFA 0%, #6B33FB 42%, #A04FFA 72%, #E0A3FF 100%)',
-  tailwind: 'bg-gradient-to-r from-[#4F2DFA] via-[#A04FFA] to-[#E0A3FF]',
-  stops: ['#4F2DFA', '#6B33FB', '#A04FFA', '#E0A3FF'],
-}
+/** Indigo from light to dark, for tints, borders and states. 500 is the brand colour. */
+export const INDIGO_SCALE: { step: number; hex: string }[] = [
+  { step: 50, hex: '#F0F1FF' },
+  { step: 100, hex: '#E0E2FF' },
+  { step: 200, hex: '#C2C4FE' },
+  { step: 300, hex: '#9696FD' },
+  { step: 400, hex: '#6C65FB' },
+  { step: 500, hex: '#5131FA' },
+  { step: 600, hex: '#3B1BDA' },
+  { step: 700, hex: '#351BA7' },
+  { step: 800, hex: '#261575' },
+  { step: 900, hex: '#140F48' },
+  { step: 950, hex: '#0A0A29' },
+]
 
 export interface UiSwatch {
   name: string

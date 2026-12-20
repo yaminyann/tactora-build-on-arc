@@ -115,7 +115,7 @@ Services: `web`, `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `
 ## 6. Verify (all of these)
 
 1. `https://<domain>/api/health`: `"ok": true`; keeper `running: true, leader: true, worker: true`; indexer `lagBlocks` near 0, `chainId` 5042, `contract` your address.
-2. Visit `https://<domain>/#/admin` with no wallet: you land on the home page. With a wallet that is not an admin: you land on Trade. Neither sees an admin screen.
+2. Visit `https://<domain>/admin` with no wallet: you land on the home page. With a wallet that is not an admin: you land on Trade. Neither sees an admin screen.
 3. Connect an admin wallet, open Admin, sign once. System tab: Redis Connected, Database postgres, keeper Running, indexer Running, keeper gas balance above the warning line.
 4. Restart the keeper from the System tab. It returns to Running within a few seconds.
 5. Place a tiny order with a real small amount, wait for the keeper to fill it, check the explorer, check History. Cancel another to confirm the refund path.

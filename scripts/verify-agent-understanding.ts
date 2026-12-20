@@ -57,7 +57,7 @@ const cancelCard = async () => {
 }
 
 try {
-  await s.go('#/agent', 6000)
+  await s.go('/agent', 6000)
   check('one wallet signature opens the conversation', await until(async () => (await s.c.eval(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)) as boolean, 30_000))
 
   check('a price level is not dropped: "sell all bitcoin at 90000" is a limit sell, not a market sell', await asks('sell all bitcoin at 90000', /I read that as: (limit sell all tBTC at 90000|take profit all tBTC at 90000)/i))

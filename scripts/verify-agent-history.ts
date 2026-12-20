@@ -66,14 +66,14 @@ const sentences = (n: number) =>
   Array.from({ length: n }, (_, i) => `Buy ${5 + i} USDC of tBTC if it drops ${3 + (i % 5)}%, take profit at +${10 + i}%, stop loss at -${4 + (i % 3)}%`)
 
 try {
-  await s.go('#/agent', 6000)
+  await s.go('/agent', 6000)
   check('one wallet signature opens the conversation', await until(async () => (await token()).length > 10, 30_000))
   check('four sections: Agent Chat, Strategy Builder, Strategy History and Options', (await ev<string[]>(`[...document.querySelectorAll('[role=tab][data-view]')].map((x) => x.dataset.view)`)).join(',') === 'chat,builder,history,options')
   check('on a wide screen the Options tab is hidden and its column is beside the chat', (await ev<boolean>(`getComputedStyle(document.querySelector('[role=tab][data-view=options]')).display === 'none'`)) && (await ev<boolean>(`getComputedStyle(document.querySelector('aside[aria-label="Permission and commands"]')).display !== 'none'`)))
   check('the chat log, the options column scroll on their own', (await ev<boolean>(`['overflow-y'].every(() => getComputedStyle(document.querySelector('[role=log]')).overflowY === 'auto' && getComputedStyle(document.querySelector('aside[aria-label="Permission and commands"] > div')).overflowY === 'auto')`)))
 
   await wipeAccount((code) => s.c.eval(code))
-  await s.go('#/agent', 500)
+  await s.go('/agent', 500)
   await ev(`location.reload(); true`)
   await wait(3500)
   // Counts below are relative to what the account holds (nothing, after the wipe).
@@ -122,7 +122,7 @@ try {
 
   // The browser copy is wiped: the database brings everything back.
   await ev(`(() => { localStorage.removeItem('tactora-strategies-v1:5042002'); localStorage.removeItem('tactora-strategy-logs-v1:5042002'); sessionStorage.clear(); return true })()`)
-  await s.go('#/agent', 1500)
+  await s.go('/agent', 1500)
   await ev(`location.reload(); true`)
   await wait(3500)
   await until(async () => (await token()).length > 10, 30_000)
@@ -132,7 +132,7 @@ try {
   // Options on the phone.
   const phone: Session = await openSession(390, 844, 2)
   try {
-    await phone.go('#/agent', 6000)
+    await phone.go('/agent', 6000)
     const pev = async <T>(code: string) => (await phone.c.eval(code)) as T
     await until(async () => (await pev<boolean>(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)), 30_000)
     check('phone: all four tabs are reachable in one row', (await pev<string[]>(`[...document.querySelectorAll('[role=tab][data-view]')].map((x) => x.dataset.view)`)).join(',') === 'chat,builder,history,options')

@@ -33,9 +33,9 @@
 - [x] X Profile Picture: `public/brand/png/tactora-x-avatar.png` (1000x1000, গাঢ়) ও `-light` সংস্করণ
 - [x] X Cover Banner: `public/brand/png/tactora-x-cover.png` (3000x1000, অর্থাৎ 1500x500 এর দ্বিগুণ), লোগো মাঝের তৃতীয়াংশে যাতে প্রোফাইল ছবি ও মোবাইল ক্রপে না কাটে
 
-## Phase 2: Brand Kit পেজ (`#/brand-kit`)
+## Phase 2: Brand Kit পেজ (`/brand-kit`)
 
-- [x] রুট ও পেজ কাঠামো: `#/brand-kit`, Polyester-ধাঁচের হিরো, sticky সেকশন নেভিগেশন (scroll-spy), সেকশন: Overview, Logo, Colour, Typography, Imagery, Motion, Avatars, Partnerships (`src/components/brandkit/`)
+- [x] রুট ও পেজ কাঠামো: `/brand-kit`, Polyester-ধাঁচের হিরো, sticky সেকশন নেভিগেশন (scroll-spy), সেকশন: Overview, Logo, Colour, Typography, Imagery, Motion, Avatars, Partnerships (`src/components/brandkit/`)
 - [x] Brand overview: লোগোর ধারণা, product family (Terminal, Agent, Strategy Builder, Bridge, Passkey wallet), Liquidity Hub "Coming soon"
 - [x] Logo kit: প্রাইমারি (হালকা ও গাঢ়), এক রঙা, stacked, symbol ও wordmark আলাদা, clear-space ডায়াগ্রাম, "করবেন না" তালিকা; প্রতিটির SVG ও PNG ডাউনলোড
 - [x] Colour: আটটি ব্র্যান্ড রং (Indigo `#5131FA`, Violet, Orchid, Lilac, Periwinkle, Deep `#0D0828`, Ink, Mist), প্রতিটির HEX, RGB ও Tailwind টোকেন এক ক্লিকে কপি, গ্রেডিয়েন্ট, ইন্টারফেসের রং
@@ -50,11 +50,11 @@
 - [x] Landing page: Hero, লাইভ দাম, অর্ডারের ধরন, নতুন "Everything around the order" গ্রিড (Agent, Strategy Builder, Execution engine, Bridge, Passkey wallet, Dashboard), Liquidity Hub, "Build on it" (Docs, API, SDK), trust, FAQ। রং নতুন প্যালেটে (`#5131FA`, `#E0A3FF`, `#0D0828`)
 - [x] Liquidity Hub সেকশন (`#liquidity-hub`): "Coming soon" ব্যাজ, "এখনো চালু নয়" স্পষ্ট লেখা, কোনো হার, ভলিউম বা তারিখ নেই, নকল "notify" ফর্ম নেই
 - [x] Header: নতুন "Resources" ড্রপডাউন (Docs, API reference, SDK, Changelog, Announcements, Brand kit, Liquidity Hub "Soon" নিষ্ক্রিয়); ট্যাবলেটে জায়গা নেই বলে মেনু বাটনে একই লিংক। Footer: Product, Resources, Community, Legal চার কলাম; Footer এখন তথ্য-পেজগুলোতেও দেখা যায়
-- [x] পেজ: Announcements (`#/announcements`, "Demo data" ব্যাজ ও নোটিস, ৪টি নমুনা)
-- [x] পেজ: Changelog (`#/changelog`, ট্যাগ ফিল্টার, ৮টি এন্ট্রি `AGENTS.md`-এর বাস্তব তারিখ থেকে, সর্বশেষ 2026-12-20)
-- [x] পেজ: User Docs (`#/docs`, `#/docs/<topic>`, ১০টি বিষয়, সাইডবার, আগের ও পরের লিংক)
-- [x] পেজ: SDK (`#/sdk`): "Preview, not published" ব্যাজ ও সতর্কতা। `@tactora/sdk` প্যাকেজ নেই, পেজ তা স্পষ্ট বলে এবং REST API-তে পাঠায়
-- [x] পেজ: API Reference (`#/api`): ৭টি বাস্তব রুট (health, price, quote, tokens, market/token, market/candles, agent-chat), নমুনা উত্তর "Sample responses" চিহ্নিত, সীমা ও এরর কোড
+- [x] পেজ: Announcements (`/announcements`, "Demo data" ব্যাজ ও নোটিস, ৪টি নমুনা)
+- [x] পেজ: Changelog (`/changelog`, ট্যাগ ফিল্টার, ৮টি এন্ট্রি `AGENTS.md`-এর বাস্তব তারিখ থেকে, সর্বশেষ 2026-12-20)
+- [x] পেজ: User Docs (`/docs`, `/docs/<topic>`, ১০টি বিষয়, সাইডবার, আগের ও পরের লিংক)
+- [x] পেজ: SDK (`/sdk`): "Preview, not published" ব্যাজ ও সতর্কতা। `@tactora/sdk` প্যাকেজ নেই, পেজ তা স্পষ্ট বলে এবং REST API-তে পাঠায়
+- [x] পেজ: API Reference (`/api-reference`): ৭টি বাস্তব রুট (health, price, quote, tokens, market/token, market/candles, agent-chat), নমুনা উত্তর "Sample responses" চিহ্নিত, সীমা ও এরর কোড
 - [x] Mock ডেটা চিহ্নিত: Announcements "Demo data", SDK "Preview", API নমুনা "Sample responses"। Leaderboard নেই
 
 ## Phase 4: Mobile responsive ও bottom navigation
@@ -88,3 +88,34 @@
 - ব্রাঞ্চ: আগের ব্রাঞ্চ `feat/m1-1-alerting-watchdog` এ ৭টি কমিট আছে যেগুলোর কোনো PR নেই। সেগুলো সেখানেই থাকছে, এই কাজ আলাদা ব্রাঞ্চে যাতে ডিজাইন PR আলাদা থাকে।
 - ফন্ট ডাউনলোড: আমি কোনো ফন্ট ফাইল ডাউনলোড করছি না। বর্তমান সাইট যেভাবে DM Sans আনে (Google Fonts, `index.html`) সেভাবেই নতুন ফন্ট আসবে। CSP আগের মতোই।
 - কমিট বা push: ব্যবহারকারী না বলা পর্যন্ত করা হবে না।
+
+## আপডেট ২০২৬-১২-২০: শুধু Indigo প্যালেট (রাউটিং ও ইন্ডিগো কাজের ধাপ ২)
+
+- [x] বেগুনি পুরোপুরি বাদ: Violet, Orchid, Lilac ও তাদের মধ্যকার গ্রেডিয়েন্ট প্যালেট, টোকেন, লোগো ও সব ছবি থেকে সরানো হয়েছে। এখন একটাই রঙ (Indigo `#5131FA`), তার স্কেল (৫০ থেকে ৯৫০, Tailwind-এ `tactora-indigo-50` থেকে `-950`), পাশে ঠান্ডা হালকা নীল Periwinkle `#7FA0FA`, আর Deep `#0A0A29`, Ink, Mist।
+- [x] লোগো: একই চার ব্লেড, কিন্তু রঙ শুধু Indigo-র চার টোনে (ওপরের ব্লেড ব্র্যান্ড রং, কান্ড এক শেড গাঢ়, ভাঁজ সবচেয়ে গাঢ়, শার্ড ঠান্ডা হালকা নীল)। হালকা ও গাঢ় জমির জন্য আলাদা টোন সেট; `Logo.tsx` থিম দেখে নিজেই বেছে নেয়। ফেভিকন ও অ্যাপ আইকন নতুন করে তৈরি (`make-ico.ts`)।
+- [x] "Stacked, dark" টাইল ও ফাইল মুছে ফেলা হয়েছে। Stacked এখন হালকা জমিতে রঙিন, আর Indigo জমিতে সাদা।
+- [x] ভিড় কমানো: স্ট্যাটিক ইমেজ ৭ থেকে ৩ (প্যাটার্ন, ম্যাক্রো বার, স্কোয়ার, স্টোরি বাদ), অ্যাভাটার ১২ থেকে ৬, মোশন ক্লিপ ৬ থেকে ৪ (pulse ও drift বাদ)। হিরো থেকে গ্লো/গ্রেডিয়েন্ট সরিয়ে সমতল Deep জমি।
+- [x] Colour সেকশনে গ্রেডিয়েন্টের জায়গায় "Indigo scale", Typography সেকশনে "Type colours" (Ink, Indigo, Periwinkle, কন্ট্রাস্টসহ)।
+- [ ] Mobile ও Desktop সেকশনের স্ক্রিনশটে এখনও আগের লোগো দেখা যায়; ল্যান্ডিং পেজ নতুন করে সাজানোর পর সব স্ক্রিনশট একসাথে আবার তোলা হবে।
+
+### ধাপ ৩: ব্র্যান্ড ভিডিও (২০২৬-১২-২০)
+
+- [x] চারটি ব্র্যান্ড ফিল্ম: `hero-loop` (1600x500, ৮ সেকেন্ড), `lockup-dark` (৫ সেকেন্ড), `blades-light` (১০ সেকেন্ড), `mark-indigo` (720x720, ৬ সেকেন্ড)। প্রতিটির WebM, MP4 ও পোস্টার `public/brand/video/` এ; আকার ১৭০ থেকে ৭০০ KB।
+- [x] কোনো ডাউনলোড বা ffmpeg লাগেনি: ফ্রেম ক্যানভাসে লোগোর জ্যামিতি থেকে আঁকা, হেডলেস Chrome এর WebCodecs এনকোড করে, দুটি ছোট muxer ফাইল লেখে। বানাতে: `bun scripts/brand/video/build-video.ts`।
+- [x] `/markets` এর hero এখন `hero-loop` চালায়; পুরনো `markets-hero*.webp` ছবি মুছে ফেলা হয়েছে।
+- [x] Brand kit এর Motion সেকশনে "Films" অংশ (প্লেয়ার, ডাউনলোড, embed কোড) ও জিপে `video/` ফোল্ডার।
+- [ ] আসল iPhone Safari তে MP4 চালিয়ে দেখা হয়নি (Chrome এ ডিকোড যাচাই হয়েছে)।
+
+### ধাপ ৪ ও ৫: ফুটার ও ল্যান্ডিং পেজ (২০২৬-১২-২০)
+
+- [x] ফুটার নতুন করে বানানো: সমতল গাঢ় ইন্ডিগো কার্ড, Font Awesome Free আইকন (অফিসিয়াল `@fortawesome` npm প্যাকেজ, bundle এর ভেতরে, CDN নয়), গোল সোশ্যাল বাটন, প্রতিটি লিংকের সামনে ছোট আইকন, নিজেদের পেজের লিংক আসল ঠিকানা।
+- [x] ল্যান্ডিং পেজ এডিটোরিয়াল ধাঁচে নতুন করে সাজানো: বড় লেখা, বক্সের বদলে সরু রেখা, একটাই ইন্ডিগো অ্যাকসেন্ট, ব্যাকগ্রাউন্ড অপরিবর্তিত। হিরো, ব্লেডস-লাইট ও মার্ক-ইন্ডিগো ভিডিও ব্যবহার হয়েছে।
+- [x] একটি পুরনো ভুল ঠিক হয়েছে: হিরোর প্রম্পট "buy ... when the price drops 5%" কে Market buy দেখাত; এখন Agent এর মতোই Limit buy দেখায়।
+- [ ] Mobile ও Desktop সেকশনের স্ক্রিনশট নতুন লোগো দিয়ে আবার তোলা বাকি (ধাপ ৬)।
+
+### ধাপ ৬: চূড়ান্ত যাচাই (২০২৬-১২-২০)
+
+- [x] Mobile ও Desktop সেকশনের সব স্ক্রিনশট নতুন লোগো দিয়ে আবার তোলা হয়েছে (ফোন ১০টি, ডেস্কটপ ৮টি) এবং চারটি শোকেস ছবি আবার বানানো হয়েছে; জিপ নতুন করে তৈরি।
+- [x] টাইপচেক, দুই ধরনের lint, ১৪৩৯টি টেস্ট পাস, লিংক চেক ০টি ভাঙা।
+- [x] `/`, `/markets`, `/brand-kit` ও ফুটারসহ পেজ ডেস্কটপ (১২৮০) ও ফোন (৩৯০) মাপে দেখা হয়েছে; অনুভূমিক ওভারফ্লো নেই, ব্যর্থ রিকোয়েস্ট নেই।
+- [ ] আসল iPhone Safari তে ভিডিও ও ফুটার দেখা হয়নি।

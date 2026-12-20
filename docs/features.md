@@ -77,7 +77,7 @@ A connected wallet never sees the landing page; it is sent to Markets.
 
 ## Admin
 
-Wallet-signature sign-in for addresses in `PLATFORM_ADMIN_ADDRESSES` (8 hour in-memory session; `ADMIN_TOKEN` stays as break-glass). Tabs at `#/admin/<tab>`: Overview (problem list and a self-test), Users, Statistics, Logs and audit, Agent and chat (counts only, never message text), Models (OpenRouter catalog, streamed test, cost per 1,000 messages), Voice, Wallets, Coin data, Bridge, Workers (System), API keys, Contract (owner wallet only). Details: [admin-panel.md](admin-panel.md).
+Wallet-signature sign-in for addresses in `PLATFORM_ADMIN_ADDRESSES` (8 hour in-memory session; `ADMIN_TOKEN` stays as break-glass). Tabs at `/admin/<tab>`: Overview (problem list and a self-test), Users, Statistics, Logs and audit, Agent and chat (counts only, never message text), Models (OpenRouter catalog, streamed test, cost per 1,000 messages), Voice, Wallets, Coin data, Bridge, Workers (System), API keys, Contract (owner wallet only). Details: [admin-panel.md](admin-panel.md).
 
 Statistics come from the indexer of one chain. Volume counts the USDC leg only, the swap-fee figure is an estimate, and the fee wallet balance is the real number.
 

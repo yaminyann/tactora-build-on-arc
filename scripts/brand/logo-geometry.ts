@@ -160,15 +160,22 @@ const WORD = 'Tactora'
 const KEY: Record<string, string> = { T: 'T', a: 'a', c: 'c', t: 't', o: 'o', r: 'r' }
 const GAPS = [-30, 11, 10, 9, 11, 9] // after T, a, c, t, o, r
 
-export function wordmark(): { paths: { d: string; evenodd?: boolean }[]; width: number } {
-  const paths: { d: string; evenodd?: boolean }[] = []
+/** The wordmark letter by letter: each letter's paths and the x of its left edge, for animations that move one letter at a time. */
+export function wordmarkLetters(): { letter: string; x: number; w: number; paths: { d: string; evenodd?: boolean }[] }[] {
+  const letters: { letter: string; x: number; w: number; paths: { d: string; evenodd?: boolean }[] }[] = []
   let x = 0
   for (let i = 0; i < WORD.length; i++) {
     const g = GLYPHS[KEY[WORD[i]]](x)
-    paths.push(...g.paths)
+    letters.push({ letter: WORD[i], x, w: g.w, paths: g.paths })
     x += g.w + (GAPS[i] ?? 0)
   }
-  return { paths, width: x - (GAPS[WORD.length - 1] ?? 0) }
+  return letters
+}
+
+export function wordmark(): { paths: { d: string; evenodd?: boolean }[]; width: number } {
+  const letters = wordmarkLetters()
+  const last = letters[letters.length - 1]
+  return { paths: letters.flatMap((l) => l.paths), width: last.x + last.w }
 }
 
 export const WORDMARK_METRICS = { cap: CAP, xHeight: X, descent: 0 }

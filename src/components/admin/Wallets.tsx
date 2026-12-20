@@ -6,7 +6,7 @@ import { circleConfig, sponsorGas } from '@/wallet/circle'
 import { fmtNum, shortAddr } from '@/trading/format'
 import { adminCall } from '@/trading/platform'
 import { Badge, Notice, Segmented, Skeleton } from '../ui'
-import { adminHash } from './route'
+import { adminPath } from './route'
 import { Card, errText, Fact, Stat, StatGrid } from './ui'
 
 interface WalletEvent {
@@ -266,7 +266,7 @@ export function WalletsTab({ token }: { token: string }) {
                         <td className="px-3 py-2">{KIND_LABEL[e.provider ?? ''] ?? e.provider}</td>
                         <td className="px-3 py-2">{ACTION_LABEL[e.model ?? ''] ?? e.model}</td>
                         <td className="px-3 py-2">{e.ok ? <Badge tone="up">Worked</Badge> : <Badge tone="warn">{e.detail ?? 'failed'}</Badge>}</td>
-                        <td className="num px-3 py-2">{e.wallet ? <a href={adminHash('users', e.wallet)} className="underline underline-offset-2">{shortAddr(e.wallet)}</a> : '-'}</td>
+                        <td className="num px-3 py-2">{e.wallet ? <a href={adminPath('users', e.wallet)} className="underline underline-offset-2">{shortAddr(e.wallet)}</a> : '-'}</td>
                       </tr>
                     ))}
                   </tbody>

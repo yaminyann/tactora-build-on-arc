@@ -1,7 +1,9 @@
 import { clsx } from 'clsx'
 import assetList from '@/brand/assets.json'
+import filmList from '@/brand/videos.json'
 import { useSettings } from '@/trading/settings'
 import { Badge, Panel } from '../ui'
+import { BrandVideo, type FilmId } from '../BrandVideo'
 import { CopyButton, DownloadLinks, Section, SubHead, TILE_BG, type TileBg } from './parts'
 
 interface Asset {
@@ -18,15 +20,29 @@ const ASSETS = assetList as Asset[]
 const of = (kind: Asset['kind']) => ASSETS.filter((a) => a.kind === kind)
 const url = (p: string) => `/brand/${p}`
 
+interface Film {
+  id: FilmId
+  name: string
+  note: string
+  w: number
+  h: number
+  seconds: number
+  surface: 'dark' | 'light'
+  file: string
+  bytes: { webm: number; mp4: number; poster: number }
+}
+const FILMS = filmList as Film[]
+const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`)
+
 // ---------------------------------------------------------------- imagery
 export function ImagerySection() {
   return (
-    <Section id="imagery" title="Imagery" intro="Still images for hero banners, wallpapers, share cards and posts. They are numbered so a design file can say 'use 003'. Each has a vector source and a PNG.">
+    <Section id="imagery" title="Imagery" intro="Still images for hero banners, wallpapers and link share cards. They are numbered so a design file can say 'use 003'. Each has a vector source and a PNG.">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {of('image').map((a) => (
           <figure key={a.id} className="flex flex-col overflow-hidden rounded-[22px] bg-panel shadow-card">
-            <div className={clsx('grid place-items-center bg-tactora-deep', a.h > a.w ? 'px-12 py-5' : 'p-0')}>
-              <img src={url(`${a.file}.png`)} alt={a.name} width={a.w} height={a.h} loading="lazy" decoding="async" draggable={false} className={clsx('block h-auto select-none', a.h > a.w ? 'max-h-[340px] w-auto rounded-xl' : 'w-full')} />
+            <div className="bg-tactora-deep">
+              <img src={url(`${a.file}.png`)} alt={a.name} width={a.w} height={a.h} loading="lazy" decoding="async" draggable={false} className="block h-auto w-full select-none" />
             </div>
             <figcaption className="flex flex-1 flex-col gap-3 px-4 py-4">
               <span>
@@ -58,8 +74,8 @@ export function MotionSection() {
   const sample = of('motion').find((a) => a.seconds === 2)
   const snippet = `<img src="${'https://tactora.xyz'}/brand/${sample?.file ?? 'motion/tactora-motion-2s-assemble'}.svg" width="240" alt="Tactora">`
   return (
-    <Section id="motion" title="Motion" intro="Short loops built from the three blades, one to five seconds. They are small animated SVG files: they stay sharp at any size, weigh a few kilobytes, and drop into any image tag.">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <Section id="motion" title="Motion" intro="Two kinds of motion. Short loops of the three blades, two to five seconds, are small animated SVG files that stay sharp at any size and drop into any image tag. Four films are real video, WebM and MP4 with a still poster, for hero backgrounds and openers.">
+      <div className="grid gap-4 sm:grid-cols-2">
         {of('motion').map((a) => {
           const bg = bgFor(a)
           const wide = a.w > 1000
@@ -99,14 +115,81 @@ export function MotionSection() {
           <CopyButton value={snippet} label="the embed code" className="mt-1" />
         </div>
       </Panel>
+
+      <FilmsBlock />
     </Section>
+  )
+}
+
+// Brand films: silent video loops, drawn frame by frame from the logo geometry (scripts/brand/video).
+function FilmsBlock() {
+  const hero = FILMS.find((f) => f.id === 'hero-loop')
+  const snippet = hero
+    ? `<video autoplay muted loop playsinline poster="https://tactora.xyz/brand/${hero.file}-poster.webp">\n  <source src="https://tactora.xyz/brand/${hero.file}.webm" type="video/webm">\n  <source src="https://tactora.xyz/brand/${hero.file}.mp4" type="video/mp4">\n</video>`
+    : ''
+  return (
+    <>
+      <SubHead note="Video, silent, loops, light enough for a hero. Each file has a WebM, an MP4 for Safari and older phones, and a still poster that shows while it loads and for anyone who asks for less motion.">Films</SubHead>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {FILMS.map((f) => (
+          <figure key={f.id} className={clsx('flex flex-col overflow-hidden rounded-[22px] bg-panel shadow-card', f.id === 'hero-loop' && 'sm:col-span-2')}>
+            <div className={clsx('relative overflow-hidden', f.surface === 'light' ? TILE_BG.light : 'bg-tactora-deep')} style={{ aspectRatio: `${f.w} / ${f.h}` }}>
+              <BrandVideo id={f.id} className="absolute inset-0 h-full w-full object-cover" />
+              <span className="num absolute left-4 top-4 rounded-full bg-white/90 px-2.5 py-1 text-xs font-semibold text-tactora-ink">{f.seconds} s</span>
+            </div>
+            <figcaption className="flex flex-col gap-3 px-4 py-4">
+              <span>
+                <span className="block text-sm font-semibold">{f.name}</span>
+                <span className="mt-1 block text-sm text-mute">{f.note}</span>
+              </span>
+              <span className="flex flex-wrap items-center justify-between gap-2">
+                <span className="num text-xs text-mute">
+                  {f.w} x {f.h}
+                </span>
+                <DownloadLinks
+                  files={[
+                    { label: `WebM ${size(f.bytes.webm)}`, href: url(`${f.file}.webm`) },
+                    { label: `MP4 ${size(f.bytes.mp4)}`, href: url(`${f.file}.mp4`) },
+                    { label: 'Poster', href: url(`${f.file}-poster.webp`) },
+                  ]}
+                />
+              </span>
+            </figcaption>
+          </figure>
+        ))}
+        <Panel className="p-5">
+          <p className="text-sm font-semibold">Put a film on a page</p>
+          <p className="mt-1 text-sm text-mute">Muted, looping and inline is what lets it start by itself on a phone. Keep it decorative: no sound, and show the poster when motion is reduced.</p>
+          <div className="mt-3 flex items-start gap-2">
+            <pre className="min-w-0 flex-1 overflow-x-auto rounded-2xl bg-raised p-3 font-mono text-[13px] leading-6">
+              <code>{snippet}</code>
+            </pre>
+            <CopyButton value={snippet} label="the video embed code" className="mt-1" />
+          </div>
+          <ul className="mt-4 space-y-2 text-sm text-mute">
+            <li>
+              <span className="font-semibold text-ink">Silent.</span> The files carry no audio track.
+            </li>
+            <li>
+              <span className="font-semibold text-ink">Light.</span> {size(Math.min(...FILMS.map((f) => f.bytes.mp4)))} to {size(Math.max(...FILMS.map((f) => f.bytes.webm)))} a film, so a hero stays under a megabyte.
+            </li>
+            <li>
+              <span className="font-semibold text-ink">Built to loop.</span> The last frame leads back into the first without a jump.
+            </li>
+            <li>
+              <span className="font-semibold text-ink">Paused out of view.</span> On this site a film stops while it is scrolled off screen and stands still on its poster when motion is reduced.
+            </li>
+          </ul>
+        </Panel>
+      </div>
+    </>
   )
 }
 
 // ---------------------------------------------------------------- avatars
 export function AvatarsSection() {
   return (
-    <Section id="avatars" title="Avatars" intro="Twelve square avatars for profiles, communities and team accounts. Platforms crop them to a circle: the mark stays inside the safe area.">
+    <Section id="avatars" title="Avatars" intro="Six square avatars for profiles, communities and team accounts. Platforms crop them to a circle: the mark stays inside the safe area.">
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
         {of('avatar').map((a) => (
           <figure key={a.id} className="overflow-hidden rounded-[22px] bg-panel shadow-card">

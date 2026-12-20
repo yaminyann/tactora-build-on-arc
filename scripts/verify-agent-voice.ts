@@ -56,7 +56,7 @@ const typeSay = async (message: string) => {
 }
 
 try {
-  await s.go('#/agent', 7000)
+  await s.go('/agent', 7000)
   await s.c.eval(`window.__spoken = []; window.speechSynthesis.speak = (u) => { window.__spoken.push(u.text); }; window.speechSynthesis.cancel = () => {}; true`)
   check('the signed-in thread is open', await until(async () => (await s.c.eval(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)) as boolean, 30_000))
 

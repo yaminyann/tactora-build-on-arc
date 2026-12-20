@@ -9,6 +9,7 @@ import { useBackendHealth, useNowSeconds } from '@/trading/hooks'
 import { useAccountSummary } from '@/trading/account'
 import { DcaStatus, OrderType, Side, Status } from '@/trading/types'
 import { useSettings } from '@/trading/settings'
+import { navigate, pagePath } from '@/lib/route'
 import { parseOnchainError } from '@/trading/tx'
 import { isReadOnly, parseCommand, type Intent } from '@/trading/agent/parser'
 import { describeIntent } from '@/trading/agent/summary'
@@ -860,7 +861,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
 
   const onFix = useCallback((c: Check) => {
     if (c.fix === 'permission') setPanel('permission')
-    else if (c.fix === 'settings') window.location.hash = '#/settings'
+    else if (c.fix === 'settings') navigate(pagePath('settings'))
   }, [])
 
   // Coming back from the builder, the conversation is at its newest message again.

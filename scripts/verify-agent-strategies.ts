@@ -58,7 +58,7 @@ try {
   console.log('v4 contract:', ORDERS || '(not set)')
   const ordersBefore = await countOrders()
   const dcasBefore = await countDcas()
-  await s.go('#/agent', 6000)
+  await s.go('/agent', 6000)
   check('one wallet signature opens the conversation', await until(async () => (await s.c.eval(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)) as boolean, 30_000))
 
   // The one-time permission, so plans can be built. Confirming each still needs its own tap.

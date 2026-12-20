@@ -11,7 +11,7 @@ import { fetchPnl } from '@/trading/report'
 import { useTokenList } from '@/trading/tokens'
 import type { Address } from 'viem'
 import { Notice, Skeleton } from '../ui'
-import { adminHash } from './route'
+import { adminPath } from './route'
 import { Card, errText, Fact, PagedTable, SearchBox, Select, Stat, StatGrid, type Column } from './ui'
 
 const usd = (units: string) => fmtUsd(unitsToNumber(units), 2)
@@ -44,7 +44,7 @@ function UsersList({ token, network }: { token: string; network: NetworkConfig }
     {
       head: 'Wallet',
       cell: (u) => (
-        <a href={adminHash('users', u.address)} className="num font-semibold underline underline-offset-2" title={u.address}>
+        <a href={adminPath('users', u.address)} className="num font-semibold underline underline-offset-2" title={u.address}>
           {shortAddr(u.address)}
         </a>
       ),
@@ -106,7 +106,7 @@ function UserDetail({ token, network, address }: { token: string; network: Netwo
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <a href={adminHash('users')} className="press inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-line bg-panel px-3 text-xs font-semibold">
+        <a href={adminPath('users')} className="press inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-line bg-panel px-3 text-xs font-semibold">
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> All users
         </a>
         <a href={buildAddressExplorerUrl(network.chainId, address)} target="_blank" rel="noopener noreferrer" className="num inline-flex items-center gap-1 break-all text-sm font-semibold underline underline-offset-2">

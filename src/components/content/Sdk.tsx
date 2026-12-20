@@ -100,10 +100,10 @@ export function SdkPage() {
           <p className="mt-2 text-mute">Until the SDK exists, call the HTTP API for quotes and market data, and talk to the order contract directly with viem or ethers.</p>
           <Code code={TODAY_REST} lang="bash" />
           <div className="flex flex-wrap gap-2">
-            <a href="#/api" className="press inline-flex min-h-[44px] items-center rounded-full bg-accent px-5 text-sm font-semibold text-accent-ink hover:opacity-90">
+            <a href="/api-reference" className="press inline-flex min-h-[44px] items-center rounded-full bg-accent px-5 text-sm font-semibold text-accent-ink hover:opacity-90">
               API reference
             </a>
-            <a href="#/docs/orders" className="press inline-flex min-h-[44px] items-center rounded-full bg-raised px-5 text-sm font-semibold hover:bg-control/50">
+            <a href="/docs/orders" className="press inline-flex min-h-[44px] items-center rounded-full bg-raised px-5 text-sm font-semibold hover:bg-control/50">
               How orders work
             </a>
           </div>

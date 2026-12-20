@@ -6,7 +6,7 @@ import { chatStatsFor } from '../server/chat-store'
 import { recordEvent, walletEventStats } from '../server/agent-events'
 import { openDb } from '../server/indexer/db'
 import { computeUserStats, pageUserList, type EventLite, type SwapLite, type UserStat } from '../server/platform-stats'
-import { ADMIN_TABS, adminHash, parseAdminHash } from '../src/components/admin/route'
+import { ADMIN_TABS, adminPath, parseAdminPath } from '../src/components/admin/route'
 
 const USDC = '0x3600000000000000000000000000000000000000'
 const A = '0x' + 'a'.repeat(40)
@@ -111,20 +111,20 @@ describe('agent use of one wallet: counts and times, never text', () => {
 
 describe('admin addresses', () => {
   test('every screen has its own address and a bare admin address is the overview', () => {
-    expect(parseAdminHash('#/admin')).toEqual({ tab: 'overview', arg: null })
-    expect(parseAdminHash('#/admin/')).toEqual({ tab: 'overview', arg: null })
-    for (const t of ADMIN_TABS) expect(parseAdminHash(adminHash(t)).tab).toBe(t)
-    expect(adminHash('stats')).toBe('#/admin/stats')
+    expect(parseAdminPath('/admin')).toEqual({ tab: 'overview', arg: null })
+    expect(parseAdminPath('/admin/')).toEqual({ tab: 'overview', arg: null })
+    for (const t of ADMIN_TABS) expect(parseAdminPath(adminPath(t)).tab).toBe(t)
+    expect(adminPath('stats')).toBe('/admin/stats')
   })
   test('a wallet address is kept only on the users screen, lower-cased', () => {
-    expect(parseAdminHash(`#/admin/users/${A.toUpperCase().replace('0X', '0x')}`)).toEqual({ tab: 'users', arg: A })
-    expect(adminHash('users', A)).toBe(`#/admin/users/${A}`)
-    expect(parseAdminHash(`#/admin/stats/${A}`)).toEqual({ tab: 'stats', arg: null })
-    expect(parseAdminHash('#/admin/users/not-a-wallet')).toEqual({ tab: 'users', arg: null })
+    expect(parseAdminPath(`/admin/users/${A.toUpperCase().replace('0X', '0x')}`)).toEqual({ tab: 'users', arg: A })
+    expect(adminPath('users', A)).toBe(`/admin/users/${A}`)
+    expect(parseAdminPath(`/admin/stats/${A}`)).toEqual({ tab: 'stats', arg: null })
+    expect(parseAdminPath('/admin/users/not-a-wallet')).toEqual({ tab: 'users', arg: null })
   })
   test('the old Platform address opens Statistics, and an unknown screen opens the overview', () => {
-    expect(parseAdminHash('#/admin/platform').tab).toBe('stats')
-    expect(parseAdminHash('#/admin/whatever').tab).toBe('overview')
-    expect(parseAdminHash('#/trade').tab).toBe('overview')
+    expect(parseAdminPath('/admin/platform').tab).toBe('stats')
+    expect(parseAdminPath('/admin/whatever').tab).toBe('overview')
+    expect(parseAdminPath('/trade').tab).toBe('overview')
   })
 })

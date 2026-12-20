@@ -37,7 +37,7 @@ const report = (b: unknown) =>
 try {
   console.log('admin wallet:', trader.address)
   // The app reports the connection of the test wallet once it is connected (the trade page connects it).
-  await s.go('#/trade', 6000)
+  await s.go('/trade', 6000)
   check('the test wallet is connected in the app', await until(async () => /0x596C/i.test(await text()), 20_000))
 
   // The reports a failing passkey sign-in would send: counted when they use the fixed lists, refused otherwise.
@@ -46,7 +46,7 @@ try {
   check('a made-up reason is refused (no free text is stored)', (await report({ connector: 'passkey', action: 'login', ok: false, error: 'my own words' })) === 400)
   check('a register report from a browser wallet is refused', (await report({ connector: 'injected', action: 'register' })) === 400)
 
-  await s.go('#/admin', 4000)
+  await s.go('/admin', 4000)
   check('the admin gate shows the sign-in card', await until(async () => /Sign in with wallet/.test(await text()), 20_000))
   await clickText('Sign in with wallet')
   check('after one signature the dashboard opens', await until(async () => (await count('nav[aria-label="Admin sections"] a')) >= 8, 20_000))
@@ -54,7 +54,7 @@ try {
   check('navigation has Wallets and Coin data', /Wallets/.test(navText) && /Coin data/.test(navText))
 
   // ---- Wallets
-  check('the Wallets entry opens its own address', (await nav('Wallets')) && (await until(async () => /#\/admin\/wallets$/.test((await s.c.eval('location.hash')) as string), 5_000)))
+  check('the Wallets entry opens its own address', (await nav('Wallets')) && (await until(async () => /\/admin\/wallets$/.test((await s.c.eval('location.pathname')) as string), 5_000)))
   check('wallets: says the numbers are reported by the app', await until(async () => /Reported by the app/.test(await text()), 15_000))
   check('wallets: the connected test wallet is counted as a browser wallet', await until(async () => /Browser wallet/.test(await text()), 15_000))
   const w = await text()
@@ -66,7 +66,7 @@ try {
   await s.shot('verify-admin-wallets')
 
   // ---- Coin data
-  check('the Coin data entry opens its own address', (await nav('Coin data')) && (await until(async () => /#\/admin\/markets$/.test((await s.c.eval('location.hash')) as string), 5_000)))
+  check('the Coin data entry opens its own address', (await nav('Coin data')) && (await until(async () => /\/admin\/markets$/.test((await s.c.eval('location.pathname')) as string), 5_000)))
   check('coin data: coins listed, with a pool and without are counted', await until(async () => /coins listed/i.test(await text()) && /with a pool/i.test(await text()) && /without a pool/i.test(await text()), 40_000))
   const rowsNow = await until(async () => (await count('table tbody tr')) >= 5, 30_000)
   check('coin data: real pools are listed with price, volume and liquidity', rowsNow && /cirBTC|WETH/.test(await text()), `${await count('table tbody tr')} rows`)

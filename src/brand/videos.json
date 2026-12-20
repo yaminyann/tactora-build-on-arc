@@ -1,0 +1,66 @@
+[
+  {
+    "id": "hero-loop",
+    "name": "Hero loop",
+    "note": "The three blades part, hold and lock together while a light passes over the mark. A quiet loop for a wide hero: the mark sits on the right and the left stays clear for text.",
+    "w": 1600,
+    "h": 500,
+    "fps": 30,
+    "seconds": 8,
+    "surface": "dark",
+    "file": "video/tactora-hero-loop",
+    "bytes": {
+      "webm": 579122,
+      "mp4": 417428,
+      "poster": 5360
+    }
+  },
+  {
+    "id": "lockup-dark",
+    "name": "Lockup reveal",
+    "note": "The blades arrive, the letters rise out of the baseline one by one, a light passes over the mark, then it fades out. An opener or a closing card, five seconds, ends on an empty frame so it can loop.",
+    "w": 1280,
+    "h": 720,
+    "fps": 30,
+    "seconds": 5,
+    "surface": "dark",
+    "file": "video/tactora-lockup-dark",
+    "bytes": {
+      "webm": 300423,
+      "mp4": 310708,
+      "poster": 9400
+    }
+  },
+  {
+    "id": "blades-light",
+    "name": "Blades, light",
+    "note": "Oversized blades in tints of indigo drift slowly across a pale field. A calm background for light sections, ten seconds, seamless.",
+    "w": 1280,
+    "h": 720,
+    "fps": 30,
+    "seconds": 10,
+    "surface": "light",
+    "file": "video/tactora-blades-light",
+    "bytes": {
+      "webm": 713928,
+      "mp4": 868186,
+      "poster": 8502
+    }
+  },
+  {
+    "id": "mark-indigo",
+    "name": "Mark on indigo",
+    "note": "The white mark on flat indigo. The three blades take turns to step aside and return, then a light passes. Square, six seconds, seamless. For a card or a social post.",
+    "w": 720,
+    "h": 720,
+    "fps": 30,
+    "seconds": 6,
+    "surface": "dark",
+    "file": "video/tactora-mark-indigo",
+    "bytes": {
+      "webm": 212292,
+      "mp4": 173091,
+      "poster": 5406
+    }
+  }
+]

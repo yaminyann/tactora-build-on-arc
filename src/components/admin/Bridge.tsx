@@ -6,7 +6,7 @@ import { fmtDateTime, fmtNum, fmtUsd, shortAddr } from '@/trading/format'
 import type { NetworkKey } from '@/trading/networks'
 import { adminCall, unitsToNumber } from '@/trading/platform'
 import { Badge, Notice, Segmented, Skeleton } from '../ui'
-import { adminHash, type AdminTab } from './route'
+import { adminPath, type AdminTab } from './route'
 import { Card, errText, Fact, Stat, StatGrid } from './ui'
 
 interface Deposit {
@@ -192,7 +192,7 @@ export function BridgeTab({ token, network, go }: { token: string; network: Netw
                 <ul className="divide-y divide-line/60 text-sm">
                   {s.recent.map((r) => (
                     <li key={`${r.tx}-${r.recipient}-${r.minted}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-1.5">
-                      <a href={adminHash('users', r.recipient)} className="num w-28 text-xs text-mute underline underline-offset-2">
+                      <a href={adminPath('users', r.recipient)} className="num w-28 text-xs text-mute underline underline-offset-2">
                         {shortAddr(r.recipient)}
                       </a>
                       <span className="num w-28 text-right font-semibold">{usd(r.minted)}</span>

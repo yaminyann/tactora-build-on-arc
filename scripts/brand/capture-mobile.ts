@@ -18,11 +18,11 @@ const OUT = join(ROOT, 'public', 'brand', 'mobile', 'screens')
 const BASE = process.env.CAPTURE_BASE ?? 'http://localhost:5173'
 
 const SCREENS: Screen[] = [
-  { name: 'home', hash: '#/home', steps: [{ wait: 3500 }] },
-  { name: 'markets', hash: '#/markets', steps: [{ wait: 6000 }] },
-  { name: 'trade', hash: '#/trade', steps: [{ wait: 3500 }, { click: 'Limit', wait: 800 }] },
-  { name: 'agent', hash: '#/agent', steps: [{ wait: 2500 }] },
-  { name: 'more', hash: '#/markets', steps: [{ wait: 5000 }, { click: 'More', wait: 900 }] },
+  { name: 'home', path: '/', steps: [{ wait: 3500 }] },
+  { name: 'markets', path: '/markets', steps: [{ wait: 6000 }] },
+  { name: 'trade', path: '/trade', steps: [{ wait: 3500 }, { click: 'Limit', wait: 800 }] },
+  { name: 'agent', path: '/agent', steps: [{ wait: 2500 }] },
+  { name: 'more', path: '/markets', steps: [{ wait: 5000 }, { click: 'More', wait: 900 }] },
 ]
 
 mkdirSync(OUT, { recursive: true })

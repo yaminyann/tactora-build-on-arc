@@ -26,7 +26,7 @@ const headerButton = (s: Session) => s.c.eval(`(() => { const b = [...document.q
 
 const s = await openSession(1280, 860, 1)
 try {
-  await s.go('#/trade', 5000)
+  await s.go('/trade', 5000)
   check('connected: the header shows the short address', await until(async () => ((await s.c.eval(`document.querySelector('header').innerText`)) as string).match(/0x[0-9a-fA-F]{4}\.\.\.[0-9a-fA-F]{4}/) !== null))
   check('the header button opens the wallet dialog', (await headerButton(s)) && (await until(() => hasDialog(s))))
   let t = await dialog(s)
@@ -84,7 +84,7 @@ try {
 // A phone, connected
 const m = await openSession(390, 844, 2)
 try {
-  await m.go('#/trade', 5000)
+  await m.go('/trade', 5000)
   await m.c.eval(`(() => { const b = [...document.querySelectorAll('header button')].find((x) => /0x[0-9a-fA-F]{4}\\.\\.\\.[0-9a-fA-F]{4}/.test(x.textContent)); b?.click(); return true })()`)
   check('phone: the dialog opens as a bottom sheet inside the screen', await until(async () => (await m.c.eval(`(() => { const d = document.querySelector('[role=dialog]'); if (!d) return false; const r = d.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1 })()`)) === true))
   check('phone: no horizontal scroll', (await m.c.eval('document.documentElement.scrollWidth <= window.innerWidth + 1')) === true)
@@ -96,7 +96,7 @@ try {
 // No wallet at all
 const n = await openSession(1280, 860, 1, { wallet: false })
 try {
-  await n.go('#/trade', 4000)
+  await n.go('/trade', 4000)
   await headerButton(n)
   check('no wallet in the browser: an honest message, not a dead button', await until(async () => /No browser wallet found/.test(await dialog(n)), 8000))
   await n.shot('verify-wallet-none')

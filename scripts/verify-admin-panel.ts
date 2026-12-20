@@ -49,8 +49,8 @@ const shot = (n: string) => s.shot(`verify-admin-${n}`)
 
 try {
   console.log('admin wallet:', trader.address)
-  await s.go('#/trade', 5000)
-  await s.go('#/admin', 4000)
+  await s.go('/trade', 5000)
+  await s.go('/admin', 4000)
   check('the admin gate shows the sign-in card', await until(async () => /Sign in with wallet/.test(await text()), 20_000))
   await clickText('Sign in with wallet')
   check('after one signature the dashboard opens with its navigation', await until(async () => (await count('nav[aria-label="Admin sections"] a')) >= 8, 20_000))
@@ -60,7 +60,7 @@ try {
   // ---- A full page of its own, with its own address
   check('the admin is a full page: one top bar, no footer or bottom bar', (await count('header')) === 1 && (await count('footer')) === 0)
   check('the page itself does not scroll (the screen scrolls inside it)', (await s.c.eval('document.documentElement.scrollHeight <= window.innerHeight + 2')) as boolean)
-  check('the address names the screen', await until(async () => /#\/admin\/overview$/.test((await s.c.eval('location.hash')) as string), 5_000))
+  check('the address names the screen', await until(async () => /\/admin\/overview$/.test((await s.c.eval('location.pathname')) as string), 5_000))
   check('the overview carries the business numbers too', await until(async () => /Business/.test(await text()) && /Users/.test(await text()), 20_000))
 
   // ---- Overview and the self-test
@@ -131,12 +131,12 @@ try {
   check('workers: keeper and indexer status with restart and pause', await until(async () => /Keeper/.test(await text()) && /Indexer/.test(await text()) && /Restart/.test(await text()), 20_000))
   await nav('Statistics')
   check('statistics: the numbers load', await until(async () => /Total volume|No history|Could not load/i.test(await text()), 30_000))
-  check('statistics: the screen has its own address', /#\/admin\/stats$/.test((await s.c.eval('location.hash')) as string))
+  check('statistics: the screen has its own address', /\/admin\/stats$/.test((await s.c.eval('location.pathname')) as string))
   await nav('Users')
   check('users: the list is paged by the server, with totals and a sort', await until(async () => /All users/.test(await text()) && /(Page \d+ of \d+|\d+ rows?|Wallets appear here|Could not load|No history)/.test(await text()), 30_000))
-  check('users: the screen has its own address', /#\/admin\/users$/.test((await s.c.eval('location.hash')) as string))
+  check('users: the screen has its own address', /\/admin\/users$/.test((await s.c.eval('location.pathname')) as string))
   const ownAddress = trader.address.toLowerCase()
-  await s.go('#/admin/users/' + ownAddress, 3000)
+  await s.go('/admin/users/' + ownAddress, 3000)
   check('a wallet page opens straight from its address', await until(async () => /All users/.test(await text()) && (await text()).toLowerCase().includes(ownAddress.slice(0, 10)), 30_000))
   check('the wallet page shows its numbers or an honest error', await until(async () => /(Realized PnL|Could not load this wallet)/i.test(await text()), 30_000))
   check('the wallet page keeps agent use to counts', !/amar balance|my profit|filler \d+/.test(await text()))

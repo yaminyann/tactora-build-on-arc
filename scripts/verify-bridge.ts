@@ -55,7 +55,7 @@ console.log('bridge receiver:', receiver ?? 'none', 'fee on chain:', chainFeeBps
 for (const [w, h] of [[1280, 720], [1366, 768]] as const) {
   const s = await openSession(w, h, 1)
   try {
-    await s.go('#/bridge', 5000)
+    await s.go('/bridge', 5000)
     check(`${w}x${h}: the Bridge page opens with two cards, the bridge and how it works`, await until(async () => (await s.c.eval(`document.querySelectorAll('main section[aria-label=Bridge], main section[aria-label="How it works"]').length`)) === 2 && /You receive on Arc/.test(await body(s))))
     const t = await body(s)
     check(`${w}x${h}: the guide names the three stages and what is not supported`, /1\. Burn/.test(t) && /2\. Attest/.test(t) && /3\. Mint/.test(t) && /no pool/i.test(t) && /Solana/.test(t))
@@ -71,7 +71,7 @@ for (const [w, h] of [[1280, 720], [1366, 768]] as const) {
 
 const s = await openSession(1280, 720, 1)
 try {
-  await s.go('#/bridge', 5000)
+  await s.go('/bridge', 5000)
   await s.c.eval(`localStorage.setItem('tactora-bridge-direction', 'in'); location.reload()`)
   await wait(3000)
   await until(async () => /You receive on Arc/.test(await body(s)))
@@ -159,10 +159,10 @@ try {
   check('a bad amount is refused with a sentence', await until(async () => /Enter a valid amount/.test(await body(s)), 4000))
 
   // The drawer from the terminal
-  await s.go('#/trade', 5000)
+  await s.go('/trade', 5000)
   const opened = await s.c.eval(`(() => { const b = [...document.querySelectorAll('button')].find((x) => /Deposit (via CCTP|USDC)/.test(x.textContent)); if (b) b.click(); return Boolean(b) })()`)
   check('the Account box on the terminal has a deposit button', opened === true)
-  check('it opens the drawer without leaving the terminal', (await until(async () => (await dialogName(s)) === 'Deposit USDC to Arc')) && /#\/trade/.test((await s.c.eval('location.hash')) as string))
+  check('it opens the drawer without leaving the terminal', (await until(async () => (await dialogName(s)) === 'Deposit USDC to Arc')) && /\/trade/.test((await s.c.eval('location.pathname')) as string))
   const d = (await s.c.eval(`document.querySelector('[role=dialog]')?.innerText ?? ''`)) as string
   check('the drawer carries the same panel', /From/.test(d) && /Tactora fee/.test(d) && /You receive on Arc/.test(d))
   await s.shot('verify-bridge-drawer')
@@ -179,7 +179,7 @@ try {
 // Phone: the two cards are two tabs of one screen, and each fits
 const m = await openSession(390, 844, 2)
 try {
-  await m.go('#/bridge', 5000)
+  await m.go('/bridge', 5000)
   await until(async () => /You receive on Arc/.test(await body(m)))
   await type(m, '25')
   await wait(2500)
