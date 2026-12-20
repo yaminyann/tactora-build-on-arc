@@ -266,7 +266,7 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
   const onMainnet = !network.isTestnet
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] space-y-4 pb-14">
+    <div className="mx-auto w-full max-w-[1500px] space-y-4 lg:pb-14">
       <section className="relative isolate overflow-hidden rounded-[28px] bg-[#6f6f6f] shadow-card" aria-labelledby="markets-title">
         <img
           src="/markets-hero.webp"

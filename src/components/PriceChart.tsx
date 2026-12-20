@@ -86,7 +86,7 @@ export function PriceChart({ candles, loading, error, timeframe, sourceLabel, li
     if (!host.current) return
     const chart = createChart(host.current, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: cssRgb('muted'), fontFamily: 'DM Sans', attributionLogo: false },
+      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: cssRgb('muted'), fontFamily: 'Geist', attributionLogo: false },
       grid: { vertLines: { visible: false }, horzLines: { color: cssRgb('fg', 0.05) } },
       crosshair: {
         mode: CrosshairMode.Normal,

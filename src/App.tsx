@@ -15,6 +15,13 @@ import { AdminGate } from '@/components/AdminGate'
 import { AgentStation } from '@/components/AgentStation'
 import { SettingsPage } from '@/components/SettingsPage'
 import { Landing } from '@/components/Landing'
+import { BrandKitPage } from '@/components/brandkit/BrandKit'
+import { AnnouncementsPage } from '@/components/content/Announcements'
+import { ApiReferencePage } from '@/components/content/ApiReference'
+import { ChangelogPage } from '@/components/content/Changelog'
+import { DocsPage } from '@/components/content/Docs'
+import { SdkPage } from '@/components/content/Sdk'
+import { CONTENT_PAGES } from '@/content/nav'
 import { PageFade } from '@/components/motion'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { Skeleton } from '@/components/ui'
@@ -50,6 +57,8 @@ function Shell() {
   }, [page, setPage])
 
   const showLanding = page === 'home' && !isConnected
+  // Information pages (docs, API, changelog and the rest) read like a site, so they end with the footer too.
+  const showFooter = showLanding || CONTENT_PAGES.includes(page)
   // The Bridge is one card that fits the window: the page itself does not scroll and there is no footer under it.
   const fitWindow = page === 'bridge'
 
@@ -76,7 +85,7 @@ function Shell() {
         className={
           fitWindow
             ? 'h-[calc(100dvh-3.5rem-env(safe-area-inset-top))] w-full overflow-hidden px-3 pb-[5.5rem] sm:px-6 md:pb-3 lg:px-8'
-            : `w-full overflow-x-clip px-3 pt-2 sm:px-6 lg:px-8 ${showLanding ? 'pb-6' : 'pb-28 md:pb-6'}`
+            : `w-full overflow-x-clip px-3 pt-2 sm:px-6 lg:px-8 ${showFooter ? 'pb-6' : 'pb-28 md:pb-6'}`
         }
       >
         <PageFade key={page} pageKey={page} className={fitWindow ? 'h-full' : undefined}>
@@ -88,11 +97,17 @@ function Shell() {
               {page === 'agent' && <AgentStation network={network} />}
               {page === 'bridge' && <BridgePage network={network} />}
               {page === 'settings' && <SettingsPage network={network} />}
+              {page === 'brand-kit' && <BrandKitPage />}
+              {page === 'docs' && <DocsPage />}
+              {page === 'api' && <ApiReferencePage />}
+              {page === 'sdk' && <SdkPage />}
+              {page === 'changelog' && <ChangelogPage />}
+              {page === 'announcements' && <AnnouncementsPage />}
             </ErrorBoundary>
         </PageFade>
       </main>
-      {/* The footer belongs to the landing page only: every other page is a focused app screen with nothing under it. */}
-      {showLanding && <Footer />}
+      {/* The footer belongs to the landing page and the information pages: every app screen is a focused page with nothing under it. */}
+      {showFooter && <Footer />}
       <BottomNav />
       <BridgeDrawer network={network} />
       {toasts !== 'off' && <Toaster position={toastPosition} offset={toastPosition === 'top-center' ? 64 : 76} duration={5000} theme={theme} />}

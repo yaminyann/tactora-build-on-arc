@@ -8,6 +8,7 @@ import { TokenBase } from './TokenIcon'
  * Two copies of the list make the loop seamless; the second is hidden from screen readers. It pauses under the pointer, and
  * Settings > Motion (or the system setting) stops it, in which case the strip scrolls by hand. With `onPick` every item is a button
  * that chooses that market (the Markets page and the Trade page both use it this way).
+ * Desktop only (lg and up): on phones and tablets the tape took room from the screen and the markets are one tap away in the list.
  */
 export function MarketTicker({ rows, network, onPick, selected }: { rows: MarketRow[]; network: NetworkConfig; onPick?: (row: MarketRow) => void; selected?: string }) {
   if (rows.length === 0) return null
@@ -41,7 +42,7 @@ export function MarketTicker({ rows, network, onPick, selected }: { rows: Market
     </li>
   )
   return (
-    <div className="fixed inset-x-0 bottom-[5.25rem] z-30 border-y border-line bg-panel/85 backdrop-blur-xl md:bottom-0" role="region" aria-label="Live prices">
+    <div className="fixed inset-x-0 bottom-0 z-30 hidden border-y border-line bg-panel/85 backdrop-blur-xl lg:block" role="region" aria-label="Live prices">
       <div className="overflow-hidden motion-reduce:overflow-x-auto">
         <ul className="anim-ticker flex w-max items-center py-2 motion-reduce:animate-none" style={{ ['--ticker-s' as string]: `${Math.max(30, rows.length * 5)}s` }}>
           {rows.map((r) => item(r, false))}

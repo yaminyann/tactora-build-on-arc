@@ -18,7 +18,7 @@
   --muted: 104 104 118;
   --accent: 27 26 29; /* near-black pill */
   --accent-fg: 255 255 255;
-  --brand: 91 63 208; /* small links and marks */
+  --brand: 81 49 250; /* brand indigo #5131FA: small links and marks (6.6:1 on a card) */
   --ring: 27 26 29;
   --shadow: 90 90 140;
   --up: 20 128 104; /* text and pills */
@@ -28,7 +28,8 @@
   --candle-down: 247 209 103; /* butter */
   --pill-up: 226 245 239;
   --pill-down: 251 230 230;
-  --font-sans: 'DM Sans', system-ui, sans-serif;
+  --font-sans: 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   color-scheme: light;
 }
 
@@ -43,8 +44,8 @@
   --muted: 148 157 173; /* 6.8:1 on a card */
   --accent: 237 240 246; /* near-white pill, flips from the light theme's near-black */
   --accent-fg: 10 12 16;
-  --brand: 143 153 255; /* soft indigo for small links and marks */
-  --ring: 143 153 255;
+  --brand: 127 160 250; /* brand periwinkle #7FA0FA: indigo is too dark for text on obsidian (7.4:1 on a card) */
+  --ring: 127 160 250;
   --shadow: 0 0 0;
   --up: 52 211 153;
   --down: 248 113 129;

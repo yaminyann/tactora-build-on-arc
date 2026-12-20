@@ -48,6 +48,7 @@ describe('a new host in the source has to be a decision', () => {
   const LINK_ONLY = new Set([
     'https://tactora.xyz', 'https://github.com', 'https://faucet.circle.com', 'https://docs.arc.io',
     'https://studio.arc.io', 'https://studio-staging.arc.io',
+    'https://fonts.google.com', // the Brand kit links to the Geist specimen pages; the page itself loads the font from fonts.googleapis.com
     'https://iris-api.circle.com', 'https://iris-api-sandbox.circle.com', // the API asks Circle, the browser asks the API (src/trading/cctp.ts)
   ])
   const files = (fs.readdirSync(new URL('src/', root), { recursive: true }) as string[])

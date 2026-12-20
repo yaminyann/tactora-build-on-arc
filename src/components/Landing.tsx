@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { clsx } from 'clsx'
-import { ArrowRight, ExternalLink } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, BookOpen, Bot, Braces, Cpu, ExternalLink, Fingerprint, LayoutDashboard, Package, Workflow, type LucideIcon } from 'lucide-react'
 import { BRAND } from '@/brand'
 import { buildAddressExplorerUrl } from '@/onchain-facts'
 import { NETWORKS } from '@/trading/networks'
@@ -14,18 +14,20 @@ import { fetchCandles, fetchStats, priceDecimals } from '@/trading/market'
 import { shortAddr } from '@/trading/format'
 import { useBackendHealth } from '@/trading/hooks'
 import { TokenBase } from './TokenIcon'
+import { Badge } from './ui'
 import { Reveal } from './motion'
 
 /*
  * A short page that shows the product instead of describing it. Only live or plain facts: prices come from a public
  * market feed, the proposal card runs the real command parser in the browser, and the contract links are read from
  * the chain config. No user counts, volume, partners, testimonials or audit claims. The page says what is not done.
- * Colours are the logo palette: #7138FF primary, #C18AFF lavender, #E5C5FF highlight, #080711 ink.
+ * Colours are the brand kit palette (src/brand/palette.ts): indigo primary, lilac text on dark, deep navy ink.
+ * Liquidity Hub is not live: its section says so and shows no figures.
  */
 
-const INK = '#080711'
-const PRIMARY = '#7138FF'
-const LAVENDER = '#C18AFF'
+const INK = '#0D0828'
+const PRIMARY = '#5131FA'
+const LAVENDER = '#E0A3FF'
 
 const wrap = 'mx-auto w-full max-w-[1320px]'
 
@@ -100,7 +102,7 @@ function HeroArt({ reading, onOpen }: { reading: Reading | null; onOpen: () => v
           <span aria-hidden="true">ETH / USDC</span>
         </div>
         <div className="mt-4 grid place-items-center">
-          <span className="grid h-[76px] w-[76px] place-items-center rounded-full" style={{ background: 'rgba(193,138,255,0.16)' }}>
+          <span className="grid h-[76px] w-[76px] place-items-center rounded-full" style={{ background: 'rgba(224,163,255,0.16)' }}>
             <TokenBase token={{ symbol: 'ETH' }} size={44} />
           </span>
         </div>
@@ -226,7 +228,7 @@ function PriceTile({ symbol, product }: { symbol: string; product: string }) {
   return (
     <div className="grid grid-cols-[92px_minmax(0,1fr)] overflow-hidden rounded-2xl bg-white/[0.06]">
       <div className="flex flex-col items-center justify-center gap-2 border-r border-white/10 py-5">
-        <span className="grid h-12 w-12 place-items-center rounded-full" style={{ background: 'rgba(193,138,255,0.16)' }}>
+        <span className="grid h-12 w-12 place-items-center rounded-full" style={{ background: 'rgba(224,163,255,0.16)' }}>
           <TokenBase token={{ symbol }} size={30} />
         </span>
         <span className="text-xs font-medium" style={{ color: LAVENDER }}>
@@ -244,7 +246,7 @@ function PriceTile({ symbol, product }: { symbol: string; product: string }) {
                 {up ? '+' : ''}
                 {(s.changePct * 100).toFixed(2)}%
               </span>
-              <span className="num hidden rounded-md px-1.5 py-0.5 text-[10px] sm:inline" style={{ background: up ? 'rgba(193,138,255,0.16)' : 'rgba(255,107,107,0.16)', color: up ? LAVENDER : '#FF6B6B' }}>
+              <span className="num hidden rounded-md px-1.5 py-0.5 text-[10px] sm:inline" style={{ background: up ? 'rgba(224,163,255,0.16)' : 'rgba(255,107,107,0.16)', color: up ? LAVENDER : '#FF6B6B' }}>
                 {up ? '+' : ''}
                 {abs.toLocaleString(undefined, { maximumFractionDigits: Math.min(dec, 2) })}
               </span>
@@ -329,6 +331,112 @@ function Product({ onAgent }: { onAgent: () => void }) {
               Try the Agent <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
+        </div>
+      </Reveal>
+    </section>
+  )
+}
+
+// ---------- more than orders ----------
+
+const FEATURES: { icon: LucideIcon; title: string; body: string }[] = [
+  { icon: Bot, title: 'Agent', body: 'Plain words become one proposal you can read. It understands English, Bangla and Hindi.' },
+  { icon: Workflow, title: 'Strategy Builder', body: 'Write the rules once: entries, exits and DCA. The Agent turns them into one confirmation.' },
+  { icon: Cpu, title: 'Execution engine', body: 'Orders wait in escrow and a keeper fills them at your price. Anyone can run a keeper.' },
+  { icon: ArrowLeftRight, title: 'Bridge', body: 'Move USDC to Arc and back with Circle CCTP. You sign each step in your own wallet.' },
+  { icon: Fingerprint, title: 'Passkey wallet', body: 'An optional smart wallet you open with a passkey, where the operator has turned it on.' },
+  { icon: LayoutDashboard, title: 'Dashboard', body: 'Balances, open orders, history and fees in one place, read from the chain and the indexer.' },
+]
+
+function Features() {
+  return (
+    <section className={clsx(wrap, 'mt-14 sm:mt-20')}>
+      <Reveal>
+        <h2 className="max-w-xl text-3xl font-medium leading-tight tracking-tight sm:text-4xl">Everything around the order.</h2>
+        <ul className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {FEATURES.map((f) => (
+            <li key={f.title} className="rounded-[28px] bg-panel p-6 shadow-card">
+              <span className="grid h-11 w-11 place-items-center rounded-2xl text-white" style={{ background: PRIMARY }}>
+                <f.icon className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <h3 className="mt-5 text-lg font-semibold">{f.title}</h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-mute">{f.body}</p>
+            </li>
+          ))}
+        </ul>
+      </Reveal>
+    </section>
+  )
+}
+
+// ---------- Liquidity Hub: not live, said plainly ----------
+
+const HUB_PLANS = ['Pools you can read before you deposit.', 'Your positions next to your orders in the Dashboard.', 'The same rule as the rest: your wallet signs, nothing is held for you.']
+
+function LiquidityHub({ onChangelog }: { onChangelog: () => void }) {
+  return (
+    <section id="liquidity-hub" className={clsx(wrap, 'mt-14 sm:mt-20')} aria-labelledby="hub-title">
+      <Reveal>
+        <div className="relative overflow-hidden rounded-[32px] p-6 text-white sm:p-10 lg:p-14" style={{ background: INK }}>
+          <img
+            src="/brand/images/tactora-001-blades-dark.svg"
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-40 [mask-image:linear-gradient(to_right,transparent_10%,black_75%)] sm:opacity-70 lg:opacity-100"
+          />
+          <div className="relative max-w-xl">
+            <Badge tone="accent">Coming soon</Badge>
+            <h2 id="hub-title" className="mt-5 text-3xl font-medium leading-tight tracking-tight sm:text-5xl">
+              Liquidity Hub
+            </h2>
+            <p className="mt-4 text-lg text-white/75">A place to provide liquidity on Arc. It is not live yet, so there is nothing to deposit into today.</p>
+            <ul className="mt-6 space-y-2.5">
+              {HUB_PLANS.map((t) => (
+                <li key={t} className="flex gap-3 text-sm text-white/80 sm:text-base">
+                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: LAVENDER }} aria-hidden="true" />
+                  {t}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-6 text-xs text-white/55">No yields, volumes or dates are shown because none exist yet. This is a plan, not an offer.</p>
+            <button onClick={onChangelog} className="press mt-6 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-white px-6 text-sm font-semibold" style={{ color: INK }}>
+              Follow progress in the changelog <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </Reveal>
+    </section>
+  )
+}
+
+// ---------- for builders ----------
+
+function Developers({ go }: { go: (p: 'docs' | 'api' | 'sdk') => void }) {
+  const cards: { page: 'docs' | 'api' | 'sdk'; icon: LucideIcon; title: string; body: string; badge?: string }[] = [
+    { page: 'docs', icon: BookOpen, title: 'Docs', body: 'How swaps, orders, DCA, the Agent and the bridge work, and what they cost.' },
+    { page: 'api', icon: Braces, title: 'API reference', body: 'Quotes, tokens, market data and the Agent chat route, with sample requests.' },
+    { page: 'sdk', icon: Package, title: 'SDK', body: 'The plan for a typed client. Not published yet, so use the REST API for now.', badge: 'Preview' },
+  ]
+  return (
+    <section className={clsx(wrap, 'mt-14 sm:mt-20')}>
+      <Reveal>
+        <h2 className="max-w-xl text-3xl font-medium leading-tight tracking-tight sm:text-4xl">Build on it.</h2>
+        <div className="mt-8 grid gap-3 md:grid-cols-3">
+          {cards.map((c) => (
+            <button key={c.page} onClick={() => go(c.page)} className="press group flex flex-col items-start rounded-[28px] bg-panel p-6 text-left shadow-card hover:bg-raised">
+              <span className="flex w-full items-center justify-between">
+                <span className="grid h-11 w-11 place-items-center rounded-2xl bg-raised text-ink group-hover:bg-panel">
+                  <c.icon className="h-5 w-5" aria-hidden="true" />
+                </span>
+                {c.badge && <Badge tone="mute">{c.badge}</Badge>}
+              </span>
+              <span className="mt-5 text-lg font-semibold">{c.title}</span>
+              <span className="mt-1.5 text-sm leading-relaxed text-mute">{c.body}</span>
+              <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold">
+                Open <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </span>
+            </button>
+          ))}
         </div>
       </Reveal>
     </section>
@@ -442,6 +550,9 @@ export function Landing() {
       <Hero onTrade={trade} onAgent={agent} onOpenAgent={openAgent} />
       <Markets onTrade={trade} />
       <Product onAgent={agent} />
+      <Features />
+      <LiquidityHub onChangelog={() => setPage('changelog')} />
+      <Developers go={(p) => setPage(p)} />
       <Trust />
       <Faq />
       <Closing onTrade={trade} />

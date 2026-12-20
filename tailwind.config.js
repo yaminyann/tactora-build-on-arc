@@ -26,6 +26,8 @@ export default {
         warn: token('warn'),
         'pill-up': token('pill-up'),
         'pill-down': token('pill-down'),
+        // The brand palette (src/brand/palette.ts, shown on the Brand Kit page).
+        tactora: { indigo: '#5131FA', violet: '#7233FA', orchid: '#A04FFA', lilac: '#E0A3FF', periwinkle: '#7FA0FA', deep: '#0D0828', ink: '#18171A', mist: '#DDE0F0' },
       },
       boxShadow: {
         // The old names are kept so every component follows: soft lifts only.
@@ -35,9 +37,9 @@ export default {
         card: '0 10px 30px -18px rgb(var(--shadow) / 0.3)',
       },
       fontFamily: {
-        display: ['"DM Sans"', 'system-ui', 'sans-serif'],
-        sans: ['"DM Sans"', 'system-ui', 'sans-serif'],
-        mono: ['"IBM Plex Mono"', 'ui-monospace', 'monospace'],
+        display: ['Geist', 'system-ui', '-apple-system', '"Segoe UI"', 'sans-serif'],
+        sans: ['Geist', 'system-ui', '-apple-system', '"Segoe UI"', 'sans-serif'],
+        mono: ['"Geist Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
       },
     },
   },
