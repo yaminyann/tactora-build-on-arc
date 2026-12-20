@@ -38,7 +38,7 @@ The accent is chosen in Settings: Ink (default), or one of the indigo tones Indi
 
 ## Rules
 
-- The footer is shown on the landing page and on the information pages (Docs, API reference, SDK, Changelog, Announcements, Brand kit), never on an app screen. It carries no backend or keeper status text.
+- The footer is shown on the landing page and on the information pages (Docs, API reference, SDK, Changelog, Announcements, Brand kit), never on an app screen. It carries no backend or keeper status text. It is a flat deep-indigo card (`bg-tactora-deep`, neutral obsidian in dark) with Font Awesome Free icons: round brand buttons for the social links that are configured (GitHub always), a small solid icon before each link, real `<a href>` addresses for our own pages. Icons come from the `@fortawesome` npm packages through `components/Icon.tsx` (one icon, one named import, sized by the parent's font size, stylesheet bundled, no CDN or kit script); an icon next to a text label is decoration, an icon-only control needs an aria-label.
 - Brand assets (logo, colours, type, images, motion, avatars, partner banners) live in the Brand kit page (`/brand-kit`) and are built by scripts, see `docs/brand-kit.md`. Do not redraw the logo by hand: change `scripts/brand/logo-geometry.ts` and rebuild.
 - Anything that is not live says so where it appears: Liquidity Hub is Coming soon (no figures, no notify form), the SDK is a preview, announcements are demo data, API samples are marked sample responses.
 - The Trade page has no inner scrollbars: the right column is sticky on tall screens, the order tabs run full width under both columns, and the market row fills its grid (eight cards).
