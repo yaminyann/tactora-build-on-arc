@@ -34,6 +34,7 @@ import {
 } from '@/trading/markets'
 import { Badge, Empty, Notice, Panel, Segmented, Skeleton } from './ui'
 import { Pager } from './Pager'
+import { BrandVideo } from './BrandVideo'
 import { TokenBase } from './TokenIcon'
 import { MarketTicker } from './MarketTicker'
 import { MainnetPrompt } from './MainnetPrompt'
@@ -267,42 +268,31 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
 
   return (
     <div className="mx-auto w-full max-w-[1500px] space-y-4 lg:pb-14">
-      <section className="relative isolate overflow-hidden rounded-[28px] bg-[#6f6f6f] shadow-card" aria-labelledby="markets-title">
-        <img
-          src="/markets-hero.webp"
-          srcSet="/markets-hero-sm.webp 800w, /markets-hero.webp 1600w"
-          sizes="(min-width: 1024px) 1500px, 100vw"
-          alt=""
-          aria-hidden="true"
-          width={1600}
-          height={531}
-          fetchPriority="high"
-          className="absolute inset-0 -z-20 h-full w-full select-none object-cover object-[78%_center]"
-          draggable={false}
-        />
-        <div className="absolute inset-0 -z-10 bg-gradient-to-r from-black/80 via-black/50 to-transparent sm:via-black/35" aria-hidden="true" />
-        <div className="flex min-h-[220px] flex-col justify-between gap-6 p-5 text-white sm:min-h-[260px] sm:p-8">
-          <div className="max-w-lg">
+      <section className="relative isolate overflow-hidden rounded-[28px] bg-tactora-deep shadow-card" aria-labelledby="markets-title">
+        <BrandVideo id="hero-loop" priority className="absolute inset-0 -z-20 h-full w-full object-cover object-[76%_center]" />
+        <div className="absolute inset-0 -z-10 bg-gradient-to-r from-tactora-deep via-tactora-deep/80 to-tactora-deep/35 sm:via-transparent sm:to-transparent" aria-hidden="true" />
+        <div className="flex min-h-[200px] flex-col justify-between gap-5 p-5 text-white sm:min-h-[232px] sm:p-7">
+          <div className="max-w-md">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-xs font-medium backdrop-blur-md">
               <span className="h-1.5 w-1.5 rounded-full bg-[rgb(var(--candle-up))] motion-safe:animate-pulse" aria-hidden="true" />
               Live on Arc
               <span className="font-normal text-white/70">{activity.data ? `${SOURCE_NAMES[activity.data.source]} · ${new Date(activity.data.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : 'pool data'}</span>
             </span>
-            <h1 id="markets-title" className="mt-3 text-4xl text-white sm:text-5xl">Markets</h1>
-            <p className="mt-2 text-sm leading-relaxed text-white/80 sm:text-base">
-              Every token with a real pool on Arc, in one place. Compare, pick a coin and trade it from your own wallet. Press <kbd className="rounded-md bg-white/20 px-1.5 py-0.5 text-xs">/</kbd> to search.
-            </p>
-            <p className="mt-3 text-xs text-white/75">
-              Non-custodial · Real pool data only · <span className="num">{rows.length || (loading ? '...' : 0)}</span> markets
+            <h1 id="markets-title" className="mt-3 text-3xl text-white sm:text-4xl">Markets</h1>
+            <p className="mt-2 text-sm leading-relaxed text-white/75">
+              Every token with a real pool on Arc. Compare, pick a coin and trade it from your own wallet. Press <kbd className="rounded-md bg-white/15 px-1.5 py-0.5 text-xs">/</kbd> to search.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
             <button type="button" onClick={() => s.setPage('trade')} className="press inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-black shadow-card hover:bg-white/90">
               Open Trade <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
             </button>
             <button type="button" onClick={() => s.setPage('agent')} className="press inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white/15 px-5 text-sm font-semibold text-white backdrop-blur-md hover:bg-white/25">
               Ask the Agent
             </button>
+            <p className="text-xs text-white/70">
+              Non-custodial · Real pool data only · <span className="num">{rows.length || (loading ? '...' : 0)}</span> markets
+            </p>
           </div>
         </div>
       </section>

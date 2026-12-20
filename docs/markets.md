@@ -5,7 +5,7 @@ estimated. A figure that is not available is shown as a dash.
 
 ## What is on the page
 
-- Hero: a brand banner (`public/markets-hero.webp`, made from `brand/tactora-header-ui.png`) with the title, a Live badge naming the data
+- Hero: a brand film (`BrandVideo`, `hero-loop` from `public/brand/video/`, a quiet loop of the mark on the deep field; a still poster when motion is reduced or off) with the title, a Live badge naming the data
   source, and two buttons (Open Trade, Ask the Agent). It shows no figures of its own.
 - Three equal cards: Trending pairs (Volume or New), Top movers (Gainers or Losers) and Deepest liquidity (the five markets with the
   biggest pools, from the same rows as the table). Each row opens the trade.
