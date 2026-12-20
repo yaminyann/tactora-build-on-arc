@@ -14,7 +14,7 @@ export function DocsPage() {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior })
   }, [slug])
   const index = DOCS.findIndex((d) => d.slug === slug)
-  const doc = index >= 0 ? DOCS[index]! : null
+  const doc = index >= 0 ? DOCS[index] : null
   const prev = index > 0 ? DOCS[index - 1] : undefined
   const next = index >= 0 ? DOCS[index + 1] : undefined
   const toc = doc ? headingsOf(doc.body) : []

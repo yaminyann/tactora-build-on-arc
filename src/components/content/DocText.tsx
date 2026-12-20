@@ -37,7 +37,7 @@ function inline(text: string, key: string): ReactNode[] {
     else if (tok.startsWith('`')) out.push(<code key={k} className="rounded-md bg-raised px-1.5 py-0.5 font-mono text-[0.88em]">{tok.slice(1, -1)}</code>)
     else {
       const [, label, href] = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok)!
-      const safe = safeHref(href!)
+      const safe = safeHref(href)
       if (!safe) out.push(label)
       else if (safe.startsWith('#')) out.push(<a key={k} href={safe} className="font-semibold text-brand underline-offset-2 hover:underline">{label}</a>)
       else out.push(<a key={k} href={safe} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand underline-offset-2 hover:underline">{label}</a>)
@@ -100,7 +100,7 @@ export function DocText({ text, className }: { text: string; className?: string 
   let i = 0
   let k = 0
   while (i < lines.length) {
-    const line = lines[i]!
+    const line = lines[i]
     if (!line.trim()) {
       i++
       continue
@@ -109,7 +109,7 @@ export function DocText({ text, className }: { text: string; className?: string 
     if (fence) {
       const code: string[] = []
       i++
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i]!)) code.push(lines[i++]!)
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) code.push(lines[i++])
       i++
       blocks.push(<Code key={k++} code={code.join('\n')} lang={fence[1]} />)
       continue
@@ -135,7 +135,7 @@ export function DocText({ text, className }: { text: string; className?: string 
     }
     if (/^>\s?/.test(line)) {
       const q: string[] = []
-      while (i < lines.length && /^>\s?/.test(lines[i]!)) q.push(lines[i++]!.replace(/^>\s?/, ''))
+      while (i < lines.length && /^>\s?/.test(lines[i])) q.push(lines[i++].replace(/^>\s?/, ''))
       blocks.push(
         <p key={k++} className="my-4 rounded-2xl bg-raised px-4 py-3 text-sm">
           {inline(q.join(' '), `q${k}`)}
@@ -143,17 +143,17 @@ export function DocText({ text, className }: { text: string; className?: string 
       )
       continue
     }
-    if (line.includes('|') && i + 1 < lines.length && isDivider(lines[i + 1]!)) {
+    if (line.includes('|') && i + 1 < lines.length && isDivider(lines[i + 1])) {
       const head = splitRow(line)
       const rows: string[][] = []
       i += 2
-      while (i < lines.length && lines[i]!.includes('|') && lines[i]!.trim()) rows.push(splitRow(lines[i++]!))
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(splitRow(lines[i++]))
       blocks.push(<Table key={k++} head={head} rows={rows} />)
       continue
     }
     if (/^\s*[-*]\s+/.test(line)) {
       const items: string[] = []
-      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i]!)) items.push(lines[i++]!.replace(/^\s*[-*]\s+/, ''))
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*[-*]\s+/, ''))
       blocks.push(
         <ul key={k++} className="my-3 list-disc space-y-1.5 pl-5">
           {items.map((t, j) => (
@@ -165,7 +165,7 @@ export function DocText({ text, className }: { text: string; className?: string 
     }
     if (/^\s*\d+[.)]\s+/.test(line)) {
       const items: string[] = []
-      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i]!)) items.push(lines[i++]!.replace(/^\s*\d+[.)]\s+/, ''))
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*\d+[.)]\s+/, ''))
       blocks.push(
         <ol key={k++} className="my-3 list-decimal space-y-1.5 pl-5">
           {items.map((t, j) => (
@@ -178,14 +178,14 @@ export function DocText({ text, className }: { text: string; className?: string 
     const para: string[] = []
     while (
       i < lines.length &&
-      lines[i]!.trim() &&
-      !/^\s*```/.test(lines[i]!) &&
-      !/^#{2,3} /.test(lines[i]!) &&
-      !/^>\s?/.test(lines[i]!) &&
-      !(lines[i]!.includes('|') && i + 1 < lines.length && isDivider(lines[i + 1]!)) &&
-      !/^\s*([-*]|\d+[.)])\s+/.test(lines[i]!)
+      lines[i].trim() &&
+      !/^\s*```/.test(lines[i]) &&
+      !/^#{2,3} /.test(lines[i]) &&
+      !/^>\s?/.test(lines[i]) &&
+      !(lines[i].includes('|') && i + 1 < lines.length && isDivider(lines[i + 1])) &&
+      !/^\s*([-*]|\d+[.)])\s+/.test(lines[i])
     )
-      para.push(lines[i++]!)
+      para.push(lines[i++])
     blocks.push(
       <p key={k++} className="my-3 leading-relaxed">
         {para.map((t, j) => (

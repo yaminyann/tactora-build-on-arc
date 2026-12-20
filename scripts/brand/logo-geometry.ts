@@ -22,9 +22,9 @@ export function roundedPoly(points: Pt[], radii: number[]): string {
   const n = points.length
   let d = ''
   for (let i = 0; i < n; i++) {
-    const p0 = points[(i + n - 1) % n]!
-    const p1 = points[i]!
-    const p2 = points[(i + 1) % n]!
+    const p0 = points[(i + n - 1) % n]
+    const p1 = points[i]
+    const p2 = points[(i + 1) % n]
     const r = radii[i] ?? 0
     const l1 = Math.hypot(p0[0] - p1[0], p0[1] - p1[1])
     const l2 = Math.hypot(p2[0] - p1[0], p2[1] - p1[1])
@@ -164,7 +164,7 @@ export function wordmark(): { paths: { d: string; evenodd?: boolean }[]; width: 
   const paths: { d: string; evenodd?: boolean }[] = []
   let x = 0
   for (let i = 0; i < WORD.length; i++) {
-    const g = GLYPHS[KEY[WORD[i]!]!]!(x)
+    const g = GLYPHS[KEY[WORD[i]]](x)
     paths.push(...g.paths)
     x += g.w + (GAPS[i] ?? 0)
   }
