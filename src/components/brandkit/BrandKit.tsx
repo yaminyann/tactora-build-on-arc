@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, Download } from 'lucide-react'
 import { clsx } from 'clsx'
 import { BRAND } from '@/brand'
@@ -7,6 +7,7 @@ import { useSettings } from '@/trading/settings'
 import { Badge, Panel } from '../ui'
 import { Reveal } from '../motion'
 import { AvatarsSection, ImagerySection, MotionSection, PartnershipsSection } from './BrandLibrary'
+import { MobileSection } from './BrandMobile'
 import { CopyButton, Section, SubHead, Tile, ValueRow } from './parts'
 
 const SECTIONS = [
@@ -18,6 +19,7 @@ const SECTIONS = [
   { id: 'motion', label: 'Motion' },
   { id: 'avatars', label: 'Avatars' },
   { id: 'partners', label: 'Partnerships' },
+  { id: 'mobile', label: 'Mobile' },
 ] as const
 
 const L = (n: string) => `/brand/logo/${n}.svg`
@@ -27,18 +29,42 @@ const files = (svg: string, png?: string) => [{ label: 'SVG', href: L(svg) }, ..
 export function BrandKitPage() {
   const { animate } = useSettings()
   const [active, setActive] = useState<string>('overview')
+  const tabsRef = useRef<HTMLUListElement>(null)
 
-  // Highlights the tab of the section that is under the top of the window.
+  // On a phone the tab row scrolls sideways: keep the current tab in view.
   useEffect(() => {
-    const els = SECTIONS.map((s) => document.getElementById(`bk-${s.id}`)).filter((e): e is HTMLElement => !!e)
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) if (e.isIntersecting) setActive(e.target.id.replace('bk-', ''))
-      },
-      { rootMargin: '-25% 0px -65% 0px' },
-    )
-    els.forEach((el) => io.observe(el))
-    return () => io.disconnect()
+    const row = tabsRef.current
+    const tab = row?.querySelector<HTMLElement>('[aria-current=true]')
+    if (!row || !tab) return
+    const shift = tab.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - tab.clientWidth) / 2
+    row.scrollTo({ left: row.scrollLeft + shift, behavior: animate ? 'smooth' : 'auto' })
+  }, [active, animate])
+
+  // Highlights the tab of the last section whose top has passed 30% of the window. Read from the layout on every frame of a scroll,
+  // so a jump across many sections lands on the right tab (an IntersectionObserver reports them in no useful order).
+  useEffect(() => {
+    let raf = 0
+    const update = () => {
+      raf = 0
+      const line = window.innerHeight * 0.3
+      let current: string = SECTIONS[0].id
+      for (const s of SECTIONS) {
+        const el = document.getElementById(`bk-${s.id}`)
+        if (el && el.getBoundingClientRect().top <= line) current = s.id
+      }
+      setActive(current)
+    }
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update)
+    }
+    update()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      if (raf) cancelAnimationFrame(raf)
+    }
   }, [])
 
   const go = (id: string) => document.getElementById(`bk-${id}`)?.scrollIntoView({ behavior: animate ? 'smooth' : 'auto', block: 'start' })
@@ -48,7 +74,7 @@ export function BrandKitPage() {
       <Hero onLogo={() => go('logo')} animate={animate} />
 
       <nav aria-label="Brand kit sections" className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-30 -mx-3 mt-4 bg-white/40 px-3 py-2 backdrop-blur-xl dark:bg-black/30 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
-        <ul className="thin-scroll flex gap-1.5 overflow-x-auto">
+        <ul ref={tabsRef} className="thin-scroll flex gap-1.5 overflow-x-auto">
           {SECTIONS.map((s) => (
             <li key={s.id} className="shrink-0">
               <button
@@ -75,6 +101,7 @@ export function BrandKitPage() {
         <MotionSection />
         <AvatarsSection />
         <PartnershipsSection />
+        <MobileSection />
       </div>
     </div>
   )

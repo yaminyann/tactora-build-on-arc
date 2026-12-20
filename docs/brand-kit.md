@@ -12,6 +12,7 @@ Checked against the code on 2026-12-20. The Brand kit page is `#/brand-kit`. The
 | Static images (7), motion clips (1 s, 2 s, 3 s, 4 s and a 5 s intro in light and dark) | `public/brand/images/`, `public/brand/motion/` |
 | Avatars (12) | `public/brand/avatars/` |
 | Partner banner templates (Arc, Circle, Partner, light and dark) | `public/brand/partners/` |
+| Mobile: five real phone screens in light and dark (390 by 844 at 2x) and two showcase images (2400 by 1350) | `public/brand/mobile/screens/`, `public/brand/mobile/` |
 | Download bundle | `public/brand/tactora-brand-kit.zip` (not in git, built by Docker) |
 | Colours | `src/brand/palette.ts` |
 | Site icons and manifest | `public/` (`favicon.ico`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) |
@@ -36,7 +37,21 @@ bun scripts/brand/make-zip.ts
 | `build-logo.ts` | `public/brand/logo/*.svg`, `public/brand/x/*.svg`, and the generated `src/brand/logoPaths.ts` that `src/components/Logo.tsx` draws inline (the wordmark uses `currentColor`, so dark mode works) |
 | `build-assets.ts` | the images, motion clips, avatars and partner banners as SVG, plus `src/brand/assets.json`, the list the page reads |
 | `export-png.ts` | every PNG, by rendering the SVGs in headless Chrome or Edge (`chrome.exe` must exist) |
+| `capture-mobile.ts` | the phone screenshots, taken from the running app over the DevTools protocol (needs the API and the web app running, see below) |
+| `build-mobile.ts` | the two showcase images, three phones on the brand field, rendered by Chrome |
 | `make-zip.ts` | `public/brand/tactora-brand-kit.zip`, with its own small zip writer (no dependency) |
+
+The mobile images are not part of the four commands above, because they need the app running. When the mobile UI changes, retake them:
+
+```powershell
+bun run server
+bunx vite --port 5173
+bun scripts/brand/capture-mobile.ts
+bun scripts/brand/build-mobile.ts
+bun scripts/brand/make-zip.ts
+```
+
+`capture-mobile.ts` starts its own headless Chrome (set `CAPTURE_BASE` for another address), seeds the real Settings key (light or dark, Arc Testnet) and takes each screen from a fresh page load with no wallet connected. The Brand kit page frames the screens with CSS and says what they are.
 
 `src/brand/logoPaths.ts` and `src/brand/assets.json` are generated: do not edit them. The web Dockerfile stage copies `scripts/brand` and runs `make-zip.ts` before `vite build`, so the zip exists in the image without being committed.
 
@@ -50,7 +65,7 @@ The brand palette (`src/brand/palette.ts`) is indigo `#5131FA`, violet `#7233FA`
 
 - Nothing that is not live looks live. Liquidity Hub is "Coming soon" with no figures and no notify form. The SDK page says `@tactora/sdk` does not exist. Announcements are labelled demo data and API samples are labelled sample responses.
 - Partner banners are templates. Arc and Circle appear as plain text; use the partners' official marks when a real partnership banner is made.
-- No website, desktop or laptop screenshot mockups in the kit, and no mobile screenshot section yet (it was left until the whole stack can run during the capture).
+- The Mobile section shows real screenshots of the app (Arc Testnet, no wallet, live prices at capture time) and says so. There are no website, desktop or laptop screenshot mockups in the kit; add them only when asked.
 - No Leaderboard page.
 
 ## Information pages
