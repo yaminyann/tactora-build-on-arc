@@ -31,7 +31,7 @@ const say = async (message: string) => {
 const count = async () => (await s.c.eval(`document.querySelectorAll('[role=log] > div').length`)) as number
 
 try {
-  await s.go('#/agent', 6000)
+  await s.go('/agent', 6000)
   check('the Agent page opens with the connected wallet shown', (await text()).includes(trader.address.slice(0, 6)))
   const signedIn = await until(async () => (await s.c.eval(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)) as boolean, 30_000)
   check('one wallet signature opens the conversation', signedIn)
@@ -59,8 +59,8 @@ try {
   check('a Banglish request is understood (orders or the empty-state sentence in Banglish)', await until(async () => /Order #|open order ba DCA plan nei/.test(await text()), 30_000))
 
   const before = await count()
-  await s.go('#/trade', 4000)
-  await s.go('#/agent', 2500)
+  await s.go('/trade', 4000)
+  await s.go('/agent', 2500)
   check('leaving for Trade and coming back keeps the conversation (no reload)', (await count()) >= before - 1 && /আমার ব্যালেন্স দেখাও/.test(await text()), `${before} -> ${await count()}`)
 
   // Fill the thread past one page through the API with the session token, then reload.
@@ -81,7 +81,7 @@ try {
   check('one click adds 30 older messages', more - shown >= 28 && more - shown <= 32, `${shown} -> ${more}`)
 
   // The Fees and gas tab on Trade reads one server page at a time and has Previous, Page X of Y and Next.
-  await s.go('#/trade', 6000)
+  await s.go('/trade', 6000)
   await s.click('Fees and gas')
   const feeTab = await until(async () => /Protocol fee/.test(await text()) || /No fees yet/.test(await text()), 30_000)
   check('Trade has a Fees and gas tab backed by the paged history', feeTab)

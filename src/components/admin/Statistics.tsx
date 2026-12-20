@@ -8,7 +8,7 @@ import { fmtDateTime, fmtNum, fmtUsd, shortAddr } from '@/trading/format'
 import type { NetworkKey } from '@/trading/networks'
 import { adminCall, unitsToNumber, type PlatformResponse } from '@/trading/platform'
 import { Badge, Notice, Segmented, Skeleton } from '../ui'
-import { adminHash } from './route'
+import { adminPath } from './route'
 import { Card, errText, Fact, Stat, StatGrid } from './ui'
 
 const usd = (units: string) => fmtUsd(unitsToNumber(units), 2)
@@ -172,7 +172,7 @@ export function StatisticsTab({ token, network }: { token: string; network: Netw
           </div>
 
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-            <Card title="Latest activity" actions={<a href={adminHash('users')} className="text-xs font-semibold underline underline-offset-2">All users</a>}>
+            <Card title="Latest activity" actions={<a href={adminPath('users')} className="text-xs font-semibold underline underline-offset-2">All users</a>}>
               {s.recent.length === 0 ? (
                 <p className="rounded-2xl bg-raised px-4 py-6 text-center text-sm text-mute">New orders, fills and swaps show up here.</p>
               ) : (
@@ -181,7 +181,7 @@ export function StatisticsTab({ token, network }: { token: string; network: Netw
                     <li key={`${a.txHash}-${a.kind}-${a.time}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-1.5">
                       <span className="w-28 font-semibold">{KIND[a.kind]}</span>
                       {a.owner ? (
-                        <a href={adminHash('users', a.owner)} className="num text-xs text-mute underline underline-offset-2">
+                        <a href={adminPath('users', a.owner)} className="num text-xs text-mute underline underline-offset-2">
                           {shortAddr(a.owner)}
                         </a>
                       ) : (

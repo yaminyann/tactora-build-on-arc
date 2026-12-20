@@ -47,7 +47,7 @@ const pick = async (symbol: string) => {
 
 try {
   for (const symbol of ['tBTC', 'tSOL']) {
-    await s.go('#/trade', 7000)
+    await s.go('/trade', 7000)
     await pick(symbol)
     const coin = h.assets.find((a) => a.symbol === symbol)!.address
     const usdcBefore = await bal(USDC, h.marketFeeReceiver)

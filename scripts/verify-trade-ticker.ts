@@ -26,7 +26,7 @@ const press = (symbol: string) => ev(`[...${tape}.querySelectorAll('button')].fi
 
 try {
   await ev(`localStorage.setItem('lumarc-settings-v2', JSON.stringify({ ...JSON.parse(localStorage.getItem('lumarc-settings-v2') || '{}'), networkKey: 'arc-testnet' })); true`)
-  await s.go('#/trade', 6000)
+  await s.go('/trade', 6000)
   check('the old small coin cards are gone', (await ev<number>(`document.querySelectorAll('ul[aria-label=Markets]').length`)) === 0)
   check('the price tape is on the Trade page', await until(async () => (await ev<number>(`${tape}?.querySelectorAll('button').length ?? 0`)) >= 8))
   check('every coin in it is a button', (await ev<number>(`${tape}.querySelectorAll('li:not([aria-hidden]) > :not(button)').length`)) === 0)

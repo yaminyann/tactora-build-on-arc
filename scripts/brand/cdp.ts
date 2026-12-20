@@ -89,7 +89,8 @@ export async function openBrowser(port = 9333): Promise<Browser> {
 
 export interface Screen {
   name: string
-  hash: string
+  /** The address of the page, such as '/markets'. */
+  path: string
   /** Arc Testnet by default. */
   network?: 'arc' | 'arc-testnet'
   steps?: { click?: string; wait?: number }[]
@@ -108,16 +109,16 @@ export async function captureScreens(opts: { base: string; outDir: string; width
     await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
     for (const theme of ['light', 'dark'] as const) {
       for (const s of opts.screens) {
-        await b.send('Page.navigate', { url: `${opts.base}/#/home` })
+        await b.send('Page.navigate', { url: `${opts.base}/` })
         await sleep(1200)
         await b.evaluate(`localStorage.clear(); localStorage.setItem('lumarc-settings-v2', JSON.stringify({ themePref: '${theme}', networkKey: '${s.network ?? 'arc-testnet'}', motion: 'reduced' })); sessionStorage.clear(); true`)
         // A full load of the target address. (A hash change followed by a reload can race and reload the old address.)
         await b.send('Page.navigate', { url: 'about:blank' })
         await sleep(300)
-        await b.send('Page.navigate', { url: `${opts.base}/${s.hash}` })
+        await b.send('Page.navigate', { url: `${opts.base}${s.path}` })
         await sleep(2000)
-        const at = await b.evaluate('location.hash')
-        if (at !== s.hash) throw new Error(`${s.name}: expected ${s.hash}, the page is at ${String(at)}`)
+        const at = await b.evaluate('location.pathname')
+        if (at !== s.path) throw new Error(`${s.name}: expected ${s.path}, the page is at ${String(at)}`)
         for (const step of s.steps ?? []) {
           if (step.click) {
             const ok = await b.evaluate(

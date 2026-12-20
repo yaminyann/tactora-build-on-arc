@@ -4,7 +4,7 @@ import { CopyButton } from '../brandkit/parts'
 
 /*
  * A small Markdown reader for the docs pages: ## and ### headings, paragraphs, bullet and numbered lists, > notes, fenced code,
- * pipe tables, **bold**, `code` and [links](an https address) or [links](#/page). It builds React elements and never sets HTML, and
+ * pipe tables, **bold**, `code` and [links](an https address) or [links](/docs/page). It builds React elements and never sets HTML, and
  * only https and in-app links are allowed, so content cannot run script or load anything.
  */
 
@@ -18,7 +18,8 @@ export function headingsOf(md: string): { id: string; text: string }[] {
 }
 
 function safeHref(href: string): string | null {
-  if (/^#\//.test(href)) return href
+  // An address on this site: one slash, then letters, digits, dashes and more slashes (never `//`, which would leave the site).
+  if (/^\/(?!\/)[a-z0-9\-/]*$/i.test(href)) return href
   if (/^https:\/\/[^\s]+$/.test(href)) return href
   return null
 }
@@ -39,7 +40,7 @@ function inline(text: string, key: string): ReactNode[] {
       const [, label, href] = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok)!
       const safe = safeHref(href)
       if (!safe) out.push(label)
-      else if (safe.startsWith('#')) out.push(<a key={k} href={safe} className="font-semibold text-brand underline-offset-2 hover:underline">{label}</a>)
+      else if (safe.startsWith('/')) out.push(<a key={k} href={safe} className="font-semibold text-brand underline-offset-2 hover:underline">{label}</a>)
       else out.push(<a key={k} href={safe} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand underline-offset-2 hover:underline">{label}</a>)
     }
     last = at + tok.length

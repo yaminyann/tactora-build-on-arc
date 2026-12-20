@@ -134,7 +134,7 @@ Arc's native gas token is USDC. The app shows one USDC balance from the 6-decima
 | `src/trading/aggregator.ts`, `gasless.ts`, `bridge.ts`, `cctp.ts` | Quote adapter with calldata checks, gasless signing, bridge runner and routes |
 | `src/trading/agent/` | Parser, engine, chat rules, strategies, voice |
 | `src/wallet/` | Circle passkey smart-account provider and wagmi connector (only when `VITE_CIRCLE_CLIENT_KEY` is set) |
-| `src/components/admin/` | Admin pages, one route per tab (`#/admin/<tab>`) |
+| `src/components/admin/` | Admin pages, one route per tab (`/admin/<tab>`) |
 | `src/onchain-facts.ts`, `src/onchain-money.ts` | Chain facts and exact amount math supplied by the Arc Studio scaffold; imported widely, leave as they are |
 | `server/index.ts` | HTTP server, routing, rate-limit buckets, admin and user sessions |
 | `server/gateway/` | Providers (`zeroex`, `kyber`, `testrouter`), ranking, circuit breakers, fee, token list |

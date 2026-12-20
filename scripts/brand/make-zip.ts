@@ -77,7 +77,7 @@ add(
     'colors.json  the palette',
     '',
     'Fonts: Geist and Geist Mono (SIL Open Font License) from Google Fonts. The wordmark is drawn as shapes and needs no font.',
-    'Rules and the live version: https://tactora.xyz/#/brand-kit',
+    'Rules and the live version: https://tactora.xyz/brand-kit',
     '',
   ].join('\n'),
 )

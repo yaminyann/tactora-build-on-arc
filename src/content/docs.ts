@@ -30,7 +30,7 @@ export const DOCS: DocPage[] = [
 ## Your first five minutes
 
 1. Open the app and choose **Testnet** in the header. Test tokens have no value, so this is the place to learn.
-2. Connect a wallet. See [Wallets](#/docs/wallets).
+2. Connect a wallet. See [Wallets](/docs/wallets).
 3. Open **Trade**. The Testnet tools give you free test tokens.
 4. Place a small market swap, then a limit order a few percent away from the price.
 5. Open **Dashboard** to watch the order, and cancel it for a refund if you like.
@@ -39,7 +39,7 @@ export const DOCS: DocPage[] = [
 
 ## Testnet and Mainnet
 
-Testnet is for trying everything. Mainnet is the real network. The order contract is unaudited, and no contract of this project is deployed on Arc mainnet yet, so treat anything on Mainnet as early and risk only what you can lose. Read [Safety and limits](#/docs/safety).`,
+Testnet is for trying everything. Mainnet is the real network. The order contract is unaudited, and no contract of this project is deployed on Arc mainnet yet, so treat anything on Mainnet as early and risk only what you can lose. Read [Safety and limits](/docs/safety).`,
   },
   {
     slug: 'wallets',
@@ -87,7 +87,7 @@ On Mainnet the picker lists about sixty tokens the aggregator can route. Being l
 
 ## Fees
 
-A small platform fee can apply, always in USDC and never in the token you trade, and only when USDC is one side of the swap. The form shows it before you confirm. See [Fees](#/docs/fees).`,
+A small platform fee can apply, always in USDC and never in the token you trade, and only when USDC is one side of the swap. The form shows it before you confirm. See [Fees](/docs/fees).`,
   },
   {
     slug: 'orders',

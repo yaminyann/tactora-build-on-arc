@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { parseCommand, type Intent } from '../src/trading/agent/parser'
 import { addSpent, DEFAULT_AGENT, gateCommand, loadSpentToday, sanitizePermission, type AgentPermission } from '../src/trading/agent-permission'
-import { pageFromHash, sanitizeSettings } from '../src/trading/settings'
+import { pageForPath, sanitizeSettings } from '../src/trading/settings'
+import { pageFromPath } from '../src/lib/route'
 
 function ok(text: string): Intent {
   const r = parseCommand(text)
@@ -218,14 +219,20 @@ describe('settings', () => {
 })
 
 describe('page links', () => {
-  test('the hash names a page, and anything else is ignored', () => {
-    expect(pageFromHash('#/agent')).toBe('agent')
-    expect(pageFromHash('#agent')).toBe('agent')
-    expect(pageFromHash('#/trade?x=1')).toBe('trade')
-    expect(pageFromHash('#/home')).toBe('home')
-    expect(pageFromHash('#/settings')).toBe('settings')
-    expect(pageFromHash('#/lending')).toBeNull()
-    expect(pageFromHash('')).toBeNull()
-    expect(pageFromHash('#/../../etc')).toBeNull()
+  test('the path names a page, and anything else is ignored', () => {
+    expect(pageFromPath('/agent')).toBe('agent')
+    expect(pageFromPath('/agent/')).toBe('agent')
+    expect(pageFromPath('/trade?x=1')).toBe('trade')
+    expect(pageFromPath('/home')).toBe('home')
+    expect(pageFromPath('/settings')).toBe('settings')
+    expect(pageFromPath('/lending')).toBeNull()
+    expect(pageFromPath('/../../etc')).toBeNull()
+    expect(pageFromPath('/brand/tactora-brand-kit.zip')).toBeNull()
+  })
+  test('a link wins over the start page, the bare root is the start page, and an unknown address falls back to it', () => {
+    expect(pageForPath('/agent', 'trade')).toBe('agent')
+    expect(pageForPath('/', 'trade')).toBe('trade')
+    expect(pageForPath('/', 'home')).toBe('home')
+    expect(pageForPath('/nope', 'dashboard')).toBe('dashboard')
   })
 })

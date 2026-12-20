@@ -72,7 +72,7 @@ Images are built by GitHub Actions (`.github/workflows/images.yml`), not on the 
 - `docker compose ps` shows every service healthy.
 - `https://<domain>/api/health` returns `"ok": true`. The `networks` object shows each network's contract, and keeper and indexer flags. On testnet the providers include `test-router` and `test-router-b`.
 - `docker compose logs --tail 40 keeper-testnet` shows it became leader, then a line with the number of open orders.
-- `https://<domain>/#/admin`: with a wallet not in `PLATFORM_ADMIN_ADDRESSES` you are redirected; with an admin wallet you sign one message (no gas) and System shows Redis, the database, keeper and indexer with Restart and Pause.
+- `https://<domain>/admin`: with a wallet not in `PLATFORM_ADMIN_ADDRESSES` you are redirected; with an admin wallet you sign one message (no gas) and System shows Redis, the database, keeper and indexer with Restart and Pause.
 - On testnet, place a small stop-loss with test tokens (Trade, Testnet tools), move the test price and watch the keeper fill it.
 - `curl -sI https://<domain>/` shows the security headers below, and the browser console on every page shows no "Content Security Policy" error.
 

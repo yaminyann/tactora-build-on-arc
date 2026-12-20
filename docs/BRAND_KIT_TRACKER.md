@@ -33,9 +33,9 @@
 - [x] X Profile Picture: `public/brand/png/tactora-x-avatar.png` (1000x1000, গাঢ়) ও `-light` সংস্করণ
 - [x] X Cover Banner: `public/brand/png/tactora-x-cover.png` (3000x1000, অর্থাৎ 1500x500 এর দ্বিগুণ), লোগো মাঝের তৃতীয়াংশে যাতে প্রোফাইল ছবি ও মোবাইল ক্রপে না কাটে
 
-## Phase 2: Brand Kit পেজ (`#/brand-kit`)
+## Phase 2: Brand Kit পেজ (`/brand-kit`)
 
-- [x] রুট ও পেজ কাঠামো: `#/brand-kit`, Polyester-ধাঁচের হিরো, sticky সেকশন নেভিগেশন (scroll-spy), সেকশন: Overview, Logo, Colour, Typography, Imagery, Motion, Avatars, Partnerships (`src/components/brandkit/`)
+- [x] রুট ও পেজ কাঠামো: `/brand-kit`, Polyester-ধাঁচের হিরো, sticky সেকশন নেভিগেশন (scroll-spy), সেকশন: Overview, Logo, Colour, Typography, Imagery, Motion, Avatars, Partnerships (`src/components/brandkit/`)
 - [x] Brand overview: লোগোর ধারণা, product family (Terminal, Agent, Strategy Builder, Bridge, Passkey wallet), Liquidity Hub "Coming soon"
 - [x] Logo kit: প্রাইমারি (হালকা ও গাঢ়), এক রঙা, stacked, symbol ও wordmark আলাদা, clear-space ডায়াগ্রাম, "করবেন না" তালিকা; প্রতিটির SVG ও PNG ডাউনলোড
 - [x] Colour: আটটি ব্র্যান্ড রং (Indigo `#5131FA`, Violet, Orchid, Lilac, Periwinkle, Deep `#0D0828`, Ink, Mist), প্রতিটির HEX, RGB ও Tailwind টোকেন এক ক্লিকে কপি, গ্রেডিয়েন্ট, ইন্টারফেসের রং
@@ -50,11 +50,11 @@
 - [x] Landing page: Hero, লাইভ দাম, অর্ডারের ধরন, নতুন "Everything around the order" গ্রিড (Agent, Strategy Builder, Execution engine, Bridge, Passkey wallet, Dashboard), Liquidity Hub, "Build on it" (Docs, API, SDK), trust, FAQ। রং নতুন প্যালেটে (`#5131FA`, `#E0A3FF`, `#0D0828`)
 - [x] Liquidity Hub সেকশন (`#liquidity-hub`): "Coming soon" ব্যাজ, "এখনো চালু নয়" স্পষ্ট লেখা, কোনো হার, ভলিউম বা তারিখ নেই, নকল "notify" ফর্ম নেই
 - [x] Header: নতুন "Resources" ড্রপডাউন (Docs, API reference, SDK, Changelog, Announcements, Brand kit, Liquidity Hub "Soon" নিষ্ক্রিয়); ট্যাবলেটে জায়গা নেই বলে মেনু বাটনে একই লিংক। Footer: Product, Resources, Community, Legal চার কলাম; Footer এখন তথ্য-পেজগুলোতেও দেখা যায়
-- [x] পেজ: Announcements (`#/announcements`, "Demo data" ব্যাজ ও নোটিস, ৪টি নমুনা)
-- [x] পেজ: Changelog (`#/changelog`, ট্যাগ ফিল্টার, ৮টি এন্ট্রি `AGENTS.md`-এর বাস্তব তারিখ থেকে, সর্বশেষ 2026-12-20)
-- [x] পেজ: User Docs (`#/docs`, `#/docs/<topic>`, ১০টি বিষয়, সাইডবার, আগের ও পরের লিংক)
-- [x] পেজ: SDK (`#/sdk`): "Preview, not published" ব্যাজ ও সতর্কতা। `@tactora/sdk` প্যাকেজ নেই, পেজ তা স্পষ্ট বলে এবং REST API-তে পাঠায়
-- [x] পেজ: API Reference (`#/api`): ৭টি বাস্তব রুট (health, price, quote, tokens, market/token, market/candles, agent-chat), নমুনা উত্তর "Sample responses" চিহ্নিত, সীমা ও এরর কোড
+- [x] পেজ: Announcements (`/announcements`, "Demo data" ব্যাজ ও নোটিস, ৪টি নমুনা)
+- [x] পেজ: Changelog (`/changelog`, ট্যাগ ফিল্টার, ৮টি এন্ট্রি `AGENTS.md`-এর বাস্তব তারিখ থেকে, সর্বশেষ 2026-12-20)
+- [x] পেজ: User Docs (`/docs`, `/docs/<topic>`, ১০টি বিষয়, সাইডবার, আগের ও পরের লিংক)
+- [x] পেজ: SDK (`/sdk`): "Preview, not published" ব্যাজ ও সতর্কতা। `@tactora/sdk` প্যাকেজ নেই, পেজ তা স্পষ্ট বলে এবং REST API-তে পাঠায়
+- [x] পেজ: API Reference (`/api-reference`): ৭টি বাস্তব রুট (health, price, quote, tokens, market/token, market/candles, agent-chat), নমুনা উত্তর "Sample responses" চিহ্নিত, সীমা ও এরর কোড
 - [x] Mock ডেটা চিহ্নিত: Announcements "Demo data", SDK "Preview", API নমুনা "Sample responses"। Leaderboard নেই
 
 ## Phase 4: Mobile responsive ও bottom navigation

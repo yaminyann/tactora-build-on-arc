@@ -1,6 +1,6 @@
 /**
  * Browser check of the admin gate against a running stack (docker-compose.local.yml on http://localhost:8080):
- *   1. a visitor with no wallet who opens #/admin is sent to the home page,
+ *   1. a visitor with no wallet who opens /admin is sent to the home page,
  *   2. a connected wallet that is not a platform admin gets the same sign-in card as any wallet (the server never says who is an
  *      admin, M3-3), signs, is refused with the generic line, and sees no admin screen and no Admin link,
  *   3. a platform admin wallet gets the sign-in card, signs one message, and opens the panel; the Admin link in the header appears
@@ -26,21 +26,20 @@ const check = (name: string, ok: boolean, detail = '') => {
 
 const s = await openSession(1440, 900, 1, { wallet: mode !== 'visitor' })
 const text = async () => (await s.text()).replace(/\s+/g, ' ')
-const hash = async () => (await s.c.eval('location.hash')) as string
+const hash = async () => (await s.c.eval('location.pathname')) as string
 const shot = (n: string) => s.c.shot(path.join(OUT, `admin-${mode}-${n}.png`))
 try {
   if (mode === 'visitor') {
-    await s.c.eval(`location.hash = '#/admin'; true`)
-    await s.go('#/admin', 3500)
+    await s.go('/admin', 3500)
     const t = await text()
     const h = await hash()
     await shot('after')
-    check('visitor: sent away from #/admin', h !== '#/admin', h)
+    check('visitor: sent away from /admin', h !== '/admin', h)
     check('visitor: no admin screen was shown', !/Admin sign-in|Contract controls|Fees and parameters|System|Keeper wallet/.test(t))
   } else if (mode === 'nonadmin') {
-    await s.go('#/trade', 5000)
+    await s.go('/trade', 5000)
     check('nonadmin: no Admin link in the header', !/\bAdmin\b/.test(await text()))
-    await s.go('#/admin', 4000)
+    await s.go('/admin', 4000)
     await shot('signin')
     check('nonadmin: sees the same sign-in card as any wallet', /Admin sign-in/.test(await text()))
     await s.click('Sign in with wallet')
@@ -49,12 +48,12 @@ try {
     await shot('refused')
     check('nonadmin: refused with the generic line', /could not be signed in to the admin/.test(t))
     check('nonadmin: no admin screen was shown', !/Contract controls|Fees and parameters|Run self-test|Keeper wallet/.test(t))
-    await s.go('#/trade', 3000)
+    await s.go('/trade', 3000)
     check('nonadmin: still no Admin link in the header', !/\bAdmin\b/.test(await text()))
   } else {
-    await s.go('#/trade', 5000)
+    await s.go('/trade', 5000)
     check('admin wallet: no Admin link before the first sign-in on this browser', !/\bAdmin\b/.test(await text()))
-    await s.go('#/admin', 4000)
+    await s.go('/admin', 4000)
     let t = await text()
     await shot('signin')
     check('admin wallet: sees the sign-in card first', /Admin sign-in/.test(t))
@@ -102,7 +101,7 @@ try {
     await s.click('Sign out')
     await wait(2500)
     check('sign out returns to the sign-in card', /Admin sign-in/.test(await text()))
-    await s.go('#/trade', 4000)
+    await s.go('/trade', 4000)
     check('admin wallet: the Admin link shows now that this browser has seen it sign in', /\bAdmin\b/.test(await text()))
   }
 } finally {

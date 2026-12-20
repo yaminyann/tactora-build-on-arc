@@ -39,7 +39,7 @@ The accent is chosen in Settings: Ink (default), or one of the brand colours Ind
 ## Rules
 
 - The footer is shown on the landing page and on the information pages (Docs, API reference, SDK, Changelog, Announcements, Brand kit), never on an app screen. It carries no backend or keeper status text.
-- Brand assets (logo, colours, type, images, motion, avatars, partner banners) live in the Brand kit page (`#/brand-kit`) and are built by scripts, see `docs/brand-kit.md`. Do not redraw the logo by hand: change `scripts/brand/logo-geometry.ts` and rebuild.
+- Brand assets (logo, colours, type, images, motion, avatars, partner banners) live in the Brand kit page (`/brand-kit`) and are built by scripts, see `docs/brand-kit.md`. Do not redraw the logo by hand: change `scripts/brand/logo-geometry.ts` and rebuild.
 - Anything that is not live says so where it appears: Liquidity Hub is Coming soon (no figures, no notify form), the SDK is a preview, announcements are demo data, API samples are marked sample responses.
 - The Trade page has no inner scrollbars: the right column is sticky on tall screens, the order tabs run full width under both columns, and the market row fills its grid (eight cards).
 - Pages start at the top, fade in without sliding, and phones never slide content (Reveal only fades on screens under 768px).

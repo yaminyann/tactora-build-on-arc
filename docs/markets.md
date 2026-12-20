@@ -1,6 +1,6 @@
 # Markets page
 
-The Markets page (`#/markets`, key `g` then `m`) lists the markets that exist on Arc, with real data only. Nothing on it is generated or
+The Markets page (`/markets`, key `g` then `m`) lists the markets that exist on Arc, with real data only. Nothing on it is generated or
 estimated. A figure that is not available is shown as a dash.
 
 ## What is on the page

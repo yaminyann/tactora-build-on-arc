@@ -14,7 +14,9 @@ import { LogsTab } from './Logs'
 import { MarketsTab } from './Markets'
 import { ModelsTab } from './Models'
 import { OverviewTab } from './Overview'
-import { ADMIN_TABS, adminHash, useAdminRoute, type AdminTab } from './route'
+import { navigate } from '@/lib/route'
+import { subPath } from '@/lib/subpath'
+import { ADMIN_TABS, adminPath, useAdminRoute, type AdminTab } from './route'
 import { StatisticsTab } from './Statistics'
 import { UsersTab } from './Users'
 import { VoiceTab } from './Voice'
@@ -95,7 +97,7 @@ function NetworkSwitch({ value, onChange }: { value: NetworkKey; onChange: (k: N
 /**
  * The management dashboard as a full page of its own: a thin top bar (status, network, sign out), a navigation column and one screen at a time.
  * The page itself never scrolls; the navigation and the screen scroll on their own, with a reserved scrollbar gutter, so nothing jumps when a list
- * gets longer. Every screen has its own address (#/admin/users, #/admin/stats, #/admin/users/0x...).
+ * gets longer. Every screen has its own address (/admin/users, /admin/stats, /admin/users/0x...).
  * Every number on it comes from the backend as it is now; nothing is cached on the page beyond a few seconds.
  */
 export function AdminDashboard({ network, token, address, onSignOut }: { network: NetworkConfig; token: string; address: string; onSignOut: () => void }) {
@@ -107,10 +109,10 @@ export function AdminDashboard({ network, token, address, onSignOut }: { network
   const goKeys = useCallback(() => go('keys'), [go])
   const goTab = useCallback((t: string) => go((ADMIN_TABS as readonly string[]).includes(t) ? (t as AdminTab) : 'overview'), [go])
 
-  // A new screen starts at the top, and a bare #/admin gets its full address.
+  // A new screen starts at the top, and a bare /admin gets its full address.
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 })
-    if (location.hash.replace(/^#\/?/, '').split(/[/?]/)[1] !== tab) history.replaceState(null, '', adminHash(tab, route.arg))
+    if (subPath()[0]?.toLowerCase() !== tab) navigate(adminPath(tab, route.arg), { replace: true })
   }, [tab, route.arg])
 
   let body: ReactNode
@@ -159,7 +161,7 @@ export function AdminDashboard({ network, token, address, onSignOut }: { network
   return (
     <div className="fixed inset-0 flex flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-white/50 bg-panel/60 px-3 backdrop-blur dark:border-white/10 sm:gap-3 sm:px-5">
-        <a href="#/trade" className="press flex min-h-[36px] items-center gap-2 rounded-full pr-2" title="Back to the app">
+        <a href="/trade" className="press flex min-h-[36px] items-center gap-2 rounded-full pr-2" title="Back to the app">
           <img src="/tactora-mark.png" alt="" className="h-7 w-7 shrink-0 rounded-lg" />
           <span className="hidden text-sm font-semibold sm:inline">Tactora Admin</span>
         </a>
@@ -167,7 +169,7 @@ export function AdminDashboard({ network, token, address, onSignOut }: { network
           <Health token={token} go={go} />
           <NetworkSwitch value={network.key} onChange={setNetworkKey} />
           <span className="num hidden text-xs font-semibold text-mute md:inline">{shortAddr(address)}</span>
-          <a href="#/trade" className="press hidden min-h-[34px] items-center rounded-full border border-line bg-panel px-3 text-xs font-semibold sm:inline-flex">
+          <a href="/trade" className="press hidden min-h-[34px] items-center rounded-full border border-line bg-panel px-3 text-xs font-semibold sm:inline-flex">
             Open app
           </a>
           <button onClick={onSignOut} className="press inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-line bg-panel px-3 text-xs font-semibold" title="Sign out of the admin">
@@ -189,7 +191,7 @@ export function AdminDashboard({ network, token, address, onSignOut }: { network
                   return (
                     <a
                       key={i.id}
-                      href={adminHash(i.id)}
+                      href={adminPath(i.id)}
                       aria-current={active ? 'page' : undefined}
                       title={i.hint}
                       className={clsx('press flex min-h-[38px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-3 text-[13px] font-semibold lg:w-full', active ? 'bg-accent text-accent-ink' : 'text-mute hover:bg-panel/70 hover:text-ink')}

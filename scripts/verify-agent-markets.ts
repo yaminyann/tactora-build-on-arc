@@ -42,7 +42,7 @@ const asks = async (message: string, expected: RegExp, ms = 40_000) => {
 try {
   // ---------------------------------------------------------------- the Markets page
   await ev(`localStorage.setItem('lumarc-settings-v2', JSON.stringify({ ...JSON.parse(localStorage.getItem('lumarc-settings-v2') || '{}'), networkKey: 'arc-testnet' })); true`)
-  await s.go('#/markets', 6000)
+  await s.go('/markets', 6000)
   check('the Markets page opens with its title', await until(async () => /Markets\n/.test(await body()) || /Deepest liquidity/i.test(await body()), 15_000))
   check('the table fills with Arc markets', await until(async () => (await ev<number>(`document.querySelectorAll('tbody tr').length`)) >= 5, 30_000))
   check('Testnet says where the data comes from', /Test tokens follow a live Coinbase reference price/.test(await body()))
@@ -86,10 +86,10 @@ try {
 
   // A market of this network trades: the Trade page opens on that token.
   await ev(`[...document.querySelectorAll('tbody tr')].find((r) => !/Mainnet data/.test(r.innerText)).querySelector('button[aria-label^="Trade"]').click(); true`)
-  check('trading a Testnet market opens the Trade page', await until(async () => location_hash(await ev<string>(`location.hash`)) === '#/trade', 8_000))
+  check('trading a Testnet market opens the Trade page', await until(async () => location_hash(await ev<string>(`location.pathname`)) === '/trade', 8_000))
 
   // ---------------------------------------------------------------- the Agent
-  await s.go('#/agent', 6000)
+  await s.go('/agent', 6000)
   check('the Agent is signed in', await until(async () => (await ev<boolean>(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)), 30_000))
 
   check('markets: a table of real markets, with the Mainnet data marked', await asks('markets', /Busiest markets on Arc[\s\S]*Mainnet/i))

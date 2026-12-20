@@ -4,13 +4,15 @@ import type { Timeframe } from './market'
 import { DEFAULT_AGENT, sanitizePermission, type AgentPermission } from './agent-permission'
 import { timePrefs } from './format'
 import { env } from '../runtimeEnv'
+import { PAGE_SLUG, navigate, pageFromPath, pagePath, subscribeRoute, type Page } from '../lib/route'
+
+export type { Page }
 
 export type ThemePref = 'dark' | 'light' | 'system'
 export type Theme = 'dark' | 'light'
 export type Accent = 'ink' | 'primary' | 'violet' | 'lavender' | 'glow'
 export type Scale = 'sm' | 'md' | 'lg'
 export type DefaultOrderType = 'market' | 'limit'
-export type Page = 'home' | 'markets' | 'trade' | 'dashboard' | 'agent' | 'bridge' | 'settings' | 'admin' | 'platform' | 'brand-kit' | 'docs' | 'api' | 'sdk' | 'changelog' | 'announcements'
 export type TimeFormat = '24h' | '12h'
 export type TimeZoneMode = 'local' | 'utc'
 export type StartPage = 'home' | 'trade' | 'dashboard'
@@ -20,7 +22,8 @@ export type ChartType = 'candles' | 'line'
 export type ToastPosition = 'top-center' | 'bottom-center' | 'bottom-right'
 export type ToastMode = 'all' | 'errors' | 'off'
 
-export const PAGES: Page[] = ['home', 'markets', 'trade', 'dashboard', 'agent', 'bridge', 'settings', 'admin', 'platform', 'brand-kit', 'docs', 'api', 'sdk', 'changelog', 'announcements']
+/** Every page; the list and each page's address live in `src/lib/route.ts`. */
+export const PAGES = Object.keys(PAGE_SLUG) as Page[]
 
 /**
  * Accent colours as a flat fill (RGB), all taken from the Tactora logo. `fg` is the text colour on that fill: white on
@@ -167,18 +170,20 @@ export function sanitizeSettings(raw: unknown): Settings {
   }
 }
 
-/** The page named by the URL hash (`#/trade`), if it is one we have. */
-export function pageFromHash(hash: string): Page | null {
-  const name = hash.replace(/^#\/?/, '').split(/[/?]/)[0]
-  return PAGES.includes(name as Page) ? (name as Page) : null
+/**
+ * The page to open for an address. A link such as /agent wins over the start page; the bare root (`/`) is the start page, which is the
+ * landing page unless Settings says otherwise; an address that is no page falls back to the start page.
+ */
+export function pageForPath(pathname: string, startPage: StartPage): Page {
+  const bare = pathname === '/' || pathname === ''
+  return bare ? startPage : (pageFromPath(pathname) ?? startPage)
 }
 
 function load(): Settings {
   try {
     const raw = [KEY, ...OLD_KEYS].map((k) => localStorage.getItem(k)).find((v) => v !== null)
     const s = raw ? sanitizeSettings(JSON.parse(raw)) : DEFAULTS
-    // A link such as /#/agent wins over the start page.
-    return { ...s, page: pageFromHash(location.hash) ?? s.startPage }
+    return { ...s, page: pageForPath(location.pathname, s.startPage) }
   } catch {
     return DEFAULTS
   }
@@ -214,13 +219,20 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // Back and forward buttons, and links, move between pages.
+  useEffect(
+    () =>
+      subscribeRoute(() => {
+        const next = pageFromPath(location.pathname)
+        if (next) setState((s) => (s.page === next ? s : { ...s, page: next }))
+      }),
+    [],
+  )
+
+  // The first address names a page, or it was the bare root (and the start page is not the landing page) or no page at all: make the address
+  // say which page is open, without adding a history entry.
   useEffect(() => {
-    const onHash = () => {
-      const next = pageFromHash(location.hash)
-      if (next) setState((s) => (s.page === next ? s : { ...s, page: next }))
-    }
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    if (pageFromPath(location.pathname) !== state.page) navigate(pagePath(state.page), { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the first page matters here
   }, [])
 
   const theme: Theme = state.themePref === 'system' ? system : state.themePref
@@ -264,9 +276,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       setPage: (page, opts) => {
         patch({ page })
         // Keeps the address bar in step so a page can be linked and the back button works.
-        if (pageFromHash(location.hash) === page) return
-        if (opts?.replace) history.replaceState(null, '', `#/${page}`)
-        else location.hash = `/${page}`
+        if (pageFromPath(location.pathname) === page) return
+        navigate(pagePath(page), { replace: opts?.replace })
       },
       setAgent: (agent) => patch({ agent }),
       importSettings: (raw) => {

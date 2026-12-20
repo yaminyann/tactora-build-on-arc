@@ -25,8 +25,8 @@ const H = 1350
 const BAR = 54
 // The back window first, so the front one paints over it.
 const SHOW = [
-  { name: 'markets', path: 'tactora.xyz/#/markets', x: 1090, y: 100, w: 1180 },
-  { name: 'trade', path: 'tactora.xyz/#/trade', x: 890, y: 400, w: 1280 },
+  { name: 'markets', path: 'tactora.xyz/markets', x: 1090, y: 100, w: 1180 },
+  { name: 'trade', path: 'tactora.xyz/trade', x: 890, y: 400, w: 1280 },
 ]
 
 function page(theme: 'light' | 'dark'): string {

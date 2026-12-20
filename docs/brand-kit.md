@@ -1,6 +1,6 @@
 # Brand kit
 
-Checked against the code on 2026-12-20. The Brand kit page is `#/brand-kit`. The progress log of the redesign (in Bangla) is [BRAND_KIT_TRACKER.md](BRAND_KIT_TRACKER.md).
+Checked against the code on 2026-12-20. The Brand kit page is `/brand-kit`. The progress log of the redesign (in Bangla) is [BRAND_KIT_TRACKER.md](BRAND_KIT_TRACKER.md).
 
 ## What is in it
 
@@ -77,10 +77,10 @@ The brand palette (`src/brand/palette.ts`) is indigo `#5131FA`, violet `#7233FA`
 
 | Route | Content | Source |
 | --- | --- | --- |
-| `#/docs`, `#/docs/<topic>` | Ten topics in four groups | `src/content/docs.ts` |
-| `#/api` | Seven real routes with sample responses, limits and error codes | `src/content/api.ts` |
-| `#/sdk` | A labelled preview of a planned client | `src/components/content/Sdk.tsx` |
-| `#/changelog` | Eight entries from real dates in `AGENTS.md` | `src/content/changelog.ts` |
-| `#/announcements` | Four sample items | `src/content/announcements.ts` |
+| `/docs`, `/docs/<topic>` | Ten topics in four groups | `src/content/docs.ts` |
+| `/api-reference` | Seven real routes with sample responses, limits and error codes | `src/content/api.ts` |
+| `/sdk` | A labelled preview of a planned client | `src/components/content/Sdk.tsx` |
+| `/changelog` | Eight entries from real dates in `AGENTS.md` | `src/content/changelog.ts` |
+| `/announcements` | Four sample items | `src/content/announcements.ts` |
 
 When a feature ships, add a changelog entry and update the matching doc topic. When an API route changes, change `src/content/api.ts` and `docs/backend-api.md` together.

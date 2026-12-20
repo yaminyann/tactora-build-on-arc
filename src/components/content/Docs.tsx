@@ -24,7 +24,7 @@ export function DocsPage() {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
         <aside className="min-w-0 lg:sticky lg:top-[calc(3.5rem+env(safe-area-inset-top)+1rem)] lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto">
           <nav aria-label="Docs" className="hidden space-y-5 lg:block">
-            <a href="#/docs" aria-current={doc ? undefined : 'page'} className={clsx('block rounded-full px-4 py-2 text-sm font-semibold', doc ? 'text-mute hover:bg-panel hover:text-ink' : 'bg-panel text-ink shadow-card')}>
+            <a href="/docs" aria-current={doc ? undefined : 'page'} className={clsx('block rounded-full px-4 py-2 text-sm font-semibold', doc ? 'text-mute hover:bg-panel hover:text-ink' : 'bg-panel text-ink shadow-card')}>
               All topics
             </a>
             {DOC_GROUPS.map((g) => (
@@ -33,7 +33,7 @@ export function DocsPage() {
                 <ul className="space-y-0.5">
                   {DOCS.filter((d) => d.group === g).map((d) => (
                     <li key={d.slug}>
-                      <a href={`#/docs/${d.slug}`} aria-current={d.slug === slug ? 'page' : undefined} className={clsx('block rounded-full px-4 py-2 text-sm font-medium', d.slug === slug ? 'bg-panel text-ink shadow-card' : 'text-mute hover:bg-panel/70 hover:text-ink')}>
+                      <a href={`/docs/${d.slug}`} aria-current={d.slug === slug ? 'page' : undefined} className={clsx('block rounded-full px-4 py-2 text-sm font-medium', d.slug === slug ? 'bg-panel text-ink shadow-card' : 'text-mute hover:bg-panel/70 hover:text-ink')}>
                         {d.title}
                       </a>
                     </li>
@@ -43,11 +43,11 @@ export function DocsPage() {
             ))}
           </nav>
           <nav aria-label="Docs topics" className="thin-scroll -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 lg:hidden">
-            <a href="#/docs" aria-current={doc ? undefined : 'page'} className={clsx('shrink-0 rounded-full px-4 py-2.5 text-sm font-semibold', doc ? 'bg-panel text-mute shadow-card' : 'bg-accent text-accent-ink')}>
+            <a href="/docs" aria-current={doc ? undefined : 'page'} className={clsx('shrink-0 rounded-full px-4 py-2.5 text-sm font-semibold', doc ? 'bg-panel text-mute shadow-card' : 'bg-accent text-accent-ink')}>
               All
             </a>
             {DOCS.map((d) => (
-              <a key={d.slug} href={`#/docs/${d.slug}`} aria-current={d.slug === slug ? 'page' : undefined} className={clsx('shrink-0 rounded-full px-4 py-2.5 text-sm font-semibold', d.slug === slug ? 'bg-accent text-accent-ink' : 'bg-panel text-mute shadow-card')}>
+              <a key={d.slug} href={`/docs/${d.slug}`} aria-current={d.slug === slug ? 'page' : undefined} className={clsx('shrink-0 rounded-full px-4 py-2.5 text-sm font-semibold', d.slug === slug ? 'bg-accent text-accent-ink' : 'bg-panel text-mute shadow-card')}>
                 {d.title}
               </a>
             ))}
@@ -77,7 +77,7 @@ export function DocsPage() {
             </Panel>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               {prev ? (
-                <a href={`#/docs/${prev.slug}`} className="press flex min-h-[64px] items-center gap-3 rounded-[22px] bg-panel px-5 py-3 shadow-card hover:bg-raised">
+                <a href={`/docs/${prev.slug}`} className="press flex min-h-[64px] items-center gap-3 rounded-[22px] bg-panel px-5 py-3 shadow-card hover:bg-raised">
                   <ArrowLeft className="h-4 w-4 shrink-0 text-mute" aria-hidden="true" />
                   <span>
                     <span className="block text-xs text-mute">Previous</span>
@@ -88,7 +88,7 @@ export function DocsPage() {
                 <span />
               )}
               {next && (
-                <a href={`#/docs/${next.slug}`} className="press flex min-h-[64px] items-center justify-end gap-3 rounded-[22px] bg-panel px-5 py-3 text-right shadow-card hover:bg-raised">
+                <a href={`/docs/${next.slug}`} className="press flex min-h-[64px] items-center justify-end gap-3 rounded-[22px] bg-panel px-5 py-3 text-right shadow-card hover:bg-raised">
                   <span>
                     <span className="block text-xs text-mute">Next</span>
                     <span className="block text-sm font-semibold">{next.title}</span>
@@ -101,7 +101,7 @@ export function DocsPage() {
         ) : (
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             {DOCS.map((d) => (
-              <a key={d.slug} href={`#/docs/${d.slug}`} className="press flex min-h-[132px] flex-col rounded-[22px] bg-panel p-5 shadow-card hover:bg-raised">
+              <a key={d.slug} href={`/docs/${d.slug}`} className="press flex min-h-[132px] flex-col rounded-[22px] bg-panel p-5 shadow-card hover:bg-raised">
                 <span className="text-xs font-semibold text-brand">{d.group}</span>
                 <span className="mt-1 text-lg font-semibold tracking-tight">{d.title}</span>
                 <span className="mt-1 text-sm text-mute">{d.summary}</span>

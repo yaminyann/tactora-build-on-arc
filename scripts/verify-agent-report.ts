@@ -58,7 +58,7 @@ const hover = async (groupLabel: string, fraction: number) =>
   (await s.c.eval(`(() => { const g = [...document.querySelectorAll('[role=group]')].filter((x) => (x.getAttribute('aria-label') ?? '').startsWith(${JSON.stringify(groupLabel)})).pop(); if (!g) return ''; const r = g.getBoundingClientRect(); g.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + r.width * ${fraction}, clientY: r.top + r.height / 2 })); return 'ok' })()`)) as string
 
 try {
-  await s.go('#/agent', 7000)
+  await s.go('/agent', 7000)
   await s.c.eval(`(() => { const real = window.fetch.bind(window); window.fetch = (u, i) => String(u).includes('/api/pnl') ? Promise.resolve(new Response(${JSON.stringify(JSON.stringify(fake))}, { status: 200, headers: { 'content-type': 'application/json' } })) : real(u, i); return true })()`)
   check('the signed-in thread is open', await until(async () => (await s.c.eval(`Object.keys(JSON.parse(localStorage.getItem('tactora-chat-sessions-v2') || '{}')).length > 0`)) as boolean, 30_000))
 

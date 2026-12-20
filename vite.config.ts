@@ -56,7 +56,8 @@ export default defineConfig({
     allowedHosts: true,
     cors: true,
     proxy: {
-      '/api': {
+      // Only /api/... is the backend: the API reference page lives at /api-reference and must not be proxied.
+      '^/api/': {
         target: 'http://localhost:3001',
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/api/, ''),

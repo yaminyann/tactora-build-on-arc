@@ -54,7 +54,7 @@ try {
   console.log('relay status:', JSON.stringify(status))
   check(mode === 'gasless' ? 'the server says gasless is on, with a forwarder' : 'the server says gasless is off', mode === 'gasless' ? status.enabled === true && Boolean(status.forwarder) : status.enabled === false)
 
-  await s.go('#/trade', 6000)
+  await s.go('/trade', 6000)
   await s.click('Limit')
   await wait(800)
   const p = await nowPrice(s)
@@ -97,7 +97,7 @@ try {
 
   // Cancel from the orders table until the new order is the one that is gone. Orders from earlier runs may sit above it; each cancel
   // is measured on its own, and every one of them must return the whole escrow.
-  await s.go('#/trade', 5000)
+  await s.go('/trade', 5000)
   const orderStatus = async () => ((await pub.readContract({ address: ORDERS, abi: ordersAbi, functionName: 'getOrder', args: [id] })) as { status: number }).status
   const refunds: bigint[] = []
   for (let i = 0; i < 6 && (await orderStatus()) !== 2; i++) {
@@ -111,7 +111,7 @@ try {
     await wait(2500)
     if (done) refunds.push((await native()) - beforeCancel)
     void open
-    await s.go('#/trade', 3000)
+    await s.go('/trade', 3000)
   }
   check('the new order is cancelled and refunded', await until(async () => (await orderStatus()) === 2, 30_000))
   console.log(`  cancels changed the balance by ${refunds.join(', ')}`)

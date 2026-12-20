@@ -1,10 +1,10 @@
 # Admin panel (management dashboard)
 
-`#/admin`. Only a wallet in `PLATFORM_ADMIN_ADDRESSES` gets in (one signature, 8 hour session; `ADMIN_TOKEN` stays as the API break-glass key).
+`/admin`. Only a wallet in `PLATFORM_ADMIN_ADDRESSES` gets in (one signature, 8 hour session; `ADMIN_TOKEN` stays as the API break-glass key).
 
 **A full page of its own.** The admin has no app header, footer or bottom bar. A thin top bar holds the status pill ("All working" or how many problems; it opens the Overview), the **Mainnet / Testnet switch** (every number follows it), the signed-in wallet, a link back to the app and Sign out. Below it are a navigation column (a scrolling row of pills on a phone) and one screen. The page itself never scrolls: the navigation and the screen scroll on their own, with a reserved scrollbar gutter, so nothing jumps when a list grows.
 
-**Every screen has its own address:** `#/admin/overview`, `#/admin/users`, `#/admin/stats`, `#/admin/bridge`, `#/admin/logs`, `#/admin/agent`, `#/admin/models`, `#/admin/voice`, `#/admin/wallets`, `#/admin/markets`, `#/admin/workers`, `#/admin/keys`, `#/admin/contract`, and one wallet at `#/admin/users/0x...`. They can be linked, reloaded and reached with the back button. The old `#/admin/platform` opens Statistics.
+**Every screen has its own address:** `/admin/overview`, `/admin/users`, `/admin/stats`, `/admin/bridge`, `/admin/logs`, `/admin/agent`, `/admin/models`, `/admin/voice`, `/admin/wallets`, `/admin/markets`, `/admin/workers`, `/admin/keys`, `/admin/contract`, and one wallet at `/admin/users/0x...`. They can be linked, reloaded and reached with the back button. The old `/admin/platform` opens Statistics.
 
 | Tab | What it is for |
 | --- | --- |
@@ -64,7 +64,7 @@ Lists every key the server can use, where each comes from (saved here, the envir
 
 Sign-in needs a plain wallet: a smart-contract wallet, including the passkey wallet, cannot sign in because its signature cannot be checked without an onchain call.
 
-The server never says whether an address is an admin (M3-3). `GET /admin/auth/status` returns `{ configured }` only and `GET /admin/auth/challenge` writes a message for any address. A wallet that is not on the list is refused at the signature with the same `401 SIGNATURE_INVALID` and the same words as a wrong signature. So any connected wallet that opens `#/admin` sees the sign-in card (a visitor with no wallet is sent home), and the Admin link in the app header shows only for a wallet that has signed in as an admin in this browser before (`localStorage` key `tactora-admin-wallet`, a hint, not a permission).
+The server never says whether an address is an admin (M3-3). `GET /admin/auth/status` returns `{ configured }` only and `GET /admin/auth/challenge` writes a message for any address. A wallet that is not on the list is refused at the signature with the same `401 SIGNATURE_INVALID` and the same words as a wrong signature. So any connected wallet that opens `/admin` sees the sign-in card (a visitor with no wallet is sent home), and the Admin link in the app header shows only for a wallet that has signed in as an admin in this browser before (`localStorage` key `tactora-admin-wallet`, a hint, not a permission).
 
 ### The sign-in message
 
@@ -86,7 +86,7 @@ The chain in the message is the wallet's own when it is Arc Testnet or Arc Mainn
 
 ## One wallet
 
-`#/admin/users/<address>` shows what the indexer and the agent logs know about one wallet: volume, orders (filled, open, by type, cancelled, expired), DCA plans and buys, swaps, **realized profit and loss** and fees paid (from the same trade log the Agent's reports use), the latest activity, and the paged trade table. **Agent use is counts and times only**: messages saved, spoken messages, first and last message, model and voice calls in 30 days with failures and average time. What the wallet wrote is private and not readable here. `GET /admin/user?address&network` builds it from only that wallet's own events and swaps (`computeUserStats`), so one busy wallet costs one small read, not a scan of the platform.
+`/admin/users/<address>` shows what the indexer and the agent logs know about one wallet: volume, orders (filled, open, by type, cancelled, expired), DCA plans and buys, swaps, **realized profit and loss** and fees paid (from the same trade log the Agent's reports use), the latest activity, and the paged trade table. **Agent use is counts and times only**: messages saved, spoken messages, first and last message, model and voice calls in 30 days with failures and average time. What the wallet wrote is private and not readable here. `GET /admin/user?address&network` builds it from only that wallet's own events and swaps (`computeUserStats`), so one busy wallet costs one small read, not a scan of the platform.
 
 ## Is it working? The overview and the self-test
 
