@@ -176,6 +176,9 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     uint256 public nextDcaId = 1;
     mapping(address => TokenConfig) public tokenConfigs;
     mapping(address => bool) public swapTargets;
+    /// @notice Most of one token the contract takes into escrow, in the token's smallest units (0: no limit). A launch circuit
+    ///         breaker: it only refuses new deposits, and never touches, blocks or delays what is already escrowed.
+    mapping(address => uint256) public escrowCap;
     mapping(uint256 => Order) private _orders;
     mapping(address => uint256[]) private _orderIds;
     mapping(uint256 => Dca) private _dcas;
@@ -217,6 +220,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     error KeeperNotAuthorized();
     error FeeTooHigh();
     error TreasuryNotSet();
+    error EscrowCapExceeded(address token, uint256 cap);
 
     /// @notice The forwarder whose calls carry the real user in the last 20 bytes of the calldata. Only the six user functions read it.
     address public immutable trustedForwarder;
@@ -236,6 +240,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     event LimitsSet(uint16 maxSlippageBps, uint32 minDcaInterval, uint16 maxDcaBuys);
     event KeeperSet(address indexed keeper, bool authorized);
     event KeeperAllowlistSet(bool enabled);
+    event EscrowCapSet(address indexed token, uint256 cap);
     event PlatformFeePaid(address indexed token, address indexed treasury, uint256 amount);
     event KeeperFlatFeeSet(uint256 fee);
     event KeeperFlatFeePaid(address indexed keeper, uint256 amount);
@@ -467,6 +472,12 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         if (minimum > 10_000 * (10 ** uint256(IERC20Metadata(quote).decimals()))) revert InvalidParameters();
         minOrderQuote = minimum;
         emit MinOrderQuoteSet(minimum);
+    }
+
+    /// @notice Sets or lifts the escrow cap of one token. Instant in both directions: it can only refuse new deposits.
+    function setEscrowCap(address token, uint256 cap) external onlyOwner nonReentrant {
+        escrowCap[token] = cap;
+        emit EscrowCapSet(token, cap);
     }
 
     /// @dev Renouncing would freeze configuration for good and, while paused, disable execution forever.
@@ -956,6 +967,8 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         IERC20(token).safeTransferFrom(_user(), address(this), amount);
         uint256 afterBalance = IERC20(token).balanceOf(address(this));
         if (afterBalance < beforeBalance || afterBalance - beforeBalance != amount) revert TransferAmountMismatch();
+        uint256 cap = escrowCap[token];
+        if (cap != 0 && afterBalance > cap) revert EscrowCapExceeded(token, cap);
     }
 
     function _realizedPrice(address base, uint256 baseAmount, uint256 quoteAmount) private view returns (uint256) {

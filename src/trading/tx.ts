@@ -14,6 +14,7 @@ export function parseOnchainError(error: unknown): string {
   if (m.includes('tokennotsupported')) return 'This token has no oracle feed on the contract yet.'
   if (m.includes('insufficientoutput')) return 'The swap could not meet your minimum output.'
   if (m.includes('nottriggered')) return 'The trigger condition is not met yet.'
+  if (m.includes('escrowcapexceeded')) return 'The order contract has reached its current limit for this token. Try a smaller amount, or try again later.'
   if (m.includes('invalidparameters')) return 'The contract rejected these parameters (check trigger prices against the current price).'
   if (m.includes('reverted')) return 'The transaction reverted. Check the values and try again.'
   if (m.includes('rate limit') || m.includes('exceeds defined limit') || m.includes('does not exist / is not available') || m.includes('429')) return 'The network node is busy or rate-limiting this connection. Wait a few seconds and try again.'

@@ -255,6 +255,7 @@ function friendlyRevert(e: unknown): string {
         StalePrice: 'The price feed is out of date, so the contract refused the order.',
         InvalidPrice: 'The contract rejected these prices (check them against the current price).',
         SwapTargetNotAllowed: 'That swap route is not allowed on the contract.',
+        EscrowCapExceeded: 'The order contract has reached its current limit for this token. Try a smaller amount, or try again later.',
       }
       return map[d.errorName] ?? `The contract refused it (${d.errorName}).`
     } catch {
