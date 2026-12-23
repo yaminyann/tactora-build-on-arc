@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import example from '../deploy/mainnet-config.example.json'
 import { decodeFunctionData } from 'viem'
+import { codeFingerprint, comparableCode } from '../scripts/mainnet/bytecode'
 import { LIMITS, ownerPlan, parseConfig, USDC, type MainnetConfig } from '../scripts/mainnet/config'
 import { ordersAbi } from '../src/trading/ordersAbi'
 
@@ -107,5 +108,20 @@ describe("the owner's transactions after a deploy", () => {
     const plan = ownerPlan(config(), [{ symbol: 'USDC', address: USDC, amount: '50000', units: 50_000_000_000n }])
     const last = decodeFunctionData({ abi: ordersAbi, data: plan[plan.length - 1].data })
     expect([last.functionName, ...(last.args as readonly unknown[])]).toEqual(['setEscrowCap', USDC, 50_000_000_000n])
+  })
+})
+
+describe('comparing built and deployed code', () => {
+  // Four bytes of code, then three bytes of metadata and its two-byte length.
+  const built = '0x60000000aabbcc0003'
+
+  test('the metadata and immutable values do not count', () => {
+    const refs = { '7': [{ start: 1, length: 2 }] }
+    expect(comparableCode(built)).toBe('0x60000000')
+    expect(codeFingerprint('0x60123400ddeeff0003', refs)).toBe(codeFingerprint(built, refs))
+  })
+
+  test('a changed instruction does', () => {
+    expect(codeFingerprint('0x60000001aabbcc0003')).not.toBe(codeFingerprint(built))
   })
 })

@@ -24,6 +24,7 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { arc } from 'viem/chains'
 import { ARC_CCTP } from '../../src/trading/cctp'
 import { ordersAbi } from '../../src/trading/ordersAbi'
+import { codeFingerprint, type ImmutableRefs } from './bytecode'
 import { ownerPlan, parseConfig, USDC, type MainnetConfig, type OwnerCall } from './config'
 
 const CONFIG_FILE = process.env.MAINNET_CONFIG_FILE?.trim() || 'deploy/mainnet-config.json'
@@ -53,7 +54,7 @@ const feedAbi = [
 const art = (file: string, name: string) => {
   const p = `contracts/out/${file}.sol/${name}.json`
   if (!existsSync(p)) throw new Error(`${p} is missing: run \`forge build\` first`)
-  return JSON.parse(readFileSync(p, 'utf8')) as { abi: Abi; bytecode: { object: Hex }; deployedBytecode: { object: Hex } }
+  return JSON.parse(readFileSync(p, 'utf8')) as { abi: Abi; bytecode: { object: Hex }; deployedBytecode: { object: Hex; immutableReferences?: ImmutableRefs } }
 }
 
 console.log(`Tactora mainnet deployment: ${broadcast ? 'BROADCAST' : 'dry run, nothing is sent'}`)
@@ -134,6 +135,9 @@ const recv = art('ArcBridgeReceiver', 'ArcBridgeReceiver')
 const runtime = (a: { deployedBytecode: { object: Hex } }) => (a.deployedBytecode.object.length - 2) / 2
 if (runtime(orders) > MAX_RUNTIME) bad(`ArcTradeOrders is ${runtime(orders)} bytes, over the ${MAX_RUNTIME} limit`)
 else ok(`ArcTradeOrders runtime ${runtime(orders)} of ${MAX_RUNTIME} bytes; ArcForwarder ${runtime(fwd)}; ArcBridgeReceiver ${runtime(recv)}`)
+
+// The same number must appear in the readiness report: it says this is the code that was reviewed. verify.ts checks the chain against it.
+for (const [name, a] of [['ArcForwarder', fwd], ['ArcTradeOrders', orders], ['ArcBridgeReceiver', recv]] as const) ok(`${name} code fingerprint ${codeFingerprint(a.deployedBytecode.object, a.deployedBytecode.immutableReferences)}`)
 
 // Creation calls, simulated: a constructor that would revert is found here, for free. The orders contract needs the forwarder's address, which
 // does not exist until it is deployed, so its simulation uses a stand-in address with code (the forwarder's own creation is simulated alone).
@@ -244,4 +248,4 @@ if (!ownerIsDeployer) {
   for (const c of ownerCalls) console.log(`  - ${c.label}\n    to ${c.to}\n    data ${c.data}`)
 }
 console.log(`\nThen, after ${cfg.configDelaySeconds / 3600} h: bun run scripts/mainnet/apply-config.ts`)
-console.log('Also: verify the three sources on the explorer, then run the preflight on your production env file.')
+console.log('Also: verify the three sources on the explorer, run bun run scripts/mainnet/verify.ts after apply-config, then run the preflight on your production env file.')
