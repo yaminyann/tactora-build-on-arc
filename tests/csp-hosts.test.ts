@@ -93,7 +93,7 @@ describe('WalletConnect', () => {
     expect(seen.size).toBeGreaterThan(5)
     const unknown = [...seen].filter((o) => !listed.has(o) && !NOT_CONNECTIONS.has(o))
     expect(unknown).toEqual([])
-  })
+  }, 60_000) // reads every script of two large packages: slow when the whole suite runs beside it
 })
 
 // Needs a POSIX sh (the image has one; so do CI and Git for Windows). Without it the script cannot run, so these are skipped, not faked.
