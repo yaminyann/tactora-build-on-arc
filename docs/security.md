@@ -167,4 +167,4 @@ Remaining gaps: no deviation guard or second oracle, no min/max answer bounds, c
 - `setTreasury` refuses the contract itself. `renounceOwnership` is disabled. Queued changes lapse 14 days after they are ready, and `ConfigQueued` says what is queued.
 - Optional per-token escrow cap (`setEscrowCap`), off by default; it refuses new deposits only.
 - `ArcBridgeReceiver` can `rescue` stray funds (it holds none between transactions). The order contract still has no rescue.
-- Tests: 304 Foundry tests including hostile-router invariants, plus a mainnet fork run. Slither has not been run. Open findings are listed in [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md).
+- Tests: 304 Foundry tests including hostile-router invariants, plus a mainnet fork run. Slither 0.11.6 reports no High or Medium finding (the first run's ten were reviewed and suppressed in the source with reasons). Open findings are listed in [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md).

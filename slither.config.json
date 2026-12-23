@@ -1,0 +1,4 @@
+{
+  "filter_paths": "lib|node_modules|contracts/test|contracts/testnet|contracts/script",
+  "exclude_dependencies": true
+}

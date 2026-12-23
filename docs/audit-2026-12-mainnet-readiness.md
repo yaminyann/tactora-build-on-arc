@@ -85,4 +85,4 @@ Found, not a code defect:
 
 ## 7. Audit pass (2026-12-23)
 
-Contracts, the relayer, the browser's swap checks and the deploy kit were reviewed again, with a mainnet fork run and a rehearsed deploy. Findings, open gates and the gated broadcast command are in [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md). Sections 4 and 5 above are superseded by it: a fork test now runs, and the contract has an optional escrow cap. Slither has still not been run and there is still no outside audit.
+Contracts, the relayer, the browser's swap checks and the deploy kit were reviewed again, with a mainnet fork run and a rehearsed deploy. Findings, open gates and the gated broadcast command are in [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md). Sections 4 and 5 above are superseded by it: a fork test now runs, and the contract has an optional escrow cap. Slither has now been run (no High or Medium left, see section 5 of that report). There is still no outside audit.

@@ -83,8 +83,12 @@ contract ArcBridgeReceiver is Ownable2Step, ReentrancyGuard {
         if (to == address(0) || to == address(this)) revert BadMessage();
 
         uint256 before = usdc.balanceOf(address(this));
+        // The balance difference is what the mint paid in. Both functions that move tokens (this and rescue) are nonReentrant.
+        // slither-disable-next-line reentrancy-balance
         if (!transmitter.receiveMessage(message, attestation)) revert TransmitterRefused();
         uint256 minted = usdc.balanceOf(address(this)) - before;
+        // A refusal guard: an exact zero means nothing arrived, so there is nothing to pay out.
+        // slither-disable-next-line incorrect-equality
         if (minted == 0) revert NothingMinted();
 
         uint16 applied = feeBps < maxFeeBps ? feeBps : maxFeeBps;

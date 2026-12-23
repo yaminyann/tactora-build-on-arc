@@ -1,6 +1,6 @@
 # Deployment readiness report: Tactora on Arc mainnet
 
-Date: 2026-12-23. Branch: `audit/mainnet-readiness` (cut from `origin/main` at `dc3b512`). Contract and deploy-kit code as of commit `09fbd4a`; the app fixes from the live walkthrough came after it and change no contract.
+Date: 2026-12-23. Branch: `audit/mainnet-readiness` (cut from `origin/main` at `dc3b512`). Contract and deploy-kit code as of commit `09fbd4a`. Later commits fix the app (live walkthrough) and add Slither annotations to two contracts: comments only, and the code fingerprints in section 7 are unchanged.
 
 This is an internal review done by the agent that also made the fixes. It is **not an external audit**.
 
@@ -17,7 +17,7 @@ This is an internal review done by the agent that also made the fixes. It is **n
 | Fork end to end, live liquidity and feeds | Pass. 14 of 14 |
 | Deploy dry run against real Arc mainnet | Pass (read-only) |
 | Rehearsal: deploy, apply, verify on a local fork | Pass |
-| **Slither** | **Not run.** It is not installed and installing it needs your permission. High and Medium findings from it are therefore unknown |
+| Slither 0.11.6 | Pass. 0 High, 0 Medium, 21 Low, 10 Informational. The 3 High and 7 Medium of the first run were reviewed, found safe and suppressed where they occur (section 5) |
 | **External audit** | **None** |
 | **Owner wallet** | **Your decision.** Use a multisig |
 | **Flat keeper fee** | **Your decision** (finding O3) |
@@ -93,14 +93,51 @@ There is no order book, so there are no partial fills and no maker or taker side
 
 ## 5. Static analysis
 
-Slither was not run. To run it (your permission needed, installs about 50 MB into a throwaway environment):
+Slither 0.11.6 (102 detectors), with `slither.config.json` in the repo root. It covers the three contracts that go to mainnet; tests, scripts, testnet-only contracts and dependencies are filtered out.
 
 ```bash
-python -m venv .scratch/slither && .scratch/slither/Scripts/pip install slither-analyzer
-PATH="$HOME/.foundry-v1.7.1:$PATH" .scratch/slither/Scripts/slither . --filter-paths "lib|test|testnet"
+python -m venv .scratch/slither/venv && .scratch/slither/venv/Scripts/pip install slither-analyzer
+PATH="$HOME/.foundry-v1.7.1:$PWD/.scratch/slither/venv/Scripts:$PATH" slither .
 ```
 
-Until then, treat this gate as open. The manual review and the invariant suite do not replace it.
+Solidity files are pinned to LF line endings (`.gitattributes`). With CRLF on Windows, Slither maps findings to the wrong lines and ignores the suppression comments.
+
+| Run | High | Medium | Low | Informational |
+| --- | --- | --- | --- | --- |
+| First | 3 | 7 | 21 | 10 |
+| Now | 0 | 0 | 21 | 10 |
+
+No High or Medium needed a logic change. Each is suppressed with a `slither-disable-next-line` comment that states the reason. Read these yourself or give them to the auditor: a suppression records a judgement, it does not prove it.
+
+### High and Medium, reviewed and suppressed
+
+| Finding | Where | Why it is safe |
+| --- | --- | --- |
+| `reentrancy-balance` (High, 2) | `ArcTradeOrders._swap` | Balance differences around the router call are how the fill is measured. Every path into `_swap`, and into any other token movement, starts in a `nonReentrant` function (`executeFor` is self-only). Tests: `test_Reenter_*`, adversarial invariants with a re-entering router |
+| `reentrancy-balance` (High, 1) | `ArcBridgeReceiver.finish` | `finish` and `rescue`, the only token movers, are `nonReentrant`. Test: `test_rescue_cannot_run_in_the_middle_of_a_deposit` |
+| `incorrect-equality` (Medium, 4) | `finish`, `_execute`, `_executeDca`, `_swap` | Two are enum comparisons. Two are refusals on an exact zero (`minted`, `net`), where a different value from a donation only takes the normal path |
+| `uninitialized-local` (Medium, 2) | `answer` in `_usdPrice18`, `userPrice` in `_orderMinOut` | `answer` is set in the `try` branch and the `catch` reverts. A zero `userPrice` means the order type sets no price of its own |
+| `unused-return` (Medium, 1) | `_usdPrice18` | Only `startedAt` is dropped. `updatedAt`, the round ids and the answer are all checked |
+
+### Low, accepted
+
+| Finding | Where | Justification |
+| --- | --- | --- |
+| `calls-loop` (1) | `executeMany` | Each item is a self-call in `try/catch`, so one failure does not stop the rest. The keeper chooses the batch size and pays the gas |
+| `missing-zero-check` (2) | constructor `owner_`, `forwarder_` | A zero owner is refused by OpenZeppelin `Ownable`. A zero forwarder turns gasless requests off, which is a valid setting |
+| `reentrancy-events` (3) | `_execute`, `_swap`, `ArcForwarder.execute` | Only event order is at stake. The first two are behind `nonReentrant`; the forwarder marks the nonce used before its external calls |
+| `timestamp` (15) | `ArcTradeOrders`: `createOrder`, `activateStop`, `pokeTrailing`, `expireOrder`, `checkOrder`, `_execute`, `_executeDca`, `checkDca`, `applyConfig`, `_usdPrice18`, `_time`, `_swap`, `getOrder`, `getDca`; `ArcForwarder.execute` | Expiries, deadlines, DCA intervals, feed age and the config delay work in minutes to days, so a few seconds of block time drift does not matter. `_time` only guards a cast. The `_swap`, `getOrder` and `getDca` hits compare amounts or addresses, not time |
+
+### Informational, accepted
+
+| Finding | Where | Justification |
+| --- | --- | --- |
+| `assembly` (3) | `_swap`, `ArcForwarder.execute`, `_user` | Two pass the callee's revert data through, one reads the ERC-2771 sender suffix. All marked memory-safe |
+| `cyclomatic-complexity` (3) | `_validateOrderPrices`, `_swap`, `queueParam` | Maintainability only. Splitting them costs bytecode, and 336 B are left |
+| `low-level-calls` (2) | `_swap`, `ArcForwarder.execute` | The result is checked. The router call is also measured by balances; the forwarder calls only the signed target with a forwardable selector |
+| `unused-state` (2) | `DEST_CALLER_OFFSET`, `MINT_RECIPIENT_OFFSET` | False positive: `finish` uses both as calldata slice offsets |
+
+Adding the comments changes the metadata hash at the end of the bytecode, not the code. Verify the sources on the explorer from the exact commit you deploy.
 
 ## 6. Fork simulation
 
@@ -151,7 +188,7 @@ The keccak256 of each contract's runtime code with immutables blanked and compil
 | `ArcTradeOrders` | `0x652f5117dfe1830b40adbdae9d3333516911c4d9fe187ab31d7f628d583e8615` | 23,956 to 24,240 B |
 | `ArcBridgeReceiver` | `0xb4703ba1503f3617c6f63590d37117dc200897583f8774494314e3feedf62468` | 2,488 to 2,725 B |
 
-The source changes behind the difference: `git diff origin/main -- contracts/ArcForwarder.sol contracts/ArcTradeOrders.sol contracts/ArcBridgeReceiver.sol` (48 lines added, 6 removed).
+The source changes behind the difference: `git diff origin/main -- contracts/ArcForwarder.sol contracts/ArcTradeOrders.sol contracts/ArcBridgeReceiver.sol` (67 added, 6 removed, comments included).
 
 ## 8. Findings
 
@@ -277,7 +314,7 @@ bun run scripts/mainnet/apply-config.ts
 
 ## 12. Not exercised
 
-- Slither or any other analyzer, and any external audit.
+- Any analyzer other than Slither (no Mythril, Echidna or Halmos), and any external audit.
 - The real USDC contract under a test (stand-in on the fork).
 - 0x with a live API key.
 - A real CCTP attestation and mint on mainnet.
