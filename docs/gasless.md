@@ -50,6 +50,7 @@ Without Redis, or while it does not answer, each call falls back to this process
 | `RELAYER_PRIVATE_KEY_ARC_TESTNET`, `RELAYER_PRIVATE_KEY_ARC` (or `..._FILE_<suffix>`) | server only | The relayer wallet. Never the keeper key, never the owner key |
 | `RELAY_ENABLED=false` | server | Switch it off everywhere |
 | `RELAY_DAILY_TX`, `RELAY_PER_WALLET_HOURLY`, `RELAY_PER_IP_DAILY`, `RELAY_MIN_GAS_PRICE_GWEI` | server | Limits and the Arc fee floor (20 gwei) |
+| `RELAY_MAX_GAS` | server | Most gas one relayed transaction may need (1,500,000). A permit is also only taken for the token the call escrows |
 
 ## Putting v4 on a network
 

@@ -53,13 +53,28 @@ describe('what the relayer accepts', () => {
     expect(r.permit.token).toBe('0x0000000000000000000000000000000000000000')
   })
   test('a permit rides along when it is complete, and is refused when it is not', () => {
-    const permit = { token: ALICE, value: '5000000', deadline: String(NOW + 600), v: 27, r: `0x${'01'.repeat(32)}`, s: `0x${'02'.repeat(32)}` }
-    const ok = checkRelayBody({ ...good(), permit }, ORDERS, NOW)
+    const permit = { token: '0x3600000000000000000000000000000000000000', value: '5000000', deadline: String(NOW + 600), v: 27, r: `0x${'01'.repeat(32)}`, s: `0x${'02'.repeat(32)}` }
+    const ok =checkRelayBody({ ...good(), permit }, ORDERS, NOW)
     expect(ok.ok && ok.permit.value === 5_000_000n && ok.permit.v === 27).toBe(true)
     expect(checkRelayBody({ ...good(), permit: { ...permit, r: '0x12' } }, ORDERS, NOW).ok).toBe(false)
     expect(checkRelayBody({ ...good(), permit: { ...permit, value: '-1' } }, ORDERS, NOW).ok).toBe(false)
     expect(checkRelayBody({ ...good(), permit: { ...permit, v: 999 } }, ORDERS, NOW).ok).toBe(false)
   })
+  test('a permit is only taken for the token the call escrows', () => {
+    const permit = (token: string) => ({ token, value: '5000000', deadline: String(NOW + 600), v: 27, r: `0x${'01'.repeat(32)}`, s: `0x${'02'.repeat(32)}` })
+    const base = `0x${'7e'.repeat(20)}` as Address
+    const order = (side: number) => encodeFunctionData({ abi: ordersAbi, functionName: 'createOrder', args: [{ base, side, orderType: 0, amountIn: 1n, triggerPrice: 1n, limitPrice: 0n, trailBps: 0, maxSlippageBps: 100, expiry: NOW + 86_400 }] })
+    const usdc = '0x3600000000000000000000000000000000000000'
+    const accepted = (data: Hex, token: string) => checkRelayBody({ ...good({ data }), permit: permit(token) }, ORDERS, NOW).ok
+    expect(accepted(order(0), usdc)).toBe(true) // a buy escrows USDC
+    expect(accepted(order(1), base)).toBe(true) // a sell escrows the coin
+    expect(accepted(order(0), base)).toBe(false)
+    expect(accepted(order(1), usdc)).toBe(false)
+    expect(accepted(order(1), ALICE)).toBe(false) // any other contract's permit() would run at the relayer's expense
+    expect(accepted(encodeFunctionData({ abi: ordersAbi, functionName: 'createDca', args: [base, 1n, 1, 3600, 0, 100, 0n] }), usdc)).toBe(true)
+    expect(accepted(encodeFunctionData({ abi: ordersAbi, functionName: 'cancelOrder', args: [1n] }), usdc)).toBe(false) // nothing to permit
+  })
+
   test('only the order contract is a valid target, in lower case too', () => {
     expect(checkRelayBody(good({ to: ORDERS.toLowerCase() }), ORDERS, NOW).ok).toBe(true)
     const other = checkRelayBody(good({ to: ALICE }), ORDERS, NOW)
@@ -154,6 +169,20 @@ describe('the relayer', () => {
     expect((await r.submit(good({ data: encodeFunctionData({ abi: ordersAbi, functionName: 'pause' }) }))).ok).toBe(false)
     expect((await r.submit(good({ deadline: String(NOW - 5) }))).ok).toBe(false)
     expect(asked).toBe(0)
+  })
+
+  test('a request that needs too much gas is refused before anything is sent', async () => {
+    // What a smart-contract wallet that burns gas in its signature check would look like.
+    const chain = fakeChain()
+    const greedy = { ...chain.client, estimateContractGas: async () => 1_500_001n }
+    const state = new MemoryRelayState()
+    const r = new Relayer('arc-testnet', env, { publicClient: greedy as never, now: () => NOW * 1000, state, write: chain.write })
+    const out = await r.submit(good(), { ip: '203.0.113.9' })
+    expect(out).toMatchObject({ ok: false, status: 422 })
+    expect(chain.writes).toBe(0)
+    expect(await state.count('day', new Date(NOW * 1000).toISOString().slice(0, 10))).toBe(0)
+    const raised = new Relayer('arc-testnet', { ...env, RELAY_MAX_GAS: '2000000' }, { publicClient: greedy as never, now: () => NOW * 1000, state: new MemoryRelayState(), write: chain.write })
+    expect((await raised.submit(good())).ok).toBe(true)
   })
 
   test('one wallet cannot use the relayer without limit', async () => {

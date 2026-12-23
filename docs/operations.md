@@ -176,6 +176,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `RELAY_DAILY_TX`, `RELAY_PER_WALLET_HOURLY` | `500`, `30` | Relayed transactions per network per UTC day, requests per trader per hour |
 | `RELAY_PER_IP_DAILY` | a tenth of `RELAY_DAILY_TX`, at least 5 | Relayed transactions per client network (an IPv4 address or an IPv6 /64) per UTC day: the day's limit cannot be used up from one place. Needs a right `TRUSTED_PROXY_HOPS` behind a proxy |
 | `RELAY_MIN_GAS_PRICE_GWEI` | `20` | Fee floor; Arc drops transactions priced below it |
+| `RELAY_MAX_GAS` | `1500000` | Most gas one relayed transaction may need; a costlier request is refused |
 
 ### Keeper and indexer workers
 

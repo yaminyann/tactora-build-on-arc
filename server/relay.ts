@@ -26,9 +26,10 @@
  *   RELAY_PER_IP_DAILY      most relayed transactions per client network (one IPv4 address, or one IPv6 /64) per UTC day
  *                           (default a tenth of RELAY_DAILY_TX, at least 5)
  *   RELAY_MIN_GAS_PRICE_GWEI  Arc drops transactions priced below its base-fee floor (default 20)
+ *   RELAY_MAX_GAS           most gas one relayed transaction may need (default 1500000)
  */
 import fs from 'node:fs'
-import { BaseError, createWalletClient, decodeErrorResult, isAddress, isHex, keccak256, toBytes, type Address, type Hex, type PublicClient } from 'viem'
+import { BaseError, createWalletClient, decodeErrorResult, decodeFunctionData, isAddress, isHex, keccak256, toBytes, type Address, type Hex, type PublicClient } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { forwarderAbi } from '../src/trading/forwarderAbi'
 import { ordersAbi } from '../src/trading/ordersAbi'
@@ -130,9 +131,16 @@ function selectorOf(sig: string): string {
   return keccak256(toBytes(sig)).slice(0, 10)
 }
 
+/** USDC at its fixed address on Arc, testnet and mainnet: the order contract's quote token. */
+const ARC_USDC: Address = '0x3600000000000000000000000000000000000000'
 const MAX_DATA_BYTES = 1024
 const MAX_SIGNATURE_BYTES = 4096
 const MAX_DEADLINE_AHEAD_SECONDS = 24 * 3600
+/**
+ * The most gas one relayed transaction may need. Creating an order with a permit takes well under half of this; the ceiling stops a
+ * signature check written by the sender (a smart-contract wallet, ERC-1271) from spending the relayer's money on work of its own.
+ */
+const DEFAULT_MAX_GAS = 1_500_000
 
 export type Checked = { ok: true; request: ForwardRequest; signature: Hex; permit: PermitData; action: string } | { ok: false; message: string; status: number }
 
@@ -147,10 +155,26 @@ const uint = (v: unknown, max = 2n ** 256n - 1n): bigint | null => {
 }
 
 /**
+ * The token a call takes into escrow, which is the only token a permit may be for: the quote token for a buy or a DCA plan, the sold
+ * token for a sell. Null for calls that take nothing.
+ */
+function escrowToken(data: Hex, quote: Address): Address | null {
+  try {
+    const call = decodeFunctionData({ abi: ordersAbi, data })
+    if (call.functionName === 'createDca') return quote
+    if (call.functionName !== 'createOrder') return null
+    const p = call.args[0] as { base: Address; side: number }
+    return p.side === 0 ? quote : p.base
+  } catch {
+    return null
+  }
+}
+
+/**
  * Reads the JSON body of POST /relay/submit and refuses anything that is not exactly a forwardable request for this network's orders
  * contract. Numbers arrive as decimal strings, because a nonce and an amount do not fit a JSON number.
  */
-export function checkRelayBody(body: unknown, orders: Address, nowSec: number): Checked {
+export function checkRelayBody(body: unknown, orders: Address, nowSec: number, quote: Address = ARC_USDC): Checked {
   if (typeof body !== 'object' || body === null) return bad('The body must be a JSON object.')
   const b = body as { request?: Record<string, unknown>; signature?: unknown; permit?: Record<string, unknown> | null }
   const r = b.request
@@ -179,7 +203,9 @@ export function checkRelayBody(body: unknown, orders: Address, nowSec: number): 
     if (typeof p.r !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(p.r) || typeof p.s !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(p.s)) return bad('permit.r and permit.s must be 32-byte hex.')
     const v = Number(p.v)
     if (!Number.isInteger(v) || v < 0 || v > 255) return bad('permit.v is malformed.')
-    permit = { token: p.token as Address, value, deadline: pdeadline, v, r: p.r as Hex, s: p.s as Hex }
+    // The forwarder calls permit() on whatever token is named, at the relayer's expense, so only the token this call escrows is taken.
+    if (escrowToken(r.data as Hex, quote)?.toLowerCase() !== p.token.toLowerCase()) return bad('The permit must be for the token this order or plan escrows.', 403)
+    permit ={ token: p.token as Address, value, deadline: pdeadline, v, r: p.r as Hex, s: p.s as Hex }
   }
   return { ok: true, request: { from: r.from as Address, to: r.to as Address, nonce, deadline, data: r.data as Hex }, signature: b.signature as Hex, permit, action: FORWARDABLE[fn] }
 }
@@ -282,6 +308,8 @@ interface SendTx {
   gas: bigint
 }
 
+const TOO_MUCH_GAS = 'This request needs more network fee than the relayer pays for. Send it from your own wallet instead.'
+
 const DAY_WINDOW_MS = 36 * 3_600_000
 const HOUR_MS = 3_600_000
 /** A deposit being minted is held for this long, so the browser and the server-side watcher (or two replicas) never submit it twice. */
@@ -297,6 +325,7 @@ export class Relayer {
   private readonly perIpDaily: number
   private readonly dailyCap: number
   private readonly gasFloorWei: bigint
+  private readonly maxGas: bigint
   private readonly state: RelayState
   readonly net: NetKey
 
@@ -311,7 +340,8 @@ export class Relayer {
     // A tenth of the day by default: one network can never use more than that, so the cap cannot be drained from one place.
     this.perIpDaily = envInt(env, 'RELAY_PER_IP_DAILY', Math.max(5, Math.ceil(this.dailyCap / 10)), 1, 1_000_000)
     this.gasFloorWei = BigInt(envInt(env, 'RELAY_MIN_GAS_PRICE_GWEI', 20, 0, 10_000)) * 1_000_000_000n
-    this.state = deps.state ?? relayStateFor(net, deps.now)
+    this.maxGas = BigInt(envInt(env, 'RELAY_MAX_GAS', DEFAULT_MAX_GAS, 200_000, 10_000_000))
+    this.state =deps.state ?? relayStateFor(net, deps.now)
   }
 
   private now(): number {
@@ -391,7 +421,8 @@ export class Relayer {
     } catch (e) {
       return { ok: false, status: 422, message: friendlyRevert(e) }
     }
-    const sent = await this.dispatch(c.account, publicClient, { address: c.forwarder, abi: forwarderAbi, functionName: 'execute', args, gas }, ctx, capMessage)
+    if (gas > this.maxGas) return { ok: false, status: 422, message: TOO_MUCH_GAS }
+    const sent =await this.dispatch(c.account, publicClient, { address: c.forwarder, abi: forwarderAbi, functionName: 'execute', args, gas }, ctx, capMessage)
     if (!sent.ok) return sent
     if (await this.revertedAfter(publicClient, sent.hash)) return { ok: false, status: 502, message: 'The transaction was sent but reverted on chain. Nothing changed.' }
     return { ok: true, hash: sent.hash, action: checked.action }
@@ -446,7 +477,8 @@ export class Relayer {
         if (/nonce already used/i.test(text)) return { ok: false, status: 409, message: 'This transfer was already minted.' }
         return { ok: false, status: 422, message: 'Circle\'s attestation was not accepted by the chain, so nothing was sent.' }
       }
-      const sent = await this.dispatch(a.account, publicClient, { ...target, args: [message, attestation], gas }, ctx, capMessage)
+      if (gas > this.maxGas) return { ok: false, status: 422, message: TOO_MUCH_GAS }
+      const sent =await this.dispatch(a.account, publicClient, { ...target, args: [message, attestation], gas }, ctx, capMessage)
       if (!sent.ok) return sent
       if (await this.revertedAfter(publicClient, sent.hash)) return { ok: false, status: 502, message: 'The mint was sent but reverted on chain. Nothing changed.' }
       return { ok: true, hash: sent.hash, recipient, amount }
