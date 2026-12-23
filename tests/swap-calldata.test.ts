@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { decodeFunctionData, encodeFunctionData, parseAbi, type Address, type Hex } from 'viem'
-import { AggregatorError, assertSwapMatchesRequest, assertZeroExSettler, parseRawQuote, type SwapQuote, type SwapQuoteRequest } from '../src/trading/aggregator'
+import { AggregatorError, assertNotWorseThanShown, assertSwapMatchesRequest, assertZeroExSettler, parseRawQuote, type SwapQuote, type SwapQuoteRequest } from '../src/trading/aggregator'
 import fixture from './fixtures/kyber-usdc-eurc-quote.json'
+import zeroExFixture from './fixtures/zeroex-exec-arc.json'
 
 // A real KyberSwap quote for 10 USDC to EURC on Arc, captured through the gateway on 2026-11-26.
 const TAKER = '0xD9fB5814Efc81848E654312860E0401AE88b115E' as Address
@@ -80,16 +81,79 @@ describe('swap calldata is checked against what the user asked for', () => {
     }))).not.toThrow()
   })
 
+  const settlerAbi = parseAbi(['function execute((address recipient, address buyToken, uint256 minAmountOut) slippage, bytes[] actions, bytes32 zidAndAffiliate) payable returns (bool)'])
+  /** The Settler call inside exec(): who receives, what, and at least how much. */
+  const settle = (over: { recipient?: Address; buyToken?: Address; minAmountOut?: bigint } = {}): Hex =>
+    encodeFunctionData({
+      abi: settlerAbi,
+      functionName: 'execute',
+      args: [{ recipient: over.recipient ?? TAKER, buyToken: over.buyToken ?? EURC, minAmountOut: over.minAmountOut ?? quote().buyAmount }, [], `0x${'00'.repeat(32)}`],
+    })
+
   test('0x exec: the token and amount that move are checked', () => {
     const zeroExAbi = parseAbi(['function exec(address operator, address token, uint256 amount, address target, bytes data) payable returns (bytes)'])
     const holder = '0x0000000000001fF3684f28c67538d4D072C22734' as Address
     const build = (token: Address, amount: bigint): SwapQuote => ({
       ...quote(),
-      transaction: { to: holder, value: 0n, gas: null, data: encodeFunctionData({ abi: zeroExAbi, functionName: 'exec', args: [holder, token, amount, holder, '0x'] }) },
+      transaction: { to: holder, value: 0n, gas: null, data: encodeFunctionData({ abi: zeroExAbi, functionName: 'exec', args: [holder, token, amount, holder, settle()] }) },
     })
     expect(() => assertSwapMatchesRequest(req, build(USDC, 10_000_000n))).not.toThrow()
     expect(refused(build(EURC, 10_000_000n))).toBe(true)
     expect(refused(build(USDC, 20_000_000n))).toBe(true)
+  })
+
+  describe('0x exec: the Settler call inside is checked too', () => {
+    const holder = '0x0000000000001fF3684f28c67538d4D072C22734' as Address
+    const settler = '0x40eC7d1D7B35b54F8C20c4F00feA0f540cfd5A5A' as Address
+    const zeroExAbi = parseAbi(['function exec(address operator, address token, uint256 amount, address target, bytes data) payable returns (bytes)'])
+    const withCall = (data: Hex): SwapQuote => ({
+      ...quote(),
+      transaction: { to: holder, value: 0n, gas: null, data: encodeFunctionData({ abi: zeroExAbi, functionName: 'exec', args: [settler, USDC, 10_000_000n, settler, data] }) },
+    })
+
+    test('a swap that pays the taker at least what was quoted passes', () => {
+      expect(() => assertSwapMatchesRequest(req, withCall(settle()))).not.toThrow()
+    })
+
+    test('output paid to another address is refused', () => {
+      expect(refused(withCall(settle({ recipient: '0x000000000000000000000000000000000000dEaD' })))).toBe(true)
+    })
+
+    test('another token or a minimum far below the quote is refused', () => {
+      expect(refused(withCall(settle({ buyToken: USDC })))).toBe(true)
+      expect(refused(withCall(settle({ minAmountOut: 0n })))).toBe(true)
+      expect(refused(withCall(settle({ minAmountOut: quote().buyAmount / 2n })))).toBe(true)
+    })
+
+    test('a call that is not a Settler swap is refused', () => {
+      expect(refused(withCall('0x'))).toBe(true)
+      expect(refused(withCall('0xdeadbeef'))).toBe(true)
+    })
+
+    test('USDC bought in its native 18-decimal form is compared at that scale', () => {
+      const native = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE' as Address
+      const buyUsdc = { ...req, sellToken: EURC, buyToken: USDC }
+      const quoted = quote().buyAmount
+      const q = (min: bigint): SwapQuote => ({
+        ...quote(),
+        transaction: { to: holder, value: 0n, gas: null, data: encodeFunctionData({ abi: zeroExAbi, functionName: 'exec', args: [settler, EURC, 10_000_000n, settler, settle({ buyToken: native, minAmountOut: min })] }) },
+      })
+      expect(() => assertSwapMatchesRequest(buyUsdc, q(quoted * 10n ** 12n))).not.toThrow()
+      // The same number read as 6 decimals would be a millionth of a millionth of the price.
+      expect(refused(q(quoted), buyUsdc)).toBe(true)
+      // Only USDC has a native face.
+      expect(refused(withCall(settle({ buyToken: native, minAmountOut: quoted * 10n ** 12n })))).toBe(true)
+    })
+
+    test('the calldata of a real swap on Arc mainnet is read correctly', () => {
+      const [, token, amount, , inner] = decodeFunctionData({ abi: zeroExAbi, data: zeroExFixture.data as Hex }).args
+      const [slippage] = decodeFunctionData({ abi: settlerAbi, data: inner }).args
+      const real: SwapQuoteRequest = { chainId: 5042, sellToken: token, buyToken: slippage.buyToken, sellAmount: amount, taker: zeroExFixture.from as Address, slippageBps: 50 }
+      const q: SwapQuote = { ...quote(), buyAmount: slippage.minAmountOut, transaction: { to: zeroExFixture.to as Address, value: 0n, gas: null, data: zeroExFixture.data as Hex } }
+      expect(slippage.buyToken.toLowerCase()).toBe(USDC.toLowerCase())
+      expect(() => assertSwapMatchesRequest(real, q)).not.toThrow()
+      expect(refused(q, { ...real, taker: TAKER })).toBe(true)
+    })
   })
 
   describe('0x exec: only a Settler that 0x lists may move the funds', () => {
@@ -100,7 +164,7 @@ describe('swap calldata is checked against what the user asked for', () => {
     const thief = '0x000000000000000000000000000000000000bEEF' as Address
     const exec = (operator: Address, target: Address): SwapQuote => ({
       ...quote(),
-      transaction: { to: holder, value: 0n, gas: null, data: encodeFunctionData({ abi: zeroExAbi, functionName: 'exec', args: [operator, USDC, 10_000_000n, target, '0x'] }) },
+      transaction: { to: holder, value: 0n, gas: null, data: encodeFunctionData({ abi: zeroExAbi, functionName: 'exec', args: [operator, USDC, 10_000_000n, target, settle()] }) },
     })
     const listed = async () => [settler, previous]
 
@@ -132,5 +196,20 @@ describe('swap calldata is checked against what the user asked for', () => {
     expect(() => assertSwapMatchesRequest(req, { ...q, transaction: undefined })).not.toThrow()
     const testRouter = '0x6812943fc8cf6acf9a098cbabb2277112d77a93f' as Address
     expect(() => assertSwapMatchesRequest(req, { ...q, transaction: { ...q.transaction!, to: testRouter, data: '0x1234' as Hex } })).not.toThrow()
+  })
+})
+
+describe('the firm quote may not be worse than the one the user confirmed', () => {
+  const shown = { buyAmount: 1_000_000n, minBuyAmount: 995_000n }
+
+  test('the same, a better or a slightly moved quote goes through', () => {
+    expect(() => assertNotWorseThanShown(shown, shown)).not.toThrow()
+    expect(() => assertNotWorseThanShown(shown, { buyAmount: 1_100_000n, minBuyAmount: 1_090_000n })).not.toThrow()
+    expect(() => assertNotWorseThanShown(shown, { buyAmount: 995_000n, minBuyAmount: 990_025n })).not.toThrow()
+  })
+
+  test('a lower expected amount or a lower minimum is refused', () => {
+    expect(() => assertNotWorseThanShown(shown, { buyAmount: 994_999n, minBuyAmount: 995_000n })).toThrow('price moved')
+    expect(() => assertNotWorseThanShown(shown, { buyAmount: 1_000_000n, minBuyAmount: 900_000n })).toThrow('price moved')
   })
 })

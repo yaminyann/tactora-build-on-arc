@@ -101,8 +101,16 @@ export function assertSafeSwapQuote(allowedTargets: readonly Address[], quote: S
 const kyberAbi = parseAbi([
   'function swap((address callTarget,address approveTarget,bytes targetData,(address srcToken,address dstToken,address[] srcReceivers,uint256[] srcAmounts,address[] feeReceivers,uint256[] feeAmounts,address dstReceiver,uint256 amount,uint256 minReturnAmount,uint256 flags,bytes permit) desc,bytes clientData) execution) payable returns (uint256 returnAmount, uint256 gasUsed)',
 ])
-/** 0x AllowanceHolder entry point. The settler payload inside `data` is not decoded. */
+/** 0x AllowanceHolder entry point, and the Settler call it forwards (selector 0x1fff991f, checked against real swaps on Arc mainnet). */
 const zeroExAbi = parseAbi(['function exec(address operator, address token, uint256 amount, address target, bytes data) payable returns (bytes)'])
+const settlerAbi = parseAbi(['function execute((address recipient, address buyToken, uint256 minAmountOut) slippage, bytes[] actions, bytes32 zidAndAffiliate) payable returns (bool)'])
+
+/** Arc's USDC is one balance with two faces: this ERC-20 (6 decimals) and the native coin (18), which 0x names 0xEeee... */
+const ARC_USDC = '0x3600000000000000000000000000000000000000'
+const NATIVE_PLACEHOLDER = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+
+/** The least the calldata may accept: the quoted amount less the user's slippage and half a percent for rounding and fees. */
+const minimumFloor = (quoted: bigint, slippageBps: number) => (quoted * BigInt(10_000 - slippageBps - 50)) / 10_000n
 
 const KYBER_ROUTER_ADDRESS = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5'
 const ZEROEX_ALLOWANCE_HOLDER_ADDRESS = '0x0000000000001fF3684f28c67538d4D072C22734'
@@ -115,8 +123,9 @@ const ZEROEX_ALLOWANCE_HOLDER_ADDRESS = '0x0000000000001fF3684f28c67538d4D072C22
  *
  *  - KyberSwap swap(): token in and out, the receiver (must be the taker), the amount, and a minimum return that
  *    is no looser than the user's slippage allows, are all verified.
- *  - 0x exec(): the token and amount that move are verified here, and assertZeroExSettler checks who may move them. The
- *    receiver lives inside the Settler payload, which is not decoded, so the receiver rests on the Settler being 0x's own.
+ *  - 0x exec(): the token and amount that move are verified here, and so is the Settler call inside it: the receiver (must be
+ *    the taker), the token bought and the minimum output, which the Settler itself enforces on chain. assertZeroExSettler
+ *    checks who may move the funds.
  *  - The testnet router builds its own calldata in the browser and is not passed through here.
  */
 export function assertSwapMatchesRequest(req: SwapQuoteRequest, quote: SwapQuote): void {
@@ -138,8 +147,7 @@ export function assertSwapMatchesRequest(req: SwapQuoteRequest, quote: SwapQuote
     const fees = desc.feeAmounts.reduce((a, b) => a + b, 0n)
     if (desc.amount !== req.sellAmount && desc.amount + fees !== req.sellAmount) return refuse('it sells a different amount than you entered')
     // The quote's own minimum is the floor. Allow the user's slippage plus a little rounding, never more.
-    const floor = (quote.buyAmount * BigInt(10_000 - req.slippageBps - 50)) / 10_000n
-    if (desc.minReturnAmount < floor) return refuse('its minimum output is far below what you accepted')
+    if (desc.minReturnAmount < minimumFloor(quote.buyAmount, req.slippageBps)) return refuse('its minimum output is far below what you accepted')
     return
   }
   if (to === ZEROEX_ALLOWANCE_HOLDER_ADDRESS.toLowerCase()) {
@@ -151,6 +159,28 @@ export function assertSwapMatchesRequest(req: SwapQuoteRequest, quote: SwapQuote
     }
     if (args[1].toLowerCase() !== req.sellToken.toLowerCase()) return refuse('it moves a different token than you asked for')
     if (args[2] !== req.sellAmount) return refuse('it moves a different amount than you entered')
+    let swap
+    try {
+      swap = decodeFunctionData({ abi: settlerAbi, data: args[4] }).args[0]
+    } catch {
+      return refuse('the swap calldata is not a recognised 0x swap')
+    }
+    if (swap.recipient.toLowerCase() !== req.taker.toLowerCase()) return refuse('it would send the output to a different address')
+    const native = swap.buyToken.toLowerCase() === NATIVE_PLACEHOLDER && req.buyToken.toLowerCase() === ARC_USDC
+    if (!native && swap.buyToken.toLowerCase() !== req.buyToken.toLowerCase()) return refuse('it swaps different tokens than you asked for')
+    const floor = minimumFloor(quote.buyAmount, req.slippageBps)
+    if (swap.minAmountOut < (native ? floor * 10n ** 12n : floor)) return refuse('its minimum output is far below what you accepted')
+  }
+}
+
+/**
+ * The firm quote is fetched after the user has confirmed, and the calldata is checked against that quote, not against what
+ * was on screen. So the firm quote itself may not be noticeably worse than the one confirmed (half a percent of drift).
+ */
+export function assertNotWorseThanShown(shown: Pick<SwapQuote, 'buyAmount' | 'minBuyAmount'>, firm: Pick<SwapQuote, 'buyAmount' | 'minBuyAmount'>): void {
+  const atLeast = (now: bigint, then: bigint) => now >= (then * 995n) / 1000n
+  if (!atLeast(firm.buyAmount, shown.buyAmount) || !atLeast(firm.minBuyAmount, shown.minBuyAmount)) {
+    throw new AggregatorError('PRICE_MOVED', 'The price moved against you after you confirmed. Nothing was sent; check the new quote and try again.')
   }
 }
 

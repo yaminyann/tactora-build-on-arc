@@ -2,7 +2,7 @@ import { useDeferredValue, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { Address } from 'viem'
 import { Amount, gasTokenToUsdc } from '@/onchain-money'
-import { AggregatorError, getAggregator } from '@/trading/aggregator'
+import { AggregatorError, assertNotWorseThanShown, getAggregator } from '@/trading/aggregator'
 import { useBackendHealth, useBalances } from '@/trading/hooks'
 import { addLocalTrade } from '@/trading/localTrades'
 import { reportSwap } from '@/trading/history'
@@ -55,10 +55,12 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
   const flow = useEscrowFlow(network, sellToken, address, q?.allowanceSpender ?? undefined, sellAmount)
 
   const execute = async () => {
-    if (!sellAmount || !address) return
+    if (!sellAmount || !address || !q) return
+    const shown = q
     const ok = await flow.run('Swap', async () => {
       const firm = await aggregator.quote({ chainId: network.chainId, sellToken: sellToken.address, buyToken: buyToken.address, sellAmount, taker: address, slippageBps })
       if (!firm?.transaction) throw new AggregatorError('NO_ROUTE', 'No executable route right now.')
+      assertNotWorseThanShown(shown, firm)
       const receipt = await flow.tx.send('Swap', { to: firm.transaction.to, data: firm.transaction.data, value: firm.transaction.value })
       void reportSwap(network.chainId, receipt.transactionHash)
       addLocalTrade({
@@ -73,6 +75,8 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
         buySymbol: buyToken.symbol,
       })
     })
+    // The quote on screen is stale after a refusal or a failure: get the next one straight away.
+    if (!ok) void price.refetch()
     if (ok) {
       setConfirm(false)
       setAmount('')
