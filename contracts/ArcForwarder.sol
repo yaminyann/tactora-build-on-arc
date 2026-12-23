@@ -55,6 +55,7 @@ contract ArcForwarder is EIP712 {
     mapping(address => mapping(uint256 => bool)) public nonceUsed;
 
     event Forwarded(address indexed from, address indexed to, bytes4 indexed selector);
+    event NonceInvalidated(address indexed from, uint256 nonce);
 
     error RequestExpired();
     error NonceUsed();
@@ -75,6 +76,14 @@ contract ArcForwarder is EIP712 {
 
     function isForwardable(bytes4 selector) public pure returns (bool) {
         return selector == CREATE_ORDER || selector == CREATE_DCA || selector == CANCEL_ORDER || selector == CANCEL_DCA || selector == PAUSE_DCA || selector == RESUME_DCA;
+    }
+
+    /// @notice Withdraws a signature the caller handed out but no longer wants used: that nonce can never be spent afterwards.
+    ///         A transaction from the signer, so it does not depend on the relayer or on anyone else.
+    function invalidateNonce(uint256 nonce) external {
+        if (nonceUsed[msg.sender][nonce]) revert NonceUsed();
+        nonceUsed[msg.sender][nonce] = true;
+        emit NonceInvalidated(msg.sender, nonce);
     }
 
     /// @notice Runs the signed request. The caller (anyone) pays the gas.

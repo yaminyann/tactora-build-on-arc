@@ -332,6 +332,8 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     /// @notice Sets where the protocol fee goes. It never touches escrow, so it needs no delay.
     function setTreasury(address newTreasury) external onlyOwner nonReentrant {
         if (newTreasury == address(0)) revert ZeroAddress();
+        // Fees paid to this contract would never leave it.
+        if (newTreasury == address(this)) revert InvalidParameters();
         treasury = newTreasury;
         emit TreasurySet(newTreasury);
     }
@@ -584,9 +586,10 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         uint256 minOut = _orderMinOut(o, price);
         address tokenIn = o.side == Side.BUY ? quote : o.base;
         address tokenOut = o.side == Side.BUY ? o.base : quote;
-        (uint256 net, uint256 fee) = _swap(tokenIn, tokenOut, o.amountIn, minOut, target, data, keeper);
+        // The order is closed before any outside code runs. A swap that fails reverts this with everything else.
         o.status = Status.EXECUTED;
         o.executedAt = _time(block.timestamp);
+        (uint256 net, uint256 fee) = _swap(tokenIn, tokenOut, o.amountIn, minOut, target, data, keeper);
         o.amountOut = net;
         // Realized price uses the owner's net proceeds (or net purchased base), not gross output.
         o.executionPrice = o.side == Side.BUY
@@ -723,14 +726,15 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         if (d.maxPrice != 0 && price > d.maxPrice) revert PriceAboveCap(price, d.maxPrice);
         uint256 amountIn = Math.min(d.amountPerBuy, d.budgetRemaining);
         uint256 minOut = _floor(baseForQuote(d.base, amountIn, price), d.maxSlippageBps);
-        (uint256 net, uint256 fee) = _swap(quote, d.base, amountIn, minOut, target, data, keeper);
+        // The budget and the schedule move on before any outside code runs; a failed swap reverts them.
         d.budgetRemaining -= amountIn;
         d.totalSpent += amountIn;
-        d.totalBought += net;
         ++d.executions;
         uint256 scheduled = uint256(d.nextExecution) + d.interval;
         d.nextExecution = _time(scheduled <= block.timestamp ? block.timestamp + d.interval : scheduled);
         if (d.budgetRemaining == 0) d.status = DcaStatus.COMPLETED;
+        (uint256 net, uint256 fee) = _swap(quote, d.base, amountIn, minOut, target, data, keeper);
+        d.totalBought += net;
         IERC20(d.base).safeTransfer(d.owner, net);
         if (fee != 0) IERC20(d.base).safeTransfer(keeper, fee);
         emit DcaExecuted(id, d.owner, keeper, amountIn, net, fee, d.nextExecution);

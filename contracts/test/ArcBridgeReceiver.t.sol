@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {ArcBridgeReceiver, IMessageTransmitterV2} from "../ArcBridgeReceiver.sol";
 import {MockERC20} from "./ArcTradeMocks.sol";
 
@@ -33,6 +34,21 @@ contract MockTransmitter is IMessageTransmitterV2 {
         uint256 amount = uint256(bytes32(message[216:248]));
         uint256 feeExecuted = uint256(bytes32(message[312:344]));
         usdc.mint(mintRecipient, amount - feeExecuted);
+        return true;
+    }
+}
+
+/// @dev A transmitter that is also the receiver's owner, and tries to empty the receiver while it is minting into it.
+contract RescuingTransmitter is IMessageTransmitterV2 {
+    MockERC20 public immutable usdc;
+
+    constructor(MockERC20 u) {
+        usdc = u;
+    }
+
+    function receiveMessage(bytes calldata message, bytes calldata) external returns (bool) {
+        usdc.mint(msg.sender, uint256(bytes32(message[216:248])));
+        ArcBridgeReceiver(msg.sender).rescue(IERC20(address(usdc)), address(this), 1);
         return true;
     }
 }
@@ -261,6 +277,61 @@ contract ArcBridgeReceiverTest is Test {
         new ArcBridgeReceiver(owner, IERC20(address(usdc)), transmitter, address(0), 10);
         vm.expectRevert(ArcBridgeReceiver.ZeroAddress.selector);
         new ArcBridgeReceiver(owner, IERC20(address(0)), transmitter, treasury, 10);
+    }
+
+    // ---------------------------------------------------------------- nothing stays stuck
+
+    function test_a_burn_without_a_destination_caller_lands_here_and_the_owner_can_return_it() public {
+        // A wrong burn: this contract as mint recipient, but anyone may finish it. Somebody does, directly on Circle's transmitter.
+        bytes memory m = _message(address(receiver), address(0), 40e6, 0, _hook(alice, 100));
+        transmitter.receiveMessage(m, "");
+        assertEq(usdc.balanceOf(address(receiver)), 40e6);
+        vm.expectRevert(ArcBridgeReceiver.NotForThisContract.selector);
+        receiver.finish(m, "");
+
+        vm.expectEmit(true, true, false, true);
+        emit ArcBridgeReceiver.Rescued(address(usdc), alice, 40e6);
+        vm.prank(owner);
+        receiver.rescue(IERC20(address(usdc)), alice, 40e6);
+        assertEq(usdc.balanceOf(alice), 40e6);
+        assertEq(usdc.balanceOf(address(receiver)), 0);
+    }
+
+    function test_stray_tokens_are_never_paid_out_with_the_next_deposit() public {
+        usdc.mint(address(receiver), 7e6);
+        receiver.finish(_deposit(alice, 100e6, 0, 100), "");
+        assertEq(usdc.balanceOf(alice) + usdc.balanceOf(treasury), 100e6, "only what this deposit minted");
+        assertEq(usdc.balanceOf(address(receiver)), 7e6);
+    }
+
+    function test_only_the_owner_rescues_and_not_to_nowhere() public {
+        usdc.mint(address(receiver), 5e6);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+        receiver.rescue(IERC20(address(usdc)), alice, 5e6);
+        vm.startPrank(owner);
+        vm.expectRevert(ArcBridgeReceiver.ZeroAddress.selector);
+        receiver.rescue(IERC20(address(usdc)), address(0), 5e6);
+        vm.expectRevert(ArcBridgeReceiver.ZeroAddress.selector);
+        receiver.rescue(IERC20(address(usdc)), address(receiver), 5e6);
+        vm.stopPrank();
+    }
+
+    function test_rescue_cannot_run_in_the_middle_of_a_deposit() public {
+        RescuingTransmitter evil = new RescuingTransmitter(usdc);
+        ArcBridgeReceiver r = new ArcBridgeReceiver(address(evil), IERC20(address(usdc)), evil, treasury, FEE);
+        bytes memory m = _message(address(r), address(r), 10e6, 0, _hook(alice, 100));
+        vm.expectRevert(ReentrancyGuard.ReentrancyGuardReentrantCall.selector);
+        r.finish(m, "");
+    }
+
+    function test_the_fee_cannot_be_sent_to_this_contract_and_renouncing_says_why() public {
+        vm.startPrank(owner);
+        vm.expectRevert(ArcBridgeReceiver.BadTreasury.selector);
+        receiver.setTreasury(address(receiver));
+        vm.expectRevert(ArcBridgeReceiver.RenounceDisabled.selector);
+        receiver.renounceOwnership();
+        vm.stopPrank();
     }
 
     // ---------------------------------------------------------------- properties
