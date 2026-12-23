@@ -7,15 +7,16 @@
  * Run it after apply-config.ts has applied the queued settings (before that, feeds, routers and fees show as FAIL), and again whenever the
  * owner changes something: it lists every router, feed and keeper the order contract has ever been given.
  *
- * Env: MAINNET_RPC_URL, MAINNET_CONFIG_FILE, MAINNET_OUT_FILE (as in deploy.ts).
+ * Env: MAINNET_RPC_URL (optional, see ./rpc.ts), MAINNET_CONFIG_FILE, MAINNET_OUT_FILE (as in deploy.ts).
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { createPublicClient, erc20Abi, http, parseAbi, parseUnits, type Address, type Hex, type PublicClient } from 'viem'
+import { createPublicClient, erc20Abi, parseAbi, parseUnits, type Address, type Hex, type PublicClient } from 'viem'
 import { arc } from 'viem/chains'
 import { ARC_CCTP } from '../../src/trading/cctp'
 import { ordersAbi } from '../../src/trading/ordersAbi'
 import { codeFingerprint, type ImmutableRefs } from './bytecode'
 import { parseConfig, USDC } from './config'
+import { mainnetRpc } from './rpc'
 
 const CONFIG_FILE = process.env.MAINNET_CONFIG_FILE?.trim() || 'deploy/mainnet-config.json'
 const OUT_FILE = process.env.MAINNET_OUT_FILE?.trim() || 'deploy/mainnet-deployment.json'
@@ -45,10 +46,10 @@ if (!parsed.config) {
 }
 const cfg = parsed.config
 const rec = JSON.parse(readFileSync(OUT_FILE, 'utf8')) as Record<'forwarder' | 'orders' | 'bridgeReceiver', { address: Address; block: number }>
-const rpc = process.env.MAINNET_RPC_URL?.trim() || 'https://rpc.mainnet.arc.io'
-const client = createPublicClient({ chain: arc, transport: http(rpc, { timeout: 15_000 }) }) as PublicClient
+const rpc = mainnetRpc()
+const client = createPublicClient({ chain: arc, transport: rpc.transport }) as PublicClient
 if ((await client.getChainId()) !== arc.id) {
-  console.error(`${rpc} is not Arc mainnet (${arc.id})`)
+  console.error(`${rpc.label} is not Arc mainnet (${arc.id})`)
   process.exit(1)
 }
 

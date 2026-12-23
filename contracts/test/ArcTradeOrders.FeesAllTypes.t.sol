@@ -44,6 +44,40 @@ contract ArcTradeOrdersFeesAllTypesTest is ArcTradeOrdersTestBase {
         assertEq(uint8(arc.getOrder(id).status), uint8(ArcTradeOrders.Status.EXECUTED));
     }
 
+    /// @dev A seller's minimum applies to what reaches them, after the fees. With the planned mainnet fees and a 0.5% slippage
+    ///      limit, a stop-loss worth about 1 USDC cannot fill at the oracle price, whether the flat keeper fee is 0.01 or 0.02 USDC;
+    ///      one worth about 10 USDC can. The minimum order size has to be chosen together with the flat fee.
+    function _smallStopBlocked(uint256 flatFee) internal {
+        vm.startPrank(owner);
+        arc.setPlatformFeeBps(10);
+        arc.setKeeperFeeBps(0);
+        bytes32 q = arc.queueParam(4, flatFee); // KIND_KEEPER_FLAT_FEE
+        skip(DELAY);
+        arc.applyConfig(q);
+        vm.stopPrank();
+        _touch();
+
+        uint256 small = _create(alice, ArcTradeOrders.CreateParams(address(wbtc), S_SELL, T_STOP, 1_852, 55_000e18, 0, 0, 50, _exp()));
+        uint256 larger = _create(alice, ArcTradeOrders.CreateParams(address(wbtc), S_SELL, T_STOP, 18_520, 55_000e18, 0, 0, 50, _exp()));
+        _setBtc(54_000);
+
+        bytes memory data = _prep(small, _marketOut(small));
+        vm.prank(keeper);
+        vm.expectPartialRevert(ArcTradeOrders.InsufficientOutput.selector);
+        arc.execute(small, address(dex), data);
+
+        _execMarket(larger);
+        assertEq(uint8(arc.getOrder(larger).status), uint8(ArcTradeOrders.Status.EXECUTED));
+    }
+
+    function test_Fee_FlatFeeOfOneCentBlocksASmallStop() public {
+        _smallStopBlocked(10_000);
+    }
+
+    function test_Fee_FlatFeeOfTwoCentsBlocksASmallStop() public {
+        _smallStopBlocked(20_000);
+    }
+
     function test_Fee_Limit() public {
         uint256 id = _limitSellBtc(65_000);
         _setBtc(66_000);

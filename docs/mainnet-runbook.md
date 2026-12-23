@@ -8,7 +8,7 @@ Read first: [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md) 
 
 Everything below is also done by a small kit, so that going live is "fill in values, run, paste":
 
-1. `cp deploy/mainnet-config.example.json deploy/mainnet-config.json` and fill every `FILL_IN` value: owner (a multisig), treasury, the Chainlink feeds (USDC and each coin; verify them against Chainlink's directory first), the fees (defaults: protocol 0.10%, flat keeper fee 0.01 USDC, bridge 0% (a free bridge; the owner can raise it later with one transaction, ceiling 1%), 48 h delay) and the routers. Each feed has a maximum price age (default 90,000 s, 25 h) and an optional escrow cap ("0": none). At today's gas price an execution costs about 0.011 to 0.017 USDC, more than a 0.01 flat fee: see finding O3 in the report.
+1. `cp deploy/mainnet-config.example.json deploy/mainnet-config.json` and fill every `FILL_IN` value: owner (a multisig), treasury, the Chainlink feeds (USDC and each coin; verify them against Chainlink's directory first), the fees (defaults: protocol 0.10%, flat keeper fee 0.01 USDC, bridge 0% (a free bridge; the owner can raise it later with one transaction, ceiling 1%), 48 h delay) and the routers. Each feed has a maximum price age (default 90,000 s, 25 h) and an optional escrow cap ("0": none). At the gas price of 2026-12-24 an execution costs about 0.011 to 0.018 USDC, more than a 0.01 flat fee: see "Keeper fee against gas" in the report.
 2. `bun run scripts/mainnet/deploy.ts` is a **dry run**: it checks the RPC is Arc mainnet, USDC and Circle's CCTP contracts are there, every feed answers with a fresh price, each constructor would succeed (an eth_call of the deployment) and the order contract fits the size limit. It prints a code fingerprint per contract (compare it with the report) and an estimate of the gas in USDC with how much to fund the deployer with. It sends nothing and needs no key. It exits 1 until everything is right.
 3. `MAINNET_DEPLOYER_PRIVATE_KEY=0x... MAINNET_CONFIRM=DEPLOY_TO_MAINNET bun run scripts/mainnet/deploy.ts --broadcast` deploys ArcForwarder, ArcTradeOrders and ArcBridgeReceiver, queues the timelocked settings when the deployer is the owner (otherwise prints each owner transaction as calldata for the multisig) and prints the five environment lines to paste.
 4. `bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key` writes the production environment with the secrets and the four hot wallets (keeper and relayer, testnet and mainnet) generated; `deploy/coolify/production.env.example` is the same file with no secrets, to read or copy. Paste the five lines from step 3 and fill `PLATFORM_ADMIN_ADDRESSES` and `ALLOWED_ORIGINS`.
@@ -22,8 +22,8 @@ The mainnet deploy was never run from this repository. On 2026-12-23 the dry run
 
 | Wallet | Used for | Where the key lives |
 | --- | --- | --- |
-| Contract owner | Owner functions on the order contract (timelocked config, pause, fees, keeper list) | Multisig, or a hardware wallet. Never on the server |
-| Platform admin(s) | Sign in to `/admin` (monitoring, restart or pause the workers, API keys, chat model) | Hardware or personal wallet. Listed in `PLATFORM_ADMIN_ADDRESSES`. Put the owner here too |
+| Contract owner | Owner functions on the order contract (timelocked config, pause, fees, keeper list) | A multisig (Safe), or a hardware wallet. Never on the server |
+| Platform admin(s) | Sign in to `/admin` (monitoring, restart or pause the workers, API keys, chat model) | Hardware or personal wallet. Listed in `PLATFORM_ADMIN_ADDRESSES`. Put the owner here too if it is a single-key wallet (a multisig cannot sign in) |
 | Keeper (one per network) | Pays gas and earns the keeper fee | A hot key in that network's keeper container only (`KEEPER_PRIVATE_KEY_ARC` for mainnet, `KEEPER_PRIVATE_KEY_ARC_TESTNET` for testnet). A few USDC. Never the owner key, never shared between networks |
 | Relayer (one per network) | Pays the gas of gasless orders and of the free mint for bridge deposits | A hot key in the api container only (`RELAYER_PRIVATE_KEY_ARC`). A few USDC. Never the keeper, never the owner |
 | Treasury | Receives the protocol fee from the contract and the bridge fee from the receiver | Any address you control. Defaults to the owner at deploy |
@@ -63,11 +63,34 @@ Platform income has two separate paths, and both need to be set:
 | Market swap (browser) | KyberSwap or 0x, inside the swap, paid to the fee wallet in USDC (a swap with no USDC side pays no fee) | `PLATFORM_FEE_BPS=10` and `PLATFORM_FEE_RECIPIENT` on the api |
 | Limit, stop, take-profit, trailing, OCO, DCA | The order contract (v3), when the order fills, paid to the `treasury` | Admin, Contract: treasury = your fee wallet, protocol fee = 10 |
 
-The contract's protocol fee starts at 0. Raising it is queued behind the config delay, so queue it right after deploying and apply it when the countdown ends. It is always paid in USDC: a sell pays it from the USDC output, a buy or DCA purchase pays it from the USDC spend before the swap (the router is paid the amount minus the fee, and the keeper quotes that amount). The keeper fee (a separate 0.10% for whoever runs the keeper) is on top: a filled order costs the trader protocol fee plus keeper fee. The keeper is paid by a **flat fee in USDC per execution** (Admin, Contract, "Flat keeper fee", ceiling 1 USDC; raising it waits out the config delay, lowering is instant), taken from the USDC output of a sell and from the USDC spend of a buy or DCA purchase and never more than a tenth of the swap. Set it to about what an execution costs in gas (measured at 0.007 USDC on testnet; check mainnet) and set the percentage keeper fee to 0. The mainnet minimum order size is **1 USDC** (`setMinOrderQuote`, decided by the operator). On a 1 USDC order the 0.01 USDC flat fee is 1% and the protocol fee 0.10%, so that order fills only with a slippage limit above about 1.2%; the order form warns about exactly this. A larger minimum makes the flat fee a smaller share (10 USDC would make it 0.1%).
+The contract's protocol fee starts at 0. Raising it is queued behind the config delay, so queue it right after deploying and apply it when the countdown ends. It is always paid in USDC: a sell pays it from the USDC output, a buy or DCA purchase pays it from the USDC spend before the swap (the router is paid the amount minus the fee, and the keeper quotes that amount). The keeper fee (a separate 0.10% for whoever runs the keeper) is on top: a filled order costs the trader protocol fee plus keeper fee. The keeper is paid by a **flat fee in USDC per execution** (Admin, Contract, "Flat keeper fee", ceiling 1 USDC; raising it waits out the config delay, lowering is instant), taken from the USDC output of a sell and from the USDC spend of a buy or DCA purchase and never more than a tenth of the swap. Set it to about what an execution costs in gas (0.011 to 0.018 USDC on mainnet at 25 to 29 gwei, see the report) and set the percentage keeper fee to 0. The mainnet minimum order size is **1 USDC** (`setMinOrderQuote`, decided by the operator). On a 1 USDC order the 0.01 USDC flat fee is 1% and the protocol fee 0.10%, so that order fills only with a slippage limit above about 1.2%; the order form warns about exactly this. A larger minimum makes the flat fee a smaller share (10 USDC would make it 0.1%).
 
-## 3. Configure the contract (owner wallet, `/admin` > Contract)
+## 3. Configure the contract (the owner)
 
-Connect the **owner** wallet and use the Contract tab. Each queued change shows a countdown; you apply it after `configDelay`.
+The owner signs every change. Where it signs depends on what the owner is:
+
+- **A single-key wallet** (hardware wallet), listed in `PLATFORM_ADMIN_ADDRESSES`: connect it and use `/admin` > Contract. Each queued change shows a countdown; you apply it after `configDelay`.
+- **A multisig (Safe)**: `/admin` cannot be used. Admin sign-in accepts only single-key wallet signatures (`server/admin-auth.ts`) and the Contract tab is behind it. Send each call from the Safe itself (Transaction Builder: to = the contract, value 0, data = the calldata). `deploy.ts --broadcast` prints the setup transactions when the owner is not the deployer, and `apply-config.ts` prints the `applyConfig` calls once the delay has passed. Wherever this page says "Admin, Contract", a multisig owner sends the same call this way, including the bridge fee (`setFeeBps(uint16)` on the bridge receiver).
+
+**Before the deploy.** Safe's canonical contracts are on Arc Mainnet (checked on chain 5042 on 2026-12-24: v1.3.0 and v1.4.1). Whether the web interface you plan to use offers Arc was not checked, so create the Safe and send one harmless transaction from it first. The constructor sets the owner: a wrong address cannot be corrected. `deploy.ts --broadcast` refuses an owner that is not a Safe unless `MAINNET_ALLOW_NON_SAFE_OWNER=yes`. Ownership can also move later (`transferOwnership`, then `acceptOwnership` from the new owner), on both contracts.
+
+**Emergency calls, keep them with the signers** (to = the order contract, value 0; `cast calldata` is part of Foundry):
+
+| Action | Data |
+| --- | --- |
+| Pause: new orders and executions stop; cancel, refund and withdraw keep working | `0x8456cb59` |
+| Unpause | `0x3f4ba83a` |
+| Disable a router, at once | `cast calldata "disableSwapTarget(address)" <ROUTER>` |
+| Disable a token, at once | `cast calldata "disableToken(address)" <TOKEN>` |
+| Drop a queued change | `cast calldata "cancelConfig(bytes32)" <CHANGE_ID>` |
+
+**Changing the flat keeper fee** (USDC units, 6 decimals; 20000 = 0.02 USDC; no redeploy):
+
+1. Raise: `cast calldata "queueParam(uint8,uint256)" 4 20000`, wait `configDelay`, then apply the call `apply-config.ts` prints (it lapses 14 days after it is ready). A raise also applies to orders that are already open, because the fee is read when an order executes.
+2. Lower, at once: `cast calldata "setKeeperFlatFee(uint256)" <UNITS>`.
+3. Then put the same number in `deploy/mainnet-config.json` (`keeperFlatFeeUnits`), or `verify.ts` reports a FAIL. The keeper reads the fee from the chain every 30 s and the app reads it live, so nothing is rebuilt or restarted.
+
+**The settings**, in the order to make them:
 
 1. Treasury: `setTreasury` (instant).
 2. Protocol fee: start at 0. Raising it is queued behind the timelock (ceiling 3%). Lowering is instant.
@@ -90,9 +113,9 @@ This writes secrets (admin token, encryption key, database and Redis passwords, 
 Fill in by hand:
 
 - `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET`
-- `PLATFORM_ADMIN_ADDRESSES` (admins plus the owner)
+- `PLATFORM_ADMIN_ADDRESSES` (admins, plus the owner when it is a single-key wallet)
 - `ALLOWED_ORIGINS` (your public origin, scheme and host only, for example `https://tactora.xyz`; the preflight fails on it once mainnet is configured if it is empty, has a path or a default port, or is plain http)
-- `RPC_URL_Arc`, `VITE_RPC_URL_ARC` (your own provider, with a second URL after a comma for failover)
+- `RPC_PRIMARY_URL_Arc` (optional, your own provider; server side, so a key is safe there), with the public list left in `RPC_URL_Arc` and `VITE_RPC_URL_ARC` as the fallback. It can be added after the deploy: [rpc-scaling.md](rpc-scaling.md#adding-alchemy-or-another-paid-endpoint-after-deployment)
 - `KEEPER_WS_URL_ARC` (WebSocket RPC) if your provider offers one
 - `PLATFORM_FEE_BPS` and `PLATFORM_FEE_RECIPIENT` if you want a swap fee (together; max 100)
 - `ZEROEX_API_KEY` if you want 0x as a second quote source
@@ -129,7 +152,7 @@ Services: `web`, `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `
 | Top up keeper gas | Send USDC to the keeper address shown in System. The page warns under 1 USDC; `ALERT_WEBHOOK_URL` also alerts |
 | Hot standby keeper | `KEEPER_REPLICAS=2`. One leads through a Redis lock, the other takes over when the lock expires (within 30 s). A per-order claim prevents both sending the same fill |
 | Stop all execution quickly | System tab > Keeper > Pause (workers stop within a few seconds). This does not stop third-party keepers |
-| Stop everything on-chain | Owner wallet: Contract tab > Pause. New orders and executions stop; cancel, refund and withdraw keep working |
+| Stop everything on-chain | The owner calls `pause` (single-key: Contract tab > Pause; multisig: the calldata in section 3). New orders and executions stop; cancel, refund and withdraw keep working |
 | Rotate the mainnet keeper key | Fund the new wallet, change `KEEPER_PRIVATE_KEY_ARC`, redeploy `keeper-mainnet` only (testnet is unaffected). If the allowlist is on, add the new address first |
 | Rotate the admin token | Change `ADMIN_TOKEN`, redeploy `api` |
 | Add an admin | Add the address to `PLATFORM_ADMIN_ADDRESSES`, restart `api` |

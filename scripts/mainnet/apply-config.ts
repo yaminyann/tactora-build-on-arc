@@ -10,15 +10,17 @@
  * each ready change as calldata for the multisig to send. A change can be applied from its ETA until 14 days later; after that it must be queued again.
  */
 import { readFileSync } from 'node:fs'
-import { createPublicClient, createWalletClient, encodeFunctionData, http, parseAbi, type Address, type Hex, type PublicClient } from 'viem'
+import { createPublicClient, createWalletClient, encodeFunctionData, parseAbi, type Address, type Hex, type PublicClient } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { arc } from 'viem/chains'
 import { ordersAbi } from '../../src/trading/ordersAbi'
+import { mainnetRpc } from './rpc'
 
 const broadcast = process.argv.includes('--broadcast')
 const rec = JSON.parse(readFileSync(process.env.MAINNET_OUT_FILE?.trim() || 'deploy/mainnet-deployment.json', 'utf8')) as { orders: { address: Address; block: number } }
-const rpc = process.env.MAINNET_RPC_URL?.trim() || 'https://rpc.mainnet.arc.io'
-const client = createPublicClient({ chain: arc, transport: http(rpc, { timeout: 15_000 }) }) as PublicClient
+const rpc = mainnetRpc()
+const client = createPublicClient({ chain: arc, transport: rpc.transport }) as PublicClient
+console.log(`Reading through ${rpc.label}`)
 const orders = rec.orders.address
 
 const queuedEvents = parseAbi([
@@ -48,7 +50,7 @@ if (broadcast && (!key || process.env.MAINNET_CONFIRM !== 'APPLY_ON_MAINNET')) {
   console.error('--broadcast needs MAINNET_DEPLOYER_PRIVATE_KEY (the owner key) and MAINNET_CONFIRM=APPLY_ON_MAINNET')
   process.exit(1)
 }
-const wallet = broadcast && key ? createWalletClient({ account: privateKeyToAccount(key), chain: arc, transport: http(rpc, { timeout: 30_000 }) }) : null
+const wallet = broadcast && key ? createWalletClient({ account: privateKeyToAccount(key), chain: arc, transport: rpc.transport }) : null
 // The contract judges a change by block time, so that is the clock that matters here too.
 const now = Number((await client.getBlock()).timestamp)
 let ready = 0

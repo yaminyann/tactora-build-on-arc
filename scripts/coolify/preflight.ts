@@ -19,6 +19,9 @@ const looseReceiverAbi: Abi = bridgeReceiverAbi
 import { ARC_CCTP } from '../../src/trading/cctp'
 import { bridgeReceiverFor, forwarderAddressFor, relayerKeyFor } from '../../server/relay'
 import { checkAllowedOrigins } from './origins'
+import { resolveRpcUrls } from '../../server/rpc'
+import { redactSecrets } from '../../server/security'
+import { hostOf } from '../mainnet/rpc'
 
 const file = process.argv[2]
 if (!file) {
@@ -104,16 +107,21 @@ if (ordersAddressFor("arc-testnet", env) && !providers.some((p) => p.startsWith(
   bad("GATEWAY_PROVIDERS has no test-router: the testnet keeper could not execute any swap (orders stay at Ready to execute). Use 0x,kyber,test-router,test-router-b; the test routers never answer on mainnet")
 } else ok(`quote providers: ${providers.join(", ")}`)
 
-// --- RPC endpoints: a list is a pool (failover, rest after a refusal); one URL has nothing to fall back to
-for (const [name, label] of [['RPC_URL_Arc_Testnet', 'testnet'], ['RPC_URL_Arc', 'mainnet']] as const) {
-  const n = (env[name] ?? '').split(',').map((s) => s.trim()).filter(Boolean).length
-  if (n === 0) warn(`${name} is empty: the ${label} workers use the one public endpoint, which rate-limits. Use the list in docs/rpc-scaling.md`)
-  else if (n === 1) warn(`${name} has one endpoint: a refusal (rate limit) has nowhere to go. Add the other public endpoints from docs/rpc-scaling.md`)
-  else ok(`${name}: ${n} endpoints (pool with failover)`)
+// --- RPC endpoints: a list is a pool (failover, rest after a refusal); one URL has nothing to fall back to.
+// RPC_PRIMARY_URL_* (optional, a paid keyed endpoint) is tried first by every process, with the RPC_URL_* list behind it.
+for (const [suffix, label] of [['Arc_Testnet', 'testnet'], ['Arc', 'mainnet']] as const) {
+  const name = `RPC_URL_${suffix}`
+  const primary = env[`RPC_PRIMARY_URL_${suffix}`]?.trim()
+  const list = (env[name] ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+  if (primary && !/^https?:[/][/][^,\s]+$/.test(primary)) bad(`RPC_PRIMARY_URL_${suffix} must be a single http(s) URL; put the other endpoints in ${name}`)
+  if (primary && list.length === 0) warn(`${name} is empty: behind RPC_PRIMARY_URL_${suffix} there is only the one public endpoint. Add the list from docs/rpc-scaling.md`)
+  else if (list.length === 0) warn(`${name} is empty: the ${label} workers use the one public endpoint, which rate-limits. Use the list in docs/rpc-scaling.md`)
+  else if (!primary && list.length === 1) warn(`${name} has one endpoint: a refusal (rate limit) has nowhere to go. Add the other public endpoints from docs/rpc-scaling.md`)
+  else ok(`${name}: ${list.length} endpoint(s)${primary ? `, behind the primary ${hostOf(primary)}` : ' (pool with failover)'}`)
 }
 // The browser reads env.js, so anything in VITE_RPC_URL_* is public. A URL with a key in it belongs in RPC_URL_* (server side) only.
 for (const name of ['VITE_RPC_URL_ARC_TESTNET', 'VITE_RPC_URL_ARC']) {
-  if (/[/]v2[/][A-Za-z0-9_-]{16,}|[?&](api[_-]?key|key|token)=/i.test(env[name] ?? '')) bad(`${name} looks like it contains an API key. It is written into /env.js for every visitor. Put keyed URLs in ${name.replace('VITE_', '')} (server side) and let the browser use the proxy`)
+  if (/[/]v2[/][A-Za-z0-9_-]{16,}|[?&](api[_-]?key|key|token)=/i.test(env[name] ?? '')) bad(`${name} looks like it contains an API key. It is written into /env.js for every visitor. Put a keyed URL in ${name === 'VITE_RPC_URL_ARC' ? 'RPC_PRIMARY_URL_Arc' : 'RPC_PRIMARY_URL_Arc_Testnet'} (server side) and let the browser use the proxy`)
 }
 if (env.VITE_RPC_PROXY === 'false') warn('VITE_RPC_PROXY=false: browsers read from the providers directly, with no shared answers')
 
@@ -177,7 +185,8 @@ async function checkBridge(client: Client, net: NetKey) {
     const expected = ARC_CCTP[net === 'arc' ? 'mainnet' : 'testnet'].messageTransmitter
     if (String(transmitter).toLowerCase() !== expected.toLowerCase()) bad(`${label}: the bridge receiver points at ${String(transmitter)}, not Circle's MessageTransmitter ${expected}`)
     else ok(`${label}: bridge receiver ${receiver}: fee ${Number(fee) / 100}% (ceiling ${Number(max) / 100}%), owner ${String(owner)}, treasury ${String(treasury)}`)
-    if (admins.length > 0 && !admins.some((a) => a.toLowerCase() === String(owner).toLowerCase())) warn(`${label}: the bridge receiver owner is not in PLATFORM_ADMIN_ADDRESSES (that wallet signs the fee change in Admin > Contract)`)
+    const ownerCode = await client.getCode({ address: owner as Address })
+    if ((!ownerCode || ownerCode === '0x') && admins.length > 0 && !admins.some((a) => a.toLowerCase() === String(owner).toLowerCase())) warn(`${label}: the bridge receiver owner is not in PLATFORM_ADMIN_ADDRESSES (that wallet signs the fee change in Admin > Contract)`)
   } catch {
     bad(`${label}: ${receiver} does not answer like an ArcBridgeReceiver (owner, feeBps, treasury, transmitter)`)
   }
@@ -190,14 +199,30 @@ async function checkNet(net: NetKey) {
   const label = NETS[net].label
   const chain = isMain ? arc : arcTestnet
   console.log(`\n${label}`)
-  const rpc = (isMain ? env.RPC_URL_Arc : env.RPC_URL_Arc_Testnet)?.split(',')[0]?.trim() || chain.rpcUrls.default.http[0]
+  const rpcName = isMain ? 'Arc' : 'Arc_Testnet'
+  // The endpoint the servers try first. Only its host is printed: a provider's URL carries the API key.
+  const rpc = resolveRpcUrls(rpcName, chain.rpcUrls.default.http, env)[0]
   const client = createPublicClient({ chain, transport: http(rpc, { timeout: 10_000 }) })
   const keeperVar = keeperKeyEnvFor(net, env)
   const keyValue = keeperVar.name === 'KEEPER_PRIVATE_KEY' && isMain ? '' : (keeperVar.value ?? '')
   try {
-    const id = await client.getChainId()
-    if (id !== chain.id) bad(`${label}: RPC ${rpc} is chain ${id}, expected ${chain.id}`)
-    else ok(`${label}: RPC answers for chain ${id}`)
+    const id = await client.getChainId().catch((e: { details?: string; shortMessage?: string; message: string }) => {
+      const why = redactSecrets(String(e.details ?? e.shortMessage ?? e.message).split('\n')[0]).slice(0, 160)
+      throw new Error(`the RPC ${hostOf(rpc)} did not answer (${why}). Check the URL and its API key`)
+    })
+    if (id !== chain.id) bad(`${label}: RPC ${hostOf(rpc)} is chain ${id}, expected ${chain.id}`)
+    else ok(`${label}: RPC ${hostOf(rpc)} answers for chain ${id}`)
+
+    // Some free plans answer everything except log searches, which the indexer and the history pages live on.
+    if (env[`RPC_PRIMARY_URL_${rpcName}`]?.trim()) {
+      try {
+        const head = await client.getBlockNumber()
+        await client.getLogs({ address: '0x000000000000000000000000000000000000dEaD', fromBlock: head - 999n, toBlock: head })
+        ok(`${label}: the primary RPC serves a 1,000 block log search`)
+      } catch {
+        warn(`${label}: the primary RPC refused a 1,000 block log search (a free plan limit, or a bad key). Log reads will fall back to the other endpoints`)
+      }
+    }
 
     const orders: Address | undefined = ordersAddressFor(net, env)
     if (!orders) {
@@ -215,7 +240,9 @@ async function checkNet(net: NetKey) {
         if (keyValue && /^0x[0-9a-fA-F]{64}$/.test(keyValue) && privateKeyToAddress(keyValue as Hex).toLowerCase() === owner.toLowerCase()) {
           bad(`${label}: the keeper key is the contract owner key. Use a separate low-balance wallet`)
         }
-        if (admins.length > 0 && !admins.some((a) => a.toLowerCase() === owner.toLowerCase())) {
+        const ownerCode = await client.getCode({ address: owner })
+        if (ownerCode && ownerCode !== '0x') ok(`${label}: the owner is a contract (a multisig): it sends contract changes itself; /admin > Contract cannot be used with it (docs/mainnet-runbook.md, section 3)`)
+        else if (admins.length > 0 && !admins.some((a) => a.toLowerCase() === owner.toLowerCase())) {
           warn(`${label}: the contract owner is not in PLATFORM_ADMIN_ADDRESSES: add it so the owner can open /admin (contract changes are signed by the owner wallet)`)
         }
         // v3 reads. A contract deployed before v3 does not have them, so a revert only means "older contract".
@@ -257,7 +284,7 @@ async function checkNet(net: NetKey) {
       }
     } else warn('KEEPER_ENABLED is not true: orders and DCA will not execute until a keeper runs somewhere')
   } catch (e) {
-    bad(`${label}: chain check failed: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`)
+    bad(`${label}: chain check failed: ${redactSecrets(e instanceof Error ? e.message.split('\n')[0] : String(e))}`)
   }
 }
 

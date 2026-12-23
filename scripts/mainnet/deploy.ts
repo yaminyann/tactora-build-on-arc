@@ -15,17 +15,22 @@
  * configDelaySeconds run scripts/mainnet/apply-config.ts. Writes deploy/mainnet-deployment.json (git-ignored). The deployer key pays gas in
  * USDC and needs no other role after this: set the owner to the wallet that should control the contracts.
  *
- * Env: MAINNET_RPC_URL (default https://rpc.mainnet.arc.io), MAINNET_DEPLOYER_PRIVATE_KEY, MAINNET_CONFIRM. For a rehearsal against a local
- * fork: MAINNET_CONFIG_FILE and MAINNET_OUT_FILE keep its inputs and outputs away from the real ones.
+ * The owner is fixed by the constructors and cannot be corrected afterwards, so a broadcast refuses an owner that is not a Safe unless
+ * MAINNET_ALLOW_NON_SAFE_OWNER=yes.
+ *
+ * Env: MAINNET_RPC_URL (optional, see ./rpc.ts for what applies without it), MAINNET_DEPLOYER_PRIVATE_KEY, MAINNET_CONFIRM,
+ * MAINNET_ALLOW_NON_SAFE_OWNER. For a rehearsal against a local fork: MAINNET_CONFIG_FILE and MAINNET_OUT_FILE keep its inputs and
+ * outputs away from the real ones.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { createPublicClient, createWalletClient, decodeEventLog, encodeDeployData, erc20Abi, formatUnits, http, parseUnits, type Abi, type Address, type Hex, type PublicClient } from 'viem'
+import { createPublicClient, createWalletClient, decodeEventLog, encodeDeployData, erc20Abi, formatUnits, parseAbi, parseUnits, type Abi, type Address, type Hex, type PublicClient } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { arc } from 'viem/chains'
 import { ARC_CCTP } from '../../src/trading/cctp'
 import { ordersAbi } from '../../src/trading/ordersAbi'
 import { codeFingerprint, type ImmutableRefs } from './bytecode'
 import { ownerPlan, parseConfig, USDC, type MainnetConfig, type OwnerCall } from './config'
+import { mainnetRpc } from './rpc'
 
 const CONFIG_FILE = process.env.MAINNET_CONFIG_FILE?.trim() || 'deploy/mainnet-config.json'
 const OUT_FILE = process.env.MAINNET_OUT_FILE?.trim() || 'deploy/mainnet-deployment.json'
@@ -34,6 +39,10 @@ const MAX_RUNTIME = 24_576
 const OWNER_CALL_GAS = 200_000n
 /** Fund the deployer with this many times the estimate, and never with less than the floor (USDC). */
 const FUNDING_MULTIPLE = 3
+/** The heaviest order fill measured on the fork (an OCO leg), with its swap calldata. */
+const HEAVIEST_FILL_GAS = 633_000n
+/** The app's default slippage. A triggered order pays both fees out of this room. */
+const DEFAULT_SLIPPAGE_BPS = 50
 const FUNDING_FLOOR = 2
 const broadcast = process.argv.includes('--broadcast')
 
@@ -74,8 +83,9 @@ const cfg: MainnetConfig = parsed.config
 ok(`owner ${cfg.owner}, treasury ${cfg.treasury}`)
 ok(`protocol fee ${cfg.protocolFeeBps / 100}%, flat keeper fee ${cfg.keeperFlatFeeUnits / 1e6} USDC, minimum order ${cfg.minOrderUsdc} USDC, bridge fee ${cfg.bridgeFeeBps / 100}%, config delay ${cfg.configDelaySeconds / 3600} h`)
 
-const rpc = process.env.MAINNET_RPC_URL?.trim() || 'https://rpc.mainnet.arc.io'
-const client = createPublicClient({ chain: arc, transport: http(rpc, { timeout: 15_000 }) }) as PublicClient
+const rpc = mainnetRpc()
+const client = createPublicClient({ chain: arc, transport: rpc.transport }) as PublicClient
+const safeAbi = parseAbi(['function getThreshold() view returns (uint256)', 'function getOwners() view returns (address[])'])
 
 const key = process.env.MAINNET_DEPLOYER_PRIVATE_KEY as Hex | undefined
 const deployer = key && /^0x[0-9a-fA-F]{64}$/.test(key) ? privateKeyToAccount(key) : undefined
@@ -87,8 +97,8 @@ const ownerIsDeployer = Boolean(deployer) && deployer!.address.toLowerCase() ===
 console.log('\nChain')
 try {
   const id = await client.getChainId()
-  if (id !== arc.id) bad(`${rpc} is chain ${id}, not Arc mainnet (${arc.id})`)
-  else ok(`${rpc} is Arc mainnet (${id})`)
+  if (id !== arc.id) bad(`${rpc.label} is chain ${id}, not Arc mainnet (${arc.id})`)
+  else ok(`${rpc.label} is Arc mainnet (${id})`)
   const code = await client.getCode({ address: USDC })
   if (!code || code === '0x') bad('no contract at the USDC address')
   else ok('USDC found at its fixed address')
@@ -101,15 +111,33 @@ try {
     else ok(`swap target ${t} has code`)
   }
   const ownerCode = await client.getCode({ address: cfg.owner })
-  if (!ownerCode || ownerCode === '0x') warn(`the owner ${cfg.owner} is a single key, not a contract: whoever holds it controls fees, feeds and routers. A multisig is recommended`)
-  else ok('the owner is a contract (a multisig or similar)')
+  const hasCode = Boolean(ownerCode && ownerCode !== '0x')
+  let safe: { threshold: bigint; owners: number } | null = null
+  if (hasCode) {
+    try {
+      const [threshold, owners] = await Promise.all([client.readContract({ address: cfg.owner, abi: safeAbi, functionName: 'getThreshold' }), client.readContract({ address: cfg.owner, abi: safeAbi, functionName: 'getOwners' })])
+      safe = { threshold, owners: owners.length }
+    } catch {
+      /* not a Safe, or it could not be read: treated as not a Safe below */
+    }
+  }
+  if (safe) {
+    if (safe.threshold < 2n) warn(`the owner is a Safe that needs only ${safe.threshold} signature of ${safe.owners}: that is a single key in practice`)
+    else ok(`the owner is a Safe needing ${safe.threshold} of ${safe.owners} signatures`)
+  } else {
+    // A mistyped address, or a Safe that was never created on Arc, would leave the contracts with an owner nobody controls.
+    const what = hasCode ? 'a contract that does not answer like a Safe' : 'a single key, or an address with nothing on it'
+    const message = `the owner ${cfg.owner} is ${what}. It is fixed at deploy, and whoever controls it controls fees, feeds and routers`
+    if (broadcast && process.env.MAINNET_ALLOW_NON_SAFE_OWNER !== 'yes') bad(`${message}. If this is really the address you want, set MAINNET_ALLOW_NON_SAFE_OWNER=yes`)
+    else warn(`${message}. A multisig is recommended`)
+  }
   if (deployer) {
     const bal = Number(formatUnits(await client.getBalance({ address: deployer.address }), 18))
     if (broadcast && bal < 2) bad(`the deployer ${deployer.address} holds ${bal.toFixed(3)} USDC: fund it with at least 2 USDC for gas`)
     else ok(`deployer ${deployer.address} holds ${bal.toFixed(3)} USDC for gas`)
   }
 } catch (e) {
-  bad(`could not reach ${rpc}: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`)
+  bad(`could not reach ${rpc.label}: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`)
 }
 
 console.log('\nChainlink feeds (each must answer with a fresh, positive price)')
@@ -184,6 +212,16 @@ try {
   ok(`three deployments ${deployGas.toLocaleString('en-US')} gas, ${plan.length} owner transactions up to ${ownerGas.toLocaleString('en-US')} gas`)
   ok(`estimated cost ${usdc(total, gasPrice).toFixed(4)} USDC at today's price, at most about ${usdc(total, price).toFixed(4)} USDC at the fee cap`)
   ok(`fund the deployer with ${Math.max(FUNDING_FLOOR, Math.ceil(usdc(total, price) * FUNDING_MULTIPLE))} USDC (${FUNDING_MULTIPLE}x the capped estimate, at least ${FUNDING_FLOOR})`)
+
+  const fill = usdc(HEAVIEST_FILL_GAS, gasPrice)
+  const flat = cfg.keeperFlatFeeUnits / 1e6
+  if (flat < fill) warn(`the flat keeper fee of ${flat} USDC is below the ${fill.toFixed(4)} USDC gas of the heaviest fill at this price: the keeper pays the difference, or raise keeperFlatFeeUnits`)
+  else ok(`the flat keeper fee of ${flat} USDC covers the heaviest fill (about ${fill.toFixed(4)} USDC at this price)`)
+  const room = (DEFAULT_SLIPPAGE_BPS - cfg.protocolFeeBps) / 10_000
+  const smallest = room > 0 ? flat / room : Infinity
+  if (flat > 0 && Number(cfg.minOrderUsdc) < smallest) {
+    warn(room > 0 ? `a stop or take-profit under about ${Math.ceil(smallest * 100) / 100} USDC cannot fill at the default 0.5% slippage, and minOrderUsdc is ${cfg.minOrderUsdc}` : 'the protocol fee uses all of the default 0.5% slippage: stop and take-profit orders cannot fill at it')
+  }
 } catch (e) {
   warn(`could not estimate the fee: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`)
 }
@@ -201,7 +239,7 @@ if (problems > 0 || !deployer) {
   process.exit(1)
 }
 
-const wallet = createWalletClient({ account: deployer, chain: arc, transport: http(rpc, { timeout: 30_000 }) })
+const wallet = createWalletClient({ account: deployer, chain: arc, transport: rpc.transport })
 const deployOne = async (label: string, a: { abi: Abi; bytecode: { object: Hex } }, args: unknown[]) => {
   const hash = await wallet.deployContract({ abi: a.abi, bytecode: a.bytecode.object, args })
   const r = await client.waitForTransactionReceipt({ hash })
