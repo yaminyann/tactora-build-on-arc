@@ -15,21 +15,25 @@
  * configDelaySeconds run scripts/mainnet/apply-config.ts. Writes deploy/mainnet-deployment.json (git-ignored). The deployer key pays gas in
  * USDC and needs no other role after this: set the owner to the wallet that should control the contracts.
  *
- * Env: MAINNET_RPC_URL (default https://rpc.mainnet.arc.io), MAINNET_DEPLOYER_PRIVATE_KEY, MAINNET_CONFIRM.
+ * Env: MAINNET_RPC_URL (default https://rpc.mainnet.arc.io), MAINNET_DEPLOYER_PRIVATE_KEY, MAINNET_CONFIRM. For a rehearsal against a local
+ * fork: MAINNET_CONFIG_FILE and MAINNET_OUT_FILE keep its inputs and outputs away from the real ones.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { createPublicClient, createWalletClient, decodeEventLog, encodeDeployData, encodeFunctionData, formatUnits, http, parseUnits, type Abi, type Address, type Hex, type PublicClient } from 'viem'
+import { createPublicClient, createWalletClient, decodeEventLog, encodeDeployData, erc20Abi, formatUnits, http, parseUnits, type Abi, type Address, type Hex, type PublicClient } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { arc } from 'viem/chains'
 import { ARC_CCTP } from '../../src/trading/cctp'
 import { ordersAbi } from '../../src/trading/ordersAbi'
-const looseOrdersAbi: Abi = ordersAbi
-import { parseConfig, type MainnetConfig } from './config'
+import { ownerPlan, parseConfig, USDC, type MainnetConfig, type OwnerCall } from './config'
 
-const USDC: Address = '0x3600000000000000000000000000000000000000'
-const CONFIG_FILE = 'deploy/mainnet-config.json'
-const OUT_FILE = 'deploy/mainnet-deployment.json'
+const CONFIG_FILE = process.env.MAINNET_CONFIG_FILE?.trim() || 'deploy/mainnet-config.json'
+const OUT_FILE = process.env.MAINNET_OUT_FILE?.trim() || 'deploy/mainnet-deployment.json'
 const MAX_RUNTIME = 24_576
+/** Gas allowed for each owner transaction in the estimate. A fork rehearsal used 31k to 150k. */
+const OWNER_CALL_GAS = 200_000n
+/** Fund the deployer with this many times the estimate, and never with less than the floor (USDC). */
+const FUNDING_MULTIPLE = 3
+const FUNDING_FLOOR = 2
 const broadcast = process.argv.includes('--broadcast')
 
 let problems = 0
@@ -95,6 +99,9 @@ try {
     if (!c || c === '0x') bad(`swap target ${t} has no code on Arc mainnet`)
     else ok(`swap target ${t} has code`)
   }
+  const ownerCode = await client.getCode({ address: cfg.owner })
+  if (!ownerCode || ownerCode === '0x') warn(`the owner ${cfg.owner} is a single key, not a contract: whoever holds it controls fees, feeds and routers. A multisig is recommended`)
+  else ok('the owner is a contract (a multisig or similar)')
   if (deployer) {
     const bal = Number(formatUnits(await client.getBalance({ address: deployer.address }), 18))
     if (broadcast && bal < 2) bad(`the deployer ${deployer.address} holds ${bal.toFixed(3)} USDC: fund it with at least 2 USDC for gas`)
@@ -117,7 +124,7 @@ const checkFeed = async (label: string, feed: Address, maxStaleness: number) => 
     bad(`${label}: ${feed} did not answer like a Chainlink feed (decimals, latestRoundData). Check the address`)
   }
 }
-await checkFeed('USDC feed', cfg.usdcFeed, 172_800)
+await checkFeed('USDC feed', cfg.usdcFeed, cfg.usdcMaxStalenessSeconds)
 for (const t of cfg.tokens) await checkFeed(`${t.symbol} feed`, t.feed, t.maxStalenessSeconds)
 
 console.log('\nContracts')
@@ -130,10 +137,13 @@ else ok(`ArcTradeOrders runtime ${runtime(orders)} of ${MAX_RUNTIME} bytes; ArcF
 
 // Creation calls, simulated: a constructor that would revert is found here, for free. The orders contract needs the forwarder's address, which
 // does not exist until it is deployed, so its simulation uses a stand-in address with code (the forwarder's own creation is simulated alone).
+let deployGas = 0n
 const simulate = async (label: string, data: Hex) => {
   try {
     await client.call({ account: sender, data })
-    ok(`${label}: the deployment would succeed`)
+    const gas = await client.estimateGas({ account: sender, data })
+    deployGas += gas
+    ok(`${label}: the deployment would succeed (${gas.toLocaleString('en-US')} gas)`)
   } catch (e) {
     bad(`${label}: the deployment would revert (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`)
   }
@@ -145,18 +155,34 @@ await simulate('ArcBridgeReceiver', encodeDeployData({ abi: recv.abi, bytecode: 
 if (!ownerIsDeployer) console.log(`\nThe owner (${cfg.owner}) is ${deployer ? 'not the deployer' : 'not known to be the deployer (no key given)'}: the settings below are printed as calldata for the owner to send.`)
 
 // The owner's transactions, in order. Sent by the deployer when it is the owner, printed otherwise.
-interface OwnerCall { label: string; to: 'orders' | 'receiver'; data: Hex }
-const ordersCall = (label: string, functionName: string, args: unknown[]): OwnerCall => ({ label, to: 'orders', data: encodeFunctionData({ abi: looseOrdersAbi, functionName, args }) })
-const plan: OwnerCall[] = [
-  ordersCall('queue the USDC feed', 'queueTokenConfig', [USDC, cfg.usdcFeed, 172_800]),
-  ...cfg.tokens.map((t) => ordersCall(`queue the ${t.symbol} feed`, 'queueTokenConfig', [t.address, t.feed, t.maxStalenessSeconds])),
-  ...cfg.swapTargets.map((a) => ordersCall(`allow the swap target ${a}`, 'queueSwapTarget', [a, true])),
-  ...(cfg.protocolFeeBps > 0 ? [ordersCall(`queue the protocol fee ${cfg.protocolFeeBps / 100}%`, 'queueParam', [2, cfg.protocolFeeBps])] : []),
-  ...(cfg.keeperFlatFeeUnits > 0 ? [ordersCall(`queue the flat keeper fee ${cfg.keeperFlatFeeUnits / 1e6} USDC`, 'queueParam', [4, cfg.keeperFlatFeeUnits])] : []),
-  ...(cfg.treasury.toLowerCase() !== cfg.owner.toLowerCase() ? [ordersCall('set the treasury', 'setTreasury', [cfg.treasury])] : []),
-  ...(cfg.keeperFeeBps > 0 ? [ordersCall('set the percentage keeper fee', 'setKeeperFeeBps', [cfg.keeperFeeBps])] : []),
-  ordersCall(`set the minimum order ${cfg.minOrderUsdc} USDC`, 'setMinOrderQuote', [parseUnits(cfg.minOrderUsdc, 6)]),
-]
+// Escrow caps are optional; a token's decimals are read from the chain, never assumed.
+const caps: { symbol: string; address: Address; amount: string; units: bigint }[] = []
+for (const t of [{ symbol: 'USDC', address: USDC, escrowCap: cfg.usdcEscrowCap }, ...cfg.tokens]) {
+  if (Number(t.escrowCap) === 0) continue
+  try {
+    const decimals = await client.readContract({ address: t.address, abi: erc20Abi, functionName: 'decimals' })
+    caps.push({ symbol: t.symbol, address: t.address, amount: t.escrowCap, units: parseUnits(t.escrowCap, decimals) })
+  } catch {
+    bad(`${t.symbol}: could not read decimals() at ${t.address} for its escrow cap`)
+  }
+}
+const plan: OwnerCall[] = ownerPlan(cfg, caps)
+
+console.log('\nGas (paid in USDC, which is Arc\'s native coin)')
+try {
+  const [fees, gasPrice] = await Promise.all([client.estimateFeesPerGas().catch(() => null), client.getGasPrice()])
+  // The most a transaction can be charged: its fee cap, never below the current price.
+  const price = fees?.maxFeePerGas && fees.maxFeePerGas > gasPrice ? fees.maxFeePerGas : gasPrice
+  const ownerGas = OWNER_CALL_GAS * BigInt(plan.length)
+  const usdc = (gas: bigint, at: bigint) => Number(formatUnits(gas * at, 18))
+  const total = deployGas + (ownerIsDeployer || !deployer ? ownerGas : 0n)
+  ok(`gas price now ${Number(formatUnits(gasPrice, 9)).toFixed(2)} gwei, fee cap used ${Number(formatUnits(price, 9)).toFixed(2)} gwei`)
+  ok(`three deployments ${deployGas.toLocaleString('en-US')} gas, ${plan.length} owner transactions up to ${ownerGas.toLocaleString('en-US')} gas`)
+  ok(`estimated cost ${usdc(total, gasPrice).toFixed(4)} USDC at today's price, at most about ${usdc(total, price).toFixed(4)} USDC at the fee cap`)
+  ok(`fund the deployer with ${Math.max(FUNDING_FLOOR, Math.ceil(usdc(total, price) * FUNDING_MULTIPLE))} USDC (${FUNDING_MULTIPLE}x the capped estimate, at least ${FUNDING_FLOOR})`)
+} catch (e) {
+  warn(`could not estimate the fee: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`)
+}
 
 if (!broadcast) {
   console.log(`\nThe owner's ${plan.length} transactions after the deploy (${ownerIsDeployer ? 'sent by the deployer' : 'to be sent by the owner'}):`)
@@ -186,13 +212,12 @@ const r = await deployOne('ArcBridgeReceiver', recv, [cfg.owner, USDC, ARC_CCTP.
 
 const queued: { label: string; changeId: Hex; eta: number }[] = []
 const ownerCalls: { label: string; to: Address; data: Hex }[] = []
-const target = { orders: o.address, receiver: r.address } as const
 for (const p of plan) {
   if (!ownerIsDeployer) {
-    ownerCalls.push({ label: p.label, to: target[p.to], data: p.data })
+    ownerCalls.push({ label: p.label, to: o.address, data: p.data })
     continue
   }
-  const hash = await wallet.sendTransaction({ to: target[p.to], data: p.data })
+  const hash = await wallet.sendTransaction({ to: o.address, data: p.data })
   const rc = await client.waitForTransactionReceipt({ hash })
   if (rc.status !== 'success') throw new Error(`"${p.label}" failed (tx ${hash})`)
   for (const l of rc.logs) {

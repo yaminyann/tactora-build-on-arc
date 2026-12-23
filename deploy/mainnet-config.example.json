@@ -9,12 +9,15 @@
   "minOrderUsdc": "1",
   "bridgeFeeBps": 0,
   "usdcFeed": "FILL_IN: the Chainlink USDC/USD feed on Arc mainnet. Check its decimals() and that its heartbeat suits maxStalenessSeconds",
+  "usdcMaxStalenessSeconds": 90000,
+  "usdcEscrowCap": "0",
   "tokens": [
     {
       "symbol": "cirBTC",
       "address": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
       "feed": "FILL_IN: the Chainlink BTC/USD feed on Arc mainnet",
-      "maxStalenessSeconds": 172800
+      "maxStalenessSeconds": 90000,
+      "escrowCap": "0"
     }
   ],
   "swapTargets": [
@@ -23,6 +26,8 @@
   ],
   "_notes": {
     "owner": "The order contract and the bridge receiver both get this owner. Ownership moves in two steps afterwards (offer, accept), and renouncing is disabled.",
+    "maxStalenessSeconds": "How old a feed's price may be before orders wait for a new one. 90000 = 25 h, an hour over the daily heartbeat of the Arc feeds. The contract accepts up to 172800.",
+    "escrowCap": "Optional launch circuit breaker: the most of one token the order contract will hold, in whole tokens (\"50000\" USDC, \"0.5\" cirBTC). \"0\" means no limit. It only refuses new deposits, and the owner can change it at any time.",
     "protocolFeeBps": "0.10% = 10. Ceiling in the contract: 300 (3%). Queued behind configDelaySeconds when the owner is the deployer.",
     "keeperFlatFeeUnits": "USDC units, 6 decimals: 10000 = 0.01 USDC per execution. Ceiling 1000000 (1 USDC).",
     "bridgeFeeBps": "Free bridge: 0. (Ceiling 100 = 1%.) The owner can change it any time with one transaction, no redeploy.",

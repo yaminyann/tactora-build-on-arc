@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import example from '../deploy/mainnet-config.example.json'
-import { LIMITS, parseConfig } from '../scripts/mainnet/config'
+import { decodeFunctionData } from 'viem'
+import { LIMITS, ownerPlan, parseConfig, USDC, type MainnetConfig } from '../scripts/mainnet/config'
+import { ordersAbi } from '../src/trading/ordersAbi'
 
 const A = '0x1111111111111111111111111111111111111111'
 const B = '0x2222222222222222222222222222222222222222'
@@ -53,10 +55,57 @@ describe('the mainnet configuration', () => {
     expect(parseConfig(null).config).toBeNull()
   })
 
+  test('staleness defaults to an hour over the daily heartbeat, and escrow caps are off unless set', () => {
+    const t = { symbol: 'X', address: A, feed: B }
+    const r = parseConfig(filled({ tokens: [t], usdcMaxStalenessSeconds: undefined, usdcEscrowCap: undefined }))
+    expect(r.config).toMatchObject({ usdcMaxStalenessSeconds: 90_000, usdcEscrowCap: '0' })
+    expect(r.config?.tokens[0]).toMatchObject({ maxStalenessSeconds: 90_000, escrowCap: '0' })
+    expect(parseConfig(filled({ usdcEscrowCap: '50000', tokens: [{ ...t, escrowCap: '0.5' }] })).config?.tokens[0].escrowCap).toBe('0.5')
+    expect(parseConfig(filled({ usdcEscrowCap: '-1' })).errors[0]).toMatch(/usdcEscrowCap/)
+    expect(parseConfig(filled({ tokens: [{ ...t, escrowCap: 'lots' }] })).errors[0]).toMatch(/escrowCap/)
+    expect(parseConfig(filled({ usdcMaxStalenessSeconds: 200_000 })).errors[0]).toMatch(/usdcMaxStalenessSeconds/)
+  })
+
   test('a short delay or an empty feed or router list is a warning, not a stop', () => {
     const r = parseConfig(filled({ configDelaySeconds: 3600, tokens: [], swapTargets: [] }))
     expect(r.errors).toEqual([])
     expect(r.warnings.length).toBe(3)
     expect(r.warnings.join(' ')).toMatch(/48 hours/)
+  })
+})
+
+describe("the owner's transactions after a deploy", () => {
+  const config = (over: Record<string, unknown> = {}): MainnetConfig => parseConfig(filled(over)).config!
+  const calls = (cfg: MainnetConfig) => ownerPlan(cfg).map((c) => {
+    const d = decodeFunctionData({ abi: ordersAbi, data: c.data })
+    return [d.functionName as string, ...((d.args ?? []) as readonly unknown[])]
+  })
+  const named = (cfg: MainnetConfig, name: string) => calls(cfg).filter((c) => c[0] === name)
+
+  test('a percentage keeper fee of 0 is sent: the contract starts at 0.10%', () => {
+    expect(named(config(), 'setKeeperFeeBps')).toEqual([['setKeeperFeeBps', 0]])
+    expect(named(config({ keeperFeeBps: 10 }), 'setKeeperFeeBps')).toEqual([])
+  })
+
+  test('a keeper fee above the starting value is queued, never set at once', () => {
+    const c = config({ keeperFeeBps: 25 })
+    expect(named(c, 'setKeeperFeeBps')).toEqual([])
+    expect(named(c, 'queueParam')).toContainEqual(['queueParam', 3, 25n])
+  })
+
+  test('the default file queues the feeds, routers and fees and sets the minimum order', () => {
+    const list = calls(config())
+    expect(list.filter((c) => c[0] === 'queueTokenConfig')).toHaveLength(2)
+    expect(list[0]).toEqual(['queueTokenConfig', USDC, '0x3333333333333333333333333333333333333333', 90_000])
+    expect(list.filter((c) => c[0] === 'queueSwapTarget')).toHaveLength(2)
+    expect(named(config(), 'queueParam')).toEqual([['queueParam', 2, 10n], ['queueParam', 4, 10_000n]])
+    expect(named(config(), 'setMinOrderQuote')).toEqual([['setMinOrderQuote', 1_000_000n]])
+    expect(named(config(), 'setEscrowCap')).toEqual([])
+  })
+
+  test('escrow caps are sent in the smallest units they were given in', () => {
+    const plan = ownerPlan(config(), [{ symbol: 'USDC', address: USDC, amount: '50000', units: 50_000_000_000n }])
+    const last = decodeFunctionData({ abi: ordersAbi, data: plan[plan.length - 1].data })
+    expect([last.functionName, ...(last.args as readonly unknown[])]).toEqual(['setEscrowCap', USDC, 50_000_000_000n])
   })
 })
