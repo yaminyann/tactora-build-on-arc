@@ -1,6 +1,6 @@
 # Deployment readiness report: Tactora on Arc mainnet
 
-Date: 2026-12-23, updated 2026-12-24 (RPC failover, owner handoff, keeper fee; no contract source changed). Branch: `audit/mainnet-readiness` (cut from `origin/main` at `dc3b512`). Contract and deploy-kit code as of commit `09fbd4a`. Later commits fix the app (live walkthrough) and add Slither annotations to two contracts: comments only, and the code fingerprints in section 7 are unchanged.
+Date: 2026-12-23, updated 2026-12-24 (RPC failover, owner handoff, keeper fee, admin panel, launch defaults, live Arc Testnet run; no contract source changed). Branch: `audit/mainnet-readiness` (cut from `origin/main` at `dc3b512`). Contract and deploy-kit code as of commit `09fbd4a`. Later commits fix the app (live walkthrough) and add Slither annotations to two contracts: comments only, and the code fingerprints in section 7 are unchanged.
 
 This is an internal review done by the agent that also made the fixes. It is **not an external audit**.
 
@@ -11,41 +11,39 @@ This is an internal review done by the agent that also made the fixes. It is **n
 | Decision | Today | Why |
 | --- | --- | --- |
 | Send the code to an external auditor | **Go** | Tests and Slither pass, the three code fingerprints (section 7) are fixed |
-| Broadcast on mainnet | **No-Go** | Boxes 1 to 4 below are open |
+| Broadcast on mainnet | **No-Go** | Boxes 1 to 6 below are yours and are open |
 
 Before the broadcast:
 
-- [ ] 1. External audit of the three contracts at the exact commit; fixes re-tested; fingerprints compared again.
-- [ ] 2. Owner is a Safe on Arc (2 of 3 or better), and it has sent one harmless transaction.
-- [ ] 3. `deploy/mainnet-config.json` filled with your owner, treasury, feeds (checked against Chainlink's directory), routers and escrow caps; cirBTC decided (O6).
-- [ ] 4. Flat keeper fee and minimum order decided (O3). Recommended: 0.02 USDC with a 5 USDC minimum.
-- [ ] 5. Dry run with your config passes and prints the fingerprints in section 7. (So far run with a throwaway owner only.)
-- [ ] 6. You have read the gas estimate, the bytecode diff and the test results, and you run the broadcast yourself. Deployer funded with 2 USDC.
+- [ ] 1. **External audit** of the three contracts at the exact commit; fixes re-tested; fingerprints compared again. None has been done.
+- [ ] 2. **Owner is a Safe on chain 5042** (2 of 3 or better), created at app.safe.global, and it has sent one harmless transaction. Safe's hosted app serves Arc (section 2).
+- [ ] 3. **`deploy/mainnet-config.json`** (it does not exist yet: copy `deploy/mainnet-config.example.json`) filled with your owner, treasury, feeds (checked against Chainlink's directory), routers and escrow caps; cirBTC decided (O6).
+- [ ] 4. **Keeper fee 0.02 USDC and minimum order 5 USDC** confirmed in that file (`keeperFlatFeeUnits: 20000`, `minOrderUsdc: "5"`). They are now the defaults of the example file and of the config reader.
+- [ ] 5. **Dry run** with your config passes and its three fingerprints match section 7. Run on 2026-12-24 with these defaults and a throwaway owner: they matched.
+- [ ] 6. You have read the gas estimate, the bytecode diff and the test results, you run the broadcast yourself, and the **deployer holds 2 USDC**.
 
-After the broadcast, before users:
-
-- [ ] 7. `apply-config.ts` after 48 h, then `verify.ts` passes.
-- [ ] 8. Sources verified on the explorer; pause and cancel rehearsed; a small smoke test (section 11).
-- [ ] 9. Alerts on. A paid RPC as `RPC_PRIMARY_URL_Arc` is recommended; it can be added at any time.
+After the broadcast, before users: section 11.
 
 ## 1. Gates
 
 | Gate | State |
 | --- | --- |
 | Contracts build, size limit | Pass. `ArcTradeOrders` 24,240 of 24,576 B |
-| `forge test` | Pass. 306 passed, 0 failed (plus 14 fork tests, skipped unless run through the fork script) |
+| `forge test` | Pass (run again 2026-12-24). 306 passed, 0 failed (plus 14 fork tests, skipped unless run through the fork script) |
 | Fuzz and stateful invariants | Pass (section 4) |
-| `bun test`, `bun run typecheck` | Pass. 1470 passed, 25 skipped (Redis and Postgres suites), 0 failed |
+| `bun test` | Pass (2026-12-24). 1498 passed, 25 skipped (Redis and Postgres suites), 0 failed, 88 files |
+| `bun run typecheck`, lint | Pass. Both TypeScript configs; oxlint without `--fix` (type-aware on `src` and `scripts`) reports nothing |
+| Production build (`vite build`) | Pass. Only chunk-size warnings (some chunks are over 500 kB) |
 | Fork end to end, live liquidity and feeds | Pass. 14 of 14 |
 | Deploy dry run against real Arc mainnet | Pass (read-only) |
 | Rehearsal: deploy, apply, verify on a local fork | Pass |
 | Slither 0.11.6 | Pass. 0 High, 0 Medium, 21 Low, 10 Informational. The 3 High and 7 Medium of the first run were reviewed, found safe and suppressed where they occur (section 5) |
 | **External audit** | **None** |
 | **Owner wallet** | **Your decision.** Use a multisig |
-| **Flat keeper fee** | **Your decision** (finding O3) |
+| Flat keeper fee and minimum order | Applied as defaults: 0.02 and 5 USDC (finding O3). **Confirm in your config** |
 | RPC from environment, with failover and an optional paid primary | Pass (2026-12-24, section 2) |
 | Fee change and pause rehearsed on a local fork | Pass (2026-12-24): 0.01 to 0.02 after the delay, back to 0.01 at once, pause and unpause |
-| Live app walkthrough | Done on Arc Testnet with a watch-only wallet: nothing that needs a signature was exercised (section 9) |
+| Live app walkthrough and testnet run | Watch-only walkthrough, then a signed Arc Testnet run on 2026-12-24: passed, with one behaviour to know (O17) (section 9) |
 
 ## 2. Architecture, trust boundaries, privileges
 
@@ -96,7 +94,8 @@ No contract is a proxy, so there is no upgrade path and no storage layout to kee
 
 - The constructor sets the owner of the order contract and of the bridge receiver. A wrong address cannot be corrected. Ownership can move later in two steps (`transferOwnership`, `acceptOwnership`).
 - **A Safe cannot use `/admin`.** Admin sign-in accepts single-key signatures only and the Contract tab sits behind it. A Safe sends calldata from its own interface; `deploy.ts` and `apply-config.ts` print it. The runbook (section 3) said to use the Contract tab; corrected, with the pause, unpause and disable calls.
-- Safe's canonical contracts (v1.3.0 and v1.4.1) are deployed on chain 5042 (code checked on-chain, and listed in `safe-deployments`). Whether your Safe web interface offers Arc was not checked.
+- Safe's canonical contracts (v1.3.0 and v1.4.1) are deployed on chain 5042 (code checked on-chain, and listed in `safe-deployments`).
+- **Safe's hosted web app (app.safe.global) supports Arc 5042** and Arc Testnet (checked 2026-12-24: Safe's chain list returns 5042 as "Arc" with a live transaction service, `https://api.safe.global/tx-service/arc`, and Transaction Builder lists Arc). No other interface or command-line tool is needed. Two limits there: sign through a browser extension wallet (it can hold a hardware wallet; the app's direct Ledger, Trezor and WalletConnect options are switched off for Arc), and there is no transaction simulation, so compare calldata with the script's output. No Safe was created or signed with from here: rehearse on Arc Testnet first. Steps: runbook section 3.
 - New guard: `deploy.ts --broadcast` refuses an owner that is not a Safe unless `MAINNET_ALLOW_NON_SAFE_OWNER=yes`.
 - When the deployer is not the owner, the deploy only deploys; the setup transactions (12 with the example values) are signed by the Safe.
 
@@ -207,7 +206,7 @@ Add 21,000 and the calldata cost for the transaction total. The stand-in token c
 
 ## 7. Cost, funding, bytecode
 
-Dry run against `https://rpc.mainnet.arc.io` on 2026-12-23 (no key, nothing sent):
+Dry run against `https://rpc.mainnet.arc.io`, first on 2026-12-23 and again on 2026-12-24 with the new defaults (no key, nothing sent):
 
 | | Gas |
 | --- | --- |
@@ -216,12 +215,12 @@ Dry run against `https://rpc.mainnet.arc.io` on 2026-12-23 (no key, nothing sent
 | `ArcBridgeReceiver` | 733,106 |
 | 12 owner transactions (allowance) | 2,400,000 |
 
-- At 25 gwei: **about 0.24 USDC, at most about 0.27 USDC** at the fee cap. An earlier run at 21.5 gwei gave 0.20 and 0.24. The dry run prints the figure for the moment you run it.
+- At 25 gwei: **about 0.24 USDC, at most about 0.27 USDC** at the fee cap (2026-12-24: 0.2368 and 0.2747). An earlier run at 21.5 gwei gave 0.20 and 0.24. The dry run prints the figure for the moment you run it.
 - Applying the queued settings 48 h later is 7 more small transactions.
 - `forge script` without `--broadcast` gave an independent upper figure: 9.1M gas (it adds 30%) at 50 gwei, 0.46 USDC.
 - **Fund the deployer with 2 USDC.** Fund the keeper and the relayer with a few USDC each, separately.
 
-The dry run used a throwaway owner and treasury (`.scratch/rehearsal-config.json`), so it proves the code and the feeds, not your values. Run it again with your `deploy/mainnet-config.json`.
+The dry run used a throwaway owner and treasury, so it proves the code and the feeds, not your values. Run it again with your `deploy/mainnet-config.json`.
 
 ### Code fingerprints
 
@@ -248,9 +247,9 @@ Execution gas measured on the fork, plus 21,000 and about 20,500 for a real Kybe
 
 - **0.01 USDC covers none of these. 0.02 covers all**, by about 27% at 25 gwei and 9% at 29; the heaviest fill breaks even at about 31.6 gwei.
 - Not covered by any fee: `activateStop` (about 0.0018 USDC), each `pokeTrailing` (about 0.0021, sent on every new high) and the relayer's gas for a gasless order (about 0.007).
-- A higher flat fee needs more slippage room on small market-triggered orders (stop, take-profit, trailing, OCO): at the default 0.5% slippage, an order below about 5 USDC cannot fill with 0.02, and below about 2.5 USDC with 0.01. **So with today's plan (1 USDC minimum) a 1 USDC stop at default slippage never fills, at either fee** (`test_Fee_FlatFeeOfOneCentBlocksASmallStop`, `test_Fee_FlatFeeOfTwoCentsBlocksASmallStop`). The order form warns about it.
-- Recommendation: flat fee 0.02 USDC, minimum order 5 USDC, `KEEPER_REQUIRE_PROFIT=false` (with `true`, a gas spike would stall fills). The 1 USDC minimum was your earlier choice; `setMinOrderQuote` changes it at once and it can be lowered again.
-- The dry run (`deploy.ts`) now warns about both, at the gas price of the moment you run it. Run on 2026-12-24 with the example values it warns: 0.01 is below the 0.0158 USDC heaviest fill, and stops under 2.5 USDC cannot fill.
+- A higher flat fee needs more slippage room on small market-triggered orders (stop, take-profit, trailing, OCO): at the default 0.5% slippage, an order below about 5 USDC cannot fill with 0.02, even when the swap costs nothing. With a 0.05% to 0.10% pool fee the real floor is about 5.7 to 6.7 USDC. The order form warns about it.
+- **Applied:** flat fee 0.02 USDC, minimum order 5 USDC, `KEEPER_REQUIRE_PROFIT=false` (with `true`, a gas spike would stall fills). `setMinOrderQuote` changes the minimum at once, in both directions. Arc Testnet keeps its own settings.
+- The dry run warns when the fee is below the heaviest fill or the minimum order cannot fill at default slippage. With these defaults it warned about neither.
 
 ### Changing the fee after the deploy
 
@@ -292,7 +291,7 @@ No redeploy and no rebuild.
 | --- | --- | --- | --- |
 | O1 | Medium, by design | Execution is permissionless, so whoever fills can take up to the order's slippage | Inherent to open keepers. Keep default slippage tight, or turn the keeper allowlist on |
 | O2 | Medium, trust | After the 48 h delay the owner can add a router and replace a feed, and together they could fill open orders at a bad price | The delay is the protection and cancel is never paused. Use a multisig and alert on `ConfigQueued` |
-| O3 | Medium, economic | A fill costs about 0.011 to 0.018 USDC of gas at 25 to 29 gwei; the planned flat keeper fee is 0.01 USDC | The keeper fills anyway (`KEEPER_REQUIRE_PROFIT=false`) and you pay the difference, or set 0.02 (section 7, "Keeper fee against gas") |
+| O3 | Low, economic | A fill costs about 0.011 to 0.018 USDC of gas at 25 to 29 gwei; the 0.02 USDC default covers it up to about 31.6 gwei | Above that the keeper still fills (`KEEPER_REQUIRE_PROFIT=false`) and you pay the difference, or raise the fee (48 h delay) |
 | O4 | Info | No partial fills, no maker or taker accounting | Not part of the design. Adding them is a new contract feature |
 | O5 | Low | No maximum order size | Set escrow caps for the launch |
 | O6 | Medium if listed | cirBTC has no feed of its own and is priced with BTC/USD. If cirBTC trades below BTC, a filler of a buy order can keep the difference | Consider not listing cirBTC for orders at launch, or give it a small cap |
@@ -306,8 +305,12 @@ No redeploy and no rebuild.
 | O14 | Info | The RPC proxy lets through a log range one block over the upstream limit | The upstream refuses it |
 | O15 | Info | A revoked or expired agent permission also blocks pausing or cancelling a strategy through the Agent | Orders can still be cancelled from the Orders tab |
 | O16 | Info | `ArcTradeOrders` has 336 B left | Any new feature there needs size work and a new review |
+| O17 | Low, by design | A limit, take-profit or stop-limit order fills only once the price has passed its limit by the fees, because the trader must net at least the limit price (`_swap`). At 5 USDC that is about 0.4% (flat fee) plus 0.10% plus the pool fee. Seen live: two 1.2 USDC testnet orders about 1% of fees from their limit did not fill until resized | Say so in the order form or help text. While such an order waits, the keeper counts each refused attempt as a failed execution (retry at most every 60 s) and the admin lists it under attention |
+| O18 | Info | "Connected, not traded" wallet counts and wallet types come from the app's own reports (rate limited to 20 a minute per client). Someone could inflate them | They are labelled in the admin. Trade counts and volume are read from the chain |
 
-## 9. Live app walkthrough
+## 9. Live checks
+
+### Watch-only walkthrough
 
 Run on 2026-12-23 in the built-in browser, on the audited code with a local api and Vite server, no `.env`, public Arc Testnet addresses, keeper off. The wallet was a watch-only test provider on a public test address that refuses every signature, so **nothing was signed or sent**.
 
@@ -330,6 +333,36 @@ Run on 2026-12-23 in the built-in browser, on the audited code with a local api 
 
 Also not exercised: gasless (no relayer key), passkey and WalletConnect (not configured), the Mainnet switch.
 
+### Signed testnet run (2026-12-24)
+
+This branch with its own api, keeper and indexer, order contract v4 `0xc4eeb5a8518f20fb90fa907971b382e55d1484b6` on Arc Testnet, test wallets derived from the testnet deployer key, an injected test wallet in headless Chrome for the app flows, and a primary RPC that answered every call with 429. The testnet USDC came from the project's own test wallets, so no faucet was needed. Scenario records: `docs/test-reports/e2e-mainnet-audit-2026-12-24.json` and `...-rerun.json`.
+
+| Flow | Result |
+| --- | --- |
+| Market buy and sell through the Trade page | Pass: quote with the platform fee, signed, balances changed on chain |
+| Limit sell, stop-limit | Pass on the rerun with 2.7 and 4.4 USDC orders. The first run failed with 1.2 USDC orders (O17) |
+| Stop-loss, take-profit, trailing stop, OCO, cancel with refund, expiry refund | Pass, filled by the keeper |
+| DCA: buy, pause, resume, cancel with refund | Pass |
+| Swap through the test router, below-minimum refusal, paged views, `executeMany` | Pass |
+| Strategy Builder: proposals in three languages, templates, blockers, activation, pause, cancel and refund | Pass, signed on testnet |
+| Admin: order types, DCA, swaps, wallet pages, user list | Pass. (One check of the first run failed only because it expected "Stop-loss" where the screen says "Stop loss") |
+| Admin: passkey counting, Strategies panel, read-only contract view, 390 and 360 px | Pass. The passkey users were simulated with connection reports |
+| RPC failover | Pass. The refusing primary was asked 96 and then 23 times; quotes, reads, fills and the app carried on through the public endpoints |
+
+### Admin panel: wallet counting and Strategy Builder data (2026-12-24)
+
+| # | Severity | Finding | State |
+| --- | --- | --- | --- |
+| A1 | Medium | A passkey wallet's market swaps were never indexed: a smart account's swap reaches the chain as a bundle sent to the EntryPoint, which was refused as not a swap. A passkey user who only swapped was missing from users, volume and statistics, and a bundle of two wallets could store only one row | Fixed. Each user operation is read on its own logs; swaps are keyed by chain, transaction and owner (schema 9) |
+| A2 | Low | The admin could not tell passkey wallets from browser wallets, and the connection reports were pruned after 30 days | Fixed. One row per address is kept (schema 10); Users has a by-type table and filter; every wallet is counted once |
+| A3 | Low | A failed passkey operation could read as a success in the app | Fixed: `userOpTransaction` throws |
+| A4 | Feature | Strategy Builder data was not in the admin | Added: a Strategies tab (status, template, source and wallet type, strategies, execution history, wallet per strategy; typed names are never shown) |
+| A5 | Low | A wallet that is not the owner saw no contract settings in the admin | Fixed: read only, with a line saying a Safe signs from its own app |
+| A6 | Low | The admin header scrolled sideways on a phone | Fixed (checked at 390 and 360 px) |
+| A7 | Low | A public testnet node that had pruned history kept the indexer stuck | Fixed: that endpoint is skipped for that read |
+
+**Deploy note:** the two schema steps run by themselves when the new version starts (`bun scripts/migrate-db.ts` also runs or checks them). Passkey swaps made before this version were never stored and are not back-filled.
+
 ### Fixed during the walkthrough
 
 | # | Severity | Finding | Commit |
@@ -345,6 +378,7 @@ Also not exercised: gasless (no relayer key), passkey and WalletConnect (not con
 
 - **Add a paid RPC endpoint.** The public Arc endpoints throttled this one machine within minutes, and reads then failed for both the app and the indexer. Set `RPC_PRIMARY_URL_Arc` (section 2).
 - Testnet only: the test swap router reports any RPC error as "No route has liquidity" (`server/gateway/testrouter.ts`).
+- On the development machine, `.env` still points `VITE_ORDERS_ADDRESS_ARC_TESTNET` at the old v2 test contract; the current one is v4 (above). Not changed: it is your file.
 - The confirm dialog is confined to the trade card and does not cover the page. Fixing it changes the live layout, so it is left to you.
 - Settings > About points to "the risk notice in the footer", and app screens have no footer.
 - The WebM films need rebuilding in limited colour range; the brand kit still offers them for download.
@@ -382,15 +416,20 @@ bun run scripts/mainnet/apply-config.ts
 
 ## 11. After the deploy
 
-- [ ] `bun run scripts/mainnet/verify.ts` passes: code, owner, treasury, fees, limits, feeds, routers, caps, and nothing allowed that the config does not name.
-- [ ] Verify all three sources on `https://explorer.arc.io`. The explorer sits behind a browser check, so do it in the browser with standard JSON input: `forge verify-contract --chain 5042 --show-standard-json-input <address> contracts/ArcTradeOrders.sol:ArcTradeOrders > orders.json` (same for the other two).
-- [ ] Ownership: the owner is set at construction, so there is nothing to hand over. Send one harmless transaction from the Safe, for example `setMinOrderQuote` with the current value, and give the signers the emergency calls in the runbook (section 3).
-- [ ] Circuit breaker: with one small open order, the owner pauses; creating a new order must fail; cancel must succeed; unpause.
-- [ ] `bun run scripts/coolify/preflight.ts deploy/coolify/production.env`.
-- [ ] Smoke test with tiny amounts: market buy and sell, one limit order that fills, one cancel, one DCA buy, one bridge deposit.
-- [ ] Monitoring: `ALERT_WEBHOOK_URL` set; keeper and relayer balances; indexer lag; alerts on `ConfigQueued`, `ParamQueued`, `OwnershipTransferStarted`, `TreasurySet`, `Paused`.
-- [ ] Verify again after every owner change.
-- [ ] Incident plan: pause, tell users to cancel, there is no upgrade path.
+No step below needs a new contract.
+
+1. **Save the output of the broadcast:** the three addresses, the deployment transaction, the five environment lines, and the calldata for the Safe.
+2. **Safe transactions.** Send the printed setup calls from the Safe (Transaction Builder, value 0). Queued settings start their 48 h here.
+3. **Server settings.** Write them with `bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key`, paste the five lines, set `PLATFORM_ADMIN_ADDRESSES` (single-key wallets; a Safe cannot sign in) and `ALLOWED_ORIGINS`. Fund the keeper and the relayer with a few USDC each.
+4. `bun run scripts/coolify/preflight.ts deploy/coolify/production.env`, then start the stack.
+5. **After 48 h:** `bun run scripts/mainnet/apply-config.ts`, send what it prints from the Safe (within 14 days), then `bun run scripts/mainnet/verify.ts` must pass: code, owner, treasury, fees (0.02 USDC flat), minimum order (5 USDC), limits, feeds, routers, caps.
+6. **Verify the three sources** on `https://explorer.arc.io` in the browser, with standard JSON input: `forge verify-contract --chain 5042 --show-standard-json-input <address> contracts/ArcTradeOrders.sol:ArcTradeOrders > orders.json` (same for the other two).
+7. **Circuit breaker rehearsal:** with one small open order, the Safe pauses; creating an order must fail; cancel must succeed; unpause.
+8. **Smoke test** with small amounts: market buy and sell, one limit order that fills, one cancel, one DCA buy, one bridge deposit, one passkey sign-up and swap (then check it appears under Admin, Users).
+9. **Monitoring:** `ALERT_WEBHOOK_URL` set; keeper and relayer balances; indexer lag; alerts on `ConfigQueued`, `ParamQueued`, `OwnershipTransferStarted`, `TreasurySet`, `Paused`. Verify again after every owner change.
+10. **Alchemy Pay As You Go, whenever you want it:** set `RPC_PRIMARY_URL_Arc=<your https endpoint>` in the server environment (never in a `VITE_` setting) and recreate `api`, `keeper-mainnet` and `indexer-mainnet`. No redeploy of any contract and no rebuild of any image. The public endpoints stay as fallbacks. Check Admin, System for errors afterwards.
+
+**Incident plan:** pause, tell users to cancel. There is no upgrade path.
 
 ## 12. Not exercised
 
@@ -398,6 +437,7 @@ bun run scripts/mainnet/apply-config.ts
 - The real USDC contract under a test (stand-in on the fork).
 - 0x with a live API key.
 - A real CCTP attestation and mint on mainnet.
-- The Circle passkey wallet with a working Client Key and domain.
+- The Circle passkey wallet with a working Client Key and domain. The passkey counting was proven with tests that build real EntryPoint bundles and with simulated connection reports, not with a real passkey transaction.
+- A Safe: none was created or signed with.
 - The production Docker stack and load test in this pass.
-- Any signed transaction from the web app (section 9).
+- A browser-extension or WalletConnect wallet in the web app: the signed testnet flows used an injected test wallet.
