@@ -636,7 +636,7 @@ export function useAgentEngine(network: NetworkConfig) {
     [q, address, slippageBps, expiryDays, resolveToken, resolveAmount, balanceOf, ordersReady, gaslessCovers, callOrders, protocolNow, client, network.ordersAddress, network.chainId, planSwap, account.orders],
   )
 
-  const buildPlan = useCallback(
+  const planFor = useCallback(
     async (intent: Intent): Promise<PlanResult> => {
       // These pick from your orders and plans: before they are read, "not found" or "nothing to cancel" would be a guess.
       const picksFromAccount = intent.kind === 'cancel_order' || intent.kind === 'manage_dca' || intent.kind === 'cancel_all' || intent.kind === 'reduce'
@@ -673,8 +673,21 @@ export function useAgentEngine(network: NetworkConfig) {
     [planSwap, planOrder, planDca, planManage, planCancelAll, strategyDeps, address, account.loading],
   )
 
+  /** A read that throws (a rate-limited RPC, an unreachable price service) must end in a reply, never in silence. */
+  const buildPlan = useCallback(
+    async (intent: Intent): Promise<PlanResult> => {
+      try {
+        return await planFor(intent)
+      } catch (e) {
+        console.error(e)
+        return fail(tr('en', 'readFailed'))
+      }
+    },
+    [planFor],
+  )
+
   /** Read-only commands: answered at once, nothing to confirm. */
-  const answer = useCallback(
+  const answerFor = useCallback(
     async (intent: Intent, lang: Lang = 'en'): Promise<Answer> => {
       if (intent.kind === 'help') return { lines: HELP_LINES, text: 'Here is what I understand. I always read an action back and wait for your yes before anything is sent.' }
       // Everything below that reads your account must not answer "0" or "none" for something not read yet.
@@ -898,13 +911,25 @@ export function useAgentEngine(network: NetworkConfig) {
     [address, account, q, network, tokens, client, resolveToken, resolveAmount, slippageBps, health.data, qc],
   )
 
+  const answer = useCallback(
+    async (intent: Intent, lang: Lang = 'en'): Promise<Answer> => {
+      try {
+        return await answerFor(intent, lang)
+      } catch (e) {
+        console.error(e)
+        return { lines: [], text: tr(lang, 'readFailed') }
+      }
+    },
+    [answerFor],
+  )
+
   /** The contract's oracle price of a token in quote units, read now, or null when it has no feed or cannot be read. Used to fix a strategy's levels. */
   const oraclePrice = useCallback(
     async (symbol: string): Promise<number | null> => {
       const r = resolveToken(symbol)
       if ('error' in r) return null
-      const ready = await ordersReady(r.token)
-      return 'error' in ready ? null : Number(formatUnits(ready.price18, 18))
+      const ready = await ordersReady(r.token).catch(() => null)
+      return !ready || 'error' in ready ? null : Number(formatUnits(ready.price18, 18))
     },
     [resolveToken, ordersReady],
   )
