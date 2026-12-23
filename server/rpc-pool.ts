@@ -70,6 +70,9 @@ export interface RpcPool {
 // The last two are Alchemy's free tier: "Under the Free tier plan, you can make eth_getLogs requests with up to a 10 block range.
 // ... Upgrade to PAYG for expanded block range."
 const PLAN_LIMIT_TEXT = /free (tier )?plan|upgrade (your )?plan|upgrade to payg|plan limit|not supported on (the )?(free|current|your) (plan|tier)|with up to a \d+ block range/i
+// A node that keeps only recent blocks answers an old log or state read with an error of its own ("pruned history unavailable:
+// requested 72070054, earliest available 78500000"). Another endpoint has the history, so this one is skipped for that method too.
+const PRUNED_TEXT = /pruned history|history (has been |was )?pruned|missing trie node/i
 const SKIP_METHOD_MS = 10 * 60_000
 const RATE_LIMIT_TEXT = /rate limit|exceeds defined limit|too many requests|limit exceeded|compute units/i
 
@@ -79,10 +82,10 @@ interface RpcErr {
   data?: unknown
 }
 
-/** True when the endpoint's plan, not the request, is the reason for the refusal. */
+/** True when what this endpoint offers (its plan, or how much history it keeps), not the request, is the reason for the refusal. */
 export function isPlanLimit(err: RpcErr | null): boolean {
   if (!err) return false
-  return err.code === 35 || PLAN_LIMIT_TEXT.test(err.message ?? '')
+  return err.code === 35 || PLAN_LIMIT_TEXT.test(err.message ?? '') || PRUNED_TEXT.test(err.message ?? '')
 }
 
 /** True for a refusal that another endpoint, or the same one a little later, may answer. */

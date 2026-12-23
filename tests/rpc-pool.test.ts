@@ -198,6 +198,16 @@ describe('rpc pool: a provider plan limit', () => {
     await expect(pool.request({ method: 'eth_getLogs', params: [{ address: '0x1' }] })).rejects.toMatchObject({ code: 35 })
   })
 
+  test('a node that has pruned the history asked for is skipped for that read, and another one answers', async () => {
+    const pruned = { body: { jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'pruned history unavailable: requested 72070054, earliest available 78500000' } } }
+    const n = net({ [A]: () => pruned, [B]: () => ok(B) })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn, start: 0 })
+    expect(await pool.request({ method: 'eth_getLogs', params: [{ address: '0x1' }] })).toBe(B)
+    await pool.request({ method: 'eth_getLogs', params: [{ address: '0x2' }] })
+    expect(n.calls).toEqual([A, B, B])
+    expect(pool.stats().endpoints[0].resting).toBe(false)
+  })
+
   test('a revert whose text happens to mention a tier is not mistaken for a plan limit', async () => {
     const n = net({ [A]: () => ({ body: { jsonrpc: '2.0', id: 1, error: { code: 3, message: 'execution reverted: InsufficientOutput' } } }), [B]: () => ok(B) })
     const pool = createRpcPool([A, B], { fetchFn: n.fetchFn })
