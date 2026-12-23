@@ -30,10 +30,15 @@ describe('the mainnet configuration', () => {
   test('filled in, it is accepted, with the defaults the runbook recommends', () => {
     const r = parseConfig(filled())
     expect(r.errors).toEqual([])
-    expect(r.config).toMatchObject({ owner: A, treasury: B, configDelaySeconds: 172_800, protocolFeeBps: 10, keeperFeeBps: 0, keeperFlatFeeUnits: 10_000, minOrderUsdc: '1', bridgeFeeBps: 0 })
+    expect(r.config).toMatchObject({ owner: A, treasury: B, configDelaySeconds: 172_800, protocolFeeBps: 10, keeperFeeBps: 0, keeperFlatFeeUnits: 20_000, minOrderUsdc: '5', bridgeFeeBps: 0 })
     expect(r.config?.tokens).toHaveLength(1)
     expect(r.config?.swapTargets).toHaveLength(2)
     expect(r.warnings).toEqual([])
+  })
+
+  test('the launch defaults are the same with and without the values in the file: 0.02 USDC fee, 5 USDC smallest order', () => {
+    const r = parseConfig(filled({ keeperFlatFeeUnits: undefined, minOrderUsdc: undefined }))
+    expect(r.config).toMatchObject({ keeperFlatFeeUnits: 20_000, minOrderUsdc: '5' })
   })
 
   test('every value is held to the ceiling compiled into the contracts, so a typo is caught before a transaction is paid for', () => {
@@ -99,8 +104,8 @@ describe("the owner's transactions after a deploy", () => {
     expect(list.filter((c) => c[0] === 'queueTokenConfig')).toHaveLength(2)
     expect(list[0]).toEqual(['queueTokenConfig', USDC, '0x3333333333333333333333333333333333333333', 90_000])
     expect(list.filter((c) => c[0] === 'queueSwapTarget')).toHaveLength(2)
-    expect(named(config(), 'queueParam')).toEqual([['queueParam', 2, 10n], ['queueParam', 4, 10_000n]])
-    expect(named(config(), 'setMinOrderQuote')).toEqual([['setMinOrderQuote', 1_000_000n]])
+    expect(named(config(), 'queueParam')).toEqual([['queueParam', 2, 10n], ['queueParam', 4, 20_000n]])
+    expect(named(config(), 'setMinOrderQuote')).toEqual([['setMinOrderQuote', 5_000_000n]])
     expect(named(config(), 'setEscrowCap')).toEqual([])
   })
 

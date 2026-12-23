@@ -10,7 +10,7 @@
  * Env: MAINNET_RPC_URL (optional, see ./rpc.ts), MAINNET_CONFIG_FILE, MAINNET_OUT_FILE (as in deploy.ts).
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { createPublicClient, erc20Abi, parseAbi, parseUnits, type Address, type Hex, type PublicClient } from 'viem'
+import { createPublicClient, erc20Abi, parseAbi, parseUnits, type Abi, type Address, type Hex, type PublicClient } from 'viem'
 import { arc } from 'viem/chains'
 import { ARC_CCTP } from '../../src/trading/cctp'
 import { ordersAbi } from '../../src/trading/ordersAbi'
@@ -62,7 +62,9 @@ for (const [name, address] of [['ArcForwarder', rec.forwarder.address], ['ArcTra
 }
 
 const orders = rec.orders.address
-const read = <T>(functionName: string, args: unknown[] = []) => client.readContract({ address: orders, abi: ordersAbi, functionName, args } as never) as Promise<T>
+// Read by name: viem cannot type a generic helper over the full ABI.
+const looseAbi: Abi = ordersAbi
+const read = <T>(functionName: string, args: unknown[] = []) => client.readContract({ address: orders, abi: looseAbi, functionName, args }) as Promise<T>
 
 console.log('\nOrder contract: ownership and settings')
 expect('owner', await read('owner'), cfg.owner)

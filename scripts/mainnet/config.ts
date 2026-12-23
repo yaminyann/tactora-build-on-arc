@@ -22,7 +22,7 @@ export interface MainnetConfig {
   configDelaySeconds: number
   protocolFeeBps: number
   keeperFeeBps: number
-  /** USDC units (6 decimals). 10000 = 0.01 USDC. */
+  /** USDC units (6 decimals). 20000 = 0.02 USDC. */
   keeperFlatFeeUnits: number
   minOrderUsdc: string
   bridgeFeeBps: number
@@ -42,6 +42,10 @@ const PLACEHOLDER = /^(FILL|CHANGE|0x\.\.\.|<)/i
 
 /** The Arc feeds beat once a day at least, so an hour of grace is enough; a longer window lets an old price trigger orders. */
 export const DEFAULT_STALENESS = 90_000
+/** 0.02 USDC: more than the gas of a KyberSwap fill on Arc (about 0.011 to 0.018 USDC at 25 to 29 gwei). */
+export const DEFAULT_KEEPER_FLAT_FEE_UNITS = 20_000
+/** The smallest stop or take-profit that can fill at the default 0.5% slippage with that fee, before any swap cost. */
+export const DEFAULT_MIN_ORDER_USDC = '5'
 
 export function parseConfig(raw: unknown): { config: MainnetConfig | null; errors: string[]; warnings: string[] } {
   const errors: string[] = []
@@ -70,15 +74,15 @@ export function parseConfig(raw: unknown): { config: MainnetConfig | null; error
   if (configDelaySeconds < 48 * 3600 && !errors.some((e) => e.startsWith('configDelaySeconds'))) warnings.push('configDelaySeconds is under 48 hours: the runbook recommends 172800 (48 h) or more on mainnet')
   const protocolFeeBps = int('protocolFeeBps', o.protocolFeeBps, 0, LIMITS.protocolFeeBps, 10)
   const keeperFeeBps = int('keeperFeeBps', o.keeperFeeBps, 0, LIMITS.keeperFeeBps, 0)
-  const keeperFlatFeeUnits = int('keeperFlatFeeUnits', o.keeperFlatFeeUnits, 0, LIMITS.keeperFlatFeeUnits, 10_000)
+  const keeperFlatFeeUnits = int('keeperFlatFeeUnits', o.keeperFlatFeeUnits, 0, LIMITS.keeperFlatFeeUnits, DEFAULT_KEEPER_FLAT_FEE_UNITS)
   const bridgeFeeBps = int('bridgeFeeBps', o.bridgeFeeBps, 0, LIMITS.bridgeFeeBps, 0)
-  const minOrderUsdc = typeof o.minOrderUsdc === 'string' || typeof o.minOrderUsdc === 'number' ? String(o.minOrderUsdc) : '1'
+  const minOrderUsdc = typeof o.minOrderUsdc === 'string' || typeof o.minOrderUsdc === 'number' ? String(o.minOrderUsdc) : DEFAULT_MIN_ORDER_USDC
   if (!/^[0-9]+(\.[0-9]{1,6})?$/.test(minOrderUsdc)) errors.push(`minOrderUsdc must be a USDC amount such as 1 or 0.5 (got ${minOrderUsdc})`)
   else if (parseUnits(minOrderUsdc, 6) > 10_000n * 10n ** 6n) errors.push('minOrderUsdc is above the contract maximum of 10000')
   const usdcFeed = addr('usdcFeed', o.usdcFeed)
   const usdcMaxStalenessSeconds = int('usdcMaxStalenessSeconds', o.usdcMaxStalenessSeconds, LIMITS.minStaleness, LIMITS.maxStaleness, DEFAULT_STALENESS)
   const cap = (name: string, v: unknown): string => {
-    const s = v === undefined ? '0' : String(v)
+    const s = v === undefined ? '0' : typeof v === 'string' || typeof v === 'number' ? String(v) : JSON.stringify(v)
     if (!/^[0-9]+(\.[0-9]{1,8})?$/.test(s)) errors.push(`${name} must be an amount in whole tokens, or 0 for no limit (got ${s})`)
     return s
   }
