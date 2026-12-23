@@ -172,6 +172,7 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
         step={flow.step}
         phase={flow.phase}
         confirmLabel="Swap"
+        blocked={q ? undefined : 'The quote is no longer available, so nothing can be sent. Wait for a new quote, or close this.'}
         onConfirm={() => void execute()}
       />
     </div>
