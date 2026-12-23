@@ -638,6 +638,9 @@ export function useAgentEngine(network: NetworkConfig) {
 
   const buildPlan = useCallback(
     async (intent: Intent): Promise<PlanResult> => {
+      // These pick from your orders and plans: before they are read, "not found" or "nothing to cancel" would be a guess.
+      const picksFromAccount = intent.kind === 'cancel_order' || intent.kind === 'manage_dca' || intent.kind === 'cancel_all' || intent.kind === 'reduce'
+      if (picksFromAccount && address && account.loading) return fail(tr('en', 'stillReading'))
       switch (intent.kind) {
         case 'swap':
           return planSwap(intent.side, intent.token, intent.amount)
@@ -667,13 +670,16 @@ export function useAgentEngine(network: NetworkConfig) {
           return fail('That is not an action.')
       }
     },
-    [planSwap, planOrder, planDca, planManage, planCancelAll, strategyDeps],
+    [planSwap, planOrder, planDca, planManage, planCancelAll, strategyDeps, address, account.loading],
   )
 
   /** Read-only commands: answered at once, nothing to confirm. */
   const answer = useCallback(
     async (intent: Intent, lang: Lang = 'en'): Promise<Answer> => {
       if (intent.kind === 'help') return { lines: HELP_LINES, text: 'Here is what I understand. I always read an action back and wait for your yes before anything is sent.' }
+      // Everything below that reads your account must not answer "0" or "none" for something not read yet.
+      const readsAccount = ['balance', 'orders', 'order_info', 'why', 'holding', 'dcas', 'allocation'].includes(intent.kind)
+      if (readsAccount && address && account.loading) return { lines: [], text: tr(lang, 'stillReading') }
       if (intent.kind === 'balance') {
         if (!address) return { lines: [], text: tr(lang, 'connectBalance') }
         const lines: [string, string][] = [[tr(lang, 'accountValue'), `${formatToken(account.total, q.decimals, 2)} ${q.symbol}`], [tr(lang, 'available'), `${formatToken(account.available, q.decimals, 2)} ${q.symbol}`], [tr(lang, 'inOrders'), `${formatToken(account.locked, q.decimals, 2)} ${q.symbol}`]]

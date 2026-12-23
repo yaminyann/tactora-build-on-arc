@@ -143,6 +143,12 @@ describe('suggestions', () => {
     expect(b.suggestions).toHaveLength(0)
     expect(b.text).toMatch(/no USDC/)
   })
+  test('before the chain has answered it does not call the account empty', () => {
+    const s = buildSuggestions({ ...base, holdings: [], freeQuote: 0, unread: true })
+    expect(s.suggestions).toHaveLength(0)
+    expect(s.text).toMatch(/not been able to read/)
+    expect(s.text).not.toMatch(/no USDC/)
+  })
   test('prices keep sensible digits', () => {
     expect(fmtPrice(85500.4)).toBe('85500')
     expect(fmtPrice(2.4567)).toBe('2.46')

@@ -334,6 +334,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       tokens: tokens.map((t) => ({ symbol: t.symbol, name: t.name })),
       quote: q.symbol,
       connected: account.connected,
+      unread: account.loading,
       holdings,
       prices,
       freeQuote: quoteRow ? Number(formatUnits(quoteRow.available, q.decimals)) : 0,
@@ -753,7 +754,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         if (!intent && modelOn) {
           setThinking(true)
           try {
-            const out = await askAgentModelStream(shown, marketTokens.map((t) => t.symbol), chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token(), account: buildAccountSnapshot(shareAccount, chatCtx.connected, chatCtx, openOrderCount, lastCommand.current) }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)))
+            const out = await askAgentModelStream(shown, marketTokens.map((t) => t.symbol), chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token(), account: buildAccountSnapshot(shareAccount, chatCtx.connected && !chatCtx.unread, chatCtx, openOrderCount, lastCommand.current) }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)))
             const p = out.command ? parseCommand(out.command) : null
             const chips: Chip[] = out.suggestions.length ? out.suggestions : chipsAfter('idle', lang)
             if (p?.ok && out.command) {

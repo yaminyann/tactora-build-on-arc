@@ -17,6 +17,7 @@ export interface BalanceRow {
 
 export interface AccountSummary {
   connected: boolean
+  /** True until the chain has answered (also while a first read keeps failing). No figure here means anything before that. */
   loading: boolean
   rows: BalanceRow[]
   /** Quote units. Balances plus escrow, priced where an oracle exists. */
@@ -83,9 +84,12 @@ export function useAccountSummary(network: NetworkConfig): AccountSummary {
     if (t && o?.status === 'ok') unrealized += unrealizedQuote(p, o.price18, t.decimals, q.decimals)
   }
 
+  // Unknown is not zero. Escrow is part of the totals, so orders and DCA plans count too where there is an order contract.
+  const unread = balances.data === undefined || (Boolean(network.ordersAddress) && (orders.data === undefined || dcas.data === undefined))
+
   return {
     connected: Boolean(address),
-    loading: Boolean(address) && balances.isLoading,
+    loading: Boolean(address) && unread,
     rows,
     total,
     available: balances.data?.[q.address.toLowerCase()] ?? 0n,

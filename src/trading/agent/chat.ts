@@ -39,6 +39,8 @@ export interface ChatContext {
   /** Tokens that already have an open stop-loss, OCO, trailing or stop-limit order. */
   protectedSymbols: string[]
   activeDca: number
+  /** The chain has not answered yet, so the holdings and balances above are not facts. */
+  unread?: boolean
 }
 
 export interface Suggestion {
@@ -376,6 +378,7 @@ export function buildSuggestions(ctx: ChatContext): { text: string; suggestions:
       ],
     }
   }
+  if (ctx.unread) return { text: 'I have not been able to read your account from the chain yet, so I cannot base ideas on it. Ask again in a moment.', suggestions: [] }
   const out: Suggestion[] = []
   const priced = ctx.holdings.filter((h) => h.price !== null && h.amount * (h.price ?? 0) >= 1)
   for (const h of priced) {
