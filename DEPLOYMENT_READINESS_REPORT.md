@@ -1,6 +1,6 @@
 # Deployment readiness report: Tactora on Arc mainnet
 
-Date: 2026-12-23. Branch: `audit/mainnet-readiness` (cut from `origin/main` at `dc3b512`). Contract and deploy-kit code as of commit `09fbd4a`.
+Date: 2026-12-23. Branch: `audit/mainnet-readiness` (cut from `origin/main` at `dc3b512`). Contract and deploy-kit code as of commit `09fbd4a`; the app fixes from the live walkthrough came after it and change no contract.
 
 This is an internal review done by the agent that also made the fixes. It is **not an external audit**.
 
@@ -13,7 +13,7 @@ This is an internal review done by the agent that also made the fixes. It is **n
 | Contracts build, size limit | Pass. `ArcTradeOrders` 24,240 of 24,576 B |
 | `forge test` | Pass. 304 passed, 0 failed (plus 14 fork tests, skipped unless run through the fork script) |
 | Fuzz and stateful invariants | Pass (section 4) |
-| `bun test`, `bun run typecheck` | Pass. 1460 passed, 25 skipped (Redis and Postgres suites), 0 failed |
+| `bun test`, `bun run typecheck` | Pass. 1461 passed, 25 skipped (Redis and Postgres suites), 0 failed |
 | Fork end to end, live liquidity and feeds | Pass. 14 of 14 |
 | Deploy dry run against real Arc mainnet | Pass (read-only) |
 | Rehearsal: deploy, apply, verify on a local fork | Pass |
@@ -21,7 +21,7 @@ This is an internal review done by the agent that also made the fixes. It is **n
 | **External audit** | **None** |
 | **Owner wallet** | **Your decision.** Use a multisig |
 | **Flat keeper fee** | **Your decision** (finding O3) |
-| Live app walkthrough | Section 9 |
+| Live app walkthrough | Done on Arc Testnet with a watch-only wallet: nothing that needs a signature was exercised (section 9) |
 
 ## 2. Architecture, trust boundaries, privileges
 
@@ -194,7 +194,45 @@ The source changes behind the difference: `git diff origin/main -- contracts/Arc
 
 ## 9. Live app walkthrough
 
-Not run yet.
+Run on 2026-12-23 in the built-in browser, on the audited code with a local api and Vite server, no `.env`, public Arc Testnet addresses, keeper off. The wallet was a watch-only test provider on a public test address that refuses every signature, so **nothing was signed or sent**.
+
+### Feature by feature
+
+| Feature | What worked | What failed or was not exercised |
+| --- | --- | --- |
+| Home | Sections, live prices, the prompt reads a plain sentence as the right order, brand films (after the fix below) | |
+| Markets | 37 markets, trending, movers, ticker, pagination, "Mainnet data" marks | |
+| Trade | Chart and timeframes; market buy quote and confirm dialog; limit form, fee warning, review and confirm (refused signature handled); stop, take-profit, stop-limit, trailing, OCO and DCA forms with their guards | No order was signed or filled. OCO review needs tBTC the wallet does not hold |
+| Dashboard | Balances, value tiles, tabs with empty states | History could not be checked: the indexer was rate limited |
+| Agent chat | Balance, open orders, permission grant and revoke, market-buy card with fee breakdown, below-minimum refusal | OCO and DCA cards not seen: the RPC was rate limiting. Voice and the chat model are not configured |
+| Strategy Builder | Template, plain-words summary, preview, blockers, Activate off while blocked | Activation (needs funds and a signature) |
+| Strategy History | Empty state and filters | Saving to the database (needs a sign-in signature) |
+| Bridge | Both directions, live fee lines, button off with no balance | Burn, attestation, mint |
+| Settings | Sections, light and dark theme, About | |
+| Admin | Sign-in card for a connected wallet | The panel (needs an admin signature) |
+| Docs, API reference, SDK, changelog, announcements, brand kit | Render with their honesty labels; no broken images | The brand kit ZIP is built only in the Docker image |
+| Phone width (375 px) | Eight pages with no sideways scroll, bottom bar, More sheet | |
+
+Also not exercised: gasless (no relayer key), passkey and WalletConnect (not configured), the Mainnet switch.
+
+### Fixed during the walkthrough
+
+| # | Severity | Finding | Commit |
+| --- | --- | --- | --- |
+| W1 | Medium | Confirm on a market swap did nothing, silently, once the quote had gone | `49cb4fd` |
+| W2 | Medium | Before the chain had answered, the Agent reported 0 USDC and no orders as facts | `c058909` |
+| W3 | Medium | A failed request read as zero balances, and orders and DCA plans vanished from the list | `d88b5ca`, `c911e9d` |
+| W4 | Medium | An Agent command got no reply at all when a read failed | `3308d8e` |
+| W5 | Low | All four brand films stood still (the WebM files do not decode in Chrome on Windows) | `4c55953` |
+| W6 | Low | Settings said a connected wallet opens Trade (it opens Markets); two docs said `/admin` redirects a non-admin | `90c8814`, `92ea3f9` |
+
+### Found and not fixed
+
+- **Set private RPC endpoints before launch.** The public Arc endpoints throttled this one machine within minutes, and reads then failed for both the app and the indexer. `deploy/coolify/production.env.example` lists only public ones (`RPC_URL_Arc`, `VITE_RPC_URL_ARC`).
+- Testnet only: the test swap router reports any RPC error as "No route has liquidity" (`server/gateway/testrouter.ts`).
+- The confirm dialog is confined to the trade card and does not cover the page. Fixing it changes the live layout, so it is left to you.
+- Settings > About points to "the risk notice in the footer", and app screens have no footer.
+- The WebM films need rebuilding in limited colour range; the brand kit still offers them for download.
 
 ## 10. The broadcast, gated
 
@@ -245,3 +283,4 @@ bun run scripts/mainnet/apply-config.ts
 - A real CCTP attestation and mint on mainnet.
 - The Circle passkey wallet with a working Client Key and domain.
 - The production Docker stack and load test in this pass.
+- Any signed transaction from the web app (section 9).
