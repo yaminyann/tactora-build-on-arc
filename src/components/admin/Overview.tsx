@@ -35,7 +35,7 @@ function BusinessRow({ token, network, go }: { token: string; network: NetworkKe
   return (
     <Card title="Business" hint="Users and money on the selected network. Open a tile for the detail." className="p-3 sm:p-4">
       <StatGrid cols={6}>
-        {tile('users', <Stat label="Users" value={s ? fmtNum(s.users.total, 0) : '-'} sub={s ? `${s.users.active7d} active, ${s.users.new7d} new this week` : 'loading'} />)}
+        {tile('users', <Stat label="Users" value={s ? fmtNum(s.users.total, 0) : '-'} sub={d ? `${d.wallets.byKind.passkey.all} passkey, ${d.wallets.connectedOnly} not traded yet` : 'loading'} />)}
         {tile('stats', <Stat label="Volume" value={s ? usd(s.volumeUnits.total) : '-'} sub="USDC leg of all trades" />)}
         {tile('stats', <Stat label="Orders open" value={s ? fmtNum(s.orders.open, 0) : '-'} sub={s ? `${s.orders.filled} filled` : 'loading'} />)}
         {tile('stats', <Stat label="DCA active" value={s ? fmtNum(s.dca.active, 0) : '-'} sub={s ? `${s.dca.runs} buys so far` : 'loading'} />)}

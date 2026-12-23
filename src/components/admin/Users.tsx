@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, ExternalLink } from 'lucide-react'
 import { buildAddressExplorerUrl, buildTxExplorerUrl } from '@/onchain-facts'
-import { ago, useAdminGet, type UserDetailDto, type UserRowDto, type UsersPageDto } from '@/trading/adminApi'
+import { ago, useAdminGet, WALLET_LABEL, type ListedUserDto, type UserDetailDto, type UsersPageDto, type WalletKindDto } from '@/trading/adminApi'
 import { ACTIVITY_PAGE_SIZE, activityTable, useActivity } from '@/trading/activity'
 import { fmtDateTime, fmtNum, fmtUsd, shortAddr } from '@/trading/format'
 import type { NetworkConfig } from '@/trading/networks'
@@ -12,7 +12,8 @@ import { useTokenList } from '@/trading/tokens'
 import type { Address } from 'viem'
 import { Notice, Skeleton } from '../ui'
 import { adminPath } from './route'
-import { Card, errText, Fact, PagedTable, SearchBox, Select, Stat, StatGrid, type Column } from './ui'
+import { WalletStrategies } from './Strategies'
+import { Card, errText, Fact, PagedTable, Pill, SearchBox, Select, Stat, StatGrid, type Column } from './ui'
 
 const usd = (units: string) => fmtUsd(unitsToNumber(units), 2)
 
@@ -25,6 +26,9 @@ const SORTS = [
 ] as const
 type Sort = (typeof SORTS)[number]['id']
 
+const KINDS = Object.keys(WALLET_LABEL) as WalletKindDto[]
+const KIND_OPTIONS: { id: WalletKindDto | ''; label: string }[] = [{ id: '', label: 'All wallet types' }, ...KINDS.map((id) => ({ id, label: WALLET_LABEL[id] }))]
+
 const KIND: Record<UserDetailDto['stats']['recent'][number]['kind'], string> = {
   order_created: 'Order placed',
   order_filled: 'Order filled',
@@ -33,14 +37,16 @@ const KIND: Record<UserDetailDto['stats']['recent'][number]['kind'], string> = {
   swap: 'Swap',
 }
 
-/** Every wallet that has used the platform: counts, volume and last activity, sorted and searched on the server, with a page for each wallet. */
+/** Every wallet that has used the platform or connected to it: counts, volume and last activity, sorted and searched on the server, with a page for each wallet. */
 function UsersList({ token, network }: { token: string; network: NetworkConfig }) {
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<Sort>('volume')
+  const [kind, setKind] = useState<WalletKindDto | ''>('')
   const [page, setPage] = useState(1)
-  const res = useAdminGet<UsersPageDto>(token, `/admin/platform/users?network=${network.key}&page=${page}&limit=20&sort=${sort}&q=${encodeURIComponent(q)}`, { refetchMs: 30_000 })
+  const res = useAdminGet<UsersPageDto>(token, `/admin/platform/users?network=${network.key}&page=${page}&limit=20&sort=${sort}&kind=${kind}&q=${encodeURIComponent(q)}`, { refetchMs: 30_000 })
   const d = res.data
-  const columns: Column<UserRowDto>[] = [
+  const w = d?.wallets
+  const columns: Column<ListedUserDto>[] = [
     {
       head: 'Wallet',
       cell: (u) => (
@@ -49,26 +55,60 @@ function UsersList({ token, network }: { token: string; network: NetworkConfig }
         </a>
       ),
     },
+    { head: 'Wallet type', cell: (u) => <Pill tone={u.kind === 'passkey' ? 'accent' : 'mute'}>{WALLET_LABEL[u.kind]}</Pill> },
     { head: 'Orders (filled)', num: true, cell: (u) => `${u.orders} (${u.filled})` },
     { head: 'DCA plans', num: true, cell: (u) => `${u.dcaPlans} (${u.dcaRuns} buys)` },
     { head: 'Swaps', num: true, cell: (u) => u.swaps },
     { head: 'Volume', num: true, cell: (u) => <span className="font-semibold">{usd(u.volumeUnits)}</span> },
     { head: 'First seen', cell: (u) => <span className="text-mute">{fmtDateTime(u.firstSeen)}</span> },
-    { head: 'Last active', cell: (u) => <span className="text-mute">{fmtDateTime(u.lastSeen)}</span> },
+    { head: 'Last active', cell: (u) => <span className="text-mute">{u.traded ? fmtDateTime(u.lastSeen) : `Connected ${fmtDateTime(u.lastSeen)}, no trades`}</span> },
   ]
   return (
     <div className="space-y-3">
-      <StatGrid cols={4}>
-        <Stat label="Users" value={d ? fmtNum(d.usersTotal, 0) : '-'} sub={`wallets on ${network.label}`} />
-        <Stat label="Active, 7 days" value={d ? fmtNum(d.active7d, 0) : '-'} sub="traded in the last week" />
+      <StatGrid cols={5}>
+        <Stat label="Users" value={d ? fmtNum(d.usersTotal, 0) : '-'} sub={`traded on ${network.label}`} />
         <Stat label="New, 7 days" value={d ? fmtNum(d.new7d, 0) : '-'} sub="first trade this week" />
-        <Stat label="Showing" value={d ? fmtNum(d.total, 0) : '-'} sub={q ? 'matching your search' : 'all users'} />
+        <Stat label="Active, 7 days" value={w ? fmtNum(w.active7d, 0) : '-'} sub={d ? `${d.active7d} of them traded` : 'traded or connected'} />
+        <Stat label="Passkey wallets" value={w ? fmtNum(w.byKind.passkey.all, 0) : '-'} sub={w ? `${w.byKind.passkey.traded} traded` : 'loading'} />
+        <Stat label="Not traded yet" value={w ? fmtNum(w.connectedOnly, 0) : '-'} sub="connected only" />
       </StatGrid>
+      <Card title="By wallet type" hint="One wallet counts once. Connections are reported by the app and are not tied to a network; trades are read from the chain.">
+        {w ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-mute">
+                  <th className="py-1.5 font-semibold">Wallet type</th>
+                  <th className="py-1.5 text-right font-semibold">Wallets</th>
+                  <th className="py-1.5 text-right font-semibold">Traded</th>
+                  <th className="py-1.5 text-right font-semibold">Active, 7 days</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line/60">
+                {KINDS.filter((k) => w.byKind[k].all > 0).map((k) => (
+                  <tr key={k}>
+                    <td className="py-1.5 font-semibold">{WALLET_LABEL[k]}</td>
+                    <td className="num py-1.5 text-right">{fmtNum(w.byKind[k].all, 0)}</td>
+                    <td className="num py-1.5 text-right">{fmtNum(w.byKind[k].traded, 0)}</td>
+                    <td className="num py-1.5 text-right">{fmtNum(w.byKind[k].active7d, 0)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {w.all === 0 && <p className="py-3 text-center text-sm text-mute">No wallet has connected or traded yet.</p>}
+          </div>
+        ) : res.isError ? (
+          <p className="text-xs text-mute">{errText(res.error)}</p>
+        ) : (
+          <Skeleton className="h-20" />
+        )}
+      </Card>
       <Card
         title="All users"
         hint="Open a wallet to see its orders, DCA, swaps, profit and loss and how it uses the agent."
         actions={
           <>
+            <Select label="Wallet type" value={kind} onChange={(v) => { setKind(v); setPage(1) }} options={KIND_OPTIONS} />
             <Select label="Sort users" value={sort} onChange={(v) => { setSort(v); setPage(1) }} options={SORTS.map((s) => ({ id: s.id, label: s.label }))} />
             <SearchBox label="Search by address" placeholder="Search address" value={q} onChange={(v) => { setQ(v); setPage(1) }} />
           </>
@@ -84,7 +124,7 @@ function UsersList({ token, network }: { token: string; network: NetworkConfig }
           loading={res.isLoading}
           busy={res.isFetching}
           error={res.isError ? errText(res.error) : null}
-          empty={q ? 'No wallet matches.' : 'Wallets appear here after their first order, DCA plan or reported swap.'}
+          empty={q || kind ? 'No wallet matches.' : 'Wallets appear here after they connect, or after their first order, DCA plan or swap.'}
           rowKey={(u) => u.address}
         />
       </Card>
@@ -130,6 +170,8 @@ function UserDetail({ token, network, address }: { token: string; network: Netwo
 
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
             <Card title="Profile">
+              <Fact label="Wallet type">{WALLET_LABEL[d.connection?.kind ?? 'unknown']}</Fact>
+              <Fact label="Last connected">{d.connection ? fmtDateTime(d.connection.lastSeen) : '-'}</Fact>
               <Fact label="First seen">{d.profile ? fmtDateTime(d.profile.firstSeen) : '-'}</Fact>
               <Fact label="Last active">{d.profile ? fmtDateTime(d.profile.lastSeen) : '-'}</Fact>
               <Fact label="Cancelled orders">{d.stats.orders.cancelled}</Fact>
@@ -169,6 +211,8 @@ function UserDetail({ token, network, address }: { token: string; network: Netwo
               )}
             </Card>
           </div>
+
+          <WalletStrategies token={token} network={network} address={address} />
 
           <Card title="Trades" hint={`Newest first, ${ACTIVITY_PAGE_SIZE} a page, from the indexer.`}>
             <PagedTable

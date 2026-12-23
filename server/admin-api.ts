@@ -20,6 +20,8 @@ import type { MarketsView, ProbeResult } from './admin-markets'
 import { sourceProblems } from './admin-markets'
 import type { SourceHealth } from './market/dex'
 import { walletStats } from './wallet-events'
+import { adminStrategies } from './admin-strategies'
+import { parseChainId } from './strategy-store'
 
 /** How a spoken message is marked in its saved metadata. Passed as a bound value: Bun's SQL returns nothing for a pattern with quotes written into the query text. */
 const VOICE_MARK = '%"voice":true%'
@@ -186,6 +188,7 @@ export function createAdminApi(d: AdminDeps) {
   const threadsCache = new TtlCache<unknown>(5_000, 200)
   const walletCache = new TtlCache<unknown>(15_000, 20)
   const marketsCache = new TtlCache<unknown>(20_000, 6)
+  const strategyCache = new TtlCache<unknown>(10_000, 100)
 
   const record = async (e: NewAgentEvent) => recordEvent(await d.chatDb(), e)
 
@@ -489,6 +492,18 @@ export function createAdminApi(d: AdminDeps) {
       await record({ kind: 'admin', ok: results.every((r) => r.ok), detail: `${actor}: coin data probe: ${results.filter((r) => !r.ok).map((r) => r.id).join(', ') || 'all answered'}` })
       return json({ at: Date.now(), results })
     }
+    if (p === '/admin/strategies' && get) {
+      // Strategy Builder numbers and history for one network, optionally one wallet or one status. Read only.
+      const db = await d.chatDb()
+      if (!db) return bad('No database is open.', 503)
+      const chainId = parseChainId(url.searchParams.get('chainId'))
+      if (chainId === null) return bad('chainId must be a positive integer.')
+      const wallet = url.searchParams.get('wallet') ?? ''
+      if (wallet && !/^0x[0-9a-fA-F]{40}$/.test(wallet)) return bad('wallet must be a 0x address.')
+      const q = { chainId, wallet, status: url.searchParams.get('status'), page: url.searchParams.get('page'), logPage: url.searchParams.get('logPage') }
+      return json(await strategyCache.get(JSON.stringify(q), () => adminStrategies(db, q)))
+    }
+
     if (p === '/admin/wallets' && get) {
       const db = await d.chatDb()
       if (!db) return bad('No database is open.', 503)
@@ -503,6 +518,7 @@ export function createAdminApi(d: AdminDeps) {
       threadsCache.clear()
       walletCache.clear()
       marketsCache.clear()
+      strategyCache.clear()
       await record({ kind: 'admin', ok: true, detail: `${actor}: cleared ${cleared} cached answers` })
       return json({ ok: true, cleared })
     }

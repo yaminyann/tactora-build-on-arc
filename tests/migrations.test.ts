@@ -27,7 +27,7 @@ describe('schema steps', () => {
     await migrate(db)
     expect(await schemaVersion(db)).toBe(SCHEMA_VERSION)
     const tables = await names(db, 'table')
-    for (const t of ['events', 'swaps', 'meta', 'chat_messages', 'agent_events', 'agent_strategies', 'agent_strategy_logs']) expect(tables).toContain(t)
+    for (const t of ['events', 'swaps', 'meta', 'chat_messages', 'agent_events', 'agent_strategies', 'agent_strategy_logs', 'wallet_profiles']) expect(tables).toContain(t)
     const indexes = await names(db, 'index')
     for (const i of ['events_owner', 'events_name_block', 'events_owner_time', 'agent_events_at', 'agent_strategies_wallet', 'events_stream', 'swaps_time']) expect(indexes).toContain(i)
   })
@@ -56,6 +56,37 @@ describe('schema steps', () => {
     expect(await names(db, 'index')).toContain('events_stream')
     const rows = (await db`select count(*) as n from events`) as { n: number }[]
     expect(Number(rows[0]?.n)).toBe(1)
+  })
+
+  test('step 9 keeps every swap and lets one transaction hold a swap for each wallet in it', async () => {
+    const db = memory()
+    await migrate(db, false, MIGRATIONS.filter((m) => m.version <= 8))
+    const put = (owner: string) =>
+      db`insert into swaps (chain_id, tx_hash, owner, target, sell_token, sell_amount, buy_token, buy_amount, block_number, block_time) values (1, '0xs', ${owner}, '0xt', '0xa', '1', '0xb', '2', 10, 20)`
+    await put('0xone')
+    await expect(put('0xtwo').execute()).rejects.toThrow()
+    await migrate(db)
+    await put('0xtwo')
+    const rows = (await db`select owner from swaps order by owner`) as { owner: string }[]
+    expect(rows.map((r) => r.owner)).toEqual(['0xone', '0xtwo'])
+    await expect(put('0xtwo').execute()).rejects.toThrow()
+    expect(await names(db, 'index')).toEqual(expect.arrayContaining(['swaps_owner', 'swaps_owner_time', 'swaps_time']))
+    expect(await names(db, 'table')).not.toContain('swaps_v9')
+  })
+
+  test('step 10 starts the wallet kinds from the connections still on record, and a passkey address stays a passkey', async () => {
+    const db = memory()
+    await migrate(db, false, MIGRATIONS.filter((m) => m.version <= 9))
+    const connect = (id: string, at: number, wallet: string | null, provider: string, ok = 1, model = 'connected') =>
+      db`insert into agent_events (id, at, kind, wallet, ok, provider, model, stream) values (${id}, ${at}, 'wallet', ${wallet}, ${ok}, ${provider}, ${model}, 0)`
+    await connect('1', 100, '0xpk', 'passkey')
+    await connect('2', 200, '0xpk', 'passkey')
+    await connect('3', 150, '0xeoa', 'injected')
+    await connect('4', 160, null, 'passkey', 1, 'register')
+    await connect('5', 170, '0xfailed', 'injected', 0)
+    await migrate(db)
+    const rows = (await db`select address, kind, first_seen, last_seen from wallet_profiles order by address`) as { address: string; kind: string; first_seen: number; last_seen: number }[]
+    expect(rows.map((r) => [r.address, r.kind, Number(r.first_seen), Number(r.last_seen)])).toEqual([['0xeoa', 'injected', 150, 150], ['0xpk', 'passkey', 100, 200]])
   })
 
   test('a database with no version recorded runs every step again, which is safe because they only create what is missing', async () => {

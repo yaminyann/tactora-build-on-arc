@@ -25,7 +25,7 @@ const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`
  * delay) is sent at once; one that could hurt open orders (raising a fee, lowering the delay) is queued and applies
  * after the configuration delay, in the "Queued changes" list below. The contract enforces all of it.
  */
-export function ProtocolSection({ network, s, busy, run }: { network: NetworkConfig; s: ContractState; busy: boolean; run: Run }) {
+export function ProtocolSection({ network, s, busy, run, readOnly = false }: { network: NetworkConfig; s: ContractState; busy: boolean; run: Run; readOnly?: boolean }) {
   const pc = useProtocolConfig(network)
   const cfg = useAdminConfig(network)
   const [keeperFee, setKeeperFee] = useState('')
@@ -69,7 +69,7 @@ export function ProtocolSection({ network, s, busy, run }: { network: NetworkCon
   const keepers = cfg.data?.keepers ?? []
 
   return (
-    <Section title="Fees and parameters" hint={`Changes that only help users apply at once. A fee increase or a shorter delay is queued and applies after ${fmtDuration(c.configDelay)}, so users can cancel first.`}>
+    <Section title="Fees and parameters" hint={readOnly ? 'Read from the contract now. Only the owner can change these.' : `Changes that only help users apply at once. A fee increase or a shorter delay is queued and applies after ${fmtDuration(c.configDelay)}, so users can cancel first.`}>
       <div className="divide-y divide-line/60 rounded-2xl bg-panel px-4">
         <Row label="Flat keeper fee (paid to whoever executes, in USDC)" value={`${formatToken(c.keeperFlatFee, q.decimals, 6)} ${q.symbol} per execution, ceiling ${formatToken(MAX_KEEPER_FLAT_FEE, q.decimals, 6)} ${q.symbol}`} />
         <Row label="Keeper fee on output (older percentage fee)" value={`${pct(c.keeperFeeBps)} of output, ceiling ${pct(MAX_KEEPER_FEE)}`} />
@@ -83,6 +83,8 @@ export function ProtocolSection({ network, s, busy, run }: { network: NetworkCon
         <Row label="Keeper allowlist" value={<Badge tone={c.keeperAllowlistEnabled ? 'warn' : 'up'}>{c.keeperAllowlistEnabled ? 'On: only listed keepers execute' : 'Off: anyone can execute'}</Badge>} />
       </div>
 
+      {!readOnly && (
+      <>
       <div className="mt-5 grid gap-5 lg:grid-cols-2">
         <div className="space-y-2">
           <Field label={`Flat keeper fee in ${q.symbol} (0 to ${formatToken(MAX_KEEPER_FLAT_FEE, q.decimals, 6)})`} placeholder={formatToken(c.keeperFlatFee, q.decimals, 6)} value={flatFee} onChange={(e) => setFlatFee(e.target.value.trim())} right={q.symbol} error={flatFee !== '' && !flatOk ? 'An amount up to the ceiling, not the current value' : null} />
@@ -164,6 +166,8 @@ export function ProtocolSection({ network, s, busy, run }: { network: NetworkCon
           </ul>
         )}
       </div>
+      </>
+      )}
     </Section>
   )
 }

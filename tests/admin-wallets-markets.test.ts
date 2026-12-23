@@ -4,7 +4,7 @@ import { marketsView, probeSources, sourceProblems } from '../server/admin-marke
 import { eventStats } from '../server/agent-events'
 import { openDb } from '../server/indexer/db'
 import { DexData } from '../server/market/dex'
-import { parseWalletReport, recordWalletReport, walletStats } from '../server/wallet-events'
+import { countWallets, listUsers, parseWalletReport, recordWalletReport, saveWalletProfile, walletProfiles, walletStats, type WalletProfile } from '../server/wallet-events'
 import { passkeyErrorCode } from '../src/wallet/passkeyErrors'
 import { walletKindOf } from '../src/wallet/report'
 
@@ -84,6 +84,52 @@ describe('wallet reports from the browser', () => {
     expect(s.recent).toHaveLength(6)
     // Wallet events are not Agent use: they stay out of the Agent event totals.
     expect((await eventStats(db, 0)).byKind.wallet).toBeUndefined()
+  })
+})
+
+describe('which wallet is which, for the user counts', () => {
+  const NOW = 2_000_000_000
+  const OLD = NOW - 30 * 86_400
+  const profile = (address: string, kind: WalletProfile['kind'], lastSeen: number): WalletProfile => ({ address, kind, firstSeen: OLD, lastSeen })
+
+  test('a successful connection stores the kind of the address once; a failed one or a passkey step stores nothing', async () => {
+    const db = await openDb('sqlite://:memory:')
+    const send = (body: unknown) => {
+      const p = parseWalletReport(body)
+      if (!p.ok) throw new Error(p.message)
+      recordWalletReport(db, p.event)
+    }
+    send({ connector: 'passkey', action: 'connected', wallet: WALLET_A.toUpperCase().replace('0X', '0x') })
+    send({ connector: 'passkey', action: 'connected', wallet: WALLET_A })
+    send({ connector: 'injected', action: 'connected', wallet: WALLET_B, ok: false })
+    send({ connector: 'passkey', action: 'register', ok: true })
+    await settle()
+    expect(await walletProfiles(db)).toEqual([expect.objectContaining({ address: WALLET_A.toLowerCase(), kind: 'passkey' })])
+  })
+
+  test('the latest connection names the kind, the first one keeps the date', async () => {
+    const db = await openDb('sqlite://:memory:')
+    await saveWalletProfile(db, WALLET_A, 'injected', 1_000_000)
+    await saveWalletProfile(db, WALLET_A, 'walletconnect', 5_000_000)
+    expect(await walletProfiles(db, WALLET_A)).toEqual([{ address: WALLET_A.toLowerCase(), kind: 'walletconnect', firstSeen: 1000, lastSeen: 5000 }])
+    expect(await walletProfiles(db, WALLET_B)).toEqual([])
+  })
+
+  test('traders and connections are merged by address, and recent means either one', () => {
+    const traded = new Map([['0xa', OLD], ['0xb', OLD]])
+    const profiles = [profile('0xa', 'passkey', NOW - 60), profile('0xc', 'injected', OLD)]
+    const c = countWallets(traded, profiles, NOW)
+    expect(c).toMatchObject({ all: 3, traded: 2, connectedOnly: 1, active7d: 1 })
+    expect(c.byKind.passkey).toEqual({ all: 1, traded: 1, active7d: 1 })
+    expect(c.byKind.unknown).toEqual({ all: 1, traded: 1, active7d: 0 })
+    expect(c.byKind.injected).toEqual({ all: 1, traded: 0, active7d: 0 })
+  })
+
+  test('a trader beyond the listed rows is not listed again as connected only', () => {
+    const top = [{ address: '0xa', orders: 1, filled: 0, dcaPlans: 0, dcaRuns: 0, swaps: 0, volumeUnits: '5', firstSeen: OLD, lastSeen: OLD }]
+    const everyTrader = new Map([['0xa', OLD], ['0xb', OLD]])
+    const rows = listUsers(top, everyTrader, [profile('0xb', 'passkey', NOW), profile('0xc', 'passkey', NOW)])
+    expect(rows.map((r) => [r.address, r.kind, r.traded])).toEqual([['0xa', 'unknown', true], ['0xc', 'passkey', false]])
   })
 })
 

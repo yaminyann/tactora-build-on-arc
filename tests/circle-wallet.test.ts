@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { Address, Hex } from 'viem'
 import { CirclePasskeyProvider, ProviderRpcError, mapPasskeyError, type Call, type CircleAccountHandle, type CircleProviderDeps } from '../src/wallet/circleProvider'
-import { circleConfig, sponsorGas } from '../src/wallet/circle'
+import { circleConfig, sponsorGas, userOpTransaction } from '../src/wallet/circle'
 
 const ACCOUNT = '0x1111111111111111111111111111111111111111' as Address
 const TESTNET = 5042002
@@ -163,5 +163,18 @@ describe('the name given to a passkey wallet', () => {
       g.localStorage = before.l
       g.sessionStorage = before.s
     }
+  })
+})
+
+describe('passkey transaction outcome', () => {
+  const receipt = { status: 'success', transactionHash: TX_HASH }
+
+  test('a successful operation returns the bundle transaction hash', () => {
+    expect(userOpTransaction({ success: true, receipt })).toBe(TX_HASH)
+  })
+
+  test('an operation that reverted inside a successful bundle is a failure, so no swap is shown or reported', () => {
+    expect(() => userOpTransaction({ success: false, receipt })).toThrow('failed on chain')
+    expect(() => userOpTransaction({ success: true, receipt: { ...receipt, status: 'reverted' } })).toThrow('failed on chain')
   })
 })

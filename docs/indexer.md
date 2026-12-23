@@ -69,6 +69,8 @@ Market swaps never touch the order contract, so nothing onchain marks them as th
 
 Arc emits a `Transfer`-shaped log for the native gas fee from the pseudo-address `0xfffffffffffffffffffffffffffffffffffffffe`; it is ignored. This was found by running the verifier against a real testnet swap: without the exception the swap was rejected as ambiguous.
 
+**Passkey wallets.** A Circle smart account does not send its own transaction: a bundler calls `handleOps` on the ERC-4337 EntryPoint (v0.7), so the receipt names the bundler and the EntryPoint. For such a receipt the backend reads the transaction input, and accepts a wallet's operation only if it succeeded and every call in it goes to a known swap contract or is a token approval for one. The amounts come from the `Transfer` logs of that operation alone, and each wallet in a bundle gets its own row (the `swaps` key is chain, transaction and wallet, schema version 9). Before this, passkey market swaps were refused and missing from the history and the admin counts.
+
 A wrong or forged hash can therefore only fail verification. `POST /swaps` has its own per-client rate limit (30 per minute).
 
 ## Operating it

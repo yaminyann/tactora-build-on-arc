@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react'
-import { Activity, ArrowDownToLine, BarChart3, Bot, Coins, Cpu, FileCode2, Fingerprint, KeyRound, LayoutDashboard, LogOut, Mic, ScrollText, Server, Users } from 'lucide-react'
+import { Activity, ArrowDownToLine, BarChart3, Bot, Coins, Cpu, FileCode2, Fingerprint, KeyRound, LayoutDashboard, ListChecks, LogOut, Mic, ScrollText, Server, Users } from 'lucide-react'
 import { clsx } from 'clsx'
 import { NETWORKS, type NetworkConfig, type NetworkKey } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
@@ -18,6 +18,7 @@ import { navigate } from '@/lib/route'
 import { subPath } from '@/lib/subpath'
 import { ADMIN_TABS, adminPath, useAdminRoute, type AdminTab } from './route'
 import { StatisticsTab } from './Statistics'
+import { StrategiesTab } from './Strategies'
 import { UsersTab } from './Users'
 import { VoiceTab } from './Voice'
 import { WalletsTab } from './Wallets'
@@ -35,6 +36,7 @@ const NAV: { group: string; items: { id: AdminTab; label: string; hint: string; 
     items: [
       { id: 'users', label: 'Users', hint: 'Every wallet, with its orders, swaps, profit and agent use', icon: Users },
       { id: 'stats', label: 'Statistics', hint: 'Volume, revenue, orders, DCA and swaps', icon: BarChart3 },
+      { id: 'strategies', label: 'Strategies', hint: 'Strategy Builder: states, templates, history and owners', icon: ListChecks },
       { id: 'bridge', label: 'Bridge', hint: 'Deposits, fees earned and the bridge receiver', icon: ArrowDownToLine },
       { id: 'wallets', label: 'Wallets', hint: 'Passkey and other wallets: connections, failures, gasless relayers', icon: Fingerprint },
       { id: 'markets', label: 'Coin data', hint: 'Listed coins, pools, data services and a live check', icon: Coins },
@@ -68,7 +70,7 @@ function Health({ token, go }: { token: string; go: (t: AdminTab) => void }) {
   return (
     <button
       onClick={() => go('overview')}
-      className={clsx('press inline-flex min-h-[34px] w-[148px] items-center justify-center gap-2 rounded-full px-3 text-xs font-semibold', !o ? 'bg-raised text-mute' : n === 0 ? 'bg-up/15 text-up' : errors ? 'bg-down/15 text-down' : 'bg-warn/20 text-warn')}
+      className={clsx('press inline-flex min-h-[34px] w-[104px] items-center justify-center gap-2 rounded-full px-2 text-xs font-semibold sm:w-[148px] sm:px-3', !o ? 'bg-raised text-mute' : n === 0 ? 'bg-up/15 text-up' : errors ? 'bg-down/15 text-down' : 'bg-warn/20 text-warn')}
     >
       <span className={clsx('h-2 w-2 shrink-0 rounded-full', !o ? 'bg-mute' : n === 0 ? 'bg-up' : errors ? 'bg-down' : 'bg-warn')} aria-hidden="true" />
       <span className="truncate">{!o ? 'Checking...' : n === 0 ? 'All working' : `${n} ${n === 1 ? 'problem' : 'problems'}`}</span>
@@ -85,7 +87,7 @@ function NetworkSwitch({ value, onChange }: { value: NetworkKey; onChange: (k: N
           key={k}
           onClick={() => onChange(k)}
           aria-pressed={value === k}
-          className={clsx('press min-h-[30px] rounded-full px-3 text-xs font-semibold', value === k ? 'bg-accent text-accent-ink' : 'text-mute hover:text-ink')}
+          className={clsx('press min-h-[30px] rounded-full px-2 text-xs font-semibold sm:px-3', value === k ? 'bg-accent text-accent-ink' : 'text-mute hover:text-ink')}
         >
           {k === 'arc' ? 'Mainnet' : 'Testnet'}
         </button>
@@ -125,6 +127,9 @@ export function AdminDashboard({ network, token, address, onSignOut }: { network
       break
     case 'stats':
       body = <StatisticsTab token={token} network={network.key} />
+      break
+    case 'strategies':
+      body = <StrategiesTab key={network.key} token={token} network={network} />
       break
     case 'bridge':
       body = <BridgeTab token={token} network={network.key} go={go} />

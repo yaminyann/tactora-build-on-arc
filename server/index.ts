@@ -47,7 +47,7 @@ import { bridgeStatsFor } from './bridge-stats'
 import { CCTP_ROUTES, IRIS_HOST, parseIris, ARC_DOMAIN, type CctpEnv } from '../src/trading/cctp'
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
 import { SecretStore, isSecretName, validSecretValue } from './secrets'
-import { computeUserStats, pageUserList, type UserStat } from './platform-stats'
+import { computeUserStats, pageUserList } from './platform-stats'
 import { erc20Abi, type Address, type Hex } from 'viem'
 import { getChain, getUsdc } from '../src/onchain-facts'
 import harness from '../src/trading/testnet-harness.json'
@@ -67,7 +67,7 @@ import { decodeActivity, GasLookup, type ActivityRow } from './activity'
 import { computePnl } from './pnl'
 import { adminEventsFor, clampLimit, eventCounts, historyFor, swapCount, swapsFor, userRows, validOwner } from './indexer/queries'
 import { StatsFeed } from './platform-feed'
-import { recordSwap } from './indexer/swaps'
+import { isEntryPoint, recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
 import { createTokenList } from './gateway/tokens'
 import { DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
@@ -78,7 +78,7 @@ import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './ag
 import { captureConsole } from './admin-log'
 import { createAdminApi, type VoiceState } from './admin-api'
 import { marketsView, probeSources } from './admin-markets'
-import { parseWalletReport, recordWalletReport } from './wallet-events'
+import { countWallets, listUsers, parseWalletReport, recordWalletReport, walletProfiles, type ListedUser, type WalletCounts } from './wallet-events'
 import { SettingsStore } from './admin-settings'
 import { DocSync, type DocHooks } from './shared-doc'
 import { SharedBudget, type Budget } from './shared-budget'
@@ -449,11 +449,15 @@ async function decodeAll(idx: { db: Db; chainId: number; contract?: string }, ow
 }
 
 interface PlatformBody {
-  stats: { topUsers: UserStat[]; users: { total: number; active7d: number; new7d: number } }
+  stats: { users: { total: number; active7d: number; new7d: number } }
+  wallets: WalletCounts
+  /** The traders and the wallets that only connected. Built for the users page only. */
+  listed: ListedUser[]
 }
 /** One page of the platform's users, filtered, sorted and cut on the server so the browser never holds the whole list. */
 function pageUsers(body: PlatformBody, url: URL) {
-  return pageUserList(body.stats.topUsers, body.stats.users, { q: url.searchParams.get('q'), sort: url.searchParams.get('sort'), page: url.searchParams.get('page'), limit: url.searchParams.get('limit') })
+  const page = pageUserList(body.listed, body.stats.users, { q: url.searchParams.get('q'), sort: url.searchParams.get('sort'), page: url.searchParams.get('page'), limit: url.searchParams.get('limit'), kind: url.searchParams.get('kind') })
+  return { ...page, wallets: body.wallets }
 }
 
 const actorOf = (address: string | null | undefined) => (address ? `${address.slice(0, 6)}..${address.slice(-4)}` : 'operator token')
@@ -514,6 +518,9 @@ function gasLookupFor(chainId: number): GasLookup {
     const client = publicClientFor(chainId)
     g = new GasLookup(async (hash) => {
       const r = await client.getTransactionReceipt({ hash: hash as Hex })
+      // A passkey wallet's transaction is a bundle: its gas covers every operation in it and may be paid by a sponsor, so the
+      // wallet's own cost is not known from here. Shown as a dash, never as a guess.
+      if (isEntryPoint(r.to)) return null
       return { gasUsed: r.gasUsed, effectiveGasPrice: r.effectiveGasPrice }
     })
     gasLookups.set(chainId, g)
@@ -919,8 +926,8 @@ const server = Bun.serve({
         const rows = await userRows(idx.db, idx.chainId, wallet, idx.contract)
         const detail = computeUserStats(rows.events, rows.swaps, wallet, { usdc, nowSec: Math.floor(Date.now() / 1000), days: 30 })
         const cdb = await chatDb()
-        const [chat, agent] = cdb ? await Promise.all([chatStatsFor(cdb, wallet).catch(() => null), walletEventStats(cdb, wallet, Date.now() - 30 * 24 * 3_600_000).catch(() => null)]) : [null, null]
-        return json({ address: wallet.toLowerCase(), chainId: idx.chainId, profile: detail.profile, stats: detail.stats, chat, agent })
+        const [chat, agent, connection] = cdb ? await Promise.all([chatStatsFor(cdb, wallet).catch(() => null), walletEventStats(cdb, wallet, Date.now() - 30 * 24 * 3_600_000).catch(() => null), walletProfiles(cdb, wallet).then((p) => p[0] ?? null).catch(() => null)]) : [null, null, null]
+        return json({ address: wallet.toLowerCase(), chainId: idx.chainId, profile: detail.profile, stats: detail.stats, chat, agent, connection })
       }
 
       if (url.pathname === '/admin/platform/stats' || url.pathname === '/admin/platform/users') {
@@ -932,7 +939,7 @@ const server = Bun.serve({
         if (!idx) return json({ error: { code: 'INDEXER_DISABLED', message: `No history for ${NETS[net].label} yet. Set INDEXER_ENABLED=true and the order contract address for that network.` } }, 503)
         const days = Math.min(90, Math.max(7, Math.floor(Number(url.searchParams.get('days'))) || 30))
         const topUsers = asUsers ? 1000 : Math.min(1000, Math.max(10, Math.floor(Number(url.searchParams.get('users'))) || 100))
-        const cacheKey = `${net}:${days}:${topUsers}`
+        const cacheKey = `${net}:${days}:${topUsers}:${asUsers}`
         const hit = statsCache.get(cacheKey)
         if (hit && Date.now() - hit.at < 20_000) return reply(hit.body)
         const usdc = getUsdc(idx.chainId)?.address
@@ -967,10 +974,15 @@ const server = Bun.serve({
             tokens = []
           }
         }
+        const cdb = await chatDb()
+        const profiles = cdb ? await walletProfiles(cdb).catch(() => []) : []
+        const traded = feed.walletActivity()
         const body = {
           chainId: idx.chainId,
           generatedAt: nowSec,
           stats,
+          wallets: countWallets(traded, profiles, nowSec),
+          ...(asUsers ? { listed: listUsers(stats.topUsers, traded, profiles) } : {}),
           fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits, tokens, appliesOnThisChain: feeApplies },
           indexer: await indexerView(net),
           feed: feed.status(),

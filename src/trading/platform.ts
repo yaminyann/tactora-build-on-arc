@@ -3,6 +3,7 @@
  * wallet signed in as an admin here (it decides whether to offer the Admin link). The server decides who is an admin; nothing here grants access.
  */
 import { useCallback, useSyncExternalStore } from 'react'
+import type { WalletCountsDto } from './adminApi'
 
 /** Shared with the contract Admin page, so signing in once serves both. */
 export const ADMIN_CREDENTIAL_KEY = 'arc-terminal-admin-token'
@@ -122,6 +123,7 @@ export interface PlatformResponse {
   }
   fee: { bps: number | null; recipient: string | null; problem: string | null; balanceUnits: string | null; tokens: { address: string; symbol: string; decimals: number; balanceUnits: string }[]; appliesOnThisChain: boolean }
   indexer: { running: boolean; lagBlocks: number | null; lastError: string | null; indexedEvents: number }
+  wallets: WalletCountsDto
 }
 
 export interface SecretRow {

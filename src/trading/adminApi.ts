@@ -213,11 +213,30 @@ export interface UserRowDto {
   lastSeen: number
 }
 
-export interface UsersPageDto extends Paged<UserRowDto> {
+export type WalletKindDto = 'passkey' | 'injected' | 'walletconnect' | 'coinbase' | 'other' | 'unknown'
+export const WALLET_LABEL: Record<WalletKindDto, string> = { passkey: 'Passkey wallet', injected: 'Browser wallet', walletconnect: 'WalletConnect', coinbase: 'Coinbase Wallet', other: 'Other', unknown: 'Unknown' }
+
+/** One wallet in the admin list. `traded` is false for a wallet that only connected to the app. */
+export interface ListedUserDto extends UserRowDto {
+  kind: WalletKindDto
+  traded: boolean
+}
+
+/** Traders and connected wallets, one per address. Connections are reported by the app, trades are read from the chain. */
+export interface WalletCountsDto {
+  all: number
+  traded: number
+  connectedOnly: number
+  active7d: number
+  byKind: Record<WalletKindDto, { all: number; traded: number; active7d: number }>
+}
+
+export interface UsersPageDto extends Paged<ListedUserDto> {
   usersTotal: number
   active7d: number
   new7d: number
   sort: string
+  wallets: WalletCountsDto
 }
 
 /** GET /admin/user: one wallet as the indexer and the agent logs know it. The agent part is counts and times only. */
@@ -235,6 +254,65 @@ export interface UserDetailDto {
   }
   chat: { messages: number; voice: number; firstAt: number | null; lastAt: number | null } | null
   agent: { total: number; failed: number; byKind: Record<string, number>; avgMs: number | null; lastAt: number | null } | null
+  /** Which kind of wallet this address connects with, when the app has reported it. */
+  connection: { kind: WalletKindDto; firstSeen: number; lastSeen: number } | null
+}
+
+export type StrategyStatusDto = 'draft' | 'pending' | 'active' | 'paused' | 'completed' | 'cancelled'
+
+/** One saved strategy as the admin sees it: a sentence built from its rules, never the name the trader typed. */
+export interface AdminStrategyRowDto {
+  id: string
+  wallet: string
+  walletKind: WalletKindDto
+  status: StrategyStatusDto
+  what: string
+  action: string
+  source: string
+  template: string | null
+  budgetUsdc: number | null
+  orders: number
+  dcas: number
+  txHashes: string[]
+  createdAt: number
+  updatedAt: number
+  deleted: boolean
+}
+
+export interface AdminStrategyWalletDto {
+  wallet: string
+  walletKind: WalletKindDto
+  total: number
+  active: number
+  paused: number
+  completed: number
+  other: number
+  updatedAt: number
+}
+
+export interface AdminStrategyEventDto {
+  id: string
+  at: number
+  wallet: string
+  strategyId: string
+  what: string
+  kind: string
+  message: string
+  txHashes: string[]
+}
+
+/** GET /admin/strategies: the Strategy Builder on one network. */
+export interface AdminStrategiesDto {
+  chainId: number
+  totals: { strategies: number; wallets: number; deleted: number; logs: number; truncated: boolean }
+  byStatus: Record<StrategyStatusDto, number>
+  bySource: Record<string, number>
+  byAction: Record<string, number>
+  byTemplate: { id: string; name: string; total: number; active: number }[]
+  byWalletKind: { kind: WalletKindDto; wallets: number; strategies: number }[]
+  wallets: AdminStrategyWalletDto[]
+  list: { rows: AdminStrategyRowDto[]; page: number; pages: number; total: number }
+  history: { rows: AdminStrategyEventDto[]; page: number; pages: number; total: number }
 }
 
 /** "12s ago", "5m ago", "3h ago", "2d ago". */

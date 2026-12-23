@@ -171,19 +171,21 @@ export class StatsFeed {
       if (last) after = { time: last.blockTime, block: last.blockNumber, log: last.logIndex }
       if (rows.length < this.page) break
     }
-    let swapAfter: { time: number; txHash: string } | null = null
+    let swapAfter: { time: number; txHash: string; owner: string } | null = null
     for (;;) {
       const rows = await platformSwapsPage(this.o.db, { chainId: this.o.chainId, sinceTime: swapsSince, after: swapAfter, limit: this.page })
       for (const r of rows) {
-        if (!s.seenSwaps.has(r.txHash)) {
-          s.seenSwaps.set(r.txHash, r.blockTime)
+        // One bundle transaction can hold a swap for each of several wallets.
+        const key = `${r.txHash}:${r.owner}`
+        if (!s.seenSwaps.has(key)) {
+          s.seenSwaps.set(key, r.blockTime)
           s.acc.addSwap(r)
         }
         if (r.blockTime > s.maxSwapTime) s.maxSwapTime = r.blockTime
       }
       forget(s.seenSwaps, s.maxSwapTime - this.overlap)
       const last = rows[rows.length - 1]
-      if (last) swapAfter = { time: last.blockTime, txHash: last.txHash }
+      if (last) swapAfter = { time: last.blockTime, txHash: last.txHash, owner: last.owner }
       if (rows.length < this.page) break
     }
   }
@@ -192,6 +194,11 @@ export class StatsFeed {
   stats(opts: { nowSec: number; days: number; topUsers: number }): PlatformStats {
     if (!this.state) throw new Error('The statistics have not been read yet.')
     return this.state.acc.result(opts)
+  }
+
+  /** Every trading address with the time of its last activity. Empty before the first refresh. */
+  walletActivity(): Map<string, number> {
+    return this.state?.acc.walletActivity() ?? new Map()
   }
 
   /** Tokens seen as the sold side of a swap or as a protocol fee token, for the fee wallet's balance check. */

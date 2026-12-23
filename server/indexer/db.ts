@@ -197,6 +197,60 @@ export const MIGRATIONS: readonly Migration[] = [
       await db`alter table swaps alter column block_number type bigint, alter column block_time type bigint`
     },
   },
+  {
+    version: 9,
+    name: 'one transaction can hold swaps of several wallets (passkey bundles)',
+    // The one step that changes a key instead of adding: a build from before it can still read, but its swap reports fail on a
+    // database that has run this.
+    up: async (db, postgres) => {
+      if (postgres) {
+        await db`alter table swaps drop constraint if exists swaps_pkey`
+        await db`alter table swaps add primary key (chain_id, tx_hash, owner)`
+        return
+      }
+      // SQLite cannot change a primary key, so the table is copied. In one transaction, so a crash leaves the old table.
+      await db.begin(async (tx) => {
+        await tx`create table swaps_v9 (
+          chain_id integer not null,
+          tx_hash text not null,
+          owner text not null,
+          target text not null,
+          sell_token text not null,
+          sell_amount text not null,
+          buy_token text not null,
+          buy_amount text not null,
+          block_number integer not null,
+          block_time integer not null,
+          primary key (chain_id, tx_hash, owner)
+        )`
+        await tx`insert into swaps_v9 (chain_id, tx_hash, owner, target, sell_token, sell_amount, buy_token, buy_amount, block_number, block_time)
+          select chain_id, tx_hash, owner, target, sell_token, sell_amount, buy_token, buy_amount, block_number, block_time from swaps`
+        await tx`drop table swaps`
+        await tx`alter table swaps_v9 rename to swaps`
+        await tx`create index if not exists swaps_owner on swaps (chain_id, owner, block_number)`
+        await tx`create index if not exists swaps_owner_time on swaps (owner, block_time desc)`
+        await tx`create index if not exists swaps_time on swaps (chain_id, block_time, tx_hash)`
+      })
+    },
+  },
+  {
+    version: 10,
+    name: 'which kind of wallet an address is, for the admin user counts',
+    up: async (db) => {
+      // Filled from what the app reports when a wallet connects (server/wallet-events.ts), starting with the connections still on
+      // record. Milliseconds, so bigint.
+      await db`create table if not exists wallet_profiles (
+        address text primary key,
+        kind text not null,
+        first_seen bigint not null,
+        last_seen bigint not null
+      )`
+      await db`insert into wallet_profiles (address, kind, first_seen, last_seen)
+        select wallet, coalesce(max(case when provider = 'passkey' then 'passkey' end), max(provider), 'other'), min(at), max(at)
+        from agent_events where kind = 'wallet' and model = 'connected' and ok = 1 and wallet is not null group by wallet
+        on conflict (address) do nothing`
+    },
+  },
 ]
 
 /** The version this build brings a database to. */

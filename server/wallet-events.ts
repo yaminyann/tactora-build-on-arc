@@ -8,10 +8,11 @@
  * a public key, a name a person gave their wallet, or anything typed.
  *
  * Rows live in the agent_events table as kind 'wallet' (provider = wallet kind, model = action, detail = error code), so they share its
- * 30 day retention and its indexes.
+ * 30 day retention and its indexes. The one thing kept longer is the kind of each address (wallet_profiles, below), for the user counts.
  */
 import type { Db } from './indexer/db'
 import { queryEvents, recordEvent, type AgentEvent, type NewAgentEvent } from './agent-events'
+import type { UserStat } from './platform-stats'
 
 export const WALLET_KINDS = ['passkey', 'injected', 'walletconnect', 'coinbase', 'other'] as const
 export type WalletKind = (typeof WALLET_KINDS)[number]
@@ -51,6 +52,94 @@ export function parseWalletReport(body: unknown): ParsedReport {
 
 export function recordWalletReport(db: Db | null | undefined, report: NewAgentEvent): void {
   recordEvent(db, report)
+  if (db && report.model === 'connected' && report.ok && report.wallet && ADDRESS.test(report.wallet)) {
+    saveWalletProfile(db, report.wallet, report.provider as WalletKind, report.at ?? Date.now()).catch((e: unknown) => {
+      console.error('[wallet] could not save the kind of a wallet:', e instanceof Error ? e.message.slice(0, 120) : 'error')
+    })
+  }
+}
+
+// ---- Which wallet is which. The events above are pruned after 30 days; this one row per address stays, so the admin's user counts
+// can still tell a passkey wallet from a browser wallet.
+
+export type UserKind = WalletKind | 'unknown'
+export const USER_KINDS: readonly UserKind[] = [...WALLET_KINDS, 'unknown']
+
+export interface WalletProfile {
+  address: string
+  kind: WalletKind
+  /** Seconds, like the trade times the indexer stores. */
+  firstSeen: number
+  lastSeen: number
+}
+
+export async function saveWalletProfile(db: Db, address: string, kind: WalletKind, atMs = Date.now()): Promise<void> {
+  await db`insert into wallet_profiles (address, kind, first_seen, last_seen) values (${address.toLowerCase()}, ${kind}, ${atMs}, ${atMs})
+    on conflict (address) do update set kind = excluded.kind, last_seen = excluded.last_seen`
+}
+
+export async function walletProfiles(db: Db, address?: string): Promise<WalletProfile[]> {
+  const a = address?.toLowerCase() ?? ''
+  const rows = (await db`select address, kind, first_seen, last_seen from wallet_profiles where (${a} = '' or address = ${a})`) as { address: string; kind: string; first_seen: number | string; last_seen: number | string }[]
+  return rows.map((r) => ({
+    address: r.address,
+    kind: has(WALLET_KINDS, r.kind) ? r.kind : 'other',
+    firstSeen: Math.floor(Number(r.first_seen) / 1000),
+    lastSeen: Math.floor(Number(r.last_seen) / 1000),
+  }))
+}
+
+export interface WalletCounts {
+  /** Every address that traded on this network or connected to the app, counted once. */
+  all: number
+  traded: number
+  /** Connected, but nothing traded on this network. */
+  connectedOnly: number
+  /** Traded or connected in the last 7 days. */
+  active7d: number
+  byKind: Record<UserKind, { all: number; traded: number; active7d: number }>
+}
+
+/** `traded` maps each trading address (lower case) to the time of its last trade, in seconds. */
+export function countWallets(traded: ReadonlyMap<string, number>, profiles: readonly WalletProfile[], nowSec: number): WalletCounts {
+  const byKind = Object.fromEntries(USER_KINDS.map((k) => [k, { all: 0, traded: 0, active7d: 0 }])) as WalletCounts['byKind']
+  const out: WalletCounts = { all: 0, traded: 0, connectedOnly: 0, active7d: 0, byKind }
+  const weekAgo = nowSec - 7 * 86_400
+  const count = (kind: UserKind, didTrade: boolean, lastSeen: number) => {
+    out.all += 1
+    byKind[kind].all += 1
+    if (didTrade) {
+      out.traded += 1
+      byKind[kind].traded += 1
+    } else out.connectedOnly += 1
+    if (lastSeen >= weekAgo) {
+      out.active7d += 1
+      byKind[kind].active7d += 1
+    }
+  }
+  const known = new Map(profiles.map((p) => [p.address.toLowerCase(), p]))
+  for (const [address, lastTrade] of traded) {
+    const p = known.get(address)
+    count(p?.kind ?? 'unknown', true, Math.max(lastTrade, p?.lastSeen ?? 0))
+  }
+  for (const [address, p] of known) if (!traded.has(address)) count(p.kind, false, p.lastSeen)
+  return out
+}
+
+export type ListedUser = UserStat & { kind: UserKind; traded: boolean }
+
+/**
+ * The admin's user list: the traders with the kind of wallet each one connects with, then the wallets that connected but have not
+ * traded here. `everyTrader` holds all trading addresses, which can be more than the `top` rows listed.
+ */
+export function listUsers(top: readonly UserStat[], everyTrader: ReadonlyMap<string, number>, profiles: readonly WalletProfile[]): ListedUser[] {
+  const known = new Map(profiles.map((p) => [p.address.toLowerCase(), p]))
+  const rows: ListedUser[] = top.map((u) => ({ ...u, kind: known.get(u.address.toLowerCase())?.kind ?? 'unknown', traded: true }))
+  for (const [address, p] of known) {
+    if (everyTrader.has(address)) continue
+    rows.push({ address, orders: 0, filled: 0, dcaPlans: 0, dcaRuns: 0, swaps: 0, volumeUnits: '0', firstSeen: p.firstSeen, lastSeen: p.lastSeen, kind: p.kind, traded: false })
+  }
+  return rows
 }
 
 export interface WalletStats {

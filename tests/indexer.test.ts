@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import { SQL } from 'bun'
-import { encodeAbiParameters, encodeEventTopics, erc20Abi, type Address, type Hex } from 'viem'
+import { encodeAbiParameters, encodeEventTopics, encodeFunctionData, erc20Abi, pad, parseAbi, type Address, type Hex } from 'viem'
+import { entryPoint07Abi, entryPoint07Address } from 'viem/account-abstraction'
 import { migrate } from '../server/indexer/db'
 import { eventId, getCursor, indexOnce, type ChainReader, type RawLog } from '../server/indexer/indexer'
 import { clampLimit, eventCounts, historyFor, swapCount, swapsFor, validOwner } from '../server/indexer/queries'
-import { deriveSwap, recordSwap, type ReceiptLike, type TxReader } from '../server/indexer/swaps'
+import { deriveSwap, deriveUserOpSwaps, recordSwap, type ReceiptLike, type TxReader } from '../server/indexer/swaps'
 import { swapTargetsFor } from '../server/gateway/targets'
 
 const CONTRACT = '0x259d5810aadfde23ac193dce84e6462025cea02c' as Address
@@ -398,6 +399,7 @@ describe('swap verification', () => {
     const txReader: TxReader = {
       getTransactionReceipt: async (h) => (h === hash(1) ? receipt() : h === hash(2) ? receipt({ to: BOB }) : null),
       getBlockTime: async () => 1_700_000_077,
+      getTransactionInput: async () => null,
     }
     const args = { chainId: 5042002, allowedTargets: [ROUTER] }
     expect((await recordSwap(db, txReader, { ...args, hash: hash(1) })).ok).toBe(true)
@@ -414,6 +416,90 @@ describe('swap verification', () => {
     expect(swapTargetsFor(5042).length).toBeGreaterThanOrEqual(2)
     expect(swapTargetsFor(5042002).length).toBeGreaterThanOrEqual(1)
     expect(swapTargetsFor(1)).toEqual([])
+  })
+})
+
+/** A passkey wallet is a smart account: its swap is a user operation inside a bundle sent to the ERC-4337 EntryPoint. */
+describe('swap verification for passkey (ERC-4337) wallets', () => {
+  const BUNDLER = '0x00000000000000000000000000000000000b0d1e' as Address
+  const PAYMASTER = '0x0000000000000000000000000000000000009a5e' as Address
+  const CAROL = '0x000000000000000000000000000000000000ca01' as Address
+  const account = parseAbi(['function execute(address target, uint256 value, bytes data)', 'function executeBatch((address target, uint256 value, bytes data)[] calls)'])
+  const swapData = '0xdeadbeef' as Hex
+  const call = (target: Address, data: Hex = swapData, value = 0n) => encodeFunctionData({ abi: account, functionName: 'execute', args: [target, value, data] })
+  const batch = (calls: { target: Address; value: bigint; data: Hex }[]) => encodeFunctionData({ abi: account, functionName: 'executeBatch', args: [calls] })
+  const approve = (spender: Address) => encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, 1_000_000n] })
+
+  const op = (sender: Address, callData: Hex, nonce = 7n) => ({
+    sender, nonce, initCode: '0x' as Hex, callData, accountGasLimits: pad('0x'), preVerificationGas: 0n, gasFees: pad('0x'), paymasterAndData: '0x' as Hex, signature: '0x' as Hex,
+  })
+  const bundle = (...ops: ReturnType<typeof op>[]) => encodeFunctionData({ abi: entryPoint07Abi, functionName: 'handleOps', args: [ops, BUNDLER] })
+
+  const epLog = (topics: unknown, data: Hex = '0x') => ({ address: entryPoint07Address, topics: topics as Hex[], data })
+  const before = () => epLog(encodeEventTopics({ abi: entryPoint07Abi, eventName: 'BeforeExecution' }))
+  const opDone = (sender: Address, success = true, nonce = 7n) =>
+    epLog(
+      encodeEventTopics({ abi: entryPoint07Abi, eventName: 'UserOperationEvent', args: { userOpHash: hash(9), sender, paymaster: PAYMASTER } }),
+      encodeAbiParameters([{ type: 'uint256' }, { type: 'bool' }, { type: 'uint256' }, { type: 'uint256' }], [nonce, success, 1n, 1n]),
+    )
+  const swapLogs = (who: Address, usdc = 1_000_000n, btc = 1_300n) => [transfer(USDC, who, ROUTER, usdc), transfer(TBTC, ROUTER, who, btc)]
+  const mined = (logs: ReceiptLike['logs']) => receipt({ from: BUNDLER, to: entryPoint07Address, logs })
+
+  test('the swap belongs to the smart account, not to the bundler that sent the transaction', () => {
+    const r = mined([before(), ...swapLogs(ALICE), opDone(ALICE)])
+    expect(deriveSwap(r, [ROUTER])).toMatchObject({ ok: false, code: 'NOT_A_SWAP_TARGET' }) // the rule for a plain transaction cannot see it
+    const v = deriveUserOpSwaps(r, bundle(op(ALICE, call(ROUTER))), [ROUTER])
+    expect(v.ok && v.swaps).toEqual([{ owner: ALICE.toLowerCase(), target: ROUTER.toLowerCase(), sellToken: USDC.toLowerCase(), sellAmount: 1_000_000n, buyToken: TBTC.toLowerCase(), buyAmount: 1_300n, blockNumber: 77n }])
+  })
+
+  test('an approval and the swap in one batch count, a batch with any other call does not', () => {
+    const r = mined([before(), ...swapLogs(ALICE), opDone(ALICE)])
+    const approveAndSwap = batch([{ target: USDC, value: 0n, data: approve(ROUTER) }, { target: ROUTER, value: 0n, data: swapData }])
+    expect(deriveUserOpSwaps(r, bundle(op(ALICE, approveAndSwap)), [ROUTER]).ok).toBe(true)
+    const smuggled = batch([{ target: ROUTER, value: 0n, data: swapData }, { target: USDC, value: 0n, data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [BOB, 1n] }) }])
+    expect(deriveUserOpSwaps(r, bundle(op(ALICE, smuggled)), [ROUTER])).toMatchObject({ ok: false, code: 'NOT_A_SWAP_TARGET' })
+    const approvesSomeoneElse = batch([{ target: USDC, value: 0n, data: approve(BOB) }, { target: ROUTER, value: 0n, data: swapData }])
+    expect(deriveUserOpSwaps(r, bundle(op(ALICE, approvesSomeoneElse)), [ROUTER])).toMatchObject({ ok: false, code: 'NOT_A_SWAP_TARGET' })
+    expect(deriveUserOpSwaps(r, bundle(op(ALICE, batch([{ target: USDC, value: 0n, data: approve(ROUTER) }]))), [ROUTER])).toMatchObject({ ok: false, code: 'NOT_A_SWAP_TARGET' })
+  })
+
+  test('only execution-phase logs of the operation count, so gas the account paid beforehand is left out', () => {
+    const prefund = transfer(USDC, ALICE, PAYMASTER, 5_000n)
+    const r = mined([prefund, before(), ...swapLogs(ALICE), opDone(ALICE)])
+    const v = deriveUserOpSwaps(r, bundle(op(ALICE, call(ROUTER))), [ROUTER])
+    expect(v.ok && v.swaps[0]?.sellAmount).toBe(1_000_000n)
+  })
+
+  test('each wallet in a bundle gets its own swap and nobody else is credited', () => {
+    const other = [transfer(USDC, CAROL, BOB, 9n)]
+    const r = mined([before(), ...swapLogs(ALICE), opDone(ALICE), ...other, opDone(CAROL), ...swapLogs(BOB, 2_000_000n, 2_600n), opDone(BOB)])
+    const v = deriveUserOpSwaps(r, bundle(op(ALICE, call(ROUTER)), op(CAROL, call(USDC)), op(BOB, call(ROUTER))), [ROUTER])
+    expect(v.ok && v.swaps.map((s) => [s.owner, s.sellAmount])).toEqual([[ALICE.toLowerCase(), 1_000_000n], [BOB.toLowerCase(), 2_000_000n]])
+  })
+
+  test('a failed operation, a reverted bundle, an unknown target and unreadable input record nothing', () => {
+    const r = mined([before(), opDone(ALICE, false)])
+    expect(deriveUserOpSwaps(r, bundle(op(ALICE, call(ROUTER))), [ROUTER])).toMatchObject({ ok: false, code: 'REVERTED' })
+    const good = mined([before(), ...swapLogs(ALICE), opDone(ALICE)])
+    expect(deriveUserOpSwaps({ ...good, status: 'reverted' }, bundle(op(ALICE, call(ROUTER))), [ROUTER])).toMatchObject({ ok: false, code: 'REVERTED' })
+    expect(deriveUserOpSwaps(good, bundle(op(ALICE, call(BOB))), [ROUTER])).toMatchObject({ ok: false, code: 'NOT_A_SWAP_TARGET' })
+    expect(deriveUserOpSwaps(good, '0x12345678', [ROUTER])).toMatchObject({ ok: false, code: 'NOT_A_SWAP_TARGET' })
+    expect(deriveUserOpSwaps(good, bundle(op(ALICE, call(ROUTER), 8n)), [ROUTER])).toMatchObject({ ok: false, code: 'NOT_A_SWAP_TARGET' }) // no operation with that nonce
+  })
+
+  test('recording stores one row per wallet, once, and each wallet sees its own', async () => {
+    const db = await freshDb()
+    const r = mined([before(), ...swapLogs(ALICE), opDone(ALICE), ...swapLogs(BOB, 2_000_000n, 2_600n), opDone(BOB)])
+    const input = bundle(op(ALICE, call(ROUTER)), op(BOB, call(ROUTER)))
+    const txReader: TxReader = { getTransactionReceipt: async () => r, getBlockTime: async () => 1_700_000_077, getTransactionInput: async () => input }
+    const args = { chainId: 5042002, allowedTargets: [ROUTER], hash: hash(5) }
+    expect((await recordSwap(db, txReader, args)).ok).toBe(true)
+    expect((await recordSwap(db, txReader, args)).ok).toBe(true)
+    expect(await swapCount(db, 5042002)).toBe(2)
+    expect((await swapsFor(db, { chainId: 5042002, owner: BOB, limit: 5 }))[0]).toMatchObject({ sellAmount: '2000000', buyAmount: '2600' })
+    expect(await swapsFor(db, { chainId: 5042002, owner: BUNDLER, limit: 5 })).toEqual([])
+    const unreadable = { ...txReader, getTransactionInput: async () => null }
+    expect(await recordSwap(db, unreadable, { ...args, hash: hash(6) })).toMatchObject({ ok: false, code: 'NOT_FOUND' })
   })
 })
 

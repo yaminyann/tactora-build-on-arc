@@ -209,15 +209,28 @@ describe('platform statistics: reading the history in pages', () => {
     const swaps: SwapLite[] = Array.from({ length: 11 }, (_, i) => ({ owner: addr(i), txHash: `0xs${String(i).padStart(2, '0')}`, sellToken: USDC, sellAmount: '1', buyToken: TOKEN, buyAmount: '1', blockTime: 9_000 + Math.floor(i / 4) }))
     await save(db, [], swaps)
     const seen: string[] = []
-    let after = null as { time: number; txHash: string } | null
+    let after = null as { time: number; txHash: string; owner: string } | null
     for (let guard = 0; guard < 20; guard++) {
       const page = await platformSwapsPage(db, { chainId: CHAIN, after, limit: 3 })
       for (const r of page) seen.push(r.txHash)
       const last = page[page.length - 1]
-      if (last) after = { time: last.blockTime, txHash: last.txHash }
+      if (last) after = { time: last.blockTime, txHash: last.txHash, owner: last.owner }
       if (page.length < 3) break
     }
     expect(seen).toEqual(swaps.map((s) => s.txHash))
+  })
+
+  test('swaps of several wallets in one bundle transaction are all counted once, across page boundaries', async () => {
+    const db = await freshDb()
+    const swaps: SwapLite[] = Array.from({ length: 7 }, (_, i) => ({ owner: addr(i), txHash: '0xbundle', sellToken: USDC, sellAmount: '1000000', buyToken: TOKEN, buyAmount: '1', blockTime: 9_000 }))
+    await save(db, [], swaps)
+    const feed = new StatsFeed({ db, chainId: CHAIN, contract: '', usdc: USDC, page: 3, minGapMs: 0, now: () => 9_100_000 })
+    await feed.refresh(null)
+    await feed.refresh(null)
+    const stats = feed.stats({ nowSec: 9_100, days: 7, topUsers: 100 })
+    expect(stats.swaps.count).toBe(7)
+    expect(stats.users.total).toBe(7)
+    expect(stats.volumeUnits.swaps).toBe('7000000')
   })
 })
 

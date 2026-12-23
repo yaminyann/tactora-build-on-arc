@@ -4,6 +4,7 @@ import { arcTestnet } from 'viem/chains'
 import { env } from '@/runtimeEnv'
 import { circleConfig, sponsorGas } from '@/wallet/circle'
 import { fmtNum, shortAddr } from '@/trading/format'
+import { WALLET_LABEL } from '@/trading/adminApi'
 import { adminCall } from '@/trading/platform'
 import { Badge, Notice, Segmented, Skeleton } from '../ui'
 import { adminPath } from './route'
@@ -52,7 +53,7 @@ export interface WalletsDto {
   at: number
 }
 
-const KIND_LABEL: Record<string, string> = { passkey: 'Passkey wallet', injected: 'Browser wallet', walletconnect: 'WalletConnect', coinbase: 'Coinbase Wallet', other: 'Other' }
+const KIND_LABEL: Record<string, string> = WALLET_LABEL
 const ACTION_LABEL: Record<string, string> = { connected: 'Connected', register: 'Passkey sign-up', login: 'Passkey sign-in' }
 
 /** What each fixed failure code means for the operator, and what to do about it. */
