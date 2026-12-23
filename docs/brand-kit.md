@@ -23,7 +23,7 @@ The motion clips are animated SVG (CSS keyframes inside the file) and play as an
 
 ### Brand films
 
-Four films live in `public/brand/video/` as `tactora-<id>.webm` (VP9), `tactora-<id>.mp4` (H.264, plays everywhere) and `tactora-<id>-poster.webp`: `hero-loop` (1600 x 500, 8 s, the `/markets` hero), `lockup-dark` (1280 x 720, 5 s), `blades-light` (1280 x 720, 10 s) and `mark-indigo` (720 x 720, 6 s). Each is silent, loops without a jump and is 170 to 700 KB.
+Four films live in `public/brand/video/` as `tactora-<id>.webm` (VP9), `tactora-<id>.mp4` (H.264, plays everywhere) and `tactora-<id>-poster.webp`: `hero-loop` (1600 x 500, 8 s, the `/markets` hero), `lockup-dark` (1280 x 720, 5 s), `blades-light` (1280 x 720, 10 s) and `mark-indigo` (720 x 720, 6 s). Each is silent, loops without a jump and is 170 to 700 KB. Known problem (2026-12-23): the WebM files were encoded as full colour range VP9, which the video player in Chrome on Windows failed to decode (frozen after two frames), so `BrandVideo.tsx` offers the MP4 first. Rebuild the WebM in limited range before putting it first again.
 
 They are made without any download and without ffmpeg. `scripts/brand/video/page.ts` draws every frame on a canvas from the logo geometry (a frame is a pure function of time), headless Chrome encodes it with WebCodecs, and two small muxers (`mux-webm.ts`, `mux-mp4.ts`) write the containers. `bun scripts/brand/video/build-video.ts` rebuilds all of it and writes `src/brand/videos.json`, which the Brand kit and `BrandVideo.tsx` read. To change a film, edit its `draw` function and rebuild.
 
