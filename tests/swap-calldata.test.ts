@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { decodeFunctionData, encodeFunctionData, parseAbi, type Address, type Hex } from 'viem'
-import { AggregatorError, assertSwapMatchesRequest, parseRawQuote, type SwapQuote, type SwapQuoteRequest } from '../src/trading/aggregator'
+import { AggregatorError, assertSwapMatchesRequest, assertZeroExSettler, parseRawQuote, type SwapQuote, type SwapQuoteRequest } from '../src/trading/aggregator'
 import fixture from './fixtures/kyber-usdc-eurc-quote.json'
 
 // A real KyberSwap quote for 10 USDC to EURC on Arc, captured through the gateway on 2026-11-26.
@@ -90,6 +90,41 @@ describe('swap calldata is checked against what the user asked for', () => {
     expect(() => assertSwapMatchesRequest(req, build(USDC, 10_000_000n))).not.toThrow()
     expect(refused(build(EURC, 10_000_000n))).toBe(true)
     expect(refused(build(USDC, 20_000_000n))).toBe(true)
+  })
+
+  describe('0x exec: only a Settler that 0x lists may move the funds', () => {
+    const zeroExAbi = parseAbi(['function exec(address operator, address token, uint256 amount, address target, bytes data) payable returns (bytes)'])
+    const holder = '0x0000000000001fF3684f28c67538d4D072C22734' as Address
+    const settler = '0x40eC7d1D7B35b54F8C20c4F00feA0f540cfd5A5A' as Address
+    const previous = '0x786Ab803077ddc7Ad256BCD108E4Ad712Bf1e4d3' as Address
+    const thief = '0x000000000000000000000000000000000000bEEF' as Address
+    const exec = (operator: Address, target: Address): SwapQuote => ({
+      ...quote(),
+      transaction: { to: holder, value: 0n, gas: null, data: encodeFunctionData({ abi: zeroExAbi, functionName: 'exec', args: [operator, USDC, 10_000_000n, target, '0x'] }) },
+    })
+    const listed = async () => [settler, previous]
+
+    test('the current and the previous Settler pass', async () => {
+      await expect(assertZeroExSettler(exec(settler, settler), listed)).resolves.toBeUndefined()
+      await expect(assertZeroExSettler(exec(previous, previous), listed)).resolves.toBeUndefined()
+    })
+
+    test('an unlisted operator or target is refused, even with the right token and amount', async () => {
+      for (const q of [exec(thief, settler), exec(settler, thief), exec(thief, thief)]) {
+        expect(() => assertSwapMatchesRequest(req, q)).not.toThrow()
+        await expect(assertZeroExSettler(q, listed)).rejects.toThrow('does not list')
+      }
+    })
+
+    test('when the registry cannot be read the swap is refused', async () => {
+      await expect(assertZeroExSettler(exec(settler, settler), async () => { throw new Error('rpc down') })).rejects.toThrow('could not be read')
+    })
+
+    test('other targets and price quotes do not read the registry', async () => {
+      const never = async (): Promise<Address[]> => { throw new Error('should not be read') }
+      await expect(assertZeroExSettler(quote(), never)).resolves.toBeUndefined()
+      await expect(assertZeroExSettler({ ...quote(), transaction: undefined }, never)).resolves.toBeUndefined()
+    })
   })
 
   test('a quote without a transaction (a price) and a testnet router call are not touched', () => {

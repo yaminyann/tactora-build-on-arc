@@ -3,8 +3,9 @@
  * Add another provider by implementing this interface and registering it in `getAggregator`.
  * No adapter ever fabricates a quote: unavailable means unavailable.
  */
-import { createPublicClient, decodeFunctionData, encodeFunctionData, erc20Abi, http, parseAbi, type Address, type Hex } from 'viem'
+import { createPublicClient, decodeFunctionData, encodeFunctionData, erc20Abi, fallback, http, parseAbi, type Address, type Hex } from 'viem'
 import { getChain } from '@/onchain-facts'
+import { env } from '@/runtimeEnv'
 import type { NetworkConfig } from './networks'
 
 export interface SwapQuoteRequest {
@@ -114,8 +115,8 @@ const ZEROEX_ALLOWANCE_HOLDER_ADDRESS = '0x0000000000001fF3684f28c67538d4D072C22
  *
  *  - KyberSwap swap(): token in and out, the receiver (must be the taker), the amount, and a minimum return that
  *    is no looser than the user's slippage allows, are all verified.
- *  - 0x exec(): the token and amount that move are verified. The receiver lives inside the settler payload, which
- *    is not decoded here, so for 0x this is a partial check.
+ *  - 0x exec(): the token and amount that move are verified here, and assertZeroExSettler checks who may move them. The
+ *    receiver lives inside the Settler payload, which is not decoded, so the receiver rests on the Settler being 0x's own.
  *  - The testnet router builds its own calldata in the browser and is not passed through here.
  */
 export function assertSwapMatchesRequest(req: SwapQuoteRequest, quote: SwapQuote): void {
@@ -153,6 +154,46 @@ export function assertSwapMatchesRequest(req: SwapQuoteRequest, quote: SwapQuote
   }
 }
 
+/** 0x's on-chain registry of its Settler contracts, at the same address on every chain. Feature 2 is a swap the taker submits. */
+export const ZEROEX_DEPLOYER: Address = '0x00000000000004533Fe15556B1E086BB1A72cEae'
+const TAKER_SUBMITTED = 2n
+const zeroExDeployerAbi = parseAbi(['function ownerOf(uint256 tokenId) view returns (address)', 'function prev(uint128 featureId) view returns (address)'])
+
+/**
+ * The Settlers 0x stands behind right now: the current one, and the one before it, which stays valid while 0x rolls an upgrade out.
+ * Read straight from the chain's RPC endpoints, never through this project's server: the server is what this check distrusts.
+ */
+export async function readZeroExSettlers(chainId: number): Promise<Address[]> {
+  const own = String((chainId === 5042 ? env.VITE_RPC_URL_ARC : env.VITE_RPC_URL_ARC_TESTNET) ?? '').split(',').map((s) => s.trim()).filter((s) => /^https?:\/\//.test(s))
+  const urls = [...own, ...(getChain(chainId)?.rpcUrls ?? [])]
+  if (!urls.length) throw new Error('no RPC endpoint')
+  const client = createPublicClient({ transport: fallback(urls.map((u) => http(u, { timeout: 8_000 }))) })
+  const current = await client.readContract({ address: ZEROEX_DEPLOYER, abi: zeroExDeployerAbi, functionName: 'ownerOf', args: [TAKER_SUBMITTED] })
+  const previous = await client.readContract({ address: ZEROEX_DEPLOYER, abi: zeroExDeployerAbi, functionName: 'prev', args: [TAKER_SUBMITTED] }).catch(() => null)
+  return previous && BigInt(previous) !== 0n ? [current, previous] : [current]
+}
+
+/**
+ * 0x's AllowanceHolder lets `operator` pull the approved amount while it calls `target`. Checking the token and amount is therefore
+ * not enough: whoever is named there takes the money. Both must be a Settler that 0x's own registry names. When the registry cannot
+ * be read the swap is refused.
+ */
+export async function assertZeroExSettler(quote: SwapQuote, settlers: () => Promise<readonly Address[]>): Promise<void> {
+  const tx = quote.transaction
+  if (!tx || tx.to.toLowerCase() !== ZEROEX_ALLOWANCE_HOLDER_ADDRESS.toLowerCase()) return
+  const refuse = (why: string): never => {
+    throw new AggregatorError('CALLDATA_MISMATCH', `Refusing this swap: ${why}. Nothing was sent.`)
+  }
+  let known: Set<string>
+  try {
+    known = new Set((await settlers()).map((a) => a.toLowerCase()))
+  } catch {
+    return refuse('the list of genuine 0x contracts could not be read from the chain')
+  }
+  const [operator, , , target] = decodeFunctionData({ abi: zeroExAbi, data: tx.data }).args
+  if (!known.has(operator.toLowerCase()) || !known.has(target.toLowerCase())) return refuse('it would let a contract that 0x does not list move your funds')
+}
+
 export function parseRawQuote(raw: RawQuote): SwapQuote | null {
   if (!raw.liquidityAvailable || !raw.buyAmount || !raw.minBuyAmount || !raw.sellAmount) return null
   return {
@@ -181,7 +222,10 @@ export function parseRawQuote(raw: RawQuote): SwapQuote | null {
 export class ZeroExAdapter implements AggregatorAdapter {
   id = '0x'
   name = '0x'
-  constructor(private network: NetworkConfig) {}
+  constructor(
+    private network: NetworkConfig,
+    private settlers: (chainId: number) => Promise<Address[]> = readZeroExSettlers,
+  ) {}
 
   unavailableReason(): string | null {
     return this.network.zeroEx.supported ? null : this.network.zeroEx.reason
@@ -212,6 +256,7 @@ export class ZeroExAdapter implements AggregatorAdapter {
     if (parsed) {
       assertSafeSwapQuote(this.network.swapTargets, parsed)
       assertSwapMatchesRequest(req, parsed)
+      await assertZeroExSettler(parsed, () => this.settlers(this.network.chainId))
     }
     return parsed
   }
