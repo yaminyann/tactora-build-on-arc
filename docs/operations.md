@@ -219,6 +219,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 
 Backend, in order, per chain:
 
+0. `RPC_PRIMARY_URL_Arc_Testnet`, `RPC_PRIMARY_URL_Arc` (optional): one paid endpoint, tried first by every process, with the next entry as its fallback ([rpc-scaling.md](rpc-scaling.md#adding-alchemy-or-another-paid-endpoint-after-deployment)).
 1. `RPC_URL_Arc_Testnet`, `RPC_URL_Arc`: your provider URL, or several separated by commas. Several form a pool (`server/rpc-pool.ts`): a refused request goes to the next endpoint, the refused one rests with doubling cooldowns, each role starts at a different endpoint, identical reads are merged and "already known" after a failover counts as sent. Recommended for any deployed worker.
 2. The provisioned proxy (`RPC_PROXY_BASE_URL`, `RPC_PROXY_TOKEN`, `RPC_PROXY_CHAINS`) when present. It exists only inside Arc Studio.
 3. The public Arc RPC from the chain facts in `src/onchain-facts.ts`.

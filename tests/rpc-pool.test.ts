@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { keccak256 } from 'viem'
-import { createRpcPool, isTransient, spreadStart } from '../server/rpc-pool'
+import { createRpcPool, isTransient, makePool, spreadStart } from '../server/rpc-pool'
+import { resolveRpcUrls } from '../server/rpc'
 
 const A = 'https://a.example'
 const B = 'https://b.example'
@@ -202,5 +203,64 @@ describe('rpc pool: a provider plan limit', () => {
     const pool = createRpcPool([A, B], { fetchFn: n.fetchFn })
     await expect(pool.request({ method: 'eth_call', params: [{ to: '0x1' }] })).rejects.toMatchObject({ code: 3 })
     expect(n.calls).toEqual([A])
+  })
+})
+
+/** The answers a paid provider (Alchemy) gives, which none of the public endpoints use. */
+describe('a keyed primary endpoint with public fallbacks', () => {
+  const answer = (status: number, code: number, message: string) => ({ status, body: { jsonrpc: '2.0', id: 1, error: { code, message } } })
+  const freeTierLogs = answer(400, -32600, 'Under the Free tier plan, you can make eth_getLogs requests with up to a 10 block range. Based on your parameters, this block range should work: [0x1, 0xa]. Upgrade to PAYG for expanded block range.')
+  const refusals = [
+    ['a free tier log range', freeTierLogs],
+    ['a throughput limit', answer(429, 429, 'Your app has exceeded its compute units per second capacity.')],
+    ['a 429 in words the pool does not know', answer(429, -32600, 'Slow down.')],
+    ['a wrong key', answer(401, -32600, 'Must be authenticated!')],
+    ['a used-up monthly quota', answer(403, -32600, 'Monthly capacity limit exceeded.')],
+  ] as const
+
+  for (const [what, reply] of refusals) {
+    test(`${what} moves on to the next endpoint`, async () => {
+      const n = net({ [A]: () => reply, [B]: () => ok(B) })
+      const pool = createRpcPool([A, B], { fetchFn: n.fetchFn, pinFirst: true })
+      expect(await pool.request({ method: 'eth_getLogs', params: [{ address: '0x1' }] })).toBe(B)
+    })
+  }
+
+  test('a revert sent with HTTP 500 is still the answer, not a reason to move on', async () => {
+    const n = net({ [A]: () => answer(500, 3, 'execution reverted'), [B]: () => ok(B) })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn, pinFirst: true })
+    await expect(pool.request({ method: 'eth_call', params: [{ to: '0x1' }] })).rejects.toMatchObject({ code: 3 })
+    expect(n.calls).toEqual([A])
+  })
+
+  test('the primary is used again once it has rested, whatever answered in between', async () => {
+    let t = 1_000
+    const n = net({ [A]: (c) => (c === 1 ? limited : ok(A)), [B]: () => ok(B) })
+    const pool = createRpcPool([A, B], { fetchFn: n.fetchFn, now: () => t, pinFirst: true, start: 1 })
+    expect(await pool.request({ method: 'eth_getBalance' })).toBe(B)
+    expect(await pool.request({ method: 'eth_getBalance' })).toBe(B)
+    t += 6_000
+    expect(await pool.request({ method: 'eth_getBalance' })).toBe(A)
+    expect(n.calls).toEqual([A, B, B, A])
+  })
+
+  test('a pool named by RPC_PRIMARY_URL_Arc starts there, whatever its own starting point would be', async () => {
+    const before = process.env.RPC_PRIMARY_URL_Arc
+    process.env.RPC_PRIMARY_URL_Arc = A
+    try {
+      for (const name of ['keeper:Arc', 'indexer:Arc', 'proxy:Arc', 'relay:Arc', 'api:Arc']) {
+        const n = net({ [A]: () => ok(A), [B]: () => ok(B), [C]: () => ok(C) })
+        expect(await makePool([A, B, C], name, { fetchFn: n.fetchFn }).request({ method: 'eth_getBalance' })).toBe(A)
+      }
+    } finally {
+      if (before === undefined) delete process.env.RPC_PRIMARY_URL_Arc
+      else process.env.RPC_PRIMARY_URL_Arc = before
+    }
+  })
+
+  test('RPC_PRIMARY_URL goes in front of the list, or of the public endpoint, without repeating', () => {
+    expect(resolveRpcUrls('Arc', [C], { RPC_PRIMARY_URL_Arc: A, RPC_URL_Arc: `${B},${A}` })).toEqual([A, B])
+    expect(resolveRpcUrls('Arc', [C], { RPC_PRIMARY_URL_Arc: ` ${A} ` })).toEqual([A, C])
+    expect(resolveRpcUrls('Arc_Testnet', [C], { RPC_PRIMARY_URL_Arc: A })).toEqual([C])
   })
 })

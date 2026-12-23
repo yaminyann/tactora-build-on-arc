@@ -125,6 +125,7 @@ describe('operator access', () => {
     expect(out).not.toContain('abc')
     expect(out).not.toContain('rpc.example')
     expect(out).not.toContain('aaaa')
+    expect(redactSecrets('WebSocket request failed. URL: wss://arc.example/v2/SECRETKEY')).not.toContain('SECRETKEY')
   })
 })
 

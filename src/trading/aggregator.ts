@@ -189,13 +189,18 @@ export const ZEROEX_DEPLOYER: Address = '0x00000000000004533Fe15556B1E086BB1A72c
 const TAKER_SUBMITTED = 2n
 const zeroExDeployerAbi = parseAbi(['function ownerOf(uint256 tokenId) view returns (address)', 'function prev(uint128 featureId) view returns (address)'])
 
+/** A chain's endpoints as the browser knows them: the operator's public list (VITE_RPC_URL_ARC*) first, then the built-in one. */
+function browserRpcUrls(chainId: number): string[] {
+  const own = String((chainId === 5042 ? env.VITE_RPC_URL_ARC : env.VITE_RPC_URL_ARC_TESTNET) ?? '').split(',').map((s) => s.trim()).filter((s) => /^https?:\/\//.test(s))
+  return [...own, ...(getChain(chainId)?.rpcUrls ?? [])]
+}
+
 /**
  * The Settlers 0x stands behind right now: the current one, and the one before it, which stays valid while 0x rolls an upgrade out.
  * Read straight from the chain's RPC endpoints, never through this project's server: the server is what this check distrusts.
  */
 export async function readZeroExSettlers(chainId: number): Promise<Address[]> {
-  const own = String((chainId === 5042 ? env.VITE_RPC_URL_ARC : env.VITE_RPC_URL_ARC_TESTNET) ?? '').split(',').map((s) => s.trim()).filter((s) => /^https?:\/\//.test(s))
-  const urls = [...own, ...(getChain(chainId)?.rpcUrls ?? [])]
+  const urls = browserRpcUrls(chainId)
   if (!urls.length) throw new Error('no RPC endpoint')
   const client = createPublicClient({ transport: fallback(urls.map((u) => http(u, { timeout: 8_000 }))) })
   const current = await client.readContract({ address: ZEROEX_DEPLOYER, abi: zeroExDeployerAbi, functionName: 'ownerOf', args: [TAKER_SUBMITTED] })
@@ -324,9 +329,9 @@ export class TestRouterAdapter implements AggregatorAdapter {
   private async build(req: SwapQuoteRequest, firm: boolean): Promise<SwapQuote | null> {
     // The market router charges the platform fee in USDC like the real aggregator; without one (an older record) the plain test router is used.
     const router = this.network.testHarness?.marketRouter ?? this.network.testHarness?.router
-    const rpc = getChain(this.network.chainId)?.rpcUrls[0]
-    if (!router || !rpc) throw new AggregatorError('NO_ROUTER', 'The test router is not configured.')
-    const client = createPublicClient({ transport: http(rpc) })
+    const urls = browserRpcUrls(this.network.chainId)
+    if (!router || !urls.length) throw new AggregatorError('NO_ROUTER', 'The test router is not configured.')
+    const client = createPublicClient({ transport: fallback(urls.map((u) => http(u))) })
     let buyAmount: bigint
     let platformFee: bigint | null = null
     try {

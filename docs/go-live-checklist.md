@@ -37,7 +37,8 @@ Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-ke
 | `RELAYER_PRIVATE_KEY_ARC` | Only if you offer gasless orders: its own low-balance wallet, also used to mint bridge deposits for travellers |
 | `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | 16+ characters from `A-Za-z0-9._~-`; compose refuses to start without them |
 | `INDEXER_ENABLED` | `true` (the dashboard and history need it) |
-| `RPC_URL_Arc`, `VITE_RPC_URL_ARC` | Your own RPC provider URLs (comma-separated for failover). The public endpoint rate-limits. The `VITE_` one is public: restrict it to your domain |
+| `RPC_URL_Arc`, `VITE_RPC_URL_ARC` | RPC endpoints, comma-separated for failover. The public ones rate-limit. The `VITE_` one is public: never put a key in it |
+| `RPC_PRIMARY_URL_Arc` | Optional paid endpoint (for example Alchemy), tried first by every server process, with the list above as fallback. Server side only. Can be added after the deploy ([rpc-scaling.md](rpc-scaling.md)) |
 | `TRUSTED_PROXY_HOPS` | `2` behind Coolify's proxy and nginx (add 1 behind Cloudflare) |
 | `ALLOWED_ORIGINS` | Your public origin, for example `https://app.example.com`. **Required for the admin wallet sign-in**: while it is empty the admin signs in on a local host only. Scheme and host only (`https://tactora.xyz`, no path, no `:443`). The preflight fails on it when mainnet is configured and it is empty, an entry could never match a browser, or an entry is plain http |
 | `DATABASE_URL` | Compose builds it for the bundled Postgres (`pg-data` volume). A plain `bun run server` defaults to SQLite |
