@@ -84,7 +84,7 @@ In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY_ARC
 - The passkey wallet needs two fingerprint prompts for an approve-then-order flow, loses access if the passkey is lost without sync, and cannot be a platform admin.
 - Statistics cover one chain at a time (the Mainnet / Testnet switch).
 - **Oracle quality.** Chainlink feeds on Arc have a 24 hour heartbeat and about a 0.5% deviation threshold, so stop-loss and trailing triggers follow a lagging price. A second or low-latency oracle with a deviation guard is not built.
-- **Real aggregator calldata** has not been run through the exact-spend and net-output checks on a fork: `scripts/fork-mainnet-test.ts` exists, but stock anvil cannot move Arc's native-precompile USDC, so it needs Arc's Foundry fork.
+- **Real aggregator calldata** passed the exact-spend and net-output checks for KyberSwap on a mainnet fork (`scripts/fork-mainnet-test.ts`, with a stand-in for USDC). 0x calldata has not been run. See [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md) for the open gates.
 - **Keeper key storage.** Keys are environment variables or mounted files. KMS or HSM signing is not built.
 - **Only plain tokens.** Fee-on-transfer and rebasing tokens are rejected by the contract; list plain tokens and test each real token before adding its feed.
 - **Alerting needs two things you provide.** A webhook (`ALERT_WEBHOOK_URL`) and an outside uptime monitor on `/api/health`. A worker's own RPC outage reaches you through the keeper and indexer alerts, not the API's RPC alert.

@@ -82,3 +82,7 @@ Found, not a code defect:
 
 - A developer's local `.env` can still hold an older `VITE_ORDERS_ADDRESS_ARC_TESTNET` than `src/trading/testnet-harness.json` (on this machine it was the v2 address). The order form then shows the old contract's fee text and the keeper works on that contract. Keep `.env` in step with the harness file after a redeploy.
 - USDC can blocklist an address. An order whose owner is blocklisted can neither fill nor be cancelled (the refund transfer reverts); the keeper's backoff stops it from retrying every tick. This is a property of USDC, not of the contract.
+
+## 7. Audit pass (2026-12-23)
+
+Contracts, the relayer, the browser's swap checks and the deploy kit were reviewed again, with a mainnet fork run and a rehearsed deploy. Findings, open gates and the gated broadcast command are in [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md). Sections 4 and 5 above are superseded by it: a fork test now runs, and the contract has an optional escrow cap. Slither has still not been run and there is still no outside audit.

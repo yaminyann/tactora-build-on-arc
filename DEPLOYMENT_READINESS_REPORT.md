@@ -1,0 +1,247 @@
+# Deployment readiness report: Tactora on Arc mainnet
+
+Date: 2026-12-23. Branch: `audit/mainnet-readiness` (cut from `origin/main` at `dc3b512`). Contract and deploy-kit code as of commit `09fbd4a`.
+
+This is an internal review done by the agent that also made the fixes. It is **not an external audit**.
+
+**Verdict: not cleared to broadcast yet.** Nothing was broadcast, no mainnet key exists in this work, and no real USDC was spent. The code gates below pass; the open gates are decisions and checks only you can close.
+
+## 1. Gates
+
+| Gate | State |
+| --- | --- |
+| Contracts build, size limit | Pass. `ArcTradeOrders` 24,240 of 24,576 B |
+| `forge test` | Pass. 304 passed, 0 failed (plus 14 fork tests, skipped unless run through the fork script) |
+| Fuzz and stateful invariants | Pass (section 4) |
+| `bun test`, `bun run typecheck` | Pass. 1460 passed, 25 skipped (Redis and Postgres suites), 0 failed |
+| Fork end to end, live liquidity and feeds | Pass. 14 of 14 |
+| Deploy dry run against real Arc mainnet | Pass (read-only) |
+| Rehearsal: deploy, apply, verify on a local fork | Pass |
+| **Slither** | **Not run.** It is not installed and installing it needs your permission. High and Medium findings from it are therefore unknown |
+| **External audit** | **None** |
+| **Owner wallet** | **Your decision.** Use a multisig |
+| **Flat keeper fee** | **Your decision** (finding O3) |
+| Live app walkthrough | Section 9 |
+
+## 2. Architecture, trust boundaries, privileges
+
+### Components
+
+| Part | What it does |
+| --- | --- |
+| `ArcTradeOrders` | Holds escrow for limit, stop-loss, take-profit, stop-limit, trailing-stop and OCO orders and DCA plans; checks Chainlink prices; swaps through an allowlisted router |
+| `ArcForwarder` | Gasless requests: EIP-712 signature, only create, cancel, pause and resume |
+| `ArcBridgeReceiver` | Finishes a Circle CCTP V2 burn on Arc, takes the bridge fee (0 by default), pays the trader |
+| Web app | Builds and checks every transaction; the wallet signs |
+| `api` | Aggregator quote gateway, relayer (pays gas for signed requests and bridge mints), read-only RPC proxy, chat |
+| Keeper | Sends the execution transaction when an order triggers |
+| Indexer, Postgres, Redis | History, statistics, locks, sessions |
+| Outside | KyberSwap, 0x, Chainlink, Circle CCTP, Circle passkey wallet |
+
+### Trust boundaries
+
+| Boundary | What the receiving side does not trust, and how it checks |
+| --- | --- |
+| API or aggregator to browser | Swap calldata. Decoded and compared with the request before signing (router, tokens, receiver, amount, minimum). Unknown shapes are refused |
+| Keeper to contract | Everything. The contract checks the trigger against its own oracle, approves exactly the amount, resets the approval, and counts what it actually received |
+| Router to contract | Allowlisted behind a timelock. It can pull at most the order amount and must deliver the minimum |
+| Relayer to forwarder | Content. The user's signature binds sender, target, nonce, deadline and call data. The relayer only pays gas |
+| Chainlink to contract | Trusted for price and trigger. Age and round are checked |
+| Owner to contract | Trusted within compiled-in ceilings and the config delay (finding O2) |
+| Circle attestation to receiver | Verified by Circle's `MessageTransmitterV2`; the receiver checks it is the mint recipient and only destination caller |
+
+### Privilege matrix
+
+| Action | Who | Delay |
+| --- | --- | --- |
+| Create, cancel, pause, resume own orders and DCA plans | The order's owner, directly or by signature through the forwarder | None. Creating stops while paused; cancel and refund never do |
+| `execute`, `executeMany`, `executeDca` | Anyone, or only allowlisted keepers when the allowlist is on | None |
+| `activateStop`, `pokeTrailing`, `expireOrder` | Anyone | None |
+| Add or replace a price feed, add a router, raise a fee, shorten the delay | Owner (queue, then apply) | `configDelay`, 48 h in the plan; lapses 14 days after it is ready |
+| Pause, unpause, disable a feed or router, lower fees, lengthen the delay, set treasury, limits, minimum order, escrow caps, keeper allowlist | Owner | Instant |
+| Transfer ownership | Owner offers, new owner accepts. Renouncing is disabled | Two steps |
+| Take a user's escrow | Nobody. No function does it; a fill must pay the user at least their minimum | |
+| Bridge fee (ceiling 1%), bridge treasury, `rescue` of stray funds in the receiver | Receiver owner | Instant. A deposit never pays more than the fee it was shown |
+| Forwarder | No owner. A signer can void a nonce with `invalidateNonce` | |
+| Admin panel | Wallets in `PLATFORM_ADMIN_ADDRESSES`. Cannot change any contract | |
+| Keeper and relayer keys | Hot wallets holding a little USDC for gas. No rights over user funds | |
+
+No contract is a proxy, so there is no upgrade path and no storage layout to keep compatible. Replacing a contract means pausing the old one, letting users cancel, and deploying a new one.
+
+OpenZeppelin 5.6.1 provides `Ownable2Step`, `Pausable`, `ReentrancyGuard`, `SafeERC20`, `EIP712`, `SignatureChecker` and `Math`. `AccessControl` was not adopted: with 336 B of room left, role tables do not fit comfortably, and one owner held by a multisig covers the same need.
+
+## 3. Feature coverage
+
+| Feature | Enforced by | Main refusals | Proven by |
+| --- | --- | --- | --- |
+| Market buy and sell | KyberSwap or 0x (not our contract); the browser checks the calldata; the aggregator enforces the minimum | Unknown calldata, wrong receiver or token, price moved after confirmation | `tests/swap-calldata.test.ts`; fork buy and sell on live KyberSwap. 0x not exercised (no API key) |
+| Limit | `ArcTradeOrders` | `NotTriggered`, `InsufficientOutput`, `OrderExpired`, `OrderNotOpen`, `OrderTooSmall` | Unit, fuzz, fork buy and sell |
+| Stop-loss, take-profit, stop-limit, trailing | Same, with `activateStop` and `pokeTrailing` | Same | Unit, fork (trigger reached by mocking the feed) |
+| OCO | One order with two legs: one fill closes both | `OrderNotOpen` on any second fill or cancel | Fuzz `FillsAtMostOneLegOnce`, adversarial invariant, fork both legs |
+| DCA | `createDca`, `executeDca`, `pauseDca`, `resumeDca`, `cancelDca` | `DcaNotDue`, `DcaNotActive`, `PriceAboveCap`, `InvalidDca` | Fuzz of the schedule, invariants, fork |
+| Strategy Builder | Off-chain: rules compile to agent commands. A one-time permission with limits and scopes, one confirmation card, the wallet signs each transaction | No permission, scope off, over a limit | `tests/agent-strategy-builder.test.ts` and related. No on-chain strategy contract exists |
+| Fees and solvency | Protocol fee to treasury in USDC, flat fee to the executor | `FeeTooHigh`, `EscrowCapExceeded` | Exact-balance invariant with fees at their ceilings |
+
+There is no order book, so there are no partial fills and no maker or taker sides: a fill swaps the whole order against aggregator liquidity or reverts (finding O4).
+
+## 4. Tests
+
+- `forge test`: 318 tests in 19 suites (304 run, 14 fork tests skipped), Foundry 1.7.1, solc 0.8.28, `via_ir`, 200 optimizer runs.
+- Fuzz: 17 fuzz tests, run at 5,000 cases each. All pass.
+- Invariants: `Adversarial` suite, 4 invariants, 96 runs of depth 320 (30,720 calls each), with a hostile router, a re-entering router, theft attempts, double-fill detection, fees at their ceilings, and a final unwind with the contract paused and tokens disabled that must leave zero balances. `Invariant` suite, 4 invariants, 64 runs of depth 120.
+- The one accounting identity: contract balance of each token equals the open escrow of that token, exactly.
+
+## 5. Static analysis
+
+Slither was not run. To run it (your permission needed, installs about 50 MB into a throwaway environment):
+
+```bash
+python -m venv .scratch/slither && .scratch/slither/Scripts/pip install slither-analyzer
+PATH="$HOME/.foundry-v1.7.1:$PATH" .scratch/slither/Scripts/slither . --filter-paths "lib|test|testnet"
+```
+
+Until then, treat this gate as open. The manual review and the invariant suite do not replace it.
+
+## 6. Fork simulation
+
+`bun run scripts/fork-mainnet-test.ts` (set `FORGE` if `forge` is not on PATH). It asks KyberSwap for live calldata and replays every order type on a fork of Arc mainnet with the real router, pools and feeds.
+
+Arc's USDC moves the native coin through a precompile Foundry does not have, so the test replaces its code with a stand-in that reads the same native balances. Not proven by this: the behaviour of the real USDC contract (its blocklist, its exact gas).
+
+Scenarios passed: market buy and sell; limit buy and sell; stop-loss; take-profit; OCO limit leg and stop leg; stop-limit; trailing stop; DCA twice; DCA cancel with refund; a limit the market cannot pay is refused; calldata that pays the keeper is refused; pause stops fills and cancel still works. The contract ended each scenario with no balance and no allowance.
+
+| Operation | Gas inside the contract call (approximate) |
+| --- | --- |
+| Create order | 210,000 to 235,000 |
+| Create DCA | 263,000 |
+| Execute limit, stop, take-profit, OCO, trailing, stop-limit | 433,000 to 591,000 |
+| Execute DCA buy | 416,000 |
+| Activate stop-limit, poke trailing | 13,000 to 14,000 |
+| Cancel order or DCA | 11,000 |
+
+Add 21,000 and the calldata cost for the transaction total. The stand-in token changes the USDC part, so measure the first real fills.
+
+`scripts/fork-mainnet-test.ts` replaces an older script that no longer compiled against the v4 contract.
+
+## 7. Cost, funding, bytecode
+
+Dry run against `https://rpc.mainnet.arc.io` on 2026-12-23 (no key, nothing sent):
+
+| | Gas |
+| --- | --- |
+| `ArcForwarder` | 838,710 |
+| `ArcTradeOrders` | 5,500,770 |
+| `ArcBridgeReceiver` | 733,106 |
+| 12 owner transactions (allowance) | 2,400,000 |
+
+- At 25 gwei: **about 0.24 USDC, at most about 0.27 USDC** at the fee cap. An earlier run at 21.5 gwei gave 0.20 and 0.24. The dry run prints the figure for the moment you run it.
+- Applying the queued settings 48 h later is 7 more small transactions.
+- `forge script` without `--broadcast` gave an independent upper figure: 9.1M gas (it adds 30%) at 50 gwei, 0.46 USDC.
+- **Fund the deployer with 2 USDC.** Fund the keeper and the relayer with a few USDC each, separately.
+
+The dry run used a throwaway owner and treasury (`.scratch/rehearsal-config.json`), so it proves the code and the feeds, not your values. Run it again with your `deploy/mainnet-config.json`.
+
+### Code fingerprints
+
+The keccak256 of each contract's runtime code with immutables blanked and compiler metadata removed. The dry run prints them; `scripts/mainnet/verify.ts` checks the chain against them. **If the dry run prints anything else, you are not deploying the reviewed code.**
+
+| Contract | Fingerprint | Runtime size (`origin/main` to now) |
+| --- | --- | --- |
+| `ArcForwarder` | `0x3a21088a6e8c6bbd07b354bbd23aa3fff5004ca5d76118924bb4ed95382268ed` | 3,368 to 3,525 B |
+| `ArcTradeOrders` | `0x652f5117dfe1830b40adbdae9d3333516911c4d9fe187ab31d7f628d583e8615` | 23,956 to 24,240 B |
+| `ArcBridgeReceiver` | `0xb4703ba1503f3617c6f63590d37117dc200897583f8774494314e3feedf62468` | 2,488 to 2,725 B |
+
+The source changes behind the difference: `git diff origin/main -- contracts/ArcForwarder.sol contracts/ArcTradeOrders.sol contracts/ArcBridgeReceiver.sol` (48 lines added, 6 removed).
+
+## 8. Findings
+
+### Fixed in this audit
+
+| # | Severity | Finding | Commit |
+| --- | --- | --- | --- |
+| H1 | High | 0x calldata: the contract allowed to move the funds was not checked in the browser | `ecf6a97` |
+| H2 | High | 0x calldata: the receiver and minimum inside the settlement payload were not checked | `ff074b6` |
+| M1 | Medium | Relayer accepted a permit for any token and had no gas cap | `e5cf79a` |
+| M2 | Medium | The trade panel signed a firm quote without comparing it with the one the user confirmed | `ff074b6` |
+| M3 | Medium | Deploy script left the 0.10% keeper fee on when the config said 0, and would have stopped half way for a value above it | `6f94a27` |
+| M4 | Medium | `apply-config` asked for a log range the public RPC refuses, so the queued settings could not be applied with it | `6f94a27` |
+| L1 | Low | Orders were closed after the swap rather than before it | `2acc20e` |
+| L2 | Low | The treasury could be set to the contract itself | `2acc20e` |
+| L3 | Low | A gasless signature could not be withdrawn | `2acc20e` |
+| L4 | Low | Stray funds in the bridge receiver could not be recovered | `2acc20e` |
+| Hardening | | Optional per-token escrow cap, off by default | `566adcb` |
+
+### Open or accepted, with the reason
+
+| # | Severity | Finding | Why it stands, and what to do |
+| --- | --- | --- | --- |
+| O1 | Medium, by design | Execution is permissionless, so whoever fills can take up to the order's slippage | Inherent to open keepers. Keep default slippage tight, or turn the keeper allowlist on |
+| O2 | Medium, trust | After the 48 h delay the owner can add a router and replace a feed, and together they could fill open orders at a bad price | The delay is the protection and cancel is never paused. Use a multisig and alert on `ConfigQueued` |
+| O3 | Medium, economic | A fill costs about 0.011 to 0.017 USDC of gas at 21.5 to 25 gwei; the planned flat keeper fee is 0.01 USDC | The production env ships `KEEPER_REQUIRE_PROFIT=false`: the keeper fills anyway and you pay the difference. Keep that, or set the flat fee to 0.02 USDC. With `true` and 0.01, orders would wait |
+| O4 | Info | No partial fills, no maker or taker accounting | Not part of the design. Adding them is a new contract feature |
+| O5 | Low | No maximum order size | Set escrow caps for the launch |
+| O6 | Medium if listed | cirBTC has no feed of its own and is priced with BTC/USD. If cirBTC trades below BTC, a filler of a buy order can keep the difference | Consider not listing cirBTC for orders at launch, or give it a small cap |
+| O7 | Low | A feed price may be up to 25 h old in the plan (contract accepts 48 h) | Matches the 24 h heartbeat |
+| O8 | Low | A market swap's minimum comes from the aggregator's own quote; no oracle cross-check | The user sees the quote and it cannot worsen by more than 0.5% after confirming |
+| O9 | Low | Extra routers added through `VITE_SWAP_TARGETS_ARC` have no calldata decoder | Leave it unset |
+| O10 | Low | A USDC-blocklisted owner can neither be filled nor refunded | Property of USDC |
+| O11 | Info | Anyone can emit `Delivered` by paying for their own CCTP message | Affects bridge statistics only |
+| O12 | Low | An EIP-7702 account is checked as a contract, so gasless signing fails unless its delegate supports ERC-1271 | The app falls back to a normal transaction |
+| O13 | Info | Minimum-output conversion rounds down by at most one smallest unit | Negligible |
+| O14 | Info | The RPC proxy lets through a log range one block over the upstream limit | The upstream refuses it |
+| O15 | Info | A revoked or expired agent permission also blocks pausing or cancelling a strategy through the Agent | Orders can still be cancelled from the Orders tab |
+| O16 | Info | `ArcTradeOrders` has 336 B left | Any new feature there needs size work and a new review |
+
+## 9. Live app walkthrough
+
+Not run yet.
+
+## 10. The broadcast, gated
+
+Do not run until you have closed every open gate in section 1 and filled `deploy/mainnet-config.json`. Run the dry run first and compare the three fingerprints with section 7.
+
+```powershell
+bun run scripts/mainnet/deploy.ts
+```
+
+Broadcast, for your sign-off only. It is commented out on purpose:
+
+```powershell
+# $env:MAINNET_DEPLOYER_PRIVATE_KEY = "<type it here, never save it in a file>"
+# $env:MAINNET_CONFIRM = "DEPLOY_TO_MAINNET"
+# bun run scripts/mainnet/deploy.ts --broadcast
+```
+
+Then close that terminal, so the key does not stay in its environment. On this machine `bun` on PATH is broken: use `$HOME\.bun\bin\bun.exe`.
+
+After the config delay, list what is ready, then apply it with the owner key (or send the printed calldata from the multisig):
+
+```powershell
+bun run scripts/mainnet/apply-config.ts
+```
+
+```powershell
+# $env:MAINNET_DEPLOYER_PRIVATE_KEY = "<owner key>"; $env:MAINNET_CONFIRM = "APPLY_ON_MAINNET"
+# bun run scripts/mainnet/apply-config.ts --broadcast
+```
+
+## 11. After the deploy
+
+- [ ] `bun run scripts/mainnet/verify.ts` passes: code, owner, treasury, fees, limits, feeds, routers, caps, and nothing allowed that the config does not name.
+- [ ] Verify all three sources on `https://explorer.arc.io`. The explorer sits behind a browser check, so do it in the browser with standard JSON input: `forge verify-contract --chain 5042 --show-standard-json-input <address> contracts/ArcTradeOrders.sol:ArcTradeOrders > orders.json` (same for the other two).
+- [ ] Ownership: the owner is set at construction, so there is nothing to hand over. Check that the multisig can sign one harmless transaction, for example `setMinOrderQuote` with the current value.
+- [ ] Circuit breaker: with one small open order, the owner pauses; creating a new order must fail; cancel must succeed; unpause.
+- [ ] `bun run scripts/coolify/preflight.ts deploy/coolify/production.env`.
+- [ ] Smoke test with tiny amounts: market buy and sell, one limit order that fills, one cancel, one DCA buy, one bridge deposit.
+- [ ] Monitoring: `ALERT_WEBHOOK_URL` set; keeper and relayer balances; indexer lag; alerts on `ConfigQueued`, `ParamQueued`, `OwnershipTransferStarted`, `TreasurySet`, `Paused`.
+- [ ] Verify again after every owner change.
+- [ ] Incident plan: pause, tell users to cancel, there is no upgrade path.
+
+## 12. Not exercised
+
+- Slither or any other analyzer, and any external audit.
+- The real USDC contract under a test (stand-in on the fork).
+- 0x with a live API key.
+- A real CCTP attestation and mint on mainnet.
+- The Circle passkey wallet with a working Client Key and domain.
+- The production Docker stack and load test in this pass.

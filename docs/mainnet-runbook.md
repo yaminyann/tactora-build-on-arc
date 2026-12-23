@@ -2,21 +2,21 @@
 
 Order of work from "contract is audited" to "live on Arc Mainnet". You run every mainnet step from your own wallets. Nothing in this repository deploys to mainnet or moves funds for you.
 
-Read first: [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md) (what is and is not proven), [operations.md](operations.md) (the stack, configuration, scaling) and [go-live-checklist.md](go-live-checklist.md).
+Read first: [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md) (open gates), [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md), [operations.md](operations.md) (the stack, configuration, scaling) and [go-live-checklist.md](go-live-checklist.md).
 
 ## Quick path (the kit)
 
 Everything below is also done by a small kit, so that going live is "fill in values, run, paste":
 
-1. `cp deploy/mainnet-config.example.json deploy/mainnet-config.json` and fill every `FILL_IN` value: owner (a multisig), treasury, the Chainlink feeds (USDC and each coin; verify them against Chainlink's directory first), the fees (defaults: protocol 0.10%, flat keeper fee 0.01 USDC, bridge 0% (a free bridge; the owner can raise it later with one transaction, ceiling 1%), 48 h delay) and the routers.
-2. `bun run scripts/mainnet/deploy.ts` is a **dry run**: it checks the RPC is Arc mainnet, USDC and Circle's CCTP contracts are there, every feed answers with a fresh price, each constructor would succeed (an eth_call of the deployment) and the order contract fits the size limit. It sends nothing and needs no key. It exits 1 until everything is right.
+1. `cp deploy/mainnet-config.example.json deploy/mainnet-config.json` and fill every `FILL_IN` value: owner (a multisig), treasury, the Chainlink feeds (USDC and each coin; verify them against Chainlink's directory first), the fees (defaults: protocol 0.10%, flat keeper fee 0.01 USDC, bridge 0% (a free bridge; the owner can raise it later with one transaction, ceiling 1%), 48 h delay) and the routers. Each feed has a maximum price age (default 90,000 s, 25 h) and an optional escrow cap ("0": none). At today's gas price an execution costs about 0.011 to 0.017 USDC, more than a 0.01 flat fee: see finding O3 in the report.
+2. `bun run scripts/mainnet/deploy.ts` is a **dry run**: it checks the RPC is Arc mainnet, USDC and Circle's CCTP contracts are there, every feed answers with a fresh price, each constructor would succeed (an eth_call of the deployment) and the order contract fits the size limit. It prints a code fingerprint per contract (compare it with the report) and an estimate of the gas in USDC with how much to fund the deployer with. It sends nothing and needs no key. It exits 1 until everything is right.
 3. `MAINNET_DEPLOYER_PRIVATE_KEY=0x... MAINNET_CONFIRM=DEPLOY_TO_MAINNET bun run scripts/mainnet/deploy.ts --broadcast` deploys ArcForwarder, ArcTradeOrders and ArcBridgeReceiver, queues the timelocked settings when the deployer is the owner (otherwise prints each owner transaction as calldata for the multisig) and prints the five environment lines to paste.
 4. `bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key` writes the production environment with the secrets and the four hot wallets (keeper and relayer, testnet and mainnet) generated; `deploy/coolify/production.env.example` is the same file with no secrets, to read or copy. Paste the five lines from step 3 and fill `PLATFORM_ADMIN_ADDRESSES` and `ALLOWED_ORIGINS`.
 5. Fund the keeper and the relayer with a few USDC each, then `bun run scripts/coolify/preflight.ts deploy/coolify/production.env`. It checks the order contract, that it trusts the forwarder, the bridge receiver (owner, fee, treasury, that it points at Circle's transmitter) and both wallets' gas.
-6. After the config delay, `bun run scripts/mainnet/apply-config.ts` lists what is queued and applies what is ready (`--broadcast` with the owner key, or calldata for the multisig).
+6. After the config delay, `bun run scripts/mainnet/apply-config.ts` lists what is queued and applies what is ready (`--broadcast` with the owner key, or calldata for the multisig). A queued change lapses 14 days after it is ready. Then `bun run scripts/mainnet/verify.ts` checks code, ownership, fees, feeds, routers and caps against the chain (read-only).
 7. Deploy the stack, then the checks in section 6. In the admin, **Bridge** shows every deposit and the fee it took; **Contract** changes the bridge fee, with no redeploy.
 
-The mainnet deploy was never run from this repository: the dry run was run against the real mainnet RPC (read-only) and passed everything except the Chainlink feeds, which are yours to fill in.
+The mainnet deploy was never run from this repository. On 2026-12-23 the dry run passed against the real mainnet RPC (read-only, with a throwaway owner and the Arc feed addresses for USDC, BTC and EURC), and deploy, apply and verify were rehearsed on a local fork. About 0.24 USDC of gas at 25 gwei; fund the deployer with 2 USDC.
 
 ## 0. Wallets, and who may do what
 
@@ -34,21 +34,23 @@ A platform admin can restart and pause the off-chain workers. A platform admin *
 ## 1. Before the deploy
 
 1. External audit of `contracts/ArcTradeOrders.sol` at the exact commit and compiler settings (`foundry.toml`, `via_ir = true`, optimizer runs as set there). Fix, re-run `forge test`, re-audit changes.
-2. `forge build --sizes` shows the runtime size under 24,576 bytes (23,007 at the time of writing).
+2. `forge build --sizes` shows the runtime size under 24,576 bytes (24,240 on 2026-12-23).
 3. Decide: owner (multisig), `configDelay` (use 172,800 s or more), the first set of feeds and tokens (verify each Chainlink feed address and its `decimals()` against Chainlink's directory), the routers to allowlist.
-4. Rehearse every step below on Arc Testnet with your own owner. The current testnet contract is v2: deploy v3 to testnet first, and run the admin tab against it.
+4. Rehearse every step below on Arc Testnet with your own owner. Use the v4 testnet stack (`docs/gasless.md`) and run the admin tab against it.
 
 ## 2. Deploy the contract
+
+Use the kit (Quick path, step 3). By hand, deploy `ArcForwarder` first: the order contract takes its address and can never change it. Owner settings must then be queued by hand, including `setKeeperFeeBps(0)` (a new contract starts at 0.10%).
 
 ```bash
 export ARC_RPC_URL=https://rpc.mainnet.arc.io
 cast wallet import deployer --interactive
 forge create contracts/ArcTradeOrders.sol:ArcTradeOrders \
   --rpc-url "$ARC_RPC_URL" --account deployer --broadcast \
-  --constructor-args <OWNER> 0x3600000000000000000000000000000000000000 172800
+  --constructor-args <OWNER> 0x3600000000000000000000000000000000000000 172800 <FORWARDER>
 ```
 
-Constructor: owner, quote token (USDC at its fixed Arc address), `configDelay` in seconds. The treasury starts as the owner. Arc has a 20 gwei base fee floor; a transaction priced below it is dropped silently.
+Constructor: owner, quote token (USDC at its fixed Arc address), `configDelay` in seconds, trusted forwarder. The treasury starts as the owner. Arc has a 20 gwei base fee floor; a transaction priced below it is dropped silently.
 
 Record the address and the deployment transaction hash. Verify the source on the explorer.
 
@@ -61,7 +63,7 @@ Platform income has two separate paths, and both need to be set:
 | Market swap (browser) | KyberSwap or 0x, inside the swap, paid to the fee wallet in USDC (a swap with no USDC side pays no fee) | `PLATFORM_FEE_BPS=10` and `PLATFORM_FEE_RECIPIENT` on the api |
 | Limit, stop, take-profit, trailing, OCO, DCA | The order contract (v3), when the order fills, paid to the `treasury` | Admin, Contract: treasury = your fee wallet, protocol fee = 10 |
 
-The contract's protocol fee starts at 0. Raising it is queued behind the config delay, so queue it right after deploying and apply it when the countdown ends. It is always paid in USDC: a sell pays it from the USDC output, a buy or DCA purchase pays it from the USDC spend before the swap (the router is paid the amount minus the fee, and the keeper quotes that amount). The keeper fee (a separate 0.10% for whoever runs the keeper) is on top: a filled order costs the trader protocol fee plus keeper fee. The keeper is paid by a **flat fee in USDC per execution** (Admin, Contract, "Flat keeper fee", ceiling 1 USDC; raising it waits out the config delay, lowering is instant), taken from the USDC output of a sell and from the USDC spend of a buy or DCA purchase and never more than a tenth of the swap. Set it to about what an execution costs in gas (measured at 0.007 USDC on testnet; check mainnet) and set the percentage keeper fee to 0. The mainnet minimum order size is **1 USDC** (`setMinOrderQuote`, decided by the operator). On a 1 USDC order the 0.01 USDC flat fee is 1% and the protocol fee 0.10%, so that order fills only with a slippage limit above about 1.2%; the order form warns about exactly this. A larger minimum makes the flat fee a smaller share (10 USDC would make it 0.1%). Testnet runs contract v2, which has no protocol fee.
+The contract's protocol fee starts at 0. Raising it is queued behind the config delay, so queue it right after deploying and apply it when the countdown ends. It is always paid in USDC: a sell pays it from the USDC output, a buy or DCA purchase pays it from the USDC spend before the swap (the router is paid the amount minus the fee, and the keeper quotes that amount). The keeper fee (a separate 0.10% for whoever runs the keeper) is on top: a filled order costs the trader protocol fee plus keeper fee. The keeper is paid by a **flat fee in USDC per execution** (Admin, Contract, "Flat keeper fee", ceiling 1 USDC; raising it waits out the config delay, lowering is instant), taken from the USDC output of a sell and from the USDC spend of a buy or DCA purchase and never more than a tenth of the swap. Set it to about what an execution costs in gas (measured at 0.007 USDC on testnet; check mainnet) and set the percentage keeper fee to 0. The mainnet minimum order size is **1 USDC** (`setMinOrderQuote`, decided by the operator). On a 1 USDC order the 0.01 USDC flat fee is 1% and the protocol fee 0.10%, so that order fills only with a slippage limit above about 1.2%; the order form warns about exactly this. A larger minimum makes the flat fee a smaller share (10 USDC would make it 0.1%).
 
 ## 3. Configure the contract (owner wallet, `/admin` > Contract)
 

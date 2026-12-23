@@ -11,8 +11,8 @@ Non-custodial trading terminal on Arc: market swaps through a quote gateway (0x,
 
 - Frontend: React 18, Vite, TypeScript, Tailwind (class dark mode, CSS variable tokens in `src/index.css`)
 - Web3: wagmi v2 (injected, WalletConnect and a Circle passkey connector), viem
-- Contracts: Solidity + Foundry in `contracts/`, tests in `contracts/test/` (277 tests in 16 suites on 2026-12-19, run with Foundry v1.7.1)
-- Backend: `server/` (Bun). `bun run server`. Vite proxies `/api` to :3001. Quote gateway in `server/gateway/`, event indexer in `server/indexer/` (SQLite or Postgres via Bun SQL; the schema is a list of numbered steps, `MIGRATIONS` in `db.ts`, version 8 on 2026-12-20, `bun scripts/migrate-db.ts` runs or checks them; on Postgres block numbers and times are bigint, which Bun returns as text, so readers use `Number()`). `bun test`: 1430 pass, 25 skip (Redis and Postgres suites) on 2026-12-20; with `TEST_REDIS_URL` set 1450 pass, 3 skip (the Postgres suites, which need `TEST_DATABASE_URL` or `PG_TEST_URL`). Docs: start at `docs/README.md`; `docs/features.md`, `docs/architecture.md` and `docs/operations.md` are the current overview, and `docs/implementation-tracker.md` holds open work
+- Contracts: Solidity + Foundry in `contracts/`, tests in `contracts/test/` (304 tests plus 14 skipped fork tests in 19 suites on 2026-12-23, run with Foundry v1.7.1)
+- Backend: `server/` (Bun). `bun run server`. Vite proxies `/api` to :3001. Quote gateway in `server/gateway/`, event indexer in `server/indexer/` (SQLite or Postgres via Bun SQL; the schema is a list of numbered steps, `MIGRATIONS` in `db.ts`, version 8 on 2026-12-20, `bun scripts/migrate-db.ts` runs or checks them; on Postgres block numbers and times are bigint, which Bun returns as text, so readers use `Number()`). `bun test`: 1460 pass, 25 skip (Redis and Postgres suites) on 2026-12-23 (put `~/.bun/bin` first on PATH: some tests spawn plain `bun`); with `TEST_REDIS_URL` set 1450 pass, 3 skip (the Postgres suites, which need `TEST_DATABASE_URL` or `PG_TEST_URL`). Docs: start at `docs/README.md`; `docs/features.md`, `docs/architecture.md` and `docs/operations.md` are the current overview, and `docs/implementation-tracker.md` holds open work
 - Chain: Arc Testnet (5042002) default; Arc mainnet (5042) supported by config
 
 ## Deployed contracts
@@ -25,7 +25,8 @@ Non-custodial trading terminal on Arc: market swaps through a quote gateway (0x,
 
 - 0x Swap API supports Arc mainnet only (not testnet). Needs `ZEROEX_API_KEY` on the backend. KyberSwap (`aggregator-api.kyberswap.com/arc`, keyless) is live on Arc mainnet (verified 2026-11-12); its router is `0x6131B5fae19EA4f9D964eAc0408E4408b66337b5`. Neither exists on Arc Testnet, so testnet swaps use the test routers.
 - Arc emits a `Transfer` log for the native gas fee from `0xfffffffffffffffffffffffffffffffffffffffe`; ignore it when deriving swaps from receipts.
-- Stock anvil cannot execute Arc USDC transfers (native precompile); a mainnet fork needs Arc's Foundry fork.
+- Stock anvil cannot execute Arc USDC transfers (native precompile). The fork test (`bun run scripts/fork-mainnet-test.ts`) stands in a token that reads the same native balances; only the real USDC contract's own behaviour needs Arc's Foundry fork.
+- Arc's public mainnet RPC refuses `eth_getLogs` ranges over 10,000 blocks. The explorer (explorer.arc.io) refuses command-line clients.
 - Foundry v1.7.1 is at `~/.foundry-v1.7.1` on the dev machine, bun at `~/.bun/bin` (the PATH `bun` shim is broken).
 - Chainlink Data Feeds exist on Arc mainnet only; feed list in the chainlink skill reference. Heartbeat 24h, call `decimals()`.
 - Gelato Web3 Functions shut down 2026-03-31. Chainlink Automation: no Arc evidence. Execution is permissionless keepers (`server/keeper.ts`).
@@ -86,6 +87,7 @@ Non-custodial trading terminal on Arc: market swaps through a quote gateway (0x,
 - `src/components/` - Terminal, TradePanel, forms, OrderTabs, Portfolio, NetworkBanner, TestnetTools
 - `server/` - quote gateway (`gateway/`), keeper (`keeper.ts`, `keeper-core.ts`), indexer (`indexer/`), alerts, automation provider registry
 - `scripts/load-test.ts`, `scripts/fork-mainnet-test.ts` - load test and mainnet-fork test
+- `scripts/mainnet/` - deploy (dry run by default), apply-config, verify; `DEPLOYMENT_READINESS_REPORT.md` holds the open gates and code fingerprints (update both fingerprints and report when a contract changes)
 - `.env.example` lists every setting; `docs/indexer.md` describes the history API
 - `tests/*.test.ts` - `bun test` (trading, gateway, indexer, backend integration)
 - `ordersAbi.ts` is generated from the Foundry artifact; regenerate after contract changes

@@ -649,3 +649,13 @@ Timelock: `queueTokenConfig` and `queueSwapTarget` are the only way to add or ch
 Size: runtime bytecode is 23,778 bytes against the 24,576-byte limit. An earlier draft that also batched DCA and returned plan batches exceeded the limit (found when the testnet deployment failed at gas estimation), so those were removed. DCA batching can return when something else is trimmed.
 
 Still open (needs design and audit): a second oracle or deviation guard, partial fills, buy-side stops, multiple quote tokens, per-order swap target selection.
+
+## Additions in the 2026-12-23 audit pass
+
+| Contract | Member | Meaning |
+| --- | --- | --- |
+| `ArcTradeOrders` | `setEscrowCap(token, cap)`, `escrowCap(token)` | Owner-set limit on how much of a token the contract may hold, in token units. 0: no limit. Checked on deposit only. Event `EscrowCapSet`, error `EscrowCapExceeded` |
+| `ArcTradeOrders` | `setTreasury` | Also refuses the contract itself (`InvalidParameters`) |
+| `ArcForwarder` | `invalidateNonce(nonce)` | The signer voids a nonce, so a request already handed out can never be used. Event `NonceInvalidated` |
+| `ArcBridgeReceiver` | `rescue(token, to, amount)` | Owner recovers funds left in the receiver (a burn finished outside `finish`, or a mistaken transfer). Event `Rescued` |
+| `ArcBridgeReceiver` | `BadTreasury`, `RenounceDisabled` | The treasury cannot be the receiver itself; ownership cannot be renounced |
