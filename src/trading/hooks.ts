@@ -151,7 +151,7 @@ export function useOrders(network: NetworkConfig, owner: Address | undefined) {
         allowFailure: true,
       })
       // These ids are the wallet's own, so a failed row is a failed read: throw rather than show fewer orders.
-      for (let i = 0; i < data.length; i += 2) if (data[i].status !== 'success') throw data[i].error
+      for (const [i, r] of data.entries()) if (i % 2 === 0 && r.status === 'failure') throw r.error
       const views: OrderView[] = []
       ids.forEach((id, i) => {
         const row = data[i * 2]
@@ -189,7 +189,7 @@ export function useDcas(network: NetworkConfig, owner: Address | undefined) {
         allowFailure: true,
       })
       // These ids are the wallet's own, so a failed row is a failed read: throw rather than show fewer plans.
-      for (let i = 0; i < data.length; i += 2) if (data[i].status !== 'success') throw data[i].error
+      for (const [i, r] of data.entries()) if (i % 2 === 0 && r.status === 'failure') throw r.error
       const views: DcaView[] = []
       ids.forEach((id, i) => {
         const row = data[i * 2]
