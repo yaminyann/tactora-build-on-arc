@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useContractState, useProtocolConfig } from '@/trading/admin'
+import { afterSpendFees, contractMinimum, feeShareBps, fillGapBps, sellPriceNeeded } from '@/trading/fill'
 import { useBalances } from '@/trading/hooks'
 import { ordersAbi } from '@/trading/ordersAbi'
 import { OrderType, ORDER_TYPE_LABEL, Side } from '@/trading/types'
 import {
-  applySlippage,
   baseForQuote,
   formatPrice18,
   formatToken,
@@ -26,6 +26,9 @@ const KIND_TYPE: Record<ConditionalKind, number> = {
   trailing: OrderType.TRAILING_STOP,
   oco: OrderType.OCO,
 }
+
+/** An order's expiry as the contract takes it. Read when the order is sent, never while the form is drawn. */
+const expiresAt = (days: number) => Math.floor(Date.now() / 1000) + days * 86400
 
 export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: ConditionalKind }) {
   const { network, base, side, oracle, address, slippageBps, expiryDays } = ctx
@@ -114,14 +117,28 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
         : quoteForBase(amountIn, execPrice, base.decimals, network.quote.decimals)
       : null
   const outToken = buy ? base : network.quote
-  // The flat keeper fee as a share of this order (rounded up), so a small order is warned about before it is placed.
+  const fees = { platformBps, keeperBps: keeperBps ?? 0, flat: flatFee }
+  // What the fees ask of the price on this order, so a small order is warned about before it is placed.
   const orderQuote = buy ? amountIn : estimate
-  const flatBps = orderQuote !== null && orderQuote > 0n && flatFee > 0n ? Number((flatFee * 10_000n + orderQuote - 1n) / orderQuote) : 0
-  const floor = estimate !== null ? applySlippage(estimate, slippageBps) : null
+  const gapBps = orderQuote !== null ? fillGapBps(buy, orderQuote, fees) : 0
+  // A buy pays its fees out of the spend, so it receives a little less than the whole spend would buy.
+  const expected = estimate !== null && buy && amountIn ? afterSpendFees(estimate, amountIn, fees) : estimate
+  const floor = estimate !== null && amountIn ? contractMinimum({ orderType: KIND_TYPE[kind], buy, estimate, amountIn, slippageBps, fees }) : null
+
+  // Limit, take-profit, stop-limit and the take-profit leg of an OCO order have a price of their own that the fill must reach.
+  const target = kind === 'limit' || kind === 'take_profit' ? first : kind === 'stop_limit' || kind === 'oco' ? second : null
+  const hasTarget = kind === 'limit' || kind === 'take_profit' || kind === 'stop_limit' || kind === 'oco'
+  const hasFees = keeperBps !== undefined && (flatFee > 0n || platformBps > 0 || keeperBps > 0)
+  const targetQuote = buy ? amountIn : amountIn && target ? quoteForBase(amountIn, target, base.decimals, network.quote.decimals) : null
+  const targetGap = targetQuote !== null && targetQuote > 0n ? fillGapBps(buy, targetQuote, fees) : null
+  const needed = !buy && target && targetGap !== null ? sellPriceNeeded(target, targetGap) : null
+  const tooClose = kind === 'stop_limit' && needed !== null && first !== null && needed > first
+  const shareOf = (units: string) => pct(feeShareBps(parseTokenAmount(units, network.quote.decimals) ?? 0n, fees))
+  const targetName = kind === 'take_profit' || kind === 'oco' ? 'take-profit price' : 'limit price'
 
   const submit = async () => {
     if (!amountIn || !network.ordersAddress) return
-    const expiry = Math.floor(Date.now() / 1000) + expiryDays * 86400
+    const expiry = expiresAt(expiryDays)
     const args = [
       {
         base: base.address,
@@ -156,6 +173,7 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
   ]
 
   const warnings: string[] = []
+  if (hasTarget && !buy && targetGap !== null && targetGap > 0) warnings.push(`This order fills only once the market beats your ${targetName} by the fees (about ${pct(targetGap)}) plus the pool's own fee and price impact.`)
   if (kind === 'stop_limit') warnings.push('A triggered stop-limit order is not guaranteed to fill. If the market is worse than your limit, it stays open until it expires.')
   if (kind === 'trailing') warnings.push('A keeper must record new price highs for the trailing stop to follow the market. Without one running, the stop can sit lower than expected.')
   warnings.push('Funds are escrowed in the order contract until it fills, you cancel, or it expires. You can cancel at any time.')
@@ -211,15 +229,32 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
       )}
 
       <div className="px-1 py-1">
-        <Row label="Estimated receive" value={estimate !== null ? `${formatToken(estimate, outToken.decimals, 6)} ${outToken.symbol}` : '-'} />
+        <Row label="Estimated receive" value={expected !== null ? `${formatToken(expected, outToken.decimals, 6)} ${outToken.symbol}` : '-'} />
         <Row label="Contract minimum" value={floor !== null ? `${formatToken(floor, outToken.decimals, 6)} ${outToken.symbol}` : '-'} />
         <Row label="Slippage" value={`${(slippageBps / 100).toFixed(2)}%`} />
         <Row label="Execution" value={feeText} tone="mute" />
       </div>
 
-      {keeperBps !== undefined && slippageBps < keeperBps + platformBps + flatBps + 5 && (
+      {hasTarget && hasFees && (
+        <Notice
+          tone={tooClose ? 'warn' : 'info'}
+          title={buy ? 'A touch of your limit may not fill' : kind === 'oco' ? 'The take-profit fills only past its price' : `Fills only past your ${targetName}`}
+        >
+          {buy ? (
+            <>Fees come out of what you spend, so you receive a little less. The price still has to fall far enough to cover the pool's fee and price impact.</>
+          ) : (
+            <>
+              Fees come out of your {network.quote.symbol}, so the market must beat your {targetName} by{' '}
+              {needed !== null && targetGap !== null ? `about ${pct(targetGap)} (at least ${formatPrice18(needed)} ${network.quote.symbol})` : 'the fees'}, plus the pool's fee and price impact.
+              {kind === 'stop_limit' && (tooClose ? ' Your limit is too close to the stop: the price would have to bounce back to fill it.' : ' Leave that much room below your stop.')}
+            </>
+          )}
+          {flatFee > 0n && ` Small orders pay more: ${shareOf('1.2')} at 1.2 ${network.quote.symbol}${buy ? '' : ' (may not fill)'}, ${shareOf('5')} at 5 ${network.quote.symbol}.`}
+        </Notice>
+      )}
+      {keeperBps !== undefined && gapBps > 0 && slippageBps < gapBps + 5 && (
         <Notice tone="warn" title="Slippage is lower than the fees">
-          The fees (about {pct(keeperBps + platformBps + flatBps)} of this order, the flat keeper fee included) come out of the output, so with a slippage limit of {pct(slippageBps)} this order may never fill. Raise the slippage in Settings, Trading, or use a larger order.
+          The fees (about {pct(gapBps)} of this order) come out of what you receive, so with a slippage limit of {pct(slippageBps)} this order may never fill. Raise the slippage in Settings, Trading, or use a larger order.
         </Notice>
       )}
       {kind === 'oco' && <Notice>One escrow, two exits: whichever price is hit first executes, and the other can never run.</Notice>}

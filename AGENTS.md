@@ -12,7 +12,7 @@ Non-custodial trading terminal on Arc: market swaps through a quote gateway (0x,
 - Frontend: React 18, Vite, TypeScript, Tailwind (class dark mode, CSS variable tokens in `src/index.css`)
 - Web3: wagmi v2 (injected, WalletConnect and a Circle passkey connector), viem
 - Contracts: Solidity + Foundry in `contracts/`, tests in `contracts/test/` (306 tests plus 14 skipped fork tests in 19 suites on 2026-12-24, run with Foundry v1.7.1)
-- Backend: `server/` (Bun). `bun run server`. Vite proxies `/api` to :3001. Quote gateway in `server/gateway/`, event indexer in `server/indexer/` (SQLite or Postgres via Bun SQL; the schema is a list of numbered steps, `MIGRATIONS` in `db.ts`, version 10 on 2026-12-24, `bun scripts/migrate-db.ts` runs or checks them; on Postgres block numbers and times are bigint, which Bun returns as text, so readers use `Number()`). `bun test`: 1498 pass, 25 skip (Redis and Postgres suites) on 2026-12-24 (put `~/.bun/bin` first on PATH: some tests spawn plain `bun`); with `TEST_REDIS_URL` set 1450 pass, 3 skip (the Postgres suites, which need `TEST_DATABASE_URL` or `PG_TEST_URL`). Docs: start at `docs/README.md`; `docs/features.md`, `docs/architecture.md` and `docs/operations.md` are the current overview, and `docs/implementation-tracker.md` holds open work
+- Backend: `server/` (Bun). `bun run server`. Vite proxies `/api` to :3001. Quote gateway in `server/gateway/`, event indexer in `server/indexer/` (SQLite or Postgres via Bun SQL; the schema is a list of numbered steps, `MIGRATIONS` in `db.ts`, version 10 on 2026-12-24, `bun scripts/migrate-db.ts` runs or checks them; on Postgres block numbers and times are bigint, which Bun returns as text, so readers use `Number()`). `bun test`: 1507 pass, 25 skip (Redis and Postgres suites) on 2026-12-24 (put `~/.bun/bin` first on PATH: some tests spawn plain `bun`); with `TEST_REDIS_URL` set 1450 pass, 3 skip (the Postgres suites, which need `TEST_DATABASE_URL` or `PG_TEST_URL`). Docs: start at `docs/README.md`; `docs/features.md`, `docs/architecture.md` and `docs/operations.md` are the current overview, and `docs/implementation-tracker.md` holds open work
 - Chain: Arc Testnet (5042002) default; Arc mainnet (5042) supported by config
 
 ## Deployed contracts
@@ -84,6 +84,7 @@ Non-custodial trading terminal on Arc: market swaps through a quote gateway (0x,
 
 - `contracts/ArcTradeOrders.sol` - escrow, oracle checks, orders, DCA
 - `src/trading/` - networks, math, hooks, aggregator adapter, market data, portfolio
+- `src/trading/fill.ts` - what the contract asks before an order fills (fee gap on sells, not on buys; no slippage off a limit price), used by the order forms and the Agent card; keep it in step with `_orderMinOut` and `_swap`
 - `src/components/` - Terminal, TradePanel, forms, OrderTabs, Portfolio, NetworkBanner, TestnetTools
 - `server/` - quote gateway (`gateway/`), keeper (`keeper.ts`, `keeper-core.ts`), indexer (`indexer/`), alerts, automation provider registry
 - `scripts/load-test.ts`, `scripts/fork-mainnet-test.ts` - load test and mainnet-fork test

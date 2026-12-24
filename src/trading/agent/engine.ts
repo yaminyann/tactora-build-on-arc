@@ -21,6 +21,7 @@ import { useProtocolConfig } from '../admin'
 import { activityTable, fetchActivity, type ActivityTable } from '../activity'
 import { buildAllocationReport, buildFeeReport, buildPnlReport, buildVolumeReport, fetchPnl, type ReportContext, type ReportData } from '../report'
 import { feeBreakdown, type PlanFees } from './fees'
+import { contractMinimum } from '../fill'
 import { tr, type Lang } from './lang'
 import { AggregatorError, getAggregator } from '../aggregator'
 import { readOracle, useBackendHealth } from '../hooks'
@@ -388,11 +389,11 @@ export function useAgentEngine(network: NetworkConfig) {
 
       const free = await gaslessCovers(escrow, orders, amountIn)
       const cfg = await protocolNow()
-      const orderFees = cfg ? feeBreakdown({ value: valueQuote, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol }) : undefined
+      const orderFees = cfg ? feeBreakdown({ value: valueQuote, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol, buy }) : undefined
       const execPrice = intent.kind === 'stop_limit' ? second : intent.kind === 'oco' ? first : first || now
       const estimate = buy ? baseForQuote(amountIn, execPrice, base.decimals, q.decimals) : quoteForBase(amountIn, execPrice, base.decimals, q.decimals)
       const out = buy ? base : q
-      const floor = applySlippage(estimate, slippageBps)
+      const floor = contractMinimum({ orderType, buy, estimate, amountIn, slippageBps, fees: { platformBps: cfg?.platformFeeBps ?? 0, keeperBps: cfg?.keeperFeeBps ?? 0, flat: cfg?.keeperFlatFee ?? 0n } })
       const label = ORDER_TYPE_LABEL[orderType]
       const expiry = Math.floor(Date.now() / 1000) + expiryDays * 86400
 
@@ -449,7 +450,7 @@ export function useAgentEngine(network: NetworkConfig) {
 
       const free = await gaslessCovers(q, ready.orders, total)
       const cfg = await protocolNow()
-      const dcaFees = cfg ? feeBreakdown({ value: perBuy, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol }) : undefined
+      const dcaFees = cfg ? feeBreakdown({ value: perBuy, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol, buy: true }) : undefined
       return {
         ok: true,
         plan: {

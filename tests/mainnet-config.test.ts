@@ -12,6 +12,7 @@ const filled = (over: Record<string, unknown> = {}) => ({
   owner: A,
   treasury: B,
   usdcFeed: '0x3333333333333333333333333333333333333333',
+  usdcEscrowCap: '0',
   tokens: [{ symbol: 'cirBTC', address: '0x171a4217b86a807a64eb94757db6849fb4bdbaa0', feed: '0x4444444444444444444444444444444444444444', maxStalenessSeconds: 172_800 }],
   ...over,
 })
@@ -24,6 +25,10 @@ describe('the mainnet configuration', () => {
     expect(r.errors.some((e) => e.startsWith('treasury is not filled in'))).toBe(true)
     expect(r.errors.some((e) => e.startsWith('usdcFeed is not filled in'))).toBe(true)
     expect(r.errors.some((e) => e.includes('cirBTC') && e.includes('feed is not filled in'))).toBe(true)
+    // Caps are decisions too: a dry run must not pass with them forgotten.
+    expect(r.errors).toContain('usdcEscrowCap is not filled in')
+    expect(r.errors).toContain('tokens[0] (cirBTC).escrowCap is not filled in')
+    expect(r.errors).toHaveLength(6)
     expect(example.swapTargets).toContain('0x6131B5fae19EA4f9D964eAc0408E4408b66337b5') // KyberSwap
   })
 

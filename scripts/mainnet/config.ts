@@ -83,7 +83,8 @@ export function parseConfig(raw: unknown): { config: MainnetConfig | null; error
   const usdcMaxStalenessSeconds = int('usdcMaxStalenessSeconds', o.usdcMaxStalenessSeconds, LIMITS.minStaleness, LIMITS.maxStaleness, DEFAULT_STALENESS)
   const cap = (name: string, v: unknown): string => {
     const s = v === undefined ? '0' : typeof v === 'string' || typeof v === 'number' ? String(v) : JSON.stringify(v)
-    if (!/^[0-9]+(\.[0-9]{1,8})?$/.test(s)) errors.push(`${name} must be an amount in whole tokens, or 0 for no limit (got ${s})`)
+    if (PLACEHOLDER.test(s.trim())) errors.push(`${name} is not filled in`)
+    else if (!/^[0-9]+(\.[0-9]{1,8})?$/.test(s)) errors.push(`${name} must be an amount in whole tokens, or 0 for no limit (got ${s})`)
     return s
   }
   const usdcEscrowCap = cap('usdcEscrowCap', o.usdcEscrowCap)

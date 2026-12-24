@@ -1,6 +1,6 @@
 # Deployment readiness report: Tactora on Arc mainnet
 
-Date: 2026-12-23, updated 2026-12-24 (RPC failover, owner handoff, keeper fee, admin panel, launch defaults, live Arc Testnet run; no contract source changed). Branch: `audit/mainnet-readiness` (cut from `origin/main` at `dc3b512`). Contract and deploy-kit code as of commit `09fbd4a`. Later commits fix the app (live walkthrough) and add Slither annotations to two contracts: comments only, and the code fingerprints in section 7 are unchanged.
+Date: 2026-12-23, updated 2026-12-24 (RPC failover, owner handoff, keeper fee, admin panel, launch defaults, live Arc Testnet run, fee-gap notice, mainnet config file, Safe rehearsal on a fork; no contract source changed). Branch: `audit/mainnet-readiness` (cut from `origin/main` at `dc3b512`). Contract and deploy-kit code as of commit `09fbd4a` (later only the config reader and the example config changed, to name unfilled caps). Later commits fix the app (live walkthrough) and add Slither annotations to two contracts: comments only, and the code fingerprints in section 7 are unchanged.
 
 This is an internal review done by the agent that also made the fixes. It is **not an external audit**.
 
@@ -17,9 +17,9 @@ Before the broadcast:
 
 - [ ] 1. **External audit** of the three contracts at the exact commit; fixes re-tested; fingerprints compared again. None has been done.
 - [ ] 2. **Owner is a Safe on chain 5042** (2 of 3 or better), created at app.safe.global, and it has sent one harmless transaction. Safe's hosted app serves Arc (section 2).
-- [ ] 3. **`deploy/mainnet-config.json`** (it does not exist yet: copy `deploy/mainnet-config.example.json`) filled with your owner, treasury, feeds (checked against Chainlink's directory), routers and escrow caps; cirBTC decided (O6).
+- [ ] 3. **`deploy/mainnet-config.json`** filled. The file now exists (git-ignored, a copy of the example, in the checkout of this branch at `.claude/worktrees/mainnet-audit`) with six values left to you: `owner`, `treasury`, `usdcFeed` (check it against Chainlink's directory), `usdcEscrowCap`, and cirBTC's `feed` and `escrowCap`, or delete the cirBTC entry and do not list it (O6). The dry run names each one left and stops.
 - [ ] 4. **Keeper fee 0.02 USDC and minimum order 5 USDC** confirmed in that file (`keeperFlatFeeUnits: 20000`, `minOrderUsdc: "5"`). They are now the defaults of the example file and of the config reader.
-- [ ] 5. **Dry run** with your config passes and its three fingerprints match section 7. Run on 2026-12-24 with these defaults and a throwaway owner: they matched.
+- [ ] 5. **Dry run** with your config passes and its three fingerprints match section 7. Run on 2026-12-24 from this checkout with these defaults and a throwaway owner: they matched.
 - [ ] 6. You have read the gas estimate, the bytecode diff and the test results, you run the broadcast yourself, and the **deployer holds 2 USDC**.
 
 After the broadcast, before users: section 11.
@@ -31,12 +31,13 @@ After the broadcast, before users: section 11.
 | Contracts build, size limit | Pass. `ArcTradeOrders` 24,240 of 24,576 B |
 | `forge test` | Pass (run again 2026-12-24). 306 passed, 0 failed (plus 14 fork tests, skipped unless run through the fork script) |
 | Fuzz and stateful invariants | Pass (section 4) |
-| `bun test` | Pass (2026-12-24). 1498 passed, 25 skipped (Redis and Postgres suites), 0 failed, 88 files |
+| `bun test` | Pass (2026-12-24, after the last change). 1507 passed, 25 skipped (Redis and Postgres suites), 0 failed, 89 files |
 | `bun run typecheck`, lint | Pass. Both TypeScript configs; oxlint without `--fix` (type-aware on `src` and `scripts`) reports nothing |
 | Production build (`vite build`) | Pass. Only chunk-size warnings (some chunks are over 500 kB) |
-| Fork end to end, live liquidity and feeds | Pass. 14 of 14 |
+| Fork end to end, live liquidity and feeds | Pass (run again 2026-12-24). 14 of 14 |
 | Deploy dry run against real Arc mainnet | Pass (read-only) |
 | Rehearsal: deploy, apply, verify on a local fork | Pass |
+| Rehearsal with a 2-of-3 Safe as owner on a local fork | Pass (2026-12-24, section 6) |
 | Slither 0.11.6 | Pass. 0 High, 0 Medium, 21 Low, 10 Informational. The 3 High and 7 Medium of the first run were reviewed, found safe and suppressed where they occur (section 5) |
 | **External audit** | **None** |
 | **Owner wallet** | **Your decision.** Use a multisig |
@@ -97,7 +98,8 @@ No contract is a proxy, so there is no upgrade path and no storage layout to kee
 - Safe's canonical contracts (v1.3.0 and v1.4.1) are deployed on chain 5042 (code checked on-chain, and listed in `safe-deployments`).
 - **Safe's hosted web app (app.safe.global) supports Arc 5042** and Arc Testnet (checked 2026-12-24: Safe's chain list returns 5042 as "Arc" with a live transaction service, `https://api.safe.global/tx-service/arc`, and Transaction Builder lists Arc). No other interface or command-line tool is needed. Two limits there: sign through a browser extension wallet (it can hold a hardware wallet; the app's direct Ledger, Trezor and WalletConnect options are switched off for Arc), and there is no transaction simulation, so compare calldata with the script's output. No Safe was created or signed with from here: rehearse on Arc Testnet first. Steps: runbook section 3.
 - New guard: `deploy.ts --broadcast` refuses an owner that is not a Safe unless `MAINNET_ALLOW_NON_SAFE_OWNER=yes`.
-- When the deployer is not the owner, the deploy only deploys; the setup transactions (12 with the example values) are signed by the Safe.
+- When the deployer is not the owner, the deploy only deploys; the setup transactions are signed by the Safe (11 in the rehearsal, with cirBTC listed and both escrow caps set), and 6 more apply the queued ones after 48 h.
+- **If the web app fails you:** the runbook has a raw-call fallback (section 3): approve the hash on chain, simulate with `eth_call`, execute. It was used for every Safe call of the rehearsal.
 
 ### RPC endpoints
 
@@ -110,7 +112,7 @@ No contract stores an RPC address and no image holds one, so a provider can be a
 | Keeper | The same, plus `KEEPER_WS_URL_ARC` to wake on new orders | Yes; the WebSocket has none, polling covers it |
 | `deploy.ts`, `apply-config.ts`, `verify.ts` | `MAINNET_RPC_URL` used alone, else the server settings above | Yes |
 
-To add Alchemy: set `RPC_PRIMARY_URL_Arc` server side and recreate `api`, `keeper-mainnet`, `indexer-mainnet` ([docs/rpc-scaling.md](docs/rpc-scaling.md)). Never put a keyed URL in a `VITE_` setting. Alchemy's free tier serves log searches over 10 blocks only, so log reads would fall back to the public endpoints; Pay As You Go serves 10,000.
+To add Alchemy: set `RPC_PRIMARY_URL_Arc` server side and recreate `api`, `keeper-mainnet`, `indexer-mainnet` (a plain restart keeps the old environment; steps in [docs/mainnet-runbook.md](docs/mainnet-runbook.md) section 7). Never put a keyed URL in a `VITE_` setting. Alchemy's free tier serves log searches over 10 blocks only, so log reads would fall back to the public endpoints; Pay As You Go serves 10,000.
 
 OpenZeppelin 5.6.1 provides `Ownable2Step`, `Pausable`, `ReentrancyGuard`, `SafeERC20`, `EIP712`, `SignatureChecker` and `Math`. `AccessControl` was not adopted: with 336 B of room left, role tables do not fit comfortably, and one owner held by a multisig covers the same need.
 
@@ -204,6 +206,18 @@ Add 21,000 and the calldata cost for the transaction total. The stand-in token c
 
 `scripts/fork-mainnet-test.ts` replaces an older script that no longer compiled against the v4 contract.
 
+### Safe rehearsal (2026-12-24)
+
+On a local fork of Arc Mainnet (chain 5042), with throwaway keys and Safe's canonical 1.4.1 contracts already on the chain:
+
+1. A 2-of-3 Safe was created and set as `owner` in a copy of the config. The dry run recognised it ("a Safe needing 2 of 3") and printed the three fingerprints of section 7.
+2. `deploy.ts --broadcast` deployed the three contracts and printed 11 owner calls. All 11 were sent through the Safe.
+3. `verify.ts` before the delay failed on 8 items, as it should (fees, feeds and routers not applied). `apply-config.ts` reported 6 changes still waiting.
+4. The fork's clock was moved 48 h. The 6 changes were ready, sent through the Safe, and `verify.ts` then exited 0: "The deployment matches the configuration and this checkout."
+5. The Safe paused the order contract and unpaused it.
+
+This proves the kit and the calls with a Safe as owner. It does not prove Safe's web app, a hardware wallet, or anything on the real chain.
+
 ## 7. Cost, funding, bytecode
 
 Dry run against `https://rpc.mainnet.arc.io`, first on 2026-12-23 and again on 2026-12-24 with the new defaults (no key, nothing sent):
@@ -284,6 +298,7 @@ No redeploy and no rebuild.
 | L3 | Low | A gasless signature could not be withdrawn | `2acc20e` |
 | L4 | Low | Stray funds in the bridge receiver could not be recovered | `2acc20e` |
 | Hardening | | Optional per-token escrow cap, off by default | `566adcb` |
+| L6 | Low | Order forms and the Agent card showed a contract minimum below the real one for limit, take-profit and stop-limit orders (slippage was taken off the trader's own price), and warned limit buys that fees would stop them | 2026-12-24 (`src/trading/fill.ts`) |
 
 ### Open or accepted, with the reason
 
@@ -305,7 +320,7 @@ No redeploy and no rebuild.
 | O14 | Info | The RPC proxy lets through a log range one block over the upstream limit | The upstream refuses it |
 | O15 | Info | A revoked or expired agent permission also blocks pausing or cancelling a strategy through the Agent | Orders can still be cancelled from the Orders tab |
 | O16 | Info | `ArcTradeOrders` has 336 B left | Any new feature there needs size work and a new review |
-| O17 | Low, by design | A limit, take-profit or stop-limit order fills only once the price has passed its limit by the fees, because the trader must net at least the limit price (`_swap`). At 5 USDC that is about 0.4% (flat fee) plus 0.10% plus the pool fee. Seen live: two 1.2 USDC testnet orders about 1% of fees from their limit did not fill until resized | Say so in the order form or help text. While such an order waits, the keeper counts each refused attempt as a failed execution (retry at most every 60 s) and the admin lists it under attention |
+| O17 | Low, by design | A limit, take-profit or stop-limit **sell** (and the take-profit leg of an OCO) fills only once the market has passed its price by the fees, because the trader must net at least that price (`_swap`). A limit **buy** is different: its fees come out of the spend and the minimum is scaled down to match, so only the pool's own cost moves the price needed. At 5 USDC a sell needs about 0.50% (0.40% flat plus 0.10%) plus the pool fee, about 0.55%; at 1.2 USDC about 1.8% (below the 5 USDC mainnet minimum). Seen live with 1.2 USDC testnet sells | The order forms and the confirm window now say so, with the figure for the order being typed. While such an order waits, the keeper counts each refused attempt as a failed execution (retry at most every 60 s) and the admin lists it under attention |
 | O18 | Info | "Connected, not traded" wallet counts and wallet types come from the app's own reports (rate limited to 20 a minute per client). Someone could inflate them | They are labelled in the admin. Trade counts and volume are read from the chain |
 
 ## 9. Live checks
@@ -336,6 +351,8 @@ Also not exercised: gasless (no relayer key), passkey and WalletConnect (not con
 ### Signed testnet run (2026-12-24)
 
 This branch with its own api, keeper and indexer, order contract v4 `0xc4eeb5a8518f20fb90fa907971b382e55d1484b6` on Arc Testnet, test wallets derived from the testnet deployer key, an injected test wallet in headless Chrome for the app flows, and a primary RPC that answered every call with 429. The testnet USDC came from the project's own test wallets, so no faucet was needed. Scenario records: `docs/test-reports/e2e-mainnet-audit-2026-12-24.json` and `...-rerun.json`.
+
+**What this run did not cover.** The testnet v4 contract was deployed before the audit fixes and is **not the build that goes to mainnet** (its fingerprint is `0x842977e6...`, the build's `ArcTradeOrders` is `0x652f5117...`; checked 2026-12-24, and no testnet contract matches). The run proves the app, keeper, indexer, admin and RPC failover, not the audited bytecode. That is covered by `forge test`, the fork run and the Safe rehearsal (section 6).
 
 | Flow | Result |
 | --- | --- |
@@ -414,6 +431,12 @@ bun run scripts/mainnet/apply-config.ts
 # bun run scripts/mainnet/apply-config.ts --broadcast
 ```
 
+Then check the chain against the config and this checkout (read-only; run `forge build` first so the fingerprints come from this code):
+
+```powershell
+bun run scripts/mainnet/verify.ts
+```
+
 ## 11. After the deploy
 
 No step below needs a new contract.
@@ -427,7 +450,7 @@ No step below needs a new contract.
 7. **Circuit breaker rehearsal:** with one small open order, the Safe pauses; creating an order must fail; cancel must succeed; unpause.
 8. **Smoke test** with small amounts: market buy and sell, one limit order that fills, one cancel, one DCA buy, one bridge deposit, one passkey sign-up and swap (then check it appears under Admin, Users).
 9. **Monitoring:** `ALERT_WEBHOOK_URL` set; keeper and relayer balances; indexer lag; alerts on `ConfigQueued`, `ParamQueued`, `OwnershipTransferStarted`, `TreasurySet`, `Paused`. Verify again after every owner change.
-10. **Alchemy Pay As You Go, whenever you want it:** set `RPC_PRIMARY_URL_Arc=<your https endpoint>` in the server environment (never in a `VITE_` setting) and recreate `api`, `keeper-mainnet` and `indexer-mainnet`. No redeploy of any contract and no rebuild of any image. The public endpoints stay as fallbacks. Check Admin, System for errors afterwards.
+10. **Alchemy Pay As You Go, whenever you want it** (full steps: runbook section 7). Set `RPC_PRIMARY_URL_Arc=<your https endpoint>` in the server environment (never in a `VITE_` setting), then recreate `api`, `keeper-mainnet` and `indexer-mainnet`: Redeploy in Coolify, or `docker compose --env-file deploy/coolify/production.env up -d --no-deps api keeper-mainnet indexer-mainnet` (`restart` keeps the old values). No contract is redeployed and no image rebuilt; the public endpoints stay as fallbacks. Check with `preflight.ts`, `/api/health` and Admin, System.
 
 **Incident plan:** pause, tell users to cancel. There is no upgrade path.
 
@@ -438,6 +461,6 @@ No step below needs a new contract.
 - 0x with a live API key.
 - A real CCTP attestation and mint on mainnet.
 - The Circle passkey wallet with a working Client Key and domain. The passkey counting was proven with tests that build real EntryPoint bundles and with simulated connection reports, not with a real passkey transaction.
-- A Safe: none was created or signed with.
+- A Safe on the real chain or through Safe's web app: the rehearsal used a Safe on a local fork.
 - The production Docker stack and load test in this pass.
 - A browser-extension or WalletConnect wallet in the web app: the signed testnet flows used an injected test wallet.

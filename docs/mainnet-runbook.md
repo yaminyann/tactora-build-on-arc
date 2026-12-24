@@ -8,7 +8,7 @@ Read first: [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md) 
 
 Everything below is also done by a small kit, so that going live is "fill in values, run, paste":
 
-1. `cp deploy/mainnet-config.example.json deploy/mainnet-config.json` and fill every `FILL_IN` value: owner (a multisig), treasury, the Chainlink feeds (USDC and each coin; verify them against Chainlink's directory first), the fees (defaults: protocol 0.10%, flat keeper fee 0.02 USDC, smallest order 5 USDC, bridge 0% (a free bridge; the owner can raise it later with one transaction, ceiling 1%), 48 h delay) and the routers. Each feed has a maximum price age (default 90,000 s, 25 h) and an optional escrow cap ("0": none). At the gas price of 2026-12-24 an execution costs about 0.011 to 0.018 USDC, which the 0.02 flat fee covers: see "Keeper fee against gas" in the report.
+1. `cp deploy/mainnet-config.example.json deploy/mainnet-config.json` (git-ignored) and fill every `FILL_IN` value: owner (a Safe on chain 5042), treasury, the Chainlink feeds (USDC and each coin; verify them against Chainlink's directory first), the USDC escrow cap, and cirBTC (its own feed and cap, or delete the entry and do not list it: it has no feed of its own). The dry run names every value still missing and stops. Check the fees (defaults: protocol 0.10%, flat keeper fee 0.02 USDC, smallest order 5 USDC, bridge 0% (a free bridge; the owner can raise it later with one transaction, ceiling 1%), 48 h delay) and the routers. Each feed has a maximum price age (default 90,000 s, 25 h) and an optional escrow cap ("0": none). At the gas price of 2026-12-24 an execution costs about 0.011 to 0.018 USDC, which the 0.02 flat fee covers: see "Keeper fee against gas" in the report.
 2. `bun run scripts/mainnet/deploy.ts` is a **dry run**: it checks the RPC is Arc mainnet, USDC and Circle's CCTP contracts are there, every feed answers with a fresh price, each constructor would succeed (an eth_call of the deployment) and the order contract fits the size limit. It prints a code fingerprint per contract (compare it with the report) and an estimate of the gas in USDC with how much to fund the deployer with. It sends nothing and needs no key. It exits 1 until everything is right.
 3. `MAINNET_DEPLOYER_PRIVATE_KEY=0x... MAINNET_CONFIRM=DEPLOY_TO_MAINNET bun run scripts/mainnet/deploy.ts --broadcast` deploys ArcForwarder, ArcTradeOrders and ArcBridgeReceiver, queues the timelocked settings when the deployer is the owner (otherwise prints each owner transaction as calldata for the multisig) and prints the five environment lines to paste.
 4. `bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key` writes the production environment with the secrets and the four hot wallets (keeper and relayer, testnet and mainnet) generated; `deploy/coolify/production.env.example` is the same file with no secrets, to read or copy. Paste the five lines from step 3 and fill `PLATFORM_ADMIN_ADDRESSES` and `ALLOWED_ORIGINS`.
@@ -75,6 +75,34 @@ The owner signs every change. Where it signs depends on what the owner is:
 **Before the deploy.** Safe's canonical contracts are on Arc Mainnet (checked on chain 5042 on 2026-12-24: v1.3.0 and v1.4.1). Safe's hosted web app (app.safe.global) serves Arc: its chain list has Arc (5042) and Arc Testnet (5042002) with a transaction service, and Transaction Builder lists Arc (checked 2026-12-24; no Safe was created or signed with from here). Create the Safe there and send one harmless transaction from it first. The constructor sets the owner: a wrong address cannot be corrected. `deploy.ts --broadcast` refuses an owner that is not a Safe unless `MAINNET_ALLOW_NON_SAFE_OWNER=yes`. Ownership can also move later (`transferOwnership`, then `acceptOwnership` from the new owner), on both contracts.
 
 **Using the Safe web app on Arc.** Connect each signer with a browser extension wallet (MetaMask, Rabby), which can hold a hardware wallet: for Arc the app has its direct WalletConnect and Trezor options switched off. Create the Safe with the network set to Arc, 2 of 3 or better. For each call: open the Safe, Apps, Transaction Builder; enter the contract address, value 0, switch on "Custom data" and paste the calldata; add it, create the batch and send it. The other signers confirm it under Transactions, and the last one executes it. The app offers no transaction simulation on Arc, so compare the data with the script's output before signing. Rehearse once on Arc Testnet.
+
+**Raw call fallback, if the web app will not do it.** The same call, sent to the Safe itself with Foundry. Each signer except the sender approves the hash on chain, then the sender executes it, after an `eth_call` that stands in for the simulation the web app lacks. Tested on 2026-12-24 on a local fork of Arc Mainnet with a 2-of-3 Safe 1.4.1 (every setup call, pause and unpause), with test keys in place of `--ledger`; it was not run with a hardware wallet. Do one call at a time, because the hash includes the Safe's nonce.
+
+```powershell
+$cast = "$HOME\.foundry-v1.7.1\cast.exe"; $rpc = "https://rpc.mainnet.arc.io"
+$safe = "<SAFE>"; $to = "<CONTRACT>"; $data = "<CALLDATA>"
+$a = "<SIGNER_A>"; $b = "<SIGNER_B, the sender>"; $zero = "0x0000000000000000000000000000000000000000"
+$nonce = & $cast call $safe "nonce()(uint256)" --rpc-url $rpc
+$hash = & $cast call $safe "getTransactionHash(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,uint256)(bytes32)" $to 0 $data 0 0 0 0 $zero $zero $nonce --rpc-url $rpc
+$hash
+```
+
+Signer A, after checking that the hash is the same on their own machine (with more than two signatures needed, every approver but the sender does this):
+
+```powershell
+& $cast send $safe "approveHash(bytes32)" $hash --rpc-url $rpc --ledger
+```
+
+Signer B. The signature list must be sorted by address and hold every approver; the first command must print `true` before you run the second:
+
+```powershell
+$sigs = "0x" + (($a, $b | Sort-Object { $_.ToLower() } | ForEach-Object { "000000000000000000000000" + $_.Substring(2).ToLower() + ("0" * 64) + "01" }) -join "")
+& $cast call $safe "execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)(bool)" $to 0 $data 0 0 0 0 $zero $zero $sigs --from $b --rpc-url $rpc
+```
+
+```powershell
+& $cast send $safe "execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)" $to 0 $data 0 0 0 0 $zero $zero $sigs --rpc-url $rpc --ledger
+```
 
 **Emergency calls, keep them with the signers** (to = the order contract, value 0; `cast calldata` is part of Foundry):
 
@@ -160,6 +188,22 @@ Services: `web`, `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `
 | Add an admin | Add the address to `PLATFORM_ADMIN_ADDRESSES`, restart `api` |
 | Replace the contract | There is no upgrade path. Pause the old one, announce, let users cancel, deploy the new one, repeat steps 2 to 6 |
 | Backups | `pg-data` (history is rebuildable from the chain), `api-data` (`secrets.json`, `agent-llm.json`; keep a copy of `SECRETS_ENCRYPTION_KEY`) |
+
+### Cutting over to Alchemy Pay As You Go (after the deploy)
+
+A settings change only: no contract is redeployed and no image rebuilt. The public endpoints stay as fallbacks.
+
+1. In your Alchemy account, create an app for Arc Mainnet on Pay As You Go and copy its HTTPS URL (it looks like `https://arc-mainnet.g.alchemy.com/v2/<KEY>`). The free tier serves log searches over 10 blocks only, so it would not help history. Keep the key out of chats, tickets and every `VITE_` setting.
+2. Add `RPC_PRIMARY_URL_Arc=<that URL>` to the server environment. Leave `RPC_URL_Arc` and `VITE_RPC_URL_ARC` as they are. Optional: `KEEPER_WS_URL_ARC=wss://...` to wake the keeper on new orders.
+3. Recreate `api`, `keeper-mainnet` and `indexer-mainnet`. In Coolify: save the variable and Redeploy. With plain Compose (a `docker compose restart` keeps the old values, so do not use it):
+
+   ```bash
+   docker compose --env-file deploy/coolify/production.env up -d --no-deps api keeper-mainnet indexer-mainnet
+   ```
+
+4. Check: `bun run scripts/coolify/preflight.ts deploy/coolify/production.env` prints the primary's host (never the key) and warns if it refuses a 1,000 block log search; `https://<domain>/api/health` is `"ok": true`; Admin, System shows the keeper and indexer Running with little lag and no new errors.
+5. To go back: remove the variable and recreate the same three services.
+
 
 ## 8. If something looks wrong
 
