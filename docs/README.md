@@ -11,7 +11,7 @@ Each page names the date it was checked against the code. Facts about third-part
 | Know what the product does and what is testnet only or unverified | [features.md](features.md) |
 | Understand how the pieces fit and what each may do | [architecture.md](architecture.md) |
 | Run, configure, deploy, scale and troubleshoot | [operations.md](operations.md) |
-| Launch on Arc mainnet | [the readiness report](../DEPLOYMENT_READINESS_REPORT.md) (open gates first), [go-live-checklist.md](go-live-checklist.md), then [mainnet-runbook.md](mainnet-runbook.md) |
+| Launch on Arc mainnet | [the readiness report](../DEPLOYMENT_READINESS_REPORT.md) (open gates first), [go-live-checklist.md](go-live-checklist.md), then [mainnet-runbook.md](mainnet-runbook.md); hand-over summary in Bengali: [mainnet-handover.bn.md](mainnet-handover.bn.md) |
 | Get every API key and account | [api-keys.md](api-keys.md) |
 | See what is planned, in progress or blocked | [implementation-tracker.md](implementation-tracker.md) |
 

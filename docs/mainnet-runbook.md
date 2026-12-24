@@ -2,7 +2,7 @@
 
 Order of work from "contract is audited" to "live on Arc Mainnet". You run every mainnet step from your own wallets. Nothing in this repository deploys to mainnet or moves funds for you.
 
-Read first: [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md) (open gates), [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md), [operations.md](operations.md) (the stack, configuration, scaling) and [go-live-checklist.md](go-live-checklist.md).
+Read first: [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md) (open gates), [mainnet-handover.bn.md](mainnet-handover.bn.md) (one-page hand-over in Bengali), [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md), [operations.md](operations.md) (the stack, configuration, scaling) and [go-live-checklist.md](go-live-checklist.md).
 
 ## Quick path (the kit)
 
@@ -32,6 +32,8 @@ The mainnet deploy was never run from this repository. On 2026-12-23 the dry run
 A platform admin can restart and pause the off-chain workers. A platform admin **cannot** change the contract: every contract change is a transaction signed by the owner wallet. That split is on purpose.
 
 ## 1. Before the deploy
+
+The servers run images that `.github/workflows/images.yml` builds from `main` only. Merge the code you are launching, wait for that workflow, and pin `TACTORA_TAG` to the merge commit before you deploy the stack.
 
 1. External audit of `contracts/ArcTradeOrders.sol` at the exact commit and compiler settings (`foundry.toml`, `via_ir = true`, optimizer runs as set there). Fix, re-run `forge test`, re-audit changes.
 2. `forge build --sizes` shows the runtime size under 24,576 bytes (24,240 on 2026-12-23).
@@ -140,6 +142,8 @@ bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key --out deploy/cooli
 
 This writes secrets (admin token, encryption key, database and Redis passwords, keeper key) into a git-ignored file. Open it yourself, never paste it into a chat or a ticket.
 
+**On a stack that already runs, do not replace its environment with this file.** The database keeps its old password, so the new one locks the services out, and API keys saved with the old `SECRETS_ENCRYPTION_KEY` can no longer be read. Write to another git-ignored file (`--out deploy/coolify/production.new.env`), copy only `KEEPER_PRIVATE_KEY_ARC` and `RELAYER_PRIVATE_KEY_ARC` from it, delete it, and add `KEEPER_REQUIRE_PROFIT=false` (left empty it means `true` on mainnet, and a gas spike would stall fills).
+
 Fill in by hand:
 
 - `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET`
@@ -165,7 +169,7 @@ Coolify: new Docker Compose resource from the repository, compose file `/docker-
 
 Services: `web`, `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `indexer-mainnet`, `postgres`, `redis`. Each has a health check and `restart: unless-stopped`.
 
-**Testnet stays up.** The testnet services keep running with their own contract, wallet and workers while mainnet goes live, so you can keep testing. Until you set `VITE_ORDERS_ADDRESS_ARC_MAINNET` the mainnet keeper and indexer idle (the System tab says "contract address is not configured"). Setting or changing mainnet values touches mainnet only. A new mainnet contract: set the new address and deploy tx, restart `keeper-mainnet` and `indexer-mainnet` (and rebuild `web`). The indexer's cursor is kept per chain and contract, so the new contract is indexed from its own deploy block.
+**Testnet stays up.** The testnet services keep running with their own contract, wallet and workers while mainnet goes live, so you can keep testing. Until you set `VITE_ORDERS_ADDRESS_ARC_MAINNET` the mainnet keeper and indexer idle (the System tab says "contract address is not configured"). Setting or changing mainnet values touches mainnet only. A new mainnet contract: set the new addresses and deploy tx, then recreate `api`, `keeper-mainnet`, `indexer-mainnet` and `web` (Redeploy in Coolify; `docker compose restart` keeps the old values; nothing is rebuilt). The indexer's cursor is kept per chain and contract, so the new contract is indexed from its own deploy block.
 
 ## 6. Verify (all of these)
 
@@ -185,7 +189,7 @@ Services: `web`, `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `
 | Stop everything on-chain | The owner calls `pause` (single-key: Contract tab > Pause; multisig: the calldata in section 3). New orders and executions stop; cancel, refund and withdraw keep working |
 | Rotate the mainnet keeper key | Fund the new wallet, change `KEEPER_PRIVATE_KEY_ARC`, redeploy `keeper-mainnet` only (testnet is unaffected). If the allowlist is on, add the new address first |
 | Rotate the admin token | Change `ADMIN_TOKEN`, redeploy `api` |
-| Add an admin | Add the address to `PLATFORM_ADMIN_ADDRESSES`, restart `api` |
+| Add an admin | Add the address to `PLATFORM_ADMIN_ADDRESSES`, recreate `api` (a plain restart keeps the old value) |
 | Replace the contract | There is no upgrade path. Pause the old one, announce, let users cancel, deploy the new one, repeat steps 2 to 6 |
 | Backups | `pg-data` (history is rebuildable from the chain), `api-data` (`secrets.json`, `agent-llm.json`; keep a copy of `SECRETS_ENCRYPTION_KEY`) |
 
@@ -214,4 +218,4 @@ A settings change only: no contract is redeployed and no image rebuilt. The publ
 | Orders do not fill | Keeper gas, the profit gate, missing feed for the token, allowlist on and keeper not listed, or the aggregator has no route |
 | Indexer lag grows | RPC rate limit (add a second RPC URL), or a worker restart loop (logs) |
 | 429 for everyone | `TRUSTED_PROXY_HOPS` too low behind the proxy |
-| Admin sign-in fails | The wallet is not in `PLATFORM_ADMIN_ADDRESSES` (restart `api` after changing it), or Redis is configured but down |
+| Admin sign-in fails | The wallet is not in `PLATFORM_ADMIN_ADDRESSES` (recreate `api` after changing it), or Redis is configured but down |

@@ -11,10 +11,11 @@ This is an internal review done by the agent that also made the fixes. It is **n
 | Decision | Today | Why |
 | --- | --- | --- |
 | Send the code to an external auditor | **Go** | Tests and Slither pass, the three code fingerprints (section 7) are fixed |
-| Broadcast on mainnet | **No-Go** | Boxes 1 to 6 below are yours and are open |
+| Broadcast on mainnet | **No-Go** | Boxes 0 to 6 below are yours and are open |
 
 Before the broadcast:
 
+- [ ] 0. **This branch is on `main` and the images are built.** Servers run prebuilt images, and `.github/workflows/images.yml` builds them from `main` only. None of this branch is on GitHub yet, so a redeploy today would run the old code. Push, merge, wait for the Images workflow, then pin `TACTORA_TAG` to the merge commit.
 - [ ] 1. **External audit** of the three contracts at the exact commit; fixes re-tested; fingerprints compared again. None has been done.
 - [ ] 2. **Owner is a Safe on chain 5042** (2 of 3 or better), created at app.safe.global, and it has sent one harmless transaction. Safe's hosted app serves Arc (section 2).
 - [ ] 3. **`deploy/mainnet-config.json`** filled. The file now exists (git-ignored, a copy of the example, in the checkout of this branch at `.claude/worktrees/mainnet-audit`) with six values left to you: `owner`, `treasury`, `usdcFeed` (check it against Chainlink's directory), `usdcEscrowCap`, and cirBTC's `feed` and `escrowCap`, or delete the cirBTC entry and do not list it (O6). The dry run names each one left and stops.
@@ -445,7 +446,7 @@ No step below needs a new contract.
 
 1. **Save the output of the broadcast:** the three addresses, the deployment transaction, the five environment lines, and the calldata for the Safe.
 2. **Safe transactions.** Send the printed setup calls from the Safe (Transaction Builder, value 0). Queued settings start their 48 h here.
-3. **Server settings.** Write them with `bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key`, paste the five lines, set `PLATFORM_ADMIN_ADDRESSES` (single-key wallets; a Safe cannot sign in) and `ALLOWED_ORIGINS`. Fund the keeper and the relayer with a few USDC each.
+3. **Server settings.** On a new server, write them with `bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key`, paste the five lines, set `PLATFORM_ADMIN_ADDRESSES` (single-key wallets; a Safe cannot sign in) and `ALLOWED_ORIGINS`. **On a stack that already runs, do not replace its environment with that file:** its new database and Redis passwords would not match the existing data, and saved API keys could no longer be read. Add only the five lines, `KEEPER_PRIVATE_KEY_ARC`, `RELAYER_PRIVATE_KEY_ARC`, `KEEPER_REQUIRE_PROFIT=false` (empty means `true` on mainnet) and any of the two settings above that are missing, then recreate `api`, `keeper-mainnet`, `indexer-mainnet` and `web`. Fund the keeper and the relayer with a few USDC each.
 4. `bun run scripts/coolify/preflight.ts deploy/coolify/production.env`, then start the stack.
 5. **After 48 h:** `bun run scripts/mainnet/apply-config.ts`, send what it prints from the Safe (within 14 days), then `bun run scripts/mainnet/verify.ts` must pass: code, owner, treasury, fees (0.02 USDC flat), minimum order (5 USDC), limits, feeds, routers, caps.
 6. **Verify the three sources** on `https://explorer.arc.io` in the browser, with standard JSON input: `forge verify-contract --chain 5042 --show-standard-json-input <address> contracts/ArcTradeOrders.sol:ArcTradeOrders > orders.json` (same for the other two).
