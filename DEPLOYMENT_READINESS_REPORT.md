@@ -418,6 +418,8 @@ Broadcast, for your sign-off only. It is commented out on purpose:
 
 With a Safe as owner this needs no override. For a single-key owner the script also asks for `MAINNET_ALLOW_NON_SAFE_OWNER=yes`.
 
+`forge build` needs `node_modules` in the checkout (OpenZeppelin): run `bun install` there first, or link an installed one.
+
 Then close that terminal, so the key does not stay in its environment. On this machine `bun` on PATH is broken: use `$HOME\.bun\bin\bun.exe`.
 
 After the config delay, list what is ready, then apply it with the owner key (or send the printed calldata from the multisig):
