@@ -106,7 +106,11 @@ export function useBalances(network: NetworkConfig, owner: Address | undefined) 
       const res = await client.multicall({
         contracts: tokens.map((t) => ({ address: t.address, abi: erc20Abi, functionName: 'balanceOf' as const, args: [owner] as const })),
         allowFailure: true,
+        batchSize: 0,
       })
+      // A request that fails as a whole comes back as a failure per call, not as an error. USDC (first) cannot
+      // revert, so its failure means nothing was read: throw, which keeps the last good figures instead of zeros.
+      if (res[0].status !== 'success') throw res[0].error
       return Object.fromEntries(tokens.map((t, i) => [t.address.toLowerCase(), res[i].status === 'success' ? res[i].result : 0n]))
     },
   })
@@ -146,6 +150,8 @@ export function useOrders(network: NetworkConfig, owner: Address | undefined) {
         ]),
         allowFailure: true,
       })
+      // These ids are the wallet's own, so a failed row is a failed read: throw rather than show fewer orders.
+      for (const [i, r] of data.entries()) if (i % 2 === 0 && r.status === 'failure') throw r.error
       const views: OrderView[] = []
       ids.forEach((id, i) => {
         const row = data[i * 2]
@@ -182,6 +188,8 @@ export function useDcas(network: NetworkConfig, owner: Address | undefined) {
         ]),
         allowFailure: true,
       })
+      // These ids are the wallet's own, so a failed row is a failed read: throw rather than show fewer plans.
+      for (const [i, r] of data.entries()) if (i % 2 === 0 && r.status === 'failure') throw r.error
       const views: DcaView[] = []
       ids.forEach((id, i) => {
         const row = data[i * 2]

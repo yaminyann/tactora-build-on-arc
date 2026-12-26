@@ -25,11 +25,12 @@ bun install
 bun run dev              # frontend on :5173, proxies /api to :3001
 bun run server           # backend on :3001 (ROLE=all, SQLite in ./data)
 bun run check            # lint and typecheck
-bun test                 # frontend and backend tests
 forge test               # contract tests (bun run contracts:test)
 ```
 
-Copy `.env.example` to `.env`; every variable is listed there and explained in [docs/operations.md](docs/operations.md#configuration-reference). Secrets stay on the backend and never carry a `VITE_` prefix. Never commit `.env`.
+Put your settings in a local `.env`; every variable is explained in [docs/operations.md](docs/operations.md#configuration-reference). Secrets stay on the backend and never carry a `VITE_` prefix. Never commit `.env`.
+
+The env templates (`.env.example`, `deploy/coolify/production.env.example`) and the bun unit tests (`tests/`) are kept outside this repository. The production template can be written again with `bun run scripts/coolify/gen-env.ts --template --mainnet --out deploy/coolify/production.env.example --force`.
 
 ## Testnet test assets
 

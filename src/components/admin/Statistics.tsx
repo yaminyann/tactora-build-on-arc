@@ -178,7 +178,7 @@ export function StatisticsTab({ token, network }: { token: string; network: Netw
               ) : (
                 <ul className="divide-y divide-line/60 text-sm">
                   {s.recent.slice(0, 12).map((a) => (
-                    <li key={`${a.txHash}-${a.kind}-${a.time}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-1.5">
+                    <li key={`${a.txHash}-${a.owner}-${a.kind}-${a.time}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-1.5">
                       <span className="w-28 font-semibold">{KIND[a.kind]}</span>
                       {a.owner ? (
                         <a href={adminPath('users', a.owner)} className="num text-xs text-mute underline underline-offset-2">

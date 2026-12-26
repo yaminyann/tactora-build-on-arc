@@ -10,7 +10,7 @@
  *    reconnects without asking again. Disconnecting removes it. It cannot sign by itself.
  *  - Every transaction still needs the fingerprint: the account cannot sign anything without a prompt on the device.
  */
-import { createPublicClient } from 'viem'
+import { createPublicClient, type Hex } from 'viem'
 import { env as runtimeEnv } from '../runtimeEnv'
 import { arc, arcTestnet } from 'viem/chains'
 import type { P256Credential } from 'viem/account-abstraction'
@@ -110,6 +110,12 @@ export async function requestPasskey(mode: 'register' | 'login', username?: stri
   return credential
 }
 
+/** The bundle transaction can succeed while this wallet's own operation reverted inside it, so the operation's flag decides. */
+export function userOpTransaction(result: { success: boolean; receipt: { status: string; transactionHash: Hex } }): Hex {
+  if (!result.success || result.receipt.status !== 'success') throw new Error('The transaction failed on chain.')
+  return result.receipt.transactionHash
+}
+
 /** The smart account and bundler for one chain. Built on first use and reused. */
 async function buildAccount(credential: P256Credential, chainId: number): Promise<CircleAccountHandle> {
   const cfg = circleConfig()
@@ -130,9 +136,7 @@ async function buildAccount(credential: P256Credential, chainId: number): Promis
         calls: calls.map((c) => ({ to: c.to, data: c.data, value: c.value ?? 0n })),
         paymaster: sponsor ? true : undefined,
       })
-      const { receipt } = await bundler.waitForUserOperationReceipt({ hash })
-      if (receipt.status !== 'success') throw new Error('The transaction failed on chain.')
-      return receipt.transactionHash
+      return userOpTransaction(await bundler.waitForUserOperationReceipt({ hash }))
     },
   }
 }

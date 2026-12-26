@@ -12,6 +12,9 @@
 
 export const STRATEGY_VERSION = 1
 
+/** The builder's ready-made strategies, by id. The admin panel counts which of them people start from. */
+export const TEMPLATE_NAMES: Record<string, string> = { 'dip-hunter': 'Dip Hunter', 'smart-dca': 'Smart DCA', 'profit-lock': 'Profit Lock', 'usdc-accumulator': 'USDC Accumulator' }
+
 export type StrategyAction = 'buy' | 'sell' | 'dca' | 'trim' | 'rebalance'
 export type Frequency = 'hourly' | 'daily' | 'weekly' | 'monthly'
 export type ExecutionMode = 'immediate' | 'scheduled' | 'conditional' | 'escrow'
@@ -70,6 +73,8 @@ export interface Strategy {
   guardrails: { cooldownMinutes: number | null }
   status: StrategyStatus
   source: StrategySource
+  /** The template it was started from, when `source` is 'template'. */
+  template?: string
   /** The wallet that activated it. null while it is only a draft. */
   owner: string | null
   createdAt: number
@@ -359,6 +364,7 @@ export function validateStrategy(raw: unknown, ctx: ValidateContext): ValidateRe
     guardrails: { cooldownMinutes: cooldown },
     status,
     source: raw.source === 'chat' || raw.source === 'template' ? raw.source : 'builder',
+    ...(raw.source === 'template' && typeof raw.template === 'string' && Object.prototype.hasOwnProperty.call(TEMPLATE_NAMES, raw.template) ? { template: raw.template } : {}),
     owner,
     createdAt: isNum(raw.createdAt) && raw.createdAt > 0 ? raw.createdAt : now,
     updatedAt: isNum(raw.updatedAt) && raw.updatedAt > 0 ? raw.updatedAt : now,

@@ -51,8 +51,9 @@ export function BrandVideo({ id, className, priority = false }: { id: FilmId; cl
       tabIndex={-1}
       className={clsx('pointer-events-none select-none', className)}
     >
-      <source src={`${base}.webm`} type="video/webm; codecs=vp9" />
+      {/* MP4 first: the current WebM files are full-range VP9, which Chrome on Windows can fail to decode (frozen on frame 2). */}
       <source src={`${base}.mp4`} type="video/mp4" />
+      <source src={`${base}.webm`} type="video/webm; codecs=vp9" />
     </video>
   )
 }

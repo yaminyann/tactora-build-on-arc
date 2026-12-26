@@ -190,11 +190,15 @@ export async function platformEventsPage(db: Db, q: { chainId: number; contract?
   return rows.map((r) => ({ name: r.name, owner: r.owner, itemId: r.item_id, blockTime: Number(r.block_time), blockNumber: Number(r.block_number), logIndex: Number(r.log_index), txHash: r.tx_hash, args: JSON.parse(r.args) as Record<string, unknown> }))
 }
 
-/** One page of swaps, oldest first, after the (block time, transaction hash) cursor. Needs the swaps_time index (schema version 7). */
-export async function platformSwapsPage(db: Db, q: { chainId: number; sinceTime?: number; after?: { time: number; txHash: string } | null; limit: number }): Promise<PlatformSwapRow[]> {
+/**
+ * One page of swaps, oldest first, after the (block time, transaction hash, owner) cursor. A bundle can hold swaps of several
+ * wallets under one hash, so the owner is part of the position. Needs the swaps_time index (schema version 7).
+ */
+export async function platformSwapsPage(db: Db, q: { chainId: number; sinceTime?: number; after?: { time: number; txHash: string; owner: string } | null; limit: number }): Promise<PlatformSwapRow[]> {
   const t = q.after ? q.after.time : (q.sinceTime ?? 0)
   const h = q.after ? q.after.txHash : ''
-  const rows = (await db`select owner, tx_hash, sell_token, sell_amount, buy_token, buy_amount, block_time from swaps where chain_id = ${q.chainId} and (block_time, tx_hash) > (${t}, ${h}) order by block_time asc, tx_hash asc limit ${q.limit}`) as { owner: string; tx_hash: string; sell_token: string; sell_amount: string; buy_token: string; buy_amount: string; block_time: number | string }[]
+  const o = q.after ? q.after.owner : ''
+  const rows = (await db`select owner, tx_hash, sell_token, sell_amount, buy_token, buy_amount, block_time from swaps where chain_id = ${q.chainId} and (block_time, tx_hash, owner) > (${t}, ${h}, ${o}) order by block_time asc, tx_hash asc, owner asc limit ${q.limit}`) as { owner: string; tx_hash: string; sell_token: string; sell_amount: string; buy_token: string; buy_amount: string; block_time: number | string }[]
   return rows.map((r) => ({ owner: r.owner, txHash: r.tx_hash, sellToken: r.sell_token, sellAmount: r.sell_amount, buyToken: r.buy_token, buyAmount: r.buy_amount, blockTime: Number(r.block_time) }))
 }
 

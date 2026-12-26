@@ -1,6 +1,6 @@
 # ArcTradeOrders — Security Notes
 
-This document describes the trust model, threat model, review history, test coverage, known limitations and suggested audit focus for `contracts/ArcTradeOrders.sol`. It reflects the source as written. See [`contract-reference.md`](./contract-reference.md) for the full function-level behaviour and [`order-types.md`](./order-types.md) for order semantics.
+This document describes the trust model, threat model, review history, test coverage, known limitations and suggested audit focus for `contracts/ArcTradeOrders.sol`. Sections 1 to 8 describe the contract as first reviewed (v1); where sections 9 and 10 differ, they win. See [`contract-reference.md`](./contract-reference.md) for the full function-level behaviour and [`order-types.md`](./order-types.md) for order semantics.
 
 ---
 
@@ -156,3 +156,15 @@ Not covered by the suite: real DEX routers, real Chainlink feeds, fee-on-transfe
 New surface to review: `executeMany` and `executeFor` (self-call pattern; `executeFor` is only reachable from the contract itself, and the batch holds the reentrancy lock, so a swap target calling it gets `NotSelf`), the keeper address now passed explicitly into the execution routine (fees go to the batch caller, never to `address(this)` or the target), and `setMinOrderQuote` as a new owner lever (it can block new orders, never move escrow). The v2 test suite adds 16 tests, including a hostile target that tries to re-enter `executeFor`.
 
 Remaining gaps: no deviation guard or second oracle, no min/max answer bounds, cached decimals, no sequencer-style liveness signal, owner can still pause or disable instantly.
+
+---
+
+## 10. Since v2: v3, v4 and the 2026-12-23 audit pass (no outside review)
+
+- Fees: the protocol fee (to `treasury`) and a flat keeper fee, both in USDC and both under compiled ceilings; raises are timelocked. An optional keeper allowlist.
+- Gasless: one immutable `trustedForwarder` (`ArcForwarder`) may name the user for six user functions. A signer can void a nonce with `invalidateNonce`.
+- Orders and DCA plans are now closed in storage before the swap (replaces the ordering note in section 6).
+- `setTreasury` refuses the contract itself. `renounceOwnership` is disabled. Queued changes lapse 14 days after they are ready, and `ConfigQueued` says what is queued.
+- Optional per-token escrow cap (`setEscrowCap`), off by default; it refuses new deposits only.
+- `ArcBridgeReceiver` can `rescue` stray funds (it holds none between transactions). The order contract still has no rescue.
+- Tests: 304 Foundry tests including hostile-router invariants, plus a mainnet fork run. Slither 0.11.6 reports no High or Medium finding (the first run's ten were reviewed and suppressed in the source with reasons). Open findings are listed in [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md).

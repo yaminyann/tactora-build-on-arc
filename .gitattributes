@@ -1,2 +1,4 @@
 *.sh text eol=lf
 Dockerfile text eol=lf
+# Solidity must be LF: Foundry compiles LF, and Slither maps its findings (and its ignore comments) onto the file on disk.
+*.sol text eol=lf

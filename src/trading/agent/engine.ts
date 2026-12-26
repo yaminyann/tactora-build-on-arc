@@ -21,6 +21,7 @@ import { useProtocolConfig } from '../admin'
 import { activityTable, fetchActivity, type ActivityTable } from '../activity'
 import { buildAllocationReport, buildFeeReport, buildPnlReport, buildVolumeReport, fetchPnl, type ReportContext, type ReportData } from '../report'
 import { feeBreakdown, type PlanFees } from './fees'
+import { contractMinimum } from '../fill'
 import { tr, type Lang } from './lang'
 import { AggregatorError, getAggregator } from '../aggregator'
 import { readOracle, useBackendHealth } from '../hooks'
@@ -388,11 +389,11 @@ export function useAgentEngine(network: NetworkConfig) {
 
       const free = await gaslessCovers(escrow, orders, amountIn)
       const cfg = await protocolNow()
-      const orderFees = cfg ? feeBreakdown({ value: valueQuote, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol }) : undefined
+      const orderFees = cfg ? feeBreakdown({ value: valueQuote, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol, buy }) : undefined
       const execPrice = intent.kind === 'stop_limit' ? second : intent.kind === 'oco' ? first : first || now
       const estimate = buy ? baseForQuote(amountIn, execPrice, base.decimals, q.decimals) : quoteForBase(amountIn, execPrice, base.decimals, q.decimals)
       const out = buy ? base : q
-      const floor = applySlippage(estimate, slippageBps)
+      const floor = contractMinimum({ orderType, buy, estimate, amountIn, slippageBps, fees: { platformBps: cfg?.platformFeeBps ?? 0, keeperBps: cfg?.keeperFeeBps ?? 0, flat: cfg?.keeperFlatFee ?? 0n } })
       const label = ORDER_TYPE_LABEL[orderType]
       const expiry = Math.floor(Date.now() / 1000) + expiryDays * 86400
 
@@ -449,7 +450,7 @@ export function useAgentEngine(network: NetworkConfig) {
 
       const free = await gaslessCovers(q, ready.orders, total)
       const cfg = await protocolNow()
-      const dcaFees = cfg ? feeBreakdown({ value: perBuy, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol }) : undefined
+      const dcaFees = cfg ? feeBreakdown({ value: perBuy, platformBps: cfg.platformFeeBps, keeperBps: cfg.keeperFeeBps, flat: cfg.keeperFlatFee, slippageBps, decimals: q.decimals, symbol: q.symbol, buy: true }) : undefined
       return {
         ok: true,
         plan: {
@@ -636,8 +637,11 @@ export function useAgentEngine(network: NetworkConfig) {
     [q, address, slippageBps, expiryDays, resolveToken, resolveAmount, balanceOf, ordersReady, gaslessCovers, callOrders, protocolNow, client, network.ordersAddress, network.chainId, planSwap, account.orders],
   )
 
-  const buildPlan = useCallback(
+  const planFor = useCallback(
     async (intent: Intent): Promise<PlanResult> => {
+      // These pick from your orders and plans: before they are read, "not found" or "nothing to cancel" would be a guess.
+      const picksFromAccount = intent.kind === 'cancel_order' || intent.kind === 'manage_dca' || intent.kind === 'cancel_all' || intent.kind === 'reduce'
+      if (picksFromAccount && address && account.loading) return fail(tr('en', 'stillReading'))
       switch (intent.kind) {
         case 'swap':
           return planSwap(intent.side, intent.token, intent.amount)
@@ -667,13 +671,29 @@ export function useAgentEngine(network: NetworkConfig) {
           return fail('That is not an action.')
       }
     },
-    [planSwap, planOrder, planDca, planManage, planCancelAll, strategyDeps],
+    [planSwap, planOrder, planDca, planManage, planCancelAll, strategyDeps, address, account.loading],
+  )
+
+  /** A read that throws (a rate-limited RPC, an unreachable price service) must end in a reply, never in silence. */
+  const buildPlan = useCallback(
+    async (intent: Intent): Promise<PlanResult> => {
+      try {
+        return await planFor(intent)
+      } catch (e) {
+        console.error(e)
+        return fail(tr('en', 'readFailed'))
+      }
+    },
+    [planFor],
   )
 
   /** Read-only commands: answered at once, nothing to confirm. */
-  const answer = useCallback(
+  const answerFor = useCallback(
     async (intent: Intent, lang: Lang = 'en'): Promise<Answer> => {
       if (intent.kind === 'help') return { lines: HELP_LINES, text: 'Here is what I understand. I always read an action back and wait for your yes before anything is sent.' }
+      // Everything below that reads your account must not answer "0" or "none" for something not read yet.
+      const readsAccount = ['balance', 'orders', 'order_info', 'why', 'holding', 'dcas', 'allocation'].includes(intent.kind)
+      if (readsAccount && address && account.loading) return { lines: [], text: tr(lang, 'stillReading') }
       if (intent.kind === 'balance') {
         if (!address) return { lines: [], text: tr(lang, 'connectBalance') }
         const lines: [string, string][] = [[tr(lang, 'accountValue'), `${formatToken(account.total, q.decimals, 2)} ${q.symbol}`], [tr(lang, 'available'), `${formatToken(account.available, q.decimals, 2)} ${q.symbol}`], [tr(lang, 'inOrders'), `${formatToken(account.locked, q.decimals, 2)} ${q.symbol}`]]
@@ -892,13 +912,25 @@ export function useAgentEngine(network: NetworkConfig) {
     [address, account, q, network, tokens, client, resolveToken, resolveAmount, slippageBps, health.data, qc],
   )
 
+  const answer = useCallback(
+    async (intent: Intent, lang: Lang = 'en'): Promise<Answer> => {
+      try {
+        return await answerFor(intent, lang)
+      } catch (e) {
+        console.error(e)
+        return { lines: [], text: tr(lang, 'readFailed') }
+      }
+    },
+    [answerFor],
+  )
+
   /** The contract's oracle price of a token in quote units, read now, or null when it has no feed or cannot be read. Used to fix a strategy's levels. */
   const oraclePrice = useCallback(
     async (symbol: string): Promise<number | null> => {
       const r = resolveToken(symbol)
       if ('error' in r) return null
-      const ready = await ordersReady(r.token)
-      return 'error' in ready ? null : Number(formatUnits(ready.price18, 18))
+      const ready = await ordersReady(r.token).catch(() => null)
+      return !ready || 'error' in ready ? null : Number(formatUnits(ready.price18, 18))
     },
     [resolveToken, ordersReady],
   )

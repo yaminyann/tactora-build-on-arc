@@ -238,6 +238,71 @@ contract ArcTradeOrdersForwarderTest is ArcTradeOrdersTestBase {
         fwd.execute(e, esig, _noPermit());
     }
 
+    // ---------------------------------------------------------------- the signer can take a signature back
+
+    function test_AnInvalidatedNonceCanNeverBeSpent() public {
+        vm.prank(carol);
+        usdc.approve(address(arc), 500e6);
+        ArcForwarder.Request memory r = _req(carol, abi.encodeCall(arc.createOrder, (_buyParams(500e6))), 42, block.timestamp + 1 hours);
+        bytes memory sig = _sign(carolKey, r);
+        vm.expectEmit(true, false, false, true);
+        emit ArcForwarder.NonceInvalidated(carol, 42);
+        vm.prank(carol);
+        fwd.invalidateNonce(42);
+
+        vm.prank(relayer);
+        vm.expectRevert(ArcForwarder.NonceUsed.selector);
+        fwd.execute(r, sig, _noPermit());
+        assertEq(arc.getOrderIds(carol).length, 0);
+    }
+
+    function test_InvalidatingOnlyAffectsTheCallersOwnNonce() public {
+        vm.prank(bob);
+        fwd.invalidateNonce(42);
+        assertFalse(fwd.nonceUsed(carol, 42));
+        vm.prank(carol);
+        usdc.approve(address(arc), 500e6);
+        ArcForwarder.Request memory r = _req(carol, abi.encodeCall(arc.createOrder, (_buyParams(500e6))), 42, block.timestamp + 1 hours);
+        _run(r, _sign(carolKey, r), _noPermit());
+        assertEq(arc.getOrderIds(carol).length, 1);
+        vm.prank(bob);
+        vm.expectRevert(ArcForwarder.NonceUsed.selector);
+        fwd.invalidateNonce(42);
+    }
+
+    function testFuzz_OnlyTheSignersKeyCanActForThem(uint256 otherKey, uint256 nonce) public {
+        otherKey = bound(otherKey, 1, 115792089237316195423570985008687907852837564279074904382605163141518161494336);
+        vm.assume(otherKey != carolKey);
+        ArcForwarder.Request memory r = _req(carol, abi.encodeCall(arc.cancelOrder, (uint256(1))), nonce, block.timestamp + 1 hours);
+        bytes memory sig = _sign(otherKey, r);
+        vm.expectRevert(ArcForwarder.BadSignature.selector);
+        fwd.execute(r, sig, _noPermit());
+        assertFalse(fwd.nonceUsed(carol, nonce));
+    }
+
+    function testFuzz_ATamperedSignatureIsRefused(uint256 index, uint8 flip, uint256 nonce) public {
+        vm.prank(carol);
+        usdc.approve(address(arc), 500e6);
+        ArcForwarder.Request memory r = _req(carol, abi.encodeCall(arc.createOrder, (_buyParams(500e6))), nonce, block.timestamp + 1 hours);
+        bytes memory sig = _sign(carolKey, r);
+        index = bound(index, 0, sig.length - 1);
+        flip = uint8(bound(flip, 1, 255));
+        sig[index] = bytes1(uint8(sig[index]) ^ flip);
+        vm.expectRevert(ArcForwarder.BadSignature.selector);
+        fwd.execute(r, sig, _noPermit());
+    }
+
+    function testFuzz_ASignatureWorksOnceWhateverTheNonce(uint256 nonce) public {
+        vm.prank(carol);
+        usdc.approve(address(arc), 1_000e6);
+        ArcForwarder.Request memory r = _req(carol, abi.encodeCall(arc.createOrder, (_buyParams(100e6))), nonce, block.timestamp + 1 hours);
+        bytes memory sig = _sign(carolKey, r);
+        _run(r, sig, _noPermit());
+        vm.expectRevert(ArcForwarder.NonceUsed.selector);
+        fwd.execute(r, sig, _noPermit());
+        assertEq(arc.getOrderIds(carol).length, 1);
+    }
+
     // ---------------------------------------------------------------- the orders contract itself
 
     function test_OnlyTheTrustedForwarderCanSpeakForAUser() public {

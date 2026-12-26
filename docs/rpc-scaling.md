@@ -18,7 +18,8 @@ The visitors scale by themselves (each has an address); the server side is what 
 
 ## Phase 0: in the code (this change)
 
-- **RPC pool** (`server/rpc-pool.ts`): with several URLs in `RPC_URL_Arc_Testnet` / `RPC_URL_Arc`, a refused request (rate limit, a node a block behind, HTTP 429 or 5xx, a timeout) goes to the next endpoint and the refused one rests for 5 s, doubling up to 2 minutes. A revert or bad request is thrown as it is.
+- **RPC pool** (`server/rpc-pool.ts`): with several URLs in `RPC_URL_Arc_Testnet` / `RPC_URL_Arc`, a refused request (rate limit, a node a block behind, HTTP 429 or 5xx, a refused or used-up API key with HTTP 401, 402 or 403, a timeout) goes to the next endpoint and the refused one rests for 5 s, doubling up to 2 minutes. A provider's plan limit (for example a log range the plan does not allow) skips that endpoint for that method for ten minutes, and so does a node that has pruned the history asked for ("pruned history unavailable", seen on a public testnet node on 2026-12-24). A revert or bad request is thrown as it is.
+- **Primary** (`RPC_PRIMARY_URL_Arc`, `RPC_PRIMARY_URL_Arc_Testnet`, optional): one paid endpoint that every process tries first and returns to once it has rested, with the list as its fallback. Without it, being first in the list is not enough to be primary (see the next point).
 - **Sticky and spread**: one endpoint serves a process until it fails (so a keeper does not read one block from one provider and the next from a provider that is behind), and each role starts at a different endpoint (keeper, indexer and API are different starting points), so they do not all queue on the first URL.
 - **Fewer keeper reads**: the fee parameters and the keeper balance are reused for 30 s (`KEEPER_PARAMS_TTL_MS`, `KEEPER_BALANCE_TTL_MS`) instead of being read every tick.
 - **Indexer interval 10 s** (was 5 s): history lags a little more, orders themselves are read from the chain by the browser and the keeper.
@@ -43,10 +44,28 @@ KEEPER_WS_URL_ARC=wss://rpc.mainnet.arc.io
 
 Measured on 2026-12-02 with a log query for one contract: Circle's primary, Blockdaemon and QuickNode accept 9,999 blocks on both networks; **dRPC's public endpoint refuses more than 100 blocks (code 35, "ranges over 100 blocks are not supported on free plan")** on both. The pool treats that as the provider's plan limit: the request goes to the next endpoint and dRPC is skipped for that method for ten minutes (it still serves everything else). The other limits of the public endpoints are not documented, so watch `/metrics` after the change.
 
+## Adding Alchemy (or another paid endpoint) after deployment
+
+No contract stores an RPC address and no image holds one, so this is a settings change and a restart: no contract or image is rebuilt.
+
+1. In the stack's environment (Coolify), add the primary and keep the public list as the fallback:
+   ```
+   RPC_PRIMARY_URL_Arc=https://arc-mainnet.g.alchemy.com/v2/<KEY>
+   ```
+2. Optional, to wake the keeper on new orders: `KEEPER_WS_URL_ARC=wss://arc-mainnet.g.alchemy.com/v2/<KEY>`. A WebSocket has no failover; polling carries on if it drops.
+3. Recreate the services (`docker compose up -d`, or redeploy in Coolify). `api`, `keeper-mainnet` and `indexer-mainnet` read it.
+4. Check: `bun run scripts/coolify/preflight.ts <env file>` prints the primary's host (never the key) and warns if it refuses a 1,000 block log search. `/metrics` shows requests and refusals per endpoint.
+
+The same setting is read by the mainnet scripts (`scripts/mainnet/`), so they can use the paid endpoint too. `MAINNET_RPC_URL` there is used alone, with no fallback to the servers' settings.
+
+**Browsers:** leave `VITE_RPC_URL_ARC` on the public list. They read through `/api/rpc/arc` (the API's proxy, below), which uses the primary, so visitors benefit without seeing the key. Never put a keyed URL in a `VITE_` setting: it is written into `/env.js` for everyone.
+
+**Which plan:** Alchemy's [`eth_getLogs` page](https://www.alchemy.com/docs/chains/ethereum/ethereum-api-endpoints/eth-get-logs) (read 2026-12-24) allows 10 blocks on the free tier and 10,000 on Pay As You Go for chains outside its named list. The app asks for up to 10,000 (the Admin bridge ledger starts at 50,000 and shrinks), so on the free tier every log read goes to the public fallbacks. That keeps working, but the paid plan is the one that helps the indexer and history.
+
 ## Phase 2: before mainnet is announced
 
-1. **A paid or keyed provider first in the list.** Arc's node-providers page names Alchemy, Blockdaemon, dRPC, Goldsky and QuickNode; Alchemy's mainnet URL needs a key (`https://arc-mainnet.g.alchemy.com/v2/<key>`). Plans, prices and limits are on the providers' own sites (Arc's page gives none). Put the keyed URL first and the public ones after it as a fallback.
-2. **A separate key per role** (keeper, indexer, API, browser). A browser key is public: restrict it by domain or use a lower plan, never the keeper's key.
+1. **A paid or keyed provider as the primary** (above). Arc's node-providers page names Alchemy, Blockdaemon, dRPC, Goldsky and QuickNode. Plans, prices and limits are on the providers' own sites (Arc's page gives none).
+2. **Keys:** the compose file gives the same primary to the API, keepers and indexers. Separate keys per role need a per-service override. A browser key is public: restrict it by domain or use a lower plan, never the server's key.
 3. **Keeper WebSocket** (`KEEPER_WS_URL_ARC`) so new orders wake the keeper at once and the poll interval can be longer.
 4. **Alerts**: the existing "keeper ticks are failing" alert plus a webhook (`ALERT_WEBHOOK_URL`) so an RPC problem reaches you before a trader does.
 

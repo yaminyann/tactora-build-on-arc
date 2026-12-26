@@ -40,6 +40,9 @@ x-backend-env: &backend-env
   # RPC (comma-separated list = failover in order). Empty uses the public RPC.
   RPC_URL_Arc: ${RPC_URL_Arc:-}
   RPC_URL_Arc_Testnet: ${RPC_URL_Arc_Testnet:-}
+  # Optional paid endpoint (its URL carries the key, server side only), tried first by every process; the list above is its fallback.
+  RPC_PRIMARY_URL_Arc: ${RPC_PRIMARY_URL_Arc:-}
+  RPC_PRIMARY_URL_Arc_Testnet: ${RPC_PRIMARY_URL_Arc_Testnet:-}
   # The bridge's other chains: where the server checks that a burn it is asked to follow exists (M3-5). Empty uses the chain's public RPC.
   CCTP_RPC_URL_ETHEREUM_SEPOLIA: ${CCTP_RPC_URL_ETHEREUM_SEPOLIA:-}
   CCTP_RPC_URL_BASE_SEPOLIA: ${CCTP_RPC_URL_BASE_SEPOLIA:-}

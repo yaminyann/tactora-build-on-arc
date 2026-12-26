@@ -23,8 +23,7 @@ jobs:
           bunx oxlint .
       - name: Typecheck
         run: bun run typecheck
-      - name: Unit tests
-        run: bun test
+      # The bun unit tests are not in the repository: run `bun test` on a machine that has tests/ before pushing.
 
   contracts:
     runs-on: ubuntu-latest

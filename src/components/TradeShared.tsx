@@ -107,6 +107,7 @@ export function ConfirmModal({
   confirmLabel,
   onConfirm,
   gasless,
+  blocked,
 }: {
   open: boolean
   onClose: () => void
@@ -121,6 +122,8 @@ export function ConfirmModal({
   onConfirm: () => void
   /** The relayer sends this one: signatures instead of transactions, and no network fee for the trader. */
   gasless?: boolean
+  /** Why it cannot be confirmed right now. Shown, and the button is off, so it can never be pressed to no effect. */
+  blocked?: string
 }) {
   const busy = step !== 'idle'
   const steps = [
@@ -153,6 +156,11 @@ export function ConfirmModal({
           ))}
         </div>
       )}
+      {blocked && !busy && (
+        <div className="mt-3">
+          <Notice tone="warn">{blocked}</Notice>
+        </div>
+      )}
       <ol className="mt-4 space-y-1.5">
         {steps.map((s, i) => {
           const done = busy && i < activeIdx
@@ -172,7 +180,7 @@ export function ConfirmModal({
         <Button variant="ghost" className="flex-1" onClick={onClose} disabled={busy}>
           Cancel
         </Button>
-        <Button variant="primary" className="flex-1" onClick={onConfirm} loading={busy}>
+        <Button variant="primary" className="flex-1" onClick={onConfirm} loading={busy} disabled={Boolean(blocked)}>
           {busy ? 'Working...' : gasless ? 'Sign (gasless)' : 'Confirm'}
         </Button>
       </div>

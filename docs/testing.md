@@ -8,7 +8,9 @@
 | `bun test` | Application unit tests (`tests/trading.test.ts`) |
 | `bun run check` | Lint (oxlint, type-aware) and typecheck of the app and of the server and tests |
 
-## Contract tests (169)
+## Contract tests
+
+304 tests run by default, plus 14 fork tests that are skipped (2026-12-23). The table lists the original suites; `Hardening`, `Adversarial` (hostile-router invariants), `Forwarder`, `V2`, `V3`, `Config` and the bridge receiver suite have been added since.
 
 Located in `contracts/test/`. Shared mocks in `ArcTradeMocks.sol`: configurable-decimals ERC-20, a reentrant token, a settable Chainlink-style aggregator, a swap target that behaves like AllowanceHolder, and a malicious swap target that under-delivers or spends less than the input.
 
@@ -26,7 +28,7 @@ Located in `contracts/test/`. Shared mocks in `ArcTradeMocks.sol`: configurable-
 
 Run a subset: `forge test --match-path 'contracts/test/ArcTradeOrders.Dca.t.sol'`. Deeper fuzzing: `forge test --fuzz-runs 5000`.
 
-What these tests do not cover: behaviour against real Chainlink feeds, the real 0x contracts, or real USDC (blocklist, proxy upgrades). Cover those with a fork test on mainnet before deploying.
+What these tests do not cover: the real 0x contracts or the real USDC contract (blocklist, proxy upgrades). Real Chainlink feeds and KyberSwap are covered by the mainnet fork test below.
 
 ## Application tests
 
@@ -126,7 +128,15 @@ Reference run on this project (local backend, Arc Testnet, public RPC): 800 requ
 
 ## Mainnet fork test
 
-`scripts/fork-mainnet-test.ts` runs the order contract against the real KyberSwap router and real Arc pools on a local fork: a real keeper-style fill, plus hostile variants (output sent to the keeper, non-allowlisted target, wrong amount, cancel). It needs a fork client that emulates Arc's native-USDC precompile. Stock anvil reads USDC balances but every USDC transfer reverts, so the script detects this, prints why and exits with code 2. It was verified up to that precheck (fork, deploy, timelock jump, Kyber route and build); the scenarios themselves have not been run. Use Arc's Foundry fork to run them.
+```bash
+bun run scripts/fork-mainnet-test.ts     # FORGE=/path/to/forge if forge is not on PATH
+```
+
+Fetches live KyberSwap calldata, checks the market-swap calldata with the browser's own guard, then runs `contracts/test/ArcTradeOrders.ForkMainnet.t.sol` on a fork of Arc mainnet with the real router, pools and Chainlink feeds: every order type, DCA, cancel, pause, and two refusals (a price the pools cannot pay, calldata that pays the keeper). It sends nothing and uses no key. Without `FORK_E2E=true` (which the script sets) the 14 tests are skipped, so `forge test` needs no network.
+
+Arc's USDC moves the native coin through a precompile Foundry does not have, so the test replaces the token's code with a stand-in that reads the same native balances and records moves in storage. It does not exercise the real USDC contract.
+
+A rehearsal of the deploy kit on a fork: run `anvil --fork-url https://rpc.mainnet.arc.io`, then `deploy.ts`, `apply-config.ts` and `verify.ts` with `MAINNET_RPC_URL`, `MAINNET_CONFIG_FILE` and `MAINNET_OUT_FILE` pointed at the fork and at throwaway files, with a throwaway key.
 
 ## Live testnet campaign
 

@@ -98,5 +98,5 @@ export function isOperator(headers: Headers, socketIp: string | undefined, admin
 
 /** Removes URLs (RPC endpoints can carry tokens) and 32-byte hex strings from text shown to clients. */
 export function redactSecrets(text: string): string {
-  return text.replace(/https?:\/\/\S+/gi, '[url]').replace(/0x[0-9a-fA-F]{64}/g, '[redacted]')
+  return text.replace(/(?:https?|wss?):\/\/\S+/gi, '[url]').replace(/0x[0-9a-fA-F]{64}/g, '[redacted]')
 }

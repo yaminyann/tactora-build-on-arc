@@ -10,7 +10,7 @@
  *                                       behind when it answered for the newest blocks (about a minute on Arc)
  *   DATABASE_URL=sqlite://./data/indexer.db | postgres://...
  */
-import { parseEventLogs, type Address, type Hex, type PublicClient } from 'viem'
+import { parseEventLogs, type Hex, type PublicClient } from 'viem'
 import { arc, arcTestnet } from 'viem/chains'
 import { deployTxFor, envNamesFor, NETS, ordersAddressFor, parseNetKey, type NetKey } from '../networks'
 import { publicClientFor } from '../rpc'
@@ -130,6 +130,13 @@ export function viemReaders(client: PublicClient): { chain: ChainReader; tx: TxR
     },
     tx: {
       getBlockTime: blockTime,
+      getTransactionInput: async (hash) => {
+        try {
+          return (await client.getTransaction({ hash })).input
+        } catch {
+          return null
+        }
+      },
       getTransactionReceipt: async (hash) => {
         try {
           const r = await client.getTransactionReceipt({ hash })

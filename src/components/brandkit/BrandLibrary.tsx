@@ -125,7 +125,7 @@ export function MotionSection() {
 function FilmsBlock() {
   const hero = FILMS.find((f) => f.id === 'hero-loop')
   const snippet = hero
-    ? `<video autoplay muted loop playsinline poster="https://tactora.xyz/brand/${hero.file}-poster.webp">\n  <source src="https://tactora.xyz/brand/${hero.file}.webm" type="video/webm">\n  <source src="https://tactora.xyz/brand/${hero.file}.mp4" type="video/mp4">\n</video>`
+    ? `<video autoplay muted loop playsinline poster="https://tactora.xyz/brand/${hero.file}-poster.webp">\n  <source src="https://tactora.xyz/brand/${hero.file}.mp4" type="video/mp4">\n  <source src="https://tactora.xyz/brand/${hero.file}.webm" type="video/webm">\n</video>`
     : ''
   return (
     <>

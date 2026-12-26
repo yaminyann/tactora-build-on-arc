@@ -2,6 +2,8 @@
  * RPC selection shared by the keeper and the quote gateway.
  *
  * Order of preference for a chain (`name` is `Arc` or `Arc_Testnet`):
+ *   0. RPC_PRIMARY_URL_<name> (optional): tried first by every process, with the list below as its fallback. Put a paid
+ *      provider's keyed URL here.
  *   1. RPC_URL_<name>: one URL or a comma-separated list. With several, requests fail over in order.
  *   2. The provisioned proxy (Arc Studio only).
  *   3. The public RPC from the generated chain facts.
@@ -12,6 +14,12 @@ import { getChain } from '../src/onchain-facts'
 import { poolTransport } from './rpc-pool'
 
 export function resolveRpcUrls(name: string, fallbackUrls: readonly string[], env: Record<string, string | undefined> = process.env): string[] {
+  const primary = env[`RPC_PRIMARY_URL_${name}`]?.trim()
+  const rest = resolveFallbackUrls(name, fallbackUrls, env)
+  return primary ? [primary, ...rest.filter((u) => u !== primary)] : rest
+}
+
+function resolveFallbackUrls(name: string, fallbackUrls: readonly string[], env: Record<string, string | undefined>): string[] {
   const own = (env[`RPC_URL_${name}`] ?? '')
     .split(',')
     .map((s) => s.trim())

@@ -3,8 +3,9 @@
  * Add another provider by implementing this interface and registering it in `getAggregator`.
  * No adapter ever fabricates a quote: unavailable means unavailable.
  */
-import { createPublicClient, decodeFunctionData, encodeFunctionData, erc20Abi, http, parseAbi, type Address, type Hex } from 'viem'
+import { createPublicClient, decodeFunctionData, encodeFunctionData, erc20Abi, fallback, http, parseAbi, type Address, type Hex } from 'viem'
 import { getChain } from '@/onchain-facts'
+import { env } from '@/runtimeEnv'
 import type { NetworkConfig } from './networks'
 
 export interface SwapQuoteRequest {
@@ -100,8 +101,16 @@ export function assertSafeSwapQuote(allowedTargets: readonly Address[], quote: S
 const kyberAbi = parseAbi([
   'function swap((address callTarget,address approveTarget,bytes targetData,(address srcToken,address dstToken,address[] srcReceivers,uint256[] srcAmounts,address[] feeReceivers,uint256[] feeAmounts,address dstReceiver,uint256 amount,uint256 minReturnAmount,uint256 flags,bytes permit) desc,bytes clientData) execution) payable returns (uint256 returnAmount, uint256 gasUsed)',
 ])
-/** 0x AllowanceHolder entry point. The settler payload inside `data` is not decoded. */
+/** 0x AllowanceHolder entry point, and the Settler call it forwards (selector 0x1fff991f, checked against real swaps on Arc mainnet). */
 const zeroExAbi = parseAbi(['function exec(address operator, address token, uint256 amount, address target, bytes data) payable returns (bytes)'])
+const settlerAbi = parseAbi(['function execute((address recipient, address buyToken, uint256 minAmountOut) slippage, bytes[] actions, bytes32 zidAndAffiliate) payable returns (bool)'])
+
+/** Arc's USDC is one balance with two faces: this ERC-20 (6 decimals) and the native coin (18), which 0x names 0xEeee... */
+const ARC_USDC = '0x3600000000000000000000000000000000000000'
+const NATIVE_PLACEHOLDER = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+
+/** The least the calldata may accept: the quoted amount less the user's slippage and half a percent for rounding and fees. */
+const minimumFloor = (quoted: bigint, slippageBps: number) => (quoted * BigInt(10_000 - slippageBps - 50)) / 10_000n
 
 const KYBER_ROUTER_ADDRESS = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5'
 const ZEROEX_ALLOWANCE_HOLDER_ADDRESS = '0x0000000000001fF3684f28c67538d4D072C22734'
@@ -114,8 +123,9 @@ const ZEROEX_ALLOWANCE_HOLDER_ADDRESS = '0x0000000000001fF3684f28c67538d4D072C22
  *
  *  - KyberSwap swap(): token in and out, the receiver (must be the taker), the amount, and a minimum return that
  *    is no looser than the user's slippage allows, are all verified.
- *  - 0x exec(): the token and amount that move are verified. The receiver lives inside the settler payload, which
- *    is not decoded here, so for 0x this is a partial check.
+ *  - 0x exec(): the token and amount that move are verified here, and so is the Settler call inside it: the receiver (must be
+ *    the taker), the token bought and the minimum output, which the Settler itself enforces on chain. assertZeroExSettler
+ *    checks who may move the funds.
  *  - The testnet router builds its own calldata in the browser and is not passed through here.
  */
 export function assertSwapMatchesRequest(req: SwapQuoteRequest, quote: SwapQuote): void {
@@ -137,8 +147,7 @@ export function assertSwapMatchesRequest(req: SwapQuoteRequest, quote: SwapQuote
     const fees = desc.feeAmounts.reduce((a, b) => a + b, 0n)
     if (desc.amount !== req.sellAmount && desc.amount + fees !== req.sellAmount) return refuse('it sells a different amount than you entered')
     // The quote's own minimum is the floor. Allow the user's slippage plus a little rounding, never more.
-    const floor = (quote.buyAmount * BigInt(10_000 - req.slippageBps - 50)) / 10_000n
-    if (desc.minReturnAmount < floor) return refuse('its minimum output is far below what you accepted')
+    if (desc.minReturnAmount < minimumFloor(quote.buyAmount, req.slippageBps)) return refuse('its minimum output is far below what you accepted')
     return
   }
   if (to === ZEROEX_ALLOWANCE_HOLDER_ADDRESS.toLowerCase()) {
@@ -150,7 +159,74 @@ export function assertSwapMatchesRequest(req: SwapQuoteRequest, quote: SwapQuote
     }
     if (args[1].toLowerCase() !== req.sellToken.toLowerCase()) return refuse('it moves a different token than you asked for')
     if (args[2] !== req.sellAmount) return refuse('it moves a different amount than you entered')
+    let swap
+    try {
+      swap = decodeFunctionData({ abi: settlerAbi, data: args[4] }).args[0]
+    } catch {
+      return refuse('the swap calldata is not a recognised 0x swap')
+    }
+    if (swap.recipient.toLowerCase() !== req.taker.toLowerCase()) return refuse('it would send the output to a different address')
+    const native = swap.buyToken.toLowerCase() === NATIVE_PLACEHOLDER && req.buyToken.toLowerCase() === ARC_USDC
+    if (!native && swap.buyToken.toLowerCase() !== req.buyToken.toLowerCase()) return refuse('it swaps different tokens than you asked for')
+    const floor = minimumFloor(quote.buyAmount, req.slippageBps)
+    if (swap.minAmountOut < (native ? floor * 10n ** 12n : floor)) return refuse('its minimum output is far below what you accepted')
   }
+}
+
+/**
+ * The firm quote is fetched after the user has confirmed, and the calldata is checked against that quote, not against what
+ * was on screen. So the firm quote itself may not be noticeably worse than the one confirmed (half a percent of drift).
+ */
+export function assertNotWorseThanShown(shown: Pick<SwapQuote, 'buyAmount' | 'minBuyAmount'>, firm: Pick<SwapQuote, 'buyAmount' | 'minBuyAmount'>): void {
+  const atLeast = (now: bigint, then: bigint) => now >= (then * 995n) / 1000n
+  if (!atLeast(firm.buyAmount, shown.buyAmount) || !atLeast(firm.minBuyAmount, shown.minBuyAmount)) {
+    throw new AggregatorError('PRICE_MOVED', 'The price moved against you after you confirmed. Nothing was sent; check the new quote and try again.')
+  }
+}
+
+/** 0x's on-chain registry of its Settler contracts, at the same address on every chain. Feature 2 is a swap the taker submits. */
+export const ZEROEX_DEPLOYER: Address = '0x00000000000004533Fe15556B1E086BB1A72cEae'
+const TAKER_SUBMITTED = 2n
+const zeroExDeployerAbi = parseAbi(['function ownerOf(uint256 tokenId) view returns (address)', 'function prev(uint128 featureId) view returns (address)'])
+
+/** A chain's endpoints as the browser knows them: the operator's public list (VITE_RPC_URL_ARC*) first, then the built-in one. */
+function browserRpcUrls(chainId: number): string[] {
+  const own = String((chainId === 5042 ? env.VITE_RPC_URL_ARC : env.VITE_RPC_URL_ARC_TESTNET) ?? '').split(',').map((s) => s.trim()).filter((s) => /^https?:\/\//.test(s))
+  return [...own, ...(getChain(chainId)?.rpcUrls ?? [])]
+}
+
+/**
+ * The Settlers 0x stands behind right now: the current one, and the one before it, which stays valid while 0x rolls an upgrade out.
+ * Read straight from the chain's RPC endpoints, never through this project's server: the server is what this check distrusts.
+ */
+export async function readZeroExSettlers(chainId: number): Promise<Address[]> {
+  const urls = browserRpcUrls(chainId)
+  if (!urls.length) throw new Error('no RPC endpoint')
+  const client = createPublicClient({ transport: fallback(urls.map((u) => http(u, { timeout: 8_000 }))) })
+  const current = await client.readContract({ address: ZEROEX_DEPLOYER, abi: zeroExDeployerAbi, functionName: 'ownerOf', args: [TAKER_SUBMITTED] })
+  const previous = await client.readContract({ address: ZEROEX_DEPLOYER, abi: zeroExDeployerAbi, functionName: 'prev', args: [TAKER_SUBMITTED] }).catch(() => null)
+  return previous && BigInt(previous) !== 0n ? [current, previous] : [current]
+}
+
+/**
+ * 0x's AllowanceHolder lets `operator` pull the approved amount while it calls `target`. Checking the token and amount is therefore
+ * not enough: whoever is named there takes the money. Both must be a Settler that 0x's own registry names. When the registry cannot
+ * be read the swap is refused.
+ */
+export async function assertZeroExSettler(quote: SwapQuote, settlers: () => Promise<readonly Address[]>): Promise<void> {
+  const tx = quote.transaction
+  if (!tx || tx.to.toLowerCase() !== ZEROEX_ALLOWANCE_HOLDER_ADDRESS.toLowerCase()) return
+  const refuse = (why: string): never => {
+    throw new AggregatorError('CALLDATA_MISMATCH', `Refusing this swap: ${why}. Nothing was sent.`)
+  }
+  let known: Set<string>
+  try {
+    known = new Set((await settlers()).map((a) => a.toLowerCase()))
+  } catch {
+    return refuse('the list of genuine 0x contracts could not be read from the chain')
+  }
+  const [operator, , , target] = decodeFunctionData({ abi: zeroExAbi, data: tx.data }).args
+  if (!known.has(operator.toLowerCase()) || !known.has(target.toLowerCase())) return refuse('it would let a contract that 0x does not list move your funds')
 }
 
 export function parseRawQuote(raw: RawQuote): SwapQuote | null {
@@ -181,7 +257,10 @@ export function parseRawQuote(raw: RawQuote): SwapQuote | null {
 export class ZeroExAdapter implements AggregatorAdapter {
   id = '0x'
   name = '0x'
-  constructor(private network: NetworkConfig) {}
+  constructor(
+    private network: NetworkConfig,
+    private settlers: (chainId: number) => Promise<Address[]> = readZeroExSettlers,
+  ) {}
 
   unavailableReason(): string | null {
     return this.network.zeroEx.supported ? null : this.network.zeroEx.reason
@@ -212,6 +291,7 @@ export class ZeroExAdapter implements AggregatorAdapter {
     if (parsed) {
       assertSafeSwapQuote(this.network.swapTargets, parsed)
       assertSwapMatchesRequest(req, parsed)
+      await assertZeroExSettler(parsed, () => this.settlers(this.network.chainId))
     }
     return parsed
   }
@@ -249,9 +329,9 @@ export class TestRouterAdapter implements AggregatorAdapter {
   private async build(req: SwapQuoteRequest, firm: boolean): Promise<SwapQuote | null> {
     // The market router charges the platform fee in USDC like the real aggregator; without one (an older record) the plain test router is used.
     const router = this.network.testHarness?.marketRouter ?? this.network.testHarness?.router
-    const rpc = getChain(this.network.chainId)?.rpcUrls[0]
-    if (!router || !rpc) throw new AggregatorError('NO_ROUTER', 'The test router is not configured.')
-    const client = createPublicClient({ transport: http(rpc) })
+    const urls = browserRpcUrls(this.network.chainId)
+    if (!router || !urls.length) throw new AggregatorError('NO_ROUTER', 'The test router is not configured.')
+    const client = createPublicClient({ transport: fallback(urls.map((u) => http(u))) })
     let buyAmount: bigint
     let platformFee: bigint | null = null
     try {

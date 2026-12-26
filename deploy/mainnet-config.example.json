@@ -1,32 +1,42 @@
 {
-  "_read_me": "Copy this file to deploy/mainnet-config.json (git-ignored), fill every FILL_IN value, then run: bun run scripts/mainnet/deploy.ts (a dry run first). See docs/mainnet-runbook.md. Remove nothing else: keys starting with _ are ignored.",
-  "owner": "FILL_IN: the wallet that will own the contracts. A multisig is recommended. It can change fees and settings, so it must not be a hot key",
-  "treasury": "FILL_IN: the wallet that receives the protocol fee and the bridge fee (it can be the same as the owner)",
+  "_read_me": "Copy this file to deploy/mainnet-config.json (git-ignored) and replace every FILL_IN value: the dry run names each one that is left. Then: bun run scripts/mainnet/deploy.ts (dry run, sends nothing). See docs/mainnet-runbook.md. Keys starting with _ are comments and are ignored.",
+
+  "_owner": "Your Safe on Arc mainnet (chain 5042), 2 of 3 or better. Create it first at app.safe.global and send one harmless transaction from it. It becomes the owner of the order contract and of the bridge receiver and cannot be corrected afterwards. A Safe cannot sign in to /admin: it sends calldata.",
+  "owner": "FILL_IN: your Safe address on chain 5042",
+
+  "_treasury": "Receives the protocol fee (orders) and the bridge fee. It can be the Safe itself.",
+  "treasury": "FILL_IN: treasury address on chain 5042",
+
+  "_fees": "configDelaySeconds 172800 = 48 h. protocolFeeBps 10 = 0.10% (contract ceiling 300). keeperFeeBps 0: the flat fee replaces the percentage fee. keeperFlatFeeUnits is USDC with 6 decimals, 20000 = 0.02 USDC per execution (ceiling 1000000). minOrderUsdc: at 0.02 flat plus 0.10%, a stop or take-profit at 0.5% slippage needs at least 5 USDC even with a free swap, about 6 to 7 with a normal pool fee. bridgeFeeBps 0 = free bridge (ceiling 100). The owner can change all of these later.",
   "configDelaySeconds": 172800,
   "protocolFeeBps": 10,
   "keeperFeeBps": 0,
-  "keeperFlatFeeUnits": 10000,
-  "minOrderUsdc": "1",
+  "keeperFlatFeeUnits": 20000,
+  "minOrderUsdc": "5",
   "bridgeFeeBps": 0,
-  "usdcFeed": "FILL_IN: the Chainlink USDC/USD feed on Arc mainnet. Check its decimals() and that its heartbeat suits maxStalenessSeconds",
+
+  "_feeds": "Verify each feed against Chainlink's own directory for Arc mainnet and check its decimals() before using it. Candidates, from the directory as read on 2026-12-23 (8 decimals, 24 h heartbeat): USDC/USD 0x84EA90AC252Dc437031461836DB5164219147905, BTC/USD 0xa109B535C70C8Be9995be64Bb6751AcDB27e03De, EURC/USD 0x361b95c10b76Ca3f35C686d423e43A951755Bf23. maxStalenessSeconds 90000 = 25 h (contract ceiling 172800).",
+  "usdcFeed": "FILL_IN: Chainlink USDC/USD feed on Arc mainnet",
+  "usdcMaxStalenessSeconds": 90000,
+
+  "_caps": "Escrow cap: the most of one token the order contract will hold, in whole tokens. It only refuses new deposits and the owner can change it at any time. \"0\" means no limit; a limit is advised for the launch (report O5).",
+  "usdcEscrowCap": "FILL_IN: USDC cap such as 50000, or 0 for no limit",
+
+  "_tokens": "Every token the order forms should accept needs a feed: one object per token. Market swaps work for any listed token without one. To add EURC: token 0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1 with the EURC/USD feed.",
   "tokens": [
     {
+      "_decide": "cirBTC: list it for orders at launch? It has no feed of its own and is priced with BTC/USD, so if cirBTC trades below BTC a filler of a buy order can keep the difference (report O6). YES: fill feed and escrowCap (a small cap is advised). NO: delete this whole object and leave \"tokens\": [] or other tokens.",
       "symbol": "cirBTC",
       "address": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
-      "feed": "FILL_IN: the Chainlink BTC/USD feed on Arc mainnet",
-      "maxStalenessSeconds": 172800
+      "feed": "FILL_IN: Chainlink BTC/USD feed on Arc mainnet",
+      "maxStalenessSeconds": 90000,
+      "escrowCap": "FILL_IN: cirBTC cap in whole coins such as 1, or 0 for no limit"
     }
   ],
+
+  "_swapTargets": "Routers the order contract may swap through. Only reviewed routers, never a token. 0x6131...37b5 is KyberSwap's router (keyless). 0x0000...2734 is the 0x AllowanceHolder, only used with a ZEROEX_API_KEY: delete that line to launch with KyberSwap alone. Both were checked against their own documentation and have code on chain 5042.",
   "swapTargets": [
     "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5",
     "0x0000000000001fF3684f28c67538d4D072C22734"
-  ],
-  "_notes": {
-    "owner": "The order contract and the bridge receiver both get this owner. Ownership moves in two steps afterwards (offer, accept), and renouncing is disabled.",
-    "protocolFeeBps": "0.10% = 10. Ceiling in the contract: 300 (3%). Queued behind configDelaySeconds when the owner is the deployer.",
-    "keeperFlatFeeUnits": "USDC units, 6 decimals: 10000 = 0.01 USDC per execution. Ceiling 1000000 (1 USDC).",
-    "bridgeFeeBps": "Free bridge: 0. (Ceiling 100 = 1%.) The owner can change it any time with one transaction, no redeploy.",
-    "swapTargets": "KyberSwap router and the 0x AllowanceHolder, both checked against their own documentation. Only reviewed routers: never a token contract.",
-    "tokens": "Every token the order forms should accept needs a Chainlink feed. Add one object per token. Market swaps work for any listed token without one."
-  }
+  ]
 }

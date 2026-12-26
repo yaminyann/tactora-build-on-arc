@@ -177,4 +177,78 @@ contract ArcTradeOrdersFuzzTest is ArcTradeOrdersTestBase {
         assertEq(uint8(arc.getDca(id).status), uint8(ArcTradeOrders.DcaStatus.COMPLETED));
         assertEq(arc.getDca(id).totalSpent, spentTotal);
     }
+
+    // --------------------------------------------------- OCO and DCA schedule
+
+    /// @dev Stop at 54k, limit at 66k, market at 60k. Whatever the price does, one leg fills once, or nothing does.
+    function testFuzz_Oco_FillsAtMostOneLegOnce(uint256 p1, uint256 p2, uint256 p3) public {
+        uint256 id = _create(alice, _p(address(wbtc), S_SELL, T_OCO, BTC_AMT, 54_000e18, 66_000e18, 0));
+        uint256[3] memory path = [bound(p1, 30_000, 90_000), bound(p2, 30_000, 90_000), bound(p3, 30_000, 90_000)];
+        uint256 fills;
+        for (uint256 i; i < path.length; ++i) {
+            _setBtc(path[i]);
+            bool inBand = path[i] > 54_000 && path[i] < 66_000;
+            bool open = arc.getOrder(id).status == ArcTradeOrders.Status.OPEN;
+            uint256 before_ = usdc.balanceOf(alice);
+            uint256 market = arc.quoteForBase(address(wbtc), BTC_AMT, path[i] * WAD);
+            dex.setRate(market + market / 500, BTC_AMT); // a little above the oracle, so the keeper fee does not sink it
+            vm.prank(keeper);
+            try arc.execute(id, address(dex), _swapData(address(wbtc), address(usdc), BTC_AMT)) {
+                ++fills;
+                assertTrue(open && !inBand, "filled when it must not");
+                uint256 net = usdc.balanceOf(alice) - before_;
+                if (path[i] >= 66_000) assertGe(net, arc.quoteForBase(address(wbtc), BTC_AMT, 66_000e18), "below the limit leg");
+                else assertGe(net, market * (10_000 - SLIP) / 10_000, "below the stop leg floor");
+            } catch {
+                assertTrue(!open || inBand, "a triggered open order did not fill");
+            }
+        }
+        assertLe(fills, 1, "both legs filled");
+        if (fills == 1) {
+            vm.startPrank(alice);
+            vm.expectRevert(abi.encodeWithSelector(ArcTradeOrders.OrderNotOpen.selector, id));
+            arc.cancelOrder(id);
+            vm.stopPrank();
+            vm.expectRevert(abi.encodeWithSelector(ArcTradeOrders.OrderNotOpen.selector, id));
+            arc.expireOrder(id);
+            assertEq(wbtc.balanceOf(address(arc)), 0);
+        } else {
+            assertEq(wbtc.balanceOf(address(arc)), BTC_AMT, "escrow moved without a fill");
+        }
+    }
+
+    /// @dev A keeper that is late, early or eager, and an owner that pauses: never more buys than whole intervals allow.
+    function testFuzz_Dca_NeverRunsAheadOfItsSchedule(uint256 nSeed, uint256 intervalSeed, uint256[8] memory gaps, uint8 pauses) public {
+        uint16 n = uint16(bound(nSeed, 1, 6));
+        uint32 interval = uint32(bound(intervalSeed, 3600, 30 days));
+        vm.prank(alice);
+        uint256 id = arc.createDca(address(wbtc), 500e6, n, interval, 0, SLIP, 0);
+        // vm.getBlockTimestamp: with via_ir a saved block.timestamp can be read again after a warp.
+        uint256 first = vm.getBlockTimestamp();
+        for (uint256 i; i < gaps.length; ++i) {
+            skip(bound(gaps[i], 0, uint256(interval) * 2));
+            _setBtc(60_000);
+            if ((pauses >> i) & 1 == 1) {
+                ArcTradeOrders.DcaStatus s = arc.getDca(id).status;
+                vm.prank(alice);
+                if (s == ArcTradeOrders.DcaStatus.ACTIVE) arc.pauseDca(id);
+                else if (s == ArcTradeOrders.DcaStatus.PAUSED) arc.resumeDca(id);
+            }
+            ArcTradeOrders.Dca memory d = arc.getDca(id);
+            bool due = d.status == ArcTradeOrders.DcaStatus.ACTIVE && vm.getBlockTimestamp() >= d.nextExecution;
+            dex.setRate(arc.baseForQuote(address(wbtc), 500e6, 60_000e18) * 1002 / 1000, 500e6);
+            vm.prank(keeper);
+            try arc.executeDca(id, address(dex), _swapData(address(usdc), address(wbtc), 500e6)) {
+                assertTrue(due, "bought when not due");
+                assertGe(arc.getDca(id).nextExecution, uint256(d.nextExecution) + interval, "schedule did not move a whole interval");
+            } catch {
+                assertFalse(due, "a due buy was refused");
+            }
+            d = arc.getDca(id);
+            assertLe(d.executions, n);
+            assertLe(d.executions, (vm.getBlockTimestamp() - first) / interval + 1);
+            assertEq(d.totalSpent + d.budgetRemaining, uint256(n) * 500e6);
+            assertEq(usdc.balanceOf(address(arc)), d.budgetRemaining);
+        }
+    }
 }

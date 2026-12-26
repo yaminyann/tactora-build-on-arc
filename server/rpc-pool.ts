@@ -17,14 +17,18 @@
  *  - A provider's plan limit ("ranges over 100 blocks are not supported on free plan", code 35) is that provider's answer, not the
  *    caller's: the request goes to the next endpoint and this one is skipped for that method for ten minutes, but still serves
  *    everything else. Arc's public dRPC endpoint answers log queries over 100 blocks this way; the others accept 9,999.
- *  - Only transient problems move on: rate limits, a node a block behind (-32014), HTTP 429 and 5xx, timeouts, network errors.
- *    A reverted call or a bad request is the caller's answer and is thrown as it is.
+ *  - Only endpoint problems move on: rate limits, a node a block behind (-32014), HTTP 429 and 5xx, a refused or used-up API key
+ *    (HTTP 401, 402, 403), timeouts, network errors. A reverted call or a bad request is the caller's answer and is thrown as it is.
+ *  - A primary endpoint (RPC_PRIMARY_URL_Arc, a paid provider) is tried first by every process and returned to as soon as it has
+ *    rested; the others are its fallback.
  */
 import { custom, keccak256, type Hex, type Transport } from 'viem'
 
 export interface PoolOptions {
   /** Shown in the pool's stats and in alerts, for example "proxy:Arc". */
   name?: string
+  /** Always try the first URL first (a primary with fallbacks) instead of staying with whichever answered last. */
+  pinFirst?: boolean
   /** Where in the list this process starts (reduced modulo the list length). */
   start?: number
   timeoutMs?: number
@@ -63,9 +67,14 @@ export interface RpcPool {
   stats: () => { name: string; failovers: number; endpoints: EndpointStats[] }
 }
 
-const PLAN_LIMIT_TEXT = /free plan|upgrade (your )?plan|plan limit|not supported on (the )?(free|current|your) (plan|tier)/i
+// The last two are Alchemy's free tier: "Under the Free tier plan, you can make eth_getLogs requests with up to a 10 block range.
+// ... Upgrade to PAYG for expanded block range."
+const PLAN_LIMIT_TEXT = /free (tier )?plan|upgrade (your )?plan|upgrade to payg|plan limit|not supported on (the )?(free|current|your) (plan|tier)|with up to a \d+ block range/i
+// A node that keeps only recent blocks answers an old log or state read with an error of its own ("pruned history unavailable:
+// requested 72070054, earliest available 78500000"). Another endpoint has the history, so this one is skipped for that method too.
+const PRUNED_TEXT = /pruned history|history (has been |was )?pruned|missing trie node/i
 const SKIP_METHOD_MS = 10 * 60_000
-const RATE_LIMIT_TEXT = /rate limit|exceeds defined limit|too many requests|limit exceeded/i
+const RATE_LIMIT_TEXT = /rate limit|exceeds defined limit|too many requests|limit exceeded|compute units/i
 
 interface RpcErr {
   code?: number
@@ -73,17 +82,18 @@ interface RpcErr {
   data?: unknown
 }
 
-/** True when the endpoint's plan, not the request, is the reason for the refusal. */
+/** True when what this endpoint offers (its plan, or how much history it keeps), not the request, is the reason for the refusal. */
 export function isPlanLimit(err: RpcErr | null): boolean {
   if (!err) return false
-  return err.code === 35 || PLAN_LIMIT_TEXT.test(err.message ?? '')
+  return err.code === 35 || PLAN_LIMIT_TEXT.test(err.message ?? '') || PRUNED_TEXT.test(err.message ?? '')
 }
 
 /** True for a refusal that another endpoint, or the same one a little later, may answer. */
 export function isTransient(err: RpcErr | null, status: number | null): boolean {
-  if (status !== null && (status === 429 || status >= 500)) return true
+  // A key that is refused or used up is this endpoint's problem, not the request's.
+  if (status !== null && (status === 429 || status >= 500 || status === 401 || status === 402 || status === 403)) return true
   if (!err) return false
-  if (err.code === -32005 || err.code === -32014) return true
+  if (err.code === -32005 || err.code === -32014 || err.code === 429) return true
   return RATE_LIMIT_TEXT.test(err.message ?? '')
 }
 
@@ -157,8 +167,10 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
 
   async function send(method: string, params: unknown): Promise<unknown> {
     let attempts = 0
-    // Endpoints in the order to try: the current one first, then the others that are not resting, then resting ones soonest first.
-    const order = endpoints.map((_, i) => (current + i) % endpoints.length).map((i) => endpoints[i])
+    // Endpoints in the order to try: the current one first (a pinned primary is always the first), then the others that are not
+    // resting, then resting ones soonest first.
+    const from = opts.pinFirst ? 0 : current
+    const order = endpoints.map((_, i) => (from + i) % endpoints.length).map((i) => endpoints[i])
     const usable = (e: Endpoint) => (e.skip.get(method) ?? 0) <= now()
     const ready = order.filter((e) => e.restUntil <= now() && usable(e))
     const resting = order.filter((e) => e.restUntil > now() && usable(e)).sort((a, b) => a.restUntil - b.restUntil)
@@ -176,7 +188,10 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
             last = Object.assign(new Error(out.error.message ?? 'RPC error'), { code: out.error.code, data: out.error.data })
             continue
           }
-          if (isTransient(out.error, null)) {
+          // The HTTP status counts too (a provider's own wording for "too many requests" varies), except for a revert, which
+          // some nodes send with a 500 and which every endpoint would answer the same way.
+          const revert = out.error.code === 3 || /revert/i.test(out.error.message ?? '')
+          if (isTransient(out.error, revert ? null : out.status)) {
             rest(e)
             failovers += 1
             last = Object.assign(new Error(out.error.message ?? 'RPC error'), { code: out.error.code, data: out.error.data })
@@ -236,9 +251,13 @@ export function rpcPoolStats() {
   return pools.map((p) => p.stats())
 }
 
+/** True when the URL is one the operator named as primary, so every process tries it first. */
+const isPrimary = (url: string | undefined, env: Record<string, string | undefined> = process.env): boolean =>
+  Boolean(url) && [env.RPC_PRIMARY_URL_Arc, env.RPC_PRIMARY_URL_Arc_Testnet].some((v) => v?.trim() === url)
+
 /** A viem transport over a pool. One URL still works (it just has nothing to fail over to). */
 export function makePool(urls: readonly string[], name: string, opts: PoolOptions = {}): RpcPool {
-  const pool = createRpcPool(urls, { start: spreadStart(name), name, ...opts })
+  const pool = createRpcPool(urls, { start: spreadStart(name), name, pinFirst: isPrimary(urls[0]), ...opts })
   pools.push(pool)
   return pool
 }

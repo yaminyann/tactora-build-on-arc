@@ -25,6 +25,18 @@ export function Admin({ network }: { network: NetworkConfig }) {
   const state = useContractState(network)
   const tx = useTx(network)
   const qc = useQueryClient()
+  const client = usePublicClient({ chainId: network.chainId })
+  const owner = state.data?.owner
+  // A contract owner (a Safe) signs from its own app. An account with an EIP-7702 delegation (0xef0100) is still a single key.
+  const ownerIsContract = useQuery({
+    queryKey: ['admin-owner-code', network.key, owner],
+    enabled: Boolean(client && owner),
+    staleTime: 60_000,
+    queryFn: async () => {
+      const code = await client!.getCode({ address: owner! })
+      return Boolean(code && code !== '0x' && !code.startsWith('0xef0100'))
+    },
+  }).data
 
   if (!network.ordersAddress) {
     return (
@@ -52,14 +64,20 @@ export function Admin({ network }: { network: NetworkConfig }) {
 
   if (!isOwner && !isPendingOwner) {
     return (
-      <div className="mx-auto max-w-xl space-y-4 pt-6">
-        <Panel className="p-8 text-center">
+      <div className="space-y-4">
+        <Panel className="p-6 text-center">
           <ShieldAlert className="mx-auto h-6 w-6 text-mute" />
-          <h1 className="mt-3 text-2xl">Owner wallet required</h1>
-          <p className="mx-auto mt-2 max-w-sm text-sm text-mute">
-            Connect the contract owner ({shortAddr(s.owner)}) to change settings. Everything here is enforced by the contract, so no other wallet can change anything.
+          <h1 className="mt-3 text-2xl">{ownerIsContract ? 'The owner is a contract wallet' : 'Owner wallet required'}</h1>
+          <p className="mx-auto mt-2 max-w-md text-sm text-mute">
+            {ownerIsContract
+              ? `The contract owner (${shortAddr(s.owner)}) is a contract wallet such as a Safe. It cannot sign in here, so make changes from its own app. The current settings are below.`
+              : `Connect the contract owner (${shortAddr(s.owner)}) to change settings. Everything here is enforced by the contract, so no other wallet can change anything. The current settings are below.`}
+          </p>
+          <p className="mt-3 text-xs text-mute">
+            <Badge tone={s.paused ? 'down' : 'up'}>{s.paused ? 'Paused' : 'Live'}</Badge> Contract <AddressLink network={network} address={network.ordersAddress} /> · owner <AddressLink network={network} address={s.owner} />
           </p>
         </Panel>
+        <ProtocolSection network={network} s={s} busy run={run} readOnly />
       </div>
     )
   }

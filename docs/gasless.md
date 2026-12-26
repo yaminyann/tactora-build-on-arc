@@ -19,7 +19,7 @@ ArcForwarder        checks the signature, spends the nonce, runs the permit, cal
 ArcTradeOrders      reads the trader from the end of the calldata (only when the caller is its one trusted forwarder)
 ```
 
-- `contracts/ArcForwarder.sol`: EIP-712 domain (chain and contract bound). Nonces are free numbers, so several signed requests (the rungs of a ladder) can be sent in any order. A bad request reverts as a whole, so no nonce is lost. Contract wallets sign through ERC-1271. Only six calls can be forwarded: create order, create DCA, cancel order, cancel DCA, pause DCA, resume DCA.
+- `contracts/ArcForwarder.sol`: EIP-712 domain (chain and contract bound). Nonces are free numbers, so several signed requests (the rungs of a ladder) can be sent in any order. A bad request reverts as a whole, so no nonce is lost. Contract wallets sign through ERC-1271. Only six calls can be forwarded: create order, create DCA, cancel order, cancel DCA, pause DCA, resume DCA. A signer who handed out a request and wants it dead calls `invalidateNonce(nonce)` from their own wallet.
 - `contracts/ArcTradeOrders.sol` (v4): one new constructor argument, `trustedForwarder`, an immutable. Six user functions read the user from `_user()`. Keeper and owner functions still read `msg.sender`, so the forwarder can never act as the owner or as a keeper. The runtime grew by about 200 bytes (23,956 of 24,576; run `forge build --sizes` before adding code).
 - 17 Foundry tests in `contracts/test/ArcTradeOrders.Forwarder.t.sol`, including: the signer owns the order, funds come from the signer and refunds go back to the signer, a forged or altered request is refused, a replayed one is refused, a front-run permit does not break the request, nobody but the forwarder can speak for a user, and a fuzz that the relayer never ends up with the trader's money.
 
@@ -50,6 +50,7 @@ Without Redis, or while it does not answer, each call falls back to this process
 | `RELAYER_PRIVATE_KEY_ARC_TESTNET`, `RELAYER_PRIVATE_KEY_ARC` (or `..._FILE_<suffix>`) | server only | The relayer wallet. Never the keeper key, never the owner key |
 | `RELAY_ENABLED=false` | server | Switch it off everywhere |
 | `RELAY_DAILY_TX`, `RELAY_PER_WALLET_HOURLY`, `RELAY_PER_IP_DAILY`, `RELAY_MIN_GAS_PRICE_GWEI` | server | Limits and the Arc fee floor (20 gwei) |
+| `RELAY_MAX_GAS` | server | Most gas one relayed transaction may need (1,500,000). A permit is also only taken for the token the call escrows |
 
 ## Putting v4 on a network
 

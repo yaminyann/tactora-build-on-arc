@@ -16,6 +16,7 @@ import {
   totalSpend,
   trimNum,
   validateStrategy,
+  TEMPLATE_NAMES,
   type Entry,
   type FieldError,
   type Strategy,
@@ -40,10 +41,11 @@ export interface Template {
   build: (token: string, nl: { quote: string; slippagePct: number; expiryDays: number }) => Strategy
 }
 
-const make = (token: string, nl: { quote: string; slippagePct: number; expiryDays: number }, name: string, over: (s: Strategy) => void): Strategy => {
+const make = (token: string, nl: { quote: string; slippagePct: number; expiryDays: number }, template: string, over: (s: Strategy) => void): Strategy => {
   const s = blankStrategy({ quote: nl.quote, token, slippagePct: nl.slippagePct, expiryDays: nl.expiryDays })
-  s.name = name
+  s.name = TEMPLATE_NAMES[template]
   s.source = 'template'
+  s.template = template
   over(s)
   s.summary = summarize(s)
   return normalizeDraft(s)
@@ -55,7 +57,7 @@ export const TEMPLATES: Template[] = [
     name: 'Dip Hunter',
     blurb: 'Buy after a 5% dip, then sell at +12% or cut at -4%.',
     build: (t, nl) =>
-      make(t, nl, 'Dip Hunter', (s) => {
+      make(t, nl, 'dip-hunter', (s) => {
         s.entryCondition = { type: 'pct_drop', pct: 5 }
         s.sizing = { unit: 'usdc', amount: 25, maxPerTrigger: null, maxTotalBudget: 25, buyAmount: null }
         s.exitAndRisk = { ...s.exitAndRisk, takeProfitPct: 12, stopLossPct: 4 }
@@ -66,7 +68,7 @@ export const TEMPLATES: Template[] = [
     name: 'Smart DCA',
     blurb: 'Buy a fixed amount every week for eight weeks.',
     build: (t, nl) =>
-      make(t, nl, 'Smart DCA', (s) => {
+      make(t, nl, 'smart-dca', (s) => {
         s.action = 'dca'
         s.entryCondition = { type: 'schedule', every: 'weekly', days: 56, priceCeiling: null }
         s.sizing = { unit: 'usdc', amount: 10, maxPerTrigger: null, maxTotalBudget: 80, buyAmount: null }
@@ -77,7 +79,7 @@ export const TEMPLATES: Template[] = [
     name: 'Breakout / Profit Lock',
     blurb: 'Protect half of your coins: sell at +15%, stop at -8%.',
     build: (t, nl) =>
-      make(t, nl, 'Profit Lock', (s) => {
+      make(t, nl, 'profit-lock', (s) => {
         s.action = 'sell'
         s.pair = { tokenIn: t, tokenOut: nl.quote }
         s.sizing = { unit: 'percent', amount: 50, maxPerTrigger: null, maxTotalBudget: null, buyAmount: null }
@@ -89,7 +91,7 @@ export const TEMPLATES: Template[] = [
     name: 'USDC Accumulator',
     blurb: 'Sell 40% of your coins in four steps between +5% and +20%.',
     build: (t, nl) =>
-      make(t, nl, 'USDC Accumulator', (s) => {
+      make(t, nl, 'usdc-accumulator', (s) => {
         s.action = 'sell'
         s.pair = { tokenIn: t, tokenOut: nl.quote }
         s.entryCondition = { type: 'ladder', fromPct: 5, toPct: 20, orders: 4 }

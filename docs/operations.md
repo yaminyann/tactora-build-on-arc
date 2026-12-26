@@ -72,7 +72,7 @@ Images are built by GitHub Actions (`.github/workflows/images.yml`), not on the 
 - `docker compose ps` shows every service healthy.
 - `https://<domain>/api/health` returns `"ok": true`. The `networks` object shows each network's contract, and keeper and indexer flags. On testnet the providers include `test-router` and `test-router-b`.
 - `docker compose logs --tail 40 keeper-testnet` shows it became leader, then a line with the number of open orders.
-- `https://<domain>/admin`: with a wallet not in `PLATFORM_ADMIN_ADDRESSES` you are redirected; with an admin wallet you sign one message (no gas) and System shows Redis, the database, keeper and indexer with Restart and Pause.
+- `https://<domain>/admin`: a visitor with no wallet is sent home; any connected wallet sees the sign-in card and one not in `PLATFORM_ADMIN_ADDRESSES` is refused at the signature; with an admin wallet you sign one message (no gas) and System shows Redis, the database, keeper and indexer with Restart and Pause.
 - On testnet, place a small stop-loss with test tokens (Trade, Testnet tools), move the test price and watch the keeper fill it.
 - `curl -sI https://<domain>/` shows the security headers below, and the browser console on every page shows no "Content Security Policy" error.
 
@@ -176,6 +176,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `RELAY_DAILY_TX`, `RELAY_PER_WALLET_HOURLY` | `500`, `30` | Relayed transactions per network per UTC day, requests per trader per hour |
 | `RELAY_PER_IP_DAILY` | a tenth of `RELAY_DAILY_TX`, at least 5 | Relayed transactions per client network (an IPv4 address or an IPv6 /64) per UTC day: the day's limit cannot be used up from one place. Needs a right `TRUSTED_PROXY_HOPS` behind a proxy |
 | `RELAY_MIN_GAS_PRICE_GWEI` | `20` | Fee floor; Arc drops transactions priced below it |
+| `RELAY_MAX_GAS` | `1500000` | Most gas one relayed transaction may need; a costlier request is refused |
 
 ### Keeper and indexer workers
 
@@ -218,6 +219,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 
 Backend, in order, per chain:
 
+0. `RPC_PRIMARY_URL_Arc_Testnet`, `RPC_PRIMARY_URL_Arc` (optional): one paid endpoint, tried first by every process, with the next entry as its fallback ([rpc-scaling.md](rpc-scaling.md#adding-alchemy-or-another-paid-endpoint-after-deployment)).
 1. `RPC_URL_Arc_Testnet`, `RPC_URL_Arc`: your provider URL, or several separated by commas. Several form a pool (`server/rpc-pool.ts`): a refused request goes to the next endpoint, the refused one rests with doubling cooldowns, each role starts at a different endpoint, identical reads are merged and "already known" after a failover counts as sent. Recommended for any deployed worker.
 2. The provisioned proxy (`RPC_PROXY_BASE_URL`, `RPC_PROXY_TOKEN`, `RPC_PROXY_CHAINS`) when present. It exists only inside Arc Studio.
 3. The public Arc RPC from the chain facts in `src/onchain-facts.ts`.

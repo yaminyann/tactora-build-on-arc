@@ -176,6 +176,9 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     uint256 public nextDcaId = 1;
     mapping(address => TokenConfig) public tokenConfigs;
     mapping(address => bool) public swapTargets;
+    /// @notice Most of one token the contract takes into escrow, in the token's smallest units (0: no limit). A launch circuit
+    ///         breaker: it only refuses new deposits, and never touches, blocks or delays what is already escrowed.
+    mapping(address => uint256) public escrowCap;
     mapping(uint256 => Order) private _orders;
     mapping(address => uint256[]) private _orderIds;
     mapping(uint256 => Dca) private _dcas;
@@ -217,6 +220,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     error KeeperNotAuthorized();
     error FeeTooHigh();
     error TreasuryNotSet();
+    error EscrowCapExceeded(address token, uint256 cap);
 
     /// @notice The forwarder whose calls carry the real user in the last 20 bytes of the calldata. Only the six user functions read it.
     address public immutable trustedForwarder;
@@ -236,6 +240,7 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     event LimitsSet(uint16 maxSlippageBps, uint32 minDcaInterval, uint16 maxDcaBuys);
     event KeeperSet(address indexed keeper, bool authorized);
     event KeeperAllowlistSet(bool enabled);
+    event EscrowCapSet(address indexed token, uint256 cap);
     event PlatformFeePaid(address indexed token, address indexed treasury, uint256 amount);
     event KeeperFlatFeeSet(uint256 fee);
     event KeeperFlatFeePaid(address indexed keeper, uint256 amount);
@@ -332,6 +337,8 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     /// @notice Sets where the protocol fee goes. It never touches escrow, so it needs no delay.
     function setTreasury(address newTreasury) external onlyOwner nonReentrant {
         if (newTreasury == address(0)) revert ZeroAddress();
+        // Fees paid to this contract would never leave it.
+        if (newTreasury == address(this)) revert InvalidParameters();
         treasury = newTreasury;
         emit TreasurySet(newTreasury);
     }
@@ -467,6 +474,12 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         emit MinOrderQuoteSet(minimum);
     }
 
+    /// @notice Sets or lifts the escrow cap of one token. Instant in both directions: it can only refuse new deposits.
+    function setEscrowCap(address token, uint256 cap) external onlyOwner nonReentrant {
+        escrowCap[token] = cap;
+        emit EscrowCapSet(token, cap);
+    }
+
     /// @dev Renouncing would freeze configuration for good and, while paused, disable execution forever.
     function renounceOwnership() public pure override {
         revert RenounceDisabled();
@@ -584,11 +597,14 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         uint256 minOut = _orderMinOut(o, price);
         address tokenIn = o.side == Side.BUY ? quote : o.base;
         address tokenOut = o.side == Side.BUY ? o.base : quote;
-        (uint256 net, uint256 fee) = _swap(tokenIn, tokenOut, o.amountIn, minOut, target, data, keeper);
+        // The order is closed before any outside code runs. A swap that fails reverts this with everything else.
         o.status = Status.EXECUTED;
         o.executedAt = _time(block.timestamp);
+        (uint256 net, uint256 fee) = _swap(tokenIn, tokenOut, o.amountIn, minOut, target, data, keeper);
         o.amountOut = net;
         // Realized price uses the owner's net proceeds (or net purchased base), not gross output.
+        // An enum comparison, not a balance or amount that someone could nudge.
+        // slither-disable-next-line incorrect-equality
         o.executionPrice = o.side == Side.BUY
             ? _realizedPrice(o.base, net, o.amountIn)
             : _realizedPrice(o.base, o.amountIn, net);
@@ -723,17 +739,20 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         if (d.maxPrice != 0 && price > d.maxPrice) revert PriceAboveCap(price, d.maxPrice);
         uint256 amountIn = Math.min(d.amountPerBuy, d.budgetRemaining);
         uint256 minOut = _floor(baseForQuote(d.base, amountIn, price), d.maxSlippageBps);
-        (uint256 net, uint256 fee) = _swap(quote, d.base, amountIn, minOut, target, data, keeper);
+        // The budget and the schedule move on before any outside code runs; a failed swap reverts them.
         d.budgetRemaining -= amountIn;
         d.totalSpent += amountIn;
-        d.totalBought += net;
         ++d.executions;
         uint256 scheduled = uint256(d.nextExecution) + d.interval;
         d.nextExecution = _time(scheduled <= block.timestamp ? block.timestamp + d.interval : scheduled);
         if (d.budgetRemaining == 0) d.status = DcaStatus.COMPLETED;
+        (uint256 net, uint256 fee) = _swap(quote, d.base, amountIn, minOut, target, data, keeper);
+        d.totalBought += net;
         IERC20(d.base).safeTransfer(d.owner, net);
         if (fee != 0) IERC20(d.base).safeTransfer(keeper, fee);
         emit DcaExecuted(id, d.owner, keeper, amountIn, net, fee, d.nextExecution);
+        // An enum comparison, not a balance or amount that someone could nudge.
+        // slither-disable-next-line incorrect-equality
         if (d.status == DcaStatus.COMPLETED) emit DcaCompleted(id);
     }
 
@@ -805,7 +824,11 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
     function _usdPrice18(address token) private view returns (uint256 price, uint256 updatedAt) {
         TokenConfig memory c = tokenConfigs[token];
         if (c.feed == address(0)) revert TokenNotSupported(token);
+        // Assigned in the try branch; the catch branch reverts, so it is never read unset.
+        // slither-disable-next-line uninitialized-local
         int256 answer;
+        // startedAt is not used: freshness comes from updatedAt and the round check below.
+        // slither-disable-next-line unused-return
         try AggregatorV3Interface(c.feed).latestRoundData() returns (
             uint80 roundId, int256 a, uint256, uint256 timestamp, uint80 answeredInRound
         ) {
@@ -860,6 +883,8 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
 
     function _orderMinOut(Order storage o, uint256 price) private view returns (uint256 minimum) {
         minimum = _floor(_convert(o, price), o.maxSlippageBps);
+        // Zero on purpose: it means the order type set no price of its own.
+        // slither-disable-next-line uninitialized-local
         uint256 userPrice;
         if (o.orderType == OrderType.LIMIT || o.orderType == OrderType.TAKE_PROFIT) userPrice = o.triggerPrice;
         else if (o.orderType == OrderType.STOP_LIMIT) userPrice = o.limitPrice;
@@ -898,6 +923,9 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         uint256 inputBefore = IERC20(tokenIn).balanceOf(address(this));
         uint256 outputBefore = IERC20(tokenOut).balanceOf(address(this));
         IERC20(tokenIn).forceApprove(target, swapIn);
+        // The balance differences measure what the router really took and paid. Every path into this function, and every
+        // other function here that moves tokens, is nonReentrant, so the router cannot re-enter to skew them.
+        // slither-disable-next-line reentrancy-balance
         (bool success, bytes memory result) = target.call(data);
         IERC20(tokenIn).forceApprove(target, 0);
         if (!success) {
@@ -918,6 +946,8 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         net = received - fee - protocolFee - outputFlat;
         if (net < minOut) revert InsufficientOutput(net, minOut);
         // Prevent zero-sized realized-price denominators and dust executions paying nothing to users.
+        // A refusal guard on an exact zero, so nothing depends on it being reached by rounding.
+        // slither-disable-next-line incorrect-equality
         if (net == 0) revert InsufficientOutput(0, Math.max(minOut, 1));
         if (inputFee != 0) {
             IERC20(tokenIn).safeTransfer(treasury, inputFee);
@@ -952,6 +982,8 @@ contract ArcTradeOrders is Ownable2Step, Pausable, ReentrancyGuard {
         IERC20(token).safeTransferFrom(_user(), address(this), amount);
         uint256 afterBalance = IERC20(token).balanceOf(address(this));
         if (afterBalance < beforeBalance || afterBalance - beforeBalance != amount) revert TransferAmountMismatch();
+        uint256 cap = escrowCap[token];
+        if (cap != 0 && afterBalance > cap) revert EscrowCapExceeded(token, cap);
     }
 
     function _realizedPrice(address base, uint256 baseAmount, uint256 quoteAmount) private view returns (uint256) {

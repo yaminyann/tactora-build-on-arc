@@ -169,6 +169,11 @@ export class PlatformAccumulator {
     return { events: this.orders.created + this.orders.filled + this.orders.cancelled + this.orders.expired + this.dca.plans + this.dca.runs, swaps: this.swapCount, users: this.users.size, openOrders: this.sideOf.size }
   }
 
+  /** Every trading address with the time of its last activity, however many there are (result() lists only the top ones). */
+  walletActivity(): Map<string, number> {
+    return new Map([...this.users.values()].map((u) => [u.address, u.lastSeen]))
+  }
+
   private touch(address: string | null, t: number): Acc | null {
     if (!address) return null
     const a = address.toLowerCase()
@@ -389,15 +394,17 @@ const SORTERS: Record<UserSort, (a: UserStat, b: UserStat) => number> = {
  * One page of the user list: filtered by part of an address, sorted, and cut on the server so the browser never holds the whole list.
  * A search made only of characters an address cannot contain finds nothing (it must not quietly mean "everyone").
  */
-export function pageUserList(
-  users: readonly UserStat[],
+export function pageUserList<U extends UserStat & { kind?: string }>(
+  users: readonly U[],
   counts: { total: number; active7d: number; new7d: number },
-  query: { q?: string | null; sort?: string | null; page?: unknown; limit?: unknown },
+  query: { q?: string | null; sort?: string | null; page?: unknown; limit?: unknown; kind?: string | null },
 ) {
   const typed = (query.q ?? '').trim()
   const q = typed.toLowerCase().replace(/[^0-9a-fx]/g, '')
   const sort: UserSort = USER_SORTS.includes(query.sort as UserSort) ? (query.sort as UserSort) : 'volume'
-  const filtered = typed === '' ? [...users] : q === '' ? [] : users.filter((u) => u.address.toLowerCase().includes(q))
+  const kind = (query.kind ?? '').trim()
+  const matching = typed === '' ? [...users] : q === '' ? [] : users.filter((u) => u.address.toLowerCase().includes(q))
+  const filtered = kind === '' ? matching : matching.filter((u) => u.kind === kind)
   filtered.sort(SORTERS[sort])
   const limit = Math.min(100, Math.max(1, Math.floor(Number(query.limit)) || 20))
   const pages = Math.max(1, Math.ceil(filtered.length / limit))

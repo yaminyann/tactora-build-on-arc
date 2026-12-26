@@ -23,8 +23,10 @@ interface IMessageTransmitterV2 {
 ///         deposited is in the hook data (`maxFeeBps`), and the charge is the smaller of that and the current setting, so raising the
 ///         fee later cannot reach a deposit that is already on its way. The fee is paid in USDC, to `treasury`.
 ///
-///         What this contract never does: hold funds between transactions (it ends every `finish` with the balance it started with),
-///         pick the recipient (that is in the depositor's own signed burn), or touch any token other than USDC.
+///         What this contract never does: hold a depositor's funds between transactions (it ends every `finish` with the balance it
+///         started with) or pick the recipient (that is in the depositor's own signed burn). Tokens that arrive any other way (a plain
+///         transfer, or a burn that named this contract as mint recipient but not as destination caller) belong to nobody here, and
+///         only the owner can send them out, with `rescue`.
 contract ArcBridgeReceiver is Ownable2Step, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -49,6 +51,7 @@ contract ArcBridgeReceiver is Ownable2Step, ReentrancyGuard {
     event Delivered(address indexed recipient, address indexed caller, uint256 minted, uint256 fee, uint256 net, uint16 feeBps);
     event FeeChanged(uint16 oldFeeBps, uint16 newFeeBps);
     event TreasuryChanged(address indexed oldTreasury, address indexed newTreasury);
+    event Rescued(address indexed token, address indexed to, uint256 amount);
 
     error ZeroAddress();
     error FeeTooHigh();
@@ -56,6 +59,8 @@ contract ArcBridgeReceiver is Ownable2Step, ReentrancyGuard {
     error NotForThisContract();
     error NothingMinted();
     error TransmitterRefused();
+    error BadTreasury();
+    error RenounceDisabled();
 
     constructor(address owner_, IERC20 usdc_, IMessageTransmitterV2 transmitter_, address treasury_, uint16 feeBps_) Ownable(owner_) {
         if (address(usdc_) == address(0) || address(transmitter_) == address(0)) revert ZeroAddress();
@@ -78,8 +83,12 @@ contract ArcBridgeReceiver is Ownable2Step, ReentrancyGuard {
         if (to == address(0) || to == address(this)) revert BadMessage();
 
         uint256 before = usdc.balanceOf(address(this));
+        // The balance difference is what the mint paid in. Both functions that move tokens (this and rescue) are nonReentrant.
+        // slither-disable-next-line reentrancy-balance
         if (!transmitter.receiveMessage(message, attestation)) revert TransmitterRefused();
         uint256 minted = usdc.balanceOf(address(this)) - before;
+        // A refusal guard: an exact zero means nothing arrived, so there is nothing to pay out.
+        // slither-disable-next-line incorrect-equality
         if (minted == 0) revert NothingMinted();
 
         uint16 applied = feeBps < maxFeeBps ? feeBps : maxFeeBps;
@@ -103,9 +112,18 @@ contract ArcBridgeReceiver is Ownable2Step, ReentrancyGuard {
         _setTreasury(newTreasury);
     }
 
+    /// @notice Sends out tokens that are sitting in this contract. Because `finish` pays out everything it mints in the same
+    ///         transaction, anything here arrived outside it, and a deposit in flight can never be among it.
+    /// @dev nonReentrant, so it cannot run in the middle of a `finish`.
+    function rescue(IERC20 token, address to, uint256 amount) external onlyOwner nonReentrant {
+        if (to == address(0) || to == address(this)) revert ZeroAddress();
+        token.safeTransfer(to, amount);
+        emit Rescued(address(token), to, amount);
+    }
+
     /// @dev An owner who could rename ownership away would strand the settings, so renouncing is not offered.
     function renounceOwnership() public pure override {
-        revert();
+        revert RenounceDisabled();
     }
 
     // ------------------------------------------------------------------ internals
@@ -118,6 +136,8 @@ contract ArcBridgeReceiver is Ownable2Step, ReentrancyGuard {
 
     function _setTreasury(address newTreasury) private {
         if (newTreasury == address(0)) revert ZeroAddress();
+        // A fee paid to this contract would stay here.
+        if (newTreasury == address(this)) revert BadTreasury();
         emit TreasuryChanged(treasury, newTreasury);
         treasury = newTreasury;
     }

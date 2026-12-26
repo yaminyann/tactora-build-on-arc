@@ -98,7 +98,7 @@ To get the 0x key: <https://dashboard.0x.org>, create an app, copy the API key. 
 
 ## 4. RPC endpoints
 
-The public Arc RPC works but rate-limits. For production use a provider that serves Arc and set several URLs, tried in order:
+The public Arc RPC works but rate-limits. For production use a provider that serves Arc: put its keyed URL in `RPC_PRIMARY_URL_Arc` (server side, tried first), or set several URLs, tried in order:
 
 ```env
 VITE_RPC_URL_ARC=https://primary.example,https://backup.example

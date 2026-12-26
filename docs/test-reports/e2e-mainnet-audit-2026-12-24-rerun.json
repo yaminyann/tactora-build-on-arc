@@ -1,0 +1,77 @@
+{
+  "label": "mainnet-audit-2026-12-24-rerun",
+  "chainId": 5042002,
+  "orders": "0xc4eeb5a8518f20fb90fa907971b382e55d1484b6",
+  "trader": "0x7492349409aB2Cd04dA1a0df7844e58A5FCbda91",
+  "ranAt": "2026-12-23T19:13:44.207Z",
+  "passed": 2,
+  "total": 2,
+  "results": [
+    {
+      "name": "limit sell fills through keeper after price rises",
+      "ok": true,
+      "detail": "received 2.850474 USDC at execution price 95196.93333333333",
+      "seconds": 11,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0xdc476afb8e7012c863eb5ae1bf5c9fb7647b283c79fd8afb316eec3ae7297688"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xe9d997c3098f2e5a5c665c0f0c39a72ec827b4b5804fd5de77fd38d97df9979e"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x9544e838963fded93b79fbdf04fc491d369c052988eb329cc788ddfbe69a6317"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "OrderExecuted",
+          "id": "21",
+          "txHash": "0x548217a385983ccb44b21870800f4b41de3c39ba930336a13454072945948230",
+          "block": "78888540"
+        }
+      ]
+    },
+    {
+      "name": "stop-limit: activation persists, no fill below the limit, fills after a rebound",
+      "ok": true,
+      "detail": "activated, held unfilled below limit, filled at 65.78506666666667 after rebound",
+      "seconds": 32,
+      "txs": [
+        {
+          "fn": "createOrder",
+          "hash": "0x37530256e7386688c8444c86a967921bc9af571914fa7d4cfcd87c0bd93df1ab"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0xcc41e79d8697e342cac5f4ab8f9474ba7f2312e97b12900478a2fc62c7433060"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x3c658327ea7efb43e6062d488fd575ae4a64bdf367298ef3267a86a275f2545a"
+        },
+        {
+          "fn": "setPrice",
+          "hash": "0x61c620ce4167d1d2785bf4de853bf2ad8c0a114da8384a0fcd28e76effd460e1"
+        }
+      ],
+      "contractEvents": [
+        {
+          "event": "StopActivated",
+          "id": "22",
+          "txHash": "0x069b52d6ef1fc7471a24dcc3034c20dc7c085e06d4f316a56c28caa928d1909a",
+          "block": "78888560"
+        },
+        {
+          "event": "OrderExecuted",
+          "id": "22",
+          "txHash": "0x85926170d5ae3d5f98f0c3e36c21af8fedae0c81ac3cf50ed61acd8072e42f7c",
+          "block": "78888605"
+        }
+      ]
+    }
+  ]
+}
