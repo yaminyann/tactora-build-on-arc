@@ -12,6 +12,74 @@ cd F:\tactora.xyz\.claude\worktrees\mainnet-audit
 
 পূর্ণ বিবরণ (ইংরেজি): [readiness report](../DEPLOYMENT_READINESS_REPORT.md), [runbook](mainnet-runbook.md)।
 
+## 0. সবচেয়ে সহজ পথ (নতুনদের জন্য)
+
+Claude আপনাকে কোনো seed phrase বা private key বানিয়ে দেবে না, mainnet-এ deploy-ও করবে না। chat-এ লেখা সবকিছু সংরক্ষিত থাকে, তাই সেখানে দেখানো key আর গোপন নয়। key যার, টাকা ও contract-এর নিয়ন্ত্রণ তার। আর mainnet deploy ফেরানো যায় না। কেউ আপনার seed phrase বা private key চাইলে দেবেন না।
+
+আপনি নিজেই পারবেন: `scripts/mainnet/guided.ps1` প্রতিটি ধাপে কী করতে হবে তা বলে দেয়। এই পথে Safe লাগে না (নিচের অংশগুলোতে যেখানে Safe-এর কথা আছে, সেটি বেশি নিরাপদ পথ)।
+
+### কোন wallet
+
+**MetaMask** (metamask.io থেকে browser extension; বিজ্ঞাপন বা অন্য link থেকে নয়)। seed phrase MetaMask নিজেই আপনাকে দেখাবে: কাগজে লিখে রাখুন, ছবি তুলবেন না, কাউকে পাঠাবেন না।
+
+deploy-এর জন্য কোনো website-এ "connect wallet" করতে হয় না। contract বসার পরে `tactora.xyz/admin`-এ এই wallet connect করবেন।
+
+MetaMask-এ network যোগ করুন (Add a custom network):
+
+| ঘর | মান |
+| --- | --- |
+| Network name | `Arc` |
+| RPC URL | `https://rpc.mainnet.arc.io` |
+| Chain ID | `5042` |
+| Currency symbol | `USDC` |
+| Block explorer | `https://explorer.arc.io` |
+
+### কয়টি wallet
+
+| Wallet | কাজ | Arc-এ কত USDC | key কোথায় যাবে |
+| --- | --- | --- | --- |
+| MetaMask Account 1 | deploy, contract owner, fee পাওয়া (treasury) | প্রায় 3 | শুধু script-এর লুকানো prompt-এ, deploy ও apply-এর সময় |
+| Keeper (নতুন, অংশ 4.3-এর `cast wallet new`) | order চালানো | প্রায় 3 | শুধু Coolify-র `KEEPER_PRIVATE_KEY_ARC` |
+
+Relayer লাগে না (gasless বন্ধ থাকবে)।
+
+**যা মেনে নিচ্ছেন:** এখানে একটি key-ই সব। সেটি চুরি গেলে বা হারালে contract-এর নিয়ন্ত্রণ যায়। পরে Safe বানিয়ে ownership সরানো যায় (`transferOwnership`, তারপর Safe থেকে `acceptOwnership`; order contract ও bridge receiver দুটোতেই), আর `setTreasury` দিয়ে fee-র ঠিকানা।
+
+### USDC আনা
+
+পাঠানোর সময় network **Arc** বেছে নিতে হবে। Ethereum বা অন্য network-এ পাঠালে Arc-এ দেখা যাবে না। আগে 1 USDC পাঠিয়ে MetaMask-এর Arc network-এ এসেছে কিনা দেখুন। কোন exchange সরাসরি Arc-এ পাঠায় তা যাচাই করা হয়নি; আপনার exchange-এ Arc না থাকলে পাঠাবেন না, আগে উপায় খুঁজুন। keeper-এর ঠিকানায় পরে MetaMask থেকেই পাঠাতে পারবেন।
+
+### ধাপ
+
+1. Account 1-এর **ঠিকানা** (public, `0x...`) config-এর `owner` ও `treasury`-তে বসবে, সাথে দুটি cap (অংশ 4.2)। ঠিকানাটি দিলে Claude বসিয়ে check চালাতে পারে।
+2. Check (key লাগে না, কিছু পাঠায় না):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File F:\tactora.xyz\.claude\worktrees\mainnet-audit\scripts\mainnet\guided.ps1
+```
+
+3. অংশ 4.1: merge, images, redeploy।
+4. Deploy: Start menu থেকে **নিজের Windows PowerShell** খুলুন (Claude app-এর Terminal panel নয়)।
+
+```text
+powershell -ExecutionPolicy Bypass -File F:\tactora.xyz\.claude\worktrees\mainnet-audit\scripts\mainnet\guided.ps1 -Deploy
+```
+
+script private key চাইবে (MetaMask > Account 1 > Account details > private key; paste করতে right-click; screen-এ কিছু দেখাবে না), তারপর `SINGLE` ও `DEPLOY` লিখতে বলবে। শেষে Documents folder-এ একটি copy রাখে ও 5টি env লাইন দেখায়। key copy করার আগে Windows-এর clipboard history (Settings > System > Clipboard) বন্ধ রাখুন, আর paste করার পরে অন্য কিছু copy করুন।
+
+5. অংশ 4.7: 5টি লাইন ও keeper key Coolify-তে, `PLATFORM_ADMIN_ADDRESSES`-এ Account 1-এর ঠিকানা, তারপর Redeploy।
+6. 48 ঘণ্টা পরে একই ভাবে:
+
+```text
+powershell -ExecutionPolicy Bypass -File F:\tactora.xyz\.claude\worktrees\mainnet-audit\scripts\mainnet\guided.ps1 -Apply
+```
+
+`APPLY` লিখে Account 1-এর key দিন। শেষে "The deployment matches the configuration and this checkout." দেখালে ঠিক আছে।
+
+**External audit হয়নি।** contract-এ bug থাকলে অন্য user-দের টাকা হারাতে পারে, আর তা ফেরানো যায় না। এই ঝুঁকি নেবেন কিনা আপনার সিদ্ধান্ত।
+
+**যা পরীক্ষা হয়েছে:** 2026-12-26-এ এই PC-তে Arc mainnet-এর একটি স্থানীয় নকলে (local fork), মূল্যহীন অস্থায়ী key দিয়ে deploy, ঘড়ি 48 ঘণ্টা এগিয়ে apply ও verify পুরো চলেছে। আসল mainnet-এ কিছু পাঠানো হয়নি। পরীক্ষায় prompt-গুলোর উত্তর স্বয়ংক্রিয়ভাবে দেওয়া হয়েছে; হাতে key paste করে দেখা হয়নি।
+
 ## 1. কে deploy করবে
 
 **আপনি।** mainnet-এর কোনো transaction আমি (Claude) পাঠাব না, কোনো private key হাতে নেব না।
@@ -146,7 +214,7 @@ fingerprint মিলতে হবে:
 
 ### 4.5 Broadcast (শুধু আপনি, audit ও বাকি সব শেষ হলে)
 
-আলাদা Windows PowerShell window-এ, উপরের folder-এ। line-গুলো ইচ্ছা করে comment করা।
+আলাদা Windows PowerShell window-এ, উপরের folder-এ। হাতে command না লিখে `scripts/mainnet/guided.ps1 -Deploy` চালালেও হয় (অংশ 0)। নিচের line-গুলো ইচ্ছা করে comment করা।
 
 **key command-এর ভেতরে টাইপ করবেন না।** আপনার PowerShell প্রতিটি command history file-এ রাখে। নিচের প্রথম line key আলাদা করে চায়, তাই key history-তে যায় না। MetaMask থেকে key নিলে সামনে `0x` যোগ করুন; paste করতে right-click ব্যবহার করুন।
 
