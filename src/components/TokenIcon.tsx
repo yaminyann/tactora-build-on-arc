@@ -21,19 +21,16 @@ import type { TokenInfo } from '@/trading/networks'
 
 type Icon = typeof TokenUSDC
 
-/** Logos from the @web3icons package. Test tokens (tBTC, tETH, tSOL) wear the logo of the asset they imitate. */
+/** Logos from the @web3icons package. */
 const ICONS: Record<string, Icon> = {
   USDC: TokenUSDC,
   EURC: TokenEURC,
   USDT: TokenUSDT,
   BTC: TokenBTC,
   cirBTC: TokenBTC,
-  tBTC: TokenBTC,
   ETH: TokenETH,
   WETH: TokenETH,
-  tETH: TokenETH,
   SOL: TokenSOL,
-  tSOL: TokenSOL,
   LINK: TokenLINK,
   AVAX: TokenAVAX,
   DOGE: TokenDOGE,

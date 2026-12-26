@@ -6,7 +6,7 @@ import { NETWORKS, type NetworkConfig, type NetworkKey } from '@/trading/network
 import { adminCall } from '@/trading/platform'
 import { formatToken } from '@/trading/math'
 import { fmtDateTime } from '@/trading/format'
-import { Badge, Button, Notice, Row, Segmented, Skeleton } from './ui'
+import { Badge, Button, Notice, Row, Skeleton } from './ui'
 import { AddressLink, Section } from './AdminParts'
 
 interface Worker {
@@ -113,11 +113,10 @@ function Controls({ net, component, token, w }: { net: NetworkKey; component: Co
 const ago = (ms: number | null, now: number) => (ms ? `${Math.max(0, Math.round((now - ms) / 1000))}s ago` : '-')
 
 /**
- * Live status of the keeper, the indexer and what they run on, with restart, pause and resume. Testnet and mainnet each
- * have their own keeper wallet, keeper and indexer; the switch picks which pair is shown. Nothing done to one touches the other.
+ * Live status of the keeper, the indexer and what they run on, with restart, pause and resume.
  */
 export function SystemSection({ network: current, token }: { network: NetworkConfig; token: string }) {
-  const [sel, setSel] = useState<NetworkKey>(current.key)
+  const sel: NetworkKey = current.key
   const network = NETWORKS[sel]
   const sys = useQuery({
     queryKey: ['admin-system', token],
@@ -132,11 +131,10 @@ export function SystemSection({ network: current, token }: { network: NetworkCon
 
   if (sys.isError) return <Notice tone="error" title="Could not load the system status">The API did not answer. Check that it is running and that your admin session is still valid.</Notice>
   if (!s) return <Skeleton className="h-64" />
-  const keys = Object.keys(s.networks) as NetworkKey[]
   if (!view) {
     return (
       <Notice tone="info" title={`${network.label} is not served by this backend`}>
-        The API lists these networks: {keys.map((n) => NETWORKS[n].label).join(', ') || 'none'}. Set API_NETWORKS to include it.
+        The API reports no keeper or indexer for it. Check the worker containers.
       </Notice>
     )
   }
@@ -166,8 +164,7 @@ export function SystemSection({ network: current, token }: { network: NetworkCon
         {s.database.error && <p className="mt-2 text-[11px] text-warn">{s.database.error}</p>}
       </Section>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Segmented value={sel} onChange={setSel} options={keys.map((n) => ({ id: n, label: n === 'arc' ? 'Mainnet workers' : 'Testnet workers' }))} />
+      <div>
         <p className="text-xs text-mute">{view.contract ? <>Order contract <AddressLink network={network} address={view.contract} /></> : 'No order contract is set for this network yet.'}</p>
       </div>
 

@@ -3,7 +3,7 @@
  * Add another provider by implementing this interface and registering it in `getAggregator`.
  * No adapter ever fabricates a quote: unavailable means unavailable.
  */
-import { createPublicClient, decodeFunctionData, encodeFunctionData, erc20Abi, fallback, http, parseAbi, type Address, type Hex } from 'viem'
+import { createPublicClient, decodeFunctionData, fallback, http, parseAbi, type Address, type Hex } from 'viem'
 import { getChain } from '@/onchain-facts'
 import { env } from '@/runtimeEnv'
 import type { NetworkConfig } from './networks'
@@ -126,7 +126,6 @@ const ZEROEX_ALLOWANCE_HOLDER_ADDRESS = '0x0000000000001fF3684f28c67538d4D072C22
  *  - 0x exec(): the token and amount that move are verified here, and so is the Settler call inside it: the receiver (must be
  *    the taker), the token bought and the minimum output, which the Settler itself enforces on chain. assertZeroExSettler
  *    checks who may move the funds.
- *  - The testnet router builds its own calldata in the browser and is not passed through here.
  */
 export function assertSwapMatchesRequest(req: SwapQuoteRequest, quote: SwapQuote): void {
   const tx = quote.transaction
@@ -191,7 +190,7 @@ const zeroExDeployerAbi = parseAbi(['function ownerOf(uint256 tokenId) view retu
 
 /** A chain's endpoints as the browser knows them: the operator's public list (VITE_RPC_URL_ARC*) first, then the built-in one. */
 function browserRpcUrls(chainId: number): string[] {
-  const own = String((chainId === 5042 ? env.VITE_RPC_URL_ARC : env.VITE_RPC_URL_ARC_TESTNET) ?? '').split(',').map((s) => s.trim()).filter((s) => /^https?:\/\//.test(s))
+  const own = String((chainId === 5042 ? env.VITE_RPC_URL_ARC : undefined) ?? '').split(',').map((s) => s.trim()).filter((s) => /^https?:\/\//.test(s))
   return [...own, ...(getChain(chainId)?.rpcUrls ?? [])]
 }
 
@@ -305,82 +304,8 @@ export class ZeroExAdapter implements AggregatorAdapter {
   }
 }
 
-export const testRouterAbi = [
-  { type: 'function', name: 'quoteWithFee', stateMutability: 'view', inputs: [{ name: 'tokenIn', type: 'address' }, { name: 'tokenOut', type: 'address' }, { name: 'amountIn', type: 'uint256' }], outputs: [{ name: 'out', type: 'uint256' }, { name: 'fee', type: 'uint256' }] },
-  { type: 'function', name: 'feeBps', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint16' }] },
-  { type: 'function', name: 'quote', stateMutability: 'view', inputs: [{ name: 'tokenIn', type: 'address' }, { name: 'tokenOut', type: 'address' }, { name: 'amountIn', type: 'uint256' }], outputs: [{ type: 'uint256' }] },
-  { type: 'function', name: 'swapExactIn', stateMutability: 'nonpayable', inputs: [{ name: 'tokenIn', type: 'address' }, { name: 'tokenOut', type: 'address' }, { name: 'amountIn', type: 'uint256' }], outputs: [{ type: 'uint256' }] },
-] as const
-
-/**
- * TESTNET ONLY. Quotes come from the deployed test router contract, which prices swaps at the public
- * test feeds minus a fixed 0.10% fee. It is a real contract and a real transaction, but the price is
- * not market data. It exists because Arc Testnet has no aggregator.
- */
-export class TestRouterAdapter implements AggregatorAdapter {
-  id = 'test-router'
-  name = 'Test router'
-  constructor(private network: NetworkConfig) {}
-
-  unavailableReason(): string | null {
-    return this.network.testHarness ? null : 'No test router is configured for this network.'
-  }
-
-  private async build(req: SwapQuoteRequest, firm: boolean): Promise<SwapQuote | null> {
-    // The market router charges the platform fee in USDC like the real aggregator; without one (an older record) the plain test router is used.
-    const router = this.network.testHarness?.marketRouter ?? this.network.testHarness?.router
-    const urls = browserRpcUrls(this.network.chainId)
-    if (!router || !urls.length) throw new AggregatorError('NO_ROUTER', 'The test router is not configured.')
-    const client = createPublicClient({ transport: fallback(urls.map((u) => http(u))) })
-    let buyAmount: bigint
-    let platformFee: bigint | null = null
-    try {
-      const priced = await client.readContract({ address: router, abi: testRouterAbi, functionName: 'quoteWithFee', args: [req.sellToken, req.buyToken, req.sellAmount] }).catch(() => null)
-      if (priced) {
-        buyAmount = priced[0]
-        platformFee = priced[1]
-      } else {
-        buyAmount = await client.readContract({ address: router, abi: testRouterAbi, functionName: 'quote', args: [req.sellToken, req.buyToken, req.sellAmount] })
-      }
-    } catch {
-      // No feed for one side of the pair, or a stale feed: say so instead of inventing a price.
-      return null
-    }
-    if (buyAmount === 0n) return null
-    // The router pays the output from its own balance. If it cannot cover this trade (and, buying USDC, the fee on top) the swap
-    // would revert, so there is no route.
-    const quoteAddr = this.network.quote.address.toLowerCase()
-    const need = buyAmount + (platformFee !== null && req.buyToken.toLowerCase() === quoteAddr ? platformFee : 0n)
-    const have = await client.readContract({ address: req.buyToken, abi: erc20Abi, functionName: 'balanceOf', args: [router] }).catch(() => null)
-    if (have !== null && have < need) return null
-    const feeBps = platformFee !== null && platformFee > 0n ? Number(await client.readContract({ address: router, abi: testRouterAbi, functionName: 'feeBps' }).catch(() => 0)) : 0
-    const allowance = await client.readContract({ address: req.sellToken, abi: erc20Abi, functionName: 'allowance', args: [req.taker, router] })
-    return {
-      buyAmount,
-      minBuyAmount: (buyAmount * BigInt(10_000 - req.slippageBps)) / 10_000n,
-      sellAmount: req.sellAmount,
-      route: [{ from: req.sellToken, to: req.buyToken, source: platformFee !== null ? 'Test router (feed price)' : 'Test router (feed price, 0.10% fee)', proportionBps: '10000' }],
-      platformFee: platformFee !== null && platformFee > 0n && feeBps > 0 ? { bps: feeBps, amount: platformFee } : undefined,
-      networkFeeNative: null,
-      allowanceSpender: router,
-      allowanceActual: allowance,
-      transaction: firm
-        ? { to: router, data: encodeFunctionData({ abi: testRouterAbi, functionName: 'swapExactIn', args: [req.sellToken, req.buyToken, req.sellAmount] }), value: 0n, gas: null }
-        : undefined,
-    }
-  }
-
-  price(req: SwapQuoteRequest) {
-    return this.build(req, false)
-  }
-
-  quote(req: SwapQuoteRequest) {
-    return this.build(req, true)
-  }
-}
-
 export function getAggregator(network: NetworkConfig): AggregatorAdapter {
-  return network.testHarness ? new TestRouterAdapter(network) : new ZeroExAdapter(network)
+  return new ZeroExAdapter(network)
 }
 
 export interface BackendHealth {

@@ -3,7 +3,6 @@ import type { NetworkKey } from './networks'
 import type { Timeframe } from './market'
 import { DEFAULT_AGENT, sanitizePermission, type AgentPermission } from './agent-permission'
 import { timePrefs } from './format'
-import { env } from '../runtimeEnv'
 import { PAGE_SLUG, navigate, pageFromPath, pagePath, subscribeRoute, type Page } from '../lib/route'
 
 export type { Page }
@@ -69,7 +68,6 @@ export interface Settings {
   chartType: ChartType
   chartVolume: boolean
   chartMa: boolean
-  showNetworkBanner: boolean
   toasts: ToastMode
   toastPosition: ToastPosition
   networkKey: NetworkKey
@@ -88,7 +86,6 @@ interface Ctx extends Settings {
   set: <K extends keyof Settings>(key: K, value: Settings[K]) => void
   setSlippageBps: (bps: number) => void
   setExpiryDays: (d: number) => void
-  setNetworkKey: (k: NetworkKey) => void
   /** `replace` swaps the current history entry, so a redirect does not trap the back button. */
   setPage: (p: Page, opts?: { replace?: boolean }) => void
   setAgent: (p: AgentPermission) => void
@@ -100,7 +97,7 @@ interface Ctx extends Settings {
 const KEY = 'lumarc-settings-v2'
 /** Earlier builds stored settings under these keys; they are read once, never written. */
 const OLD_KEYS = ['lumarc-settings-v1', 'arc-terminal-settings-v1']
-const DEFAULT_NETWORK: NetworkKey = env.VITE_DEFAULT_NETWORK === 'arc' ? 'arc' : 'arc-testnet'
+const DEFAULT_NETWORK: NetworkKey = 'arc'
 
 export const DEFAULTS: Settings = {
   themePref: 'light',
@@ -121,7 +118,6 @@ export const DEFAULTS: Settings = {
   chartType: 'candles',
   chartVolume: true,
   chartMa: true,
-  showNetworkBanner: true,
   toasts: 'all',
   toastPosition: 'top-center',
   networkKey: DEFAULT_NETWORK,
@@ -160,10 +156,9 @@ export function sanitizeSettings(raw: unknown): Settings {
     chartType: oneOf(p.chartType, ['candles', 'line'], DEFAULTS.chartType),
     chartVolume: p.chartVolume !== false,
     chartMa: p.chartMa !== false,
-    showNetworkBanner: p.showNetworkBanner !== false,
     toasts: oneOf(p.toasts, ['all', 'errors', 'off'], DEFAULTS.toasts),
     toastPosition: oneOf(p.toastPosition, ['top-center', 'bottom-center', 'bottom-right'], DEFAULTS.toastPosition),
-    networkKey: oneOf(p.networkKey, ['arc', 'arc-testnet'], DEFAULTS.networkKey),
+    networkKey: oneOf(p.networkKey, ['arc'], DEFAULTS.networkKey),
     page: startPage,
     agent: sanitizePermission(p.agent),
   }
@@ -271,7 +266,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       set: (key, v) => patch({ [key]: v }),
       setSlippageBps: (bps) => patch({ slippageBps: clamp(bps, 1, 1000) }),
       setExpiryDays: (d) => patch({ expiryDays: clamp(d, 1, 365) }),
-      setNetworkKey: (networkKey) => patch({ networkKey }),
       setPage: (page, opts) => {
         patch({ page })
         // Keeps the address bar in step so a page can be linked and the back button works.

@@ -3,15 +3,15 @@
 #   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 #
 # Services
-# Two images (api and web). The four workers run the api image.
+# Two images (api and web). The two workers run the api image. Everything runs on Arc mainnet.
 #   web             nginx: the app on port 80 and /api -> api. Give THIS service your domain in Coolify (port 80).
 #   api             Bun API only (ROLE=api): quote gateway, admin API, history. Sessions, rate limits, the response cache and
 #                   the relayer (counters, send turn, nonce), the day's model calls and what an admin saves (keys, model
 #                   choice, voice switch) live in Redis too, so replicas agree on them and api may scale. Per replica: followed
 #                   bridge burns, the admin log and model usage totals (docs/architecture.md, State of the API replicas).
-#   keeper-testnet / keeper-mainnet     Bun workers (ROLE=keeper), one per network: send the order and DCA executions. Run 1
-#                   each, or 2 for a hot standby; only the leader (a Redis lock) works and a claim per order stops double fills.
-#   indexer-testnet / indexer-mainnet   Bun workers (ROLE=indexer), one per network: write contract events to Postgres.
+#   keeper-mainnet  Bun worker (ROLE=keeper): sends the order and DCA executions. Run 1, or 2 for a hot standby; only the
+#                   leader (a Redis lock) works and a claim per order stops double fills.
+#   indexer-mainnet Bun worker (ROLE=indexer): writes contract events to Postgres.
 #   postgres        the shared database (history, statistics, admin events)
 #   redis           leader locks, heartbeats, admin commands, sessions, rate limits, cache
 #
@@ -39,45 +39,34 @@ x-backend-env: &backend-env
   REDIS_PREFIX: ${REDIS_PREFIX:-tactora}
   # RPC (comma-separated list = failover in order). Empty uses the public RPC.
   RPC_URL_Arc: ${RPC_URL_Arc:-}
-  RPC_URL_Arc_Testnet: ${RPC_URL_Arc_Testnet:-}
   # Optional paid endpoint (its URL carries the key, server side only), tried first by every process; the list above is its fallback.
   RPC_PRIMARY_URL_Arc: ${RPC_PRIMARY_URL_Arc:-}
-  RPC_PRIMARY_URL_Arc_Testnet: ${RPC_PRIMARY_URL_Arc_Testnet:-}
   # The bridge's other chains: where the server checks that a burn it is asked to follow exists (M3-5). Empty uses the chain's public RPC.
-  CCTP_RPC_URL_ETHEREUM_SEPOLIA: ${CCTP_RPC_URL_ETHEREUM_SEPOLIA:-}
-  CCTP_RPC_URL_BASE_SEPOLIA: ${CCTP_RPC_URL_BASE_SEPOLIA:-}
-  CCTP_RPC_URL_ARBITRUM_SEPOLIA: ${CCTP_RPC_URL_ARBITRUM_SEPOLIA:-}
-  CCTP_RPC_URL_OP_SEPOLIA: ${CCTP_RPC_URL_OP_SEPOLIA:-}
   CCTP_RPC_URL_ETHEREUM: ${CCTP_RPC_URL_ETHEREUM:-}
   CCTP_RPC_URL_BASE: ${CCTP_RPC_URL_BASE:-}
   CCTP_RPC_URL_ARBITRUM: ${CCTP_RPC_URL_ARBITRUM:-}
   CCTP_RPC_URL_OPTIMISM: ${CCTP_RPC_URL_OPTIMISM:-}
   CCTP_RPC_URL_POLYGON: ${CCTP_RPC_URL_POLYGON:-}
-  # Both networks run side by side. Set a network's contract pair after you deploy there; until then its workers idle.
+  # Set the contract pair after you deploy; until then the workers idle.
   INDEXER_ENABLED: ${INDEXER_ENABLED:-true}
   INDEXER_INTERVAL_MS: ${INDEXER_INTERVAL_MS:-10000}
-  VITE_ORDERS_ADDRESS_ARC_TESTNET: ${VITE_ORDERS_ADDRESS_ARC_TESTNET:-}
-  VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
   VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}
   VITE_ORDERS_DEPLOY_TX_ARC_MAINNET: ${VITE_ORDERS_DEPLOY_TX_ARC_MAINNET:-}
-  # The ArcForwarder each order contract trusts (gasless orders). Public; the relayer key is only on the api service below.
-  VITE_FORWARDER_ADDRESS_ARC_TESTNET: ${VITE_FORWARDER_ADDRESS_ARC_TESTNET:-}
+  # The ArcForwarder the order contract trusts (gasless orders). Public; the relayer key is only on the api service below.
   VITE_FORWARDER_ADDRESS_ARC_MAINNET: ${VITE_FORWARDER_ADDRESS_ARC_MAINNET:-}
   # The bridge receiver that takes the platform fee on CCTP deposits (public; the owner changes the fee on chain, no redeploy).
-  VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET: ${VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET:-}
   VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET: ${VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET:-}
   # Where the admin Bridge ledger starts reading the receiver's events.
-  VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET: ${VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET:-}
   VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET: ${VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET:-}
   ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
   ALERT_PREFIX: ${ALERT_PREFIX:-}
   # A Redis command that takes longer than this counts as Redis not answering (a frozen Redis would otherwise hold every caller).
   REDIS_COMMAND_TIMEOUT_MS: ${REDIS_COMMAND_TIMEOUT_MS:-3000}
   # Quote providers (the keeper uses them too)
-  GATEWAY_PROVIDERS: ${GATEWAY_PROVIDERS:-0x,kyber,test-router,test-router-b}
+  GATEWAY_PROVIDERS: ${GATEWAY_PROVIDERS:-0x,kyber}
   ZEROEX_API_KEY: ${ZEROEX_API_KEY:-}
 
-# Shared by the four workers. KEEPER_PRIVATE_KEY_* are set per service below: each keeper gets only its own network's key.
+# The keeper's settings. Its private key is set only on the keeper service below, so no other container holds it.
 x-keeper-env: &keeper-env
   <<: *backend-env
   ROLE: keeper
@@ -86,7 +75,7 @@ x-keeper-env: &keeper-env
   KEEPER_INTERVAL_MS: ${KEEPER_INTERVAL_MS:-5000}
   KEEPER_MAX_ACTIONS_PER_TICK: ${KEEPER_MAX_ACTIONS_PER_TICK:-25}
   KEEPER_MIN_BALANCE_USDC: ${KEEPER_MIN_BALANCE_USDC:-1}
-  # Empty = default (on for mainnet, off for testnet). Set false when the keeper fee is very low and you accept paying the gas.
+  # Empty = true: run only what pays for its gas. Set false when the keeper fee is very low and you accept paying the gas.
   KEEPER_REQUIRE_PROFIT: ${KEEPER_REQUIRE_PROFIT:-}
   # The worker ends itself (and Docker restarts it) when no tick finishes for this long. Not-yet-started work is retried every
   # WORKER_START_RETRY_MS, doubling up to 5 minutes.
@@ -94,7 +83,6 @@ x-keeper-env: &keeper-env
   WORKER_START_RETRY_MS: ${WORKER_START_RETRY_MS:-15000}
   KEEPER_BACKOFF_BASE_MS: ${KEEPER_BACKOFF_BASE_MS:-5000}
   KEEPER_BACKOFF_MAX_MS: ${KEEPER_BACKOFF_MAX_MS:-60000}
-  KEEPER_REFRESH_TEST_FEEDS: ${KEEPER_REFRESH_TEST_FEEDS:-}
   # The leader saves its cursors and open ids to Redis so a restart or a takeover reads only what is new (see docs/operations.md, "Restart and takeover").
   KEEPER_STATE_SNAPSHOT: ${KEEPER_STATE_SNAPSHOT:-true}
   KEEPER_STATE_SAVE_MS: ${KEEPER_STATE_SAVE_MS:-30000}
@@ -197,9 +185,6 @@ services:
       <<: *backend-env
       ROLE: api
       API_PORT: "3001"
-      # Networks the API answers for (comma list) and the one used when a request names none.
-      API_NETWORKS: ${API_NETWORKS:-arc-testnet,arc}
-      VITE_DEFAULT_NETWORK: ${VITE_DEFAULT_NETWORK:-arc-testnet}
       # Operator break-glass key for /metrics and detailed /health. Required.
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN (long random string)}
       # nginx + Coolify's proxy sit in front: 2 hops. Add 1 if you also use Cloudflare.
@@ -208,8 +193,7 @@ services:
       # Wallets allowed into /admin (signature sign-in). Put the contract owner here too.
       PLATFORM_ADMIN_ADDRESSES: ${PLATFORM_ADMIN_ADDRESSES:-}
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
-      # Gasless relayer: one wallet per network, separate from the keeper and the owner, holding only gas money (docs/gasless.md).
-      RELAYER_PRIVATE_KEY_ARC_TESTNET: ${RELAYER_PRIVATE_KEY_ARC_TESTNET:-}
+      # Gasless relayer: its own wallet, separate from the keeper and the owner, holding only gas money (docs/gasless.md).
       RELAYER_PRIVATE_KEY_ARC: ${RELAYER_PRIVATE_KEY_ARC:-}
       RELAY_ENABLED: ${RELAY_ENABLED:-}
       RELAY_DAILY_TX: ${RELAY_DAILY_TX:-}
@@ -241,9 +225,12 @@ services:
       # How the daily model and voice caps are shared: one signed-in wallet, and all callers with no sign-in together (percent of the day).
       AGENT_BUDGET_WALLET_PERCENT: ${AGENT_BUDGET_WALLET_PERCENT:-10}
       AGENT_BUDGET_ANON_PERCENT: ${AGENT_BUDGET_ANON_PERCENT:-25}
-      # Free market data (DexScreener, GeckoTerminal) needs no key. Keep under GeckoTerminal's limit (about 30 a minute): the Markets
-      # page, the sparklines and the Trade chart share this budget, and the chart always keeps 8 of it.
-      GECKO_CALLS_PER_MIN: ${GECKO_CALLS_PER_MIN:-24}
+      # Free market data (DexScreener, GeckoTerminal) needs no key. GeckoTerminal allows about 5 calls a minute without one; the
+      # Markets page, the sparklines and the Trade chart share that budget, and the chart keeps part of it for itself.
+      GECKO_CALLS_PER_MIN: ${GECKO_CALLS_PER_MIN:-5}
+      # Optional free CoinGecko Demo key: more chart requests (about 10,000 a month), capped per day below.
+      COINGECKO_API_KEY: ${COINGECKO_API_KEY:-}
+      COINGECKO_CALLS_PER_DAY: ${COINGECKO_CALLS_PER_DAY:-320}
       # Agent sign-in lasts this many hours (empty = 168, seven days). Sessions are kept in the api-data volume.
       USER_SESSION_TTL_HOURS: ${USER_SESSION_TTL_HOURS:-}
       # Per-client rate limits are multiplied by this (2 doubles every limit). Long-lived streams close after this many idle seconds.
@@ -264,37 +251,18 @@ services:
       retries: 5
       start_period: 20s
 
-  # One keeper and one indexer PER NETWORK. Each has its own wallet, lock, heartbeat and claims, so testnet and mainnet
-  # cannot affect each other: change, break or redeploy one without touching the other. A network whose contract address
-  # is not set yet stays idle and says so on the admin System tab.
-  keeper-testnet:
-    <<: [*restart, *keeper]
-    environment:
-      <<: *keeper-env
-      KEEPER_NETWORK: arc-testnet
-      # KEEPER_PRIVATE_KEY is only a fallback for the testnet wallet, never for mainnet.
-      KEEPER_PRIVATE_KEY_ARC_TESTNET: ${KEEPER_PRIVATE_KEY_ARC_TESTNET:-${KEEPER_PRIVATE_KEY:-}}
-      KEEPER_WS_URL_ARC_TESTNET: ${KEEPER_WS_URL_ARC_TESTNET:-${KEEPER_WS_URL:-}}
-
+  # The keeper and the indexer. Without a contract address they stay idle and say so on the admin System tab.
   keeper-mainnet:
     <<: [*restart, *keeper]
     environment:
       <<: *keeper-env
-      KEEPER_NETWORK: arc
       KEEPER_PRIVATE_KEY_ARC: ${KEEPER_PRIVATE_KEY_ARC:-}
       KEEPER_WS_URL_ARC: ${KEEPER_WS_URL_ARC:-}
-
-  indexer-testnet:
-    <<: [*restart, *indexer]
-    environment:
-      <<: *indexer-env
-      INDEXER_NETWORK: arc-testnet
 
   indexer-mainnet:
     <<: [*restart, *indexer]
     environment:
       <<: *indexer-env
-      INDEXER_NETWORK: arc
 
   web:
     <<: *restart
@@ -308,13 +276,9 @@ services:
     environment:
       # Coolify magic variable: gives this service a generated domain (edit it in the UI to use your own).
       SERVICE_FQDN_WEB_80: ""
-      VITE_DEFAULT_NETWORK: ${VITE_DEFAULT_NETWORK:-arc-testnet}
-      VITE_RPC_URL_ARC_TESTNET: ${VITE_RPC_URL_ARC_TESTNET:-}
       VITE_RPC_URL_ARC: ${VITE_RPC_URL_ARC:-}
       # Reads go through the API's read-only RPC proxy first (shared answers, keys stay on the server). false = providers only.
       VITE_RPC_PROXY: ${VITE_RPC_PROXY:-}
-      VITE_ORDERS_ADDRESS_ARC_TESTNET: ${VITE_ORDERS_ADDRESS_ARC_TESTNET:-}
-      VITE_ORDERS_DEPLOY_TX_ARC_TESTNET: ${VITE_ORDERS_DEPLOY_TX_ARC_TESTNET:-}
       VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}
       VITE_ORDERS_DEPLOY_TX_ARC_MAINNET: ${VITE_ORDERS_DEPLOY_TX_ARC_MAINNET:-}
       VITE_SWAP_TARGETS_ARC: ${VITE_SWAP_TARGETS_ARC:-}

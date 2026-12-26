@@ -187,12 +187,12 @@ const TOPICS: Topic[] = [
     match: /stop[\s-]*limit/,
     title: 'Stop-limit',
     text: 'A stop-limit has two prices. When the oracle price reaches the stop price the order activates, and it then sells only at your limit price or better. That avoids a bad fill in a sudden drop, but if the market is already below your limit it may not fill at all.',
-    example: 'stop limit 0.001 tBTC stop 80000 limit 79000',
+    example: 'stop limit 0.001 cirBTC stop 80000 limit 79000',
   },
   {
     match: /(which|what) (network|chain)s?\b|arc (testnet|mainnet) (or|vs)|testnet (or|vs) mainnet/,
     title: 'Networks',
-    text: 'Tactora runs on Arc. Arc Testnet uses test tokens with no value, and Arc Mainnet uses real funds. Use the network switch in the app to change between them. Orders and DCA need the order contract on that network.',
+    text: 'Tactora runs on Arc Mainnet only and uses real funds. There is no Testnet or practice mode in the app, so start with a small amount.',
     example: 'status',
   },
   {
@@ -210,14 +210,14 @@ const TOPICS: Topic[] = [
   {
     match: /(not|never|didnt|doesnt|isnt|wont)\s+(\w+\s+)?(execut|fill|trigger|run)|\b(stuck|pending)\b|ready to execute|waiting for trigger|(execute|fill|trigger)\w*\s+(hoy|hocche|hoyni|hoinai|hobe)|hoy\s*nai|hoyni|hocche na|hoche na|\bkeno\b.*\b(order|execute|fill)|when (will|does|is) (my |the |it )?.*(execut|fill|trigger)|\bkokhon\b.*(execut|fill|trigger)/,
     title: 'Why an order is waiting',
-    text: 'Waiting for trigger means the oracle price has not reached your level. Ready to execute means it has, and a keeper has not filled it yet, or the market is worse than your limit or minimum output. The trigger uses the contract oracle, not the chart, so the two can differ (on testnet the oracle is a test price you can move in Testnet tools). You can cancel any open order and get the escrow back.',
+    text: 'Waiting for trigger means the oracle price has not reached your level. Ready to execute means it has, and a keeper has not filled it yet, or the market is worse than your limit or minimum output. The trigger uses the contract oracle, not the chart, so the two can differ. You can cancel any open order and get the escrow back.',
     example: 'orders',
   },
   {
     match: /oracle|chart price|reference price|price (is )?(different|mismatch|not same)|dam (alada|mile)/,
     title: 'Oracle price',
-    text: 'The oracle is the on-chain price feed the order contract reads to decide when an order triggers (Chainlink on mainnet, a test feed on testnet). The chart is a reference price from Coinbase or a DEX pool, so it can differ from the oracle. An order always follows the oracle.',
-    example: 'price tBTC',
+    text: 'The oracle is the on-chain price feed the order contract reads to decide when an order triggers (a Chainlink feed). The chart is a reference price from Coinbase or a DEX pool, so it can differ from the oracle. An order always follows the oracle.',
+    example: 'price cirBTC',
   },
   {
     match: /what is tactora|about tactora|tactora (ki|kya)|what does tactora/,
@@ -241,43 +241,43 @@ const TOPICS: Topic[] = [
     match: /stoploss|stop loss/,
     title: 'Stop-loss',
     text: 'A stop-loss sells your token when the price falls to a level you choose, to limit a loss. Here it is an escrowed order: the tokens sit in the contract until a keeper fills it. It follows the contract oracle, which can lag the market, and a triggered order is not guaranteed to fill.',
-    example: 'stop loss 0.001 tBTC at 80000',
+    example: 'stop loss 0.001 cirBTC at 80000',
   },
   {
     match: /takeprofit|take profit/,
     title: 'Take-profit',
     text: 'A take-profit sells when the price rises to your target, so a gain is locked in without watching the screen. Same mechanics as a stop-loss: escrow, oracle price, keeper.',
-    example: 'take profit 0.001 tBTC at 100000',
+    example: 'take profit 0.001 cirBTC at 100000',
   },
   {
     match: /trailing/,
     title: 'Trailing stop',
     text: 'A trailing stop follows the highest price by a percentage you choose. If the price rises the stop rises with it; if it falls by that percentage the order triggers. A keeper has to record each new high, so it can lag.',
-    example: 'trailing stop 0.001 tBTC 5%',
+    example: 'trailing stop 0.001 cirBTC 5%',
   },
   {
     match: /\boco\b|one cancels/,
     title: 'OCO',
     text: 'OCO is one escrow with two exits: a stop-loss below and a take-profit above. Whichever price is hit first runs and the other can never run.',
-    example: 'oco 0.001 tBTC sl 80000 tp 100000',
+    example: 'oco 0.001 cirBTC sl 80000 tp 100000',
   },
   {
     match: /\bdca\b|dollar cost|recurring|averag/,
     title: 'DCA',
     text: 'DCA buys a fixed amount on a schedule (hourly, daily, weekly or monthly) instead of all at once, so you do not depend on one price. The budget is escrowed up front; you can pause, resume or cancel and take back what is left. An optional price cap skips buys above it.',
-    example: 'dca 1 USDC into tBTC daily for 7 days',
+    example: 'dca 5 USDC into cirBTC daily for 7 days',
   },
   {
     match: /\blimit\b/,
     title: 'Limit order',
     text: 'A limit order waits for your price. A limit buy spends your USDC only when the price is at or below the level; a limit sell sells your token only at or above it. It is escrowed until a keeper fills it or you cancel.',
-    example: 'limit buy tBTC 5 USDC at 70000',
+    example: 'limit buy cirBTC 5 USDC at 70000',
   },
   {
     match: /slippage/,
     title: 'Slippage',
     text: 'Slippage is how much worse than the quote you accept. The readback shows the minimum you will receive, and the router rejects the swap if the output is lower. The default comes from Settings > Trading.',
-    example: 'buy 10 USDC of tBTC',
+    example: 'buy 10 USDC of cirBTC',
   },
   {
     match: /keeper/,
@@ -286,16 +286,10 @@ const TOPICS: Topic[] = [
     example: 'orders',
   },
   {
-    match: /testnet|test token|test usdc|faucet|fake money|demo|practice/,
-    title: 'Testnet',
-    text: 'Arc Testnet uses test tokens (tBTC, tETH, tSOL) and test USDC with no value. Get test USDC with the Get test USDC button (faucet.circle.com) and use Testnet tools on the Trade page to move the test price and trigger orders. Switch networks in the header; mainnet uses real funds.',
-    example: 'balance',
-  },
-  {
-    match: /mainnet|real money|real funds|live trading/,
+    match: /mainnet|testnet|test token|test usdc|faucet|fake money|demo|practice|real money|real funds|live trading/,
     title: 'Mainnet',
-    text: 'Arc Mainnet uses real funds. Market swaps route through KyberSwap or 0x and need nothing else. Orders and DCA need the order contract to be deployed on that network, which is unaudited, so start small. Use the header switch to move between Testnet and Mainnet.',
-    example: 'price tBTC',
+    text: 'Tactora runs on Arc Mainnet and uses real funds. There is no Testnet or practice mode. Market swaps route through KyberSwap or 0x. Orders and DCA also need the order contract and a price feed for the token. The contract is unaudited, so start small.',
+    example: 'price cirBTC',
   },
   {
     match: /connect|metamask|passkey|fingerprint|face id|login|log in|sign in|sign up|create (a )?wallet/,
@@ -313,19 +307,19 @@ const TOPICS: Topic[] = [
     match: /minimum|min order|too small|smallest|dust/,
     title: 'Minimum order size',
     text: 'The contract owner sets a minimum order size, and an order below it is refused with a clear message in the form. Market swaps are not limited by it.',
-    example: 'limit buy tBTC 5 USDC at 70000',
+    example: 'limit buy cirBTC 5 USDC at 70000',
   },
   {
     match: /\bgas\b|network fee|transaction fee/,
     title: 'Gas',
-    text: 'On Arc, gas is paid in USDC, so there is no other token to hold. One USDC balance covers trades and fees. On testnet gas can be sponsored for passkey wallets.',
+    text: 'On Arc, gas is paid in USDC, so there is no other token to hold. One USDC balance covers trades and fees.',
     example: 'balance',
   },
   {
     match: /which (tokens|coins)|what (tokens|coins)|supported (tokens|coins)|token list|coin list/,
     title: 'Tokens',
-    text: 'The token picker on Trade lists what you can trade on the selected network. On mainnet market swaps work for any token the aggregator can route; orders need a price feed on the contract for that token. On testnet the tokens are tBTC, tETH and tSOL.',
-    example: 'price tBTC',
+    text: 'The token picker on Trade lists what you can trade. Market swaps work for any token the aggregator can route; orders need a price feed on the contract for that token.',
+    example: 'price cirBTC',
   },
   {
     match: /dashboard|admin|shortcut|where (is|do i find|can i find)/,
@@ -337,7 +331,7 @@ const TOPICS: Topic[] = [
     match: /\bfees?\b|cost|charge/,
     title: 'Fees',
     text: 'Orders pay a small flat keeper fee and a platform fee when they fill, both in USDC; the order form shows them before you confirm. Market swaps may carry the platform fee too, as a line in the readback. Gas is paid in USDC.',
-    example: 'buy 10 USDC of tBTC',
+    example: 'buy 10 USDC of cirBTC',
   },
   {
     match: /safe|custody|trust|rug|audit|hack|secure/,
@@ -368,7 +362,7 @@ export function buildSuggestions(ctx: ChatContext): { text: string; suggestions:
   const q = ctx.quote
   const first = ctx.tokens[0]
   if (!ctx.connected) {
-    const sym = first?.symbol ?? 'tBTC'
+    const sym = first?.symbol ?? 'cirBTC'
     return {
       text: 'Connect your wallet and I can base ideas on what you hold. Until then, here are common setups with sample numbers. Tap one to put it in the box and change the numbers.',
       suggestions: [
@@ -426,7 +420,7 @@ export function buildSuggestions(ctx: ChatContext): { text: string; suggestions:
   }
   if (out.length === 0) {
     return {
-      text: ctx.holdings.length === 0 && ctx.freeQuote < 1 ? `You have no ${q} or tokens on this network yet. On testnet, the faucet tool gives you test funds. Then ask me again.` : 'Nothing stands out from simple rules right now: your tokens already have stops, or the amounts are very small. You can still ask for any order in your own words.',
+      text: ctx.holdings.length === 0 && ctx.freeQuote < 1 ? `You have no ${q} or tokens yet. Add USDC to your wallet on Arc, then ask me again.` : 'Nothing stands out from simple rules right now: your tokens already have stops, or the amounts are very small. You can still ask for any order in your own words.',
       suggestions: [],
     }
   }
@@ -662,7 +656,7 @@ export function didYouMean(text: string): string | null {
 
 // ---------- strategies in plain words ----------
 
-const CHAINS = ['arbitrum', 'base', 'optimism', 'op', 'ethereum', 'polygon', 'sepolia']
+const CHAINS = ['arbitrum', 'base', 'optimism', 'op', 'ethereum', 'polygon']
 const UNITS = new Set(['minute', 'minutes', 'min', 'mins', 'hour', 'hours', 'hr', 'hrs', 'day', 'days', 'week', 'weeks'])
 
 /** The first number (or percentage) after `keyword`, skipping small words: "take profit at +12%" gives "12%", "stop loss at 2900" gives "2900". */
@@ -809,7 +803,7 @@ export function interpretChat(text: string, ctx: ChatContext): ChatResult {
   const lang = detectLanguage(text)
   if ((GREETING.test(lower) || GREETING_SCRIPT.test(text.trim())) && lower.split(' ').length <= 4) return { kind: 'reply', text: tr(lang, 'greet'), suggestions: [] }
   if (THANKS.test(lower) || THANKS_SCRIPT.test(text.trim())) return { kind: 'reply', text: tr(lang, 'thanks') }
-  if (JOKE.test(lower)) return { kind: 'reply', text: 'I do not do jokes, but I am good with numbers. Try "price tBTC", or ask me what a stop-loss is.' }
+  if (JOKE.test(lower)) return { kind: 'reply', text: 'I do not do jokes, but I am good with numbers. Try "price cirBTC", or ask me what a stop-loss is.' }
   if (BYE.test(lower)) return { kind: 'reply', text: 'See you. Open orders keep working while you are away: a keeper fills each one when its price is reached, and you can cancel any time.' }
   if (ACK.test(lower) && lower.split(' ').length <= 3 && !/[0-9]/.test(lower)) return { kind: 'reply', text: 'Got it. Type help to see everything I can do.' }
 

@@ -18,8 +18,8 @@ The visitors scale by themselves (each has an address); the server side is what 
 
 ## Phase 0: in the code (this change)
 
-- **RPC pool** (`server/rpc-pool.ts`): with several URLs in `RPC_URL_Arc_Testnet` / `RPC_URL_Arc`, a refused request (rate limit, a node a block behind, HTTP 429 or 5xx, a refused or used-up API key with HTTP 401, 402 or 403, a timeout) goes to the next endpoint and the refused one rests for 5 s, doubling up to 2 minutes. A provider's plan limit (for example a log range the plan does not allow) skips that endpoint for that method for ten minutes, and so does a node that has pruned the history asked for ("pruned history unavailable", seen on a public testnet node on 2026-12-24). A revert or bad request is thrown as it is.
-- **Primary** (`RPC_PRIMARY_URL_Arc`, `RPC_PRIMARY_URL_Arc_Testnet`, optional): one paid endpoint that every process tries first and returns to once it has rested, with the list as its fallback. Without it, being first in the list is not enough to be primary (see the next point).
+- **RPC pool** (`server/rpc-pool.ts`): with several URLs in `RPC_URL_Arc`, a refused request (rate limit, a node a block behind, HTTP 429 or 5xx, a refused or used-up API key with HTTP 401, 402 or 403, a timeout) goes to the next endpoint and the refused one rests for 5 s, doubling up to 2 minutes. A provider's plan limit (for example a log range the plan does not allow) skips that endpoint for that method for ten minutes, and so does a node that has pruned the history asked for ("pruned history unavailable", seen on a public testnet node on 2026-12-24). A revert or bad request is thrown as it is.
+- **Primary** (`RPC_PRIMARY_URL_Arc`, optional): one paid endpoint that every process tries first and returns to once it has rested, with the list as its fallback. Without it, being first in the list is not enough to be primary (see the next point).
 - **Sticky and spread**: one endpoint serves a process until it fails (so a keeper does not read one block from one provider and the next from a provider that is behind), and each role starts at a different endpoint (keeper, indexer and API are different starting points), so they do not all queue on the first URL.
 - **Fewer keeper reads**: the fee parameters and the keeper balance are reused for 30 s (`KEEPER_PARAMS_TTL_MS`, `KEEPER_BALANCE_TTL_MS`) instead of being read every tick.
 - **Indexer interval 10 s** (was 5 s): history lags a little more, orders themselves are read from the chain by the browser and the keeper.
@@ -29,14 +29,11 @@ The visitors scale by themselves (each has an address); the server side is what 
 
 ## Phase 1: configuration, free, do now
 
-Arc lists these public endpoints (no key; all eight answered `eth_chainId` correctly when checked). Set them in Coolify:
+Arc lists these public endpoints (no key; all four answered `eth_chainId` correctly when checked). Set them in Coolify:
 
 ```
-RPC_URL_Arc_Testnet=https://rpc.testnet.arc.io,https://rpc.blockdaemon.testnet.arc.io,https://rpc.drpc.testnet.arc.io,https://rpc.quicknode.testnet.arc.io
 RPC_URL_Arc=https://rpc.mainnet.arc.io,https://rpc.blockdaemon.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io,https://rpc.quicknode.mainnet.arc.io
-VITE_RPC_URL_ARC_TESTNET=(the same list as RPC_URL_Arc_Testnet)
 VITE_RPC_URL_ARC=(the same list as RPC_URL_Arc)
-KEEPER_WS_URL_ARC_TESTNET=wss://rpc.testnet.arc.io
 KEEPER_WS_URL_ARC=wss://rpc.mainnet.arc.io
 ```
 
@@ -79,4 +76,4 @@ The same setting is read by the mainnet scripts (`scripts/mainnet/`), so they ca
 
 - `/metrics` `rpc[].endpoints[].limited` stays near zero; `failovers` low.
 - Keeper log has no "could not be sent" lines and the admin System tab shows a recent "Last tick".
-- Order fills still happen within a few seconds of a trigger (test with the Testnet tools price).
+- Order fills still happen within a few seconds of a trigger (check with a small order).

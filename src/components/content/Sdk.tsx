@@ -14,13 +14,13 @@ npm install @tactora/sdk`
 const QUICKSTART = `import { createTactora } from '@tactora/sdk'
 import { createWalletClient, custom } from 'viem'
 
-const tactora = createTactora({ network: 'arc-testnet' })
+const tactora = createTactora({ network: 'arc' })
 const wallet = createWalletClient({ transport: custom(window.ethereum) })
 
 // 1. Ask for a quote. Nothing is sent.
 const quote = await tactora.quote({
   sell: 'USDC',
-  buy: 'tETH',
+  buy: 'WETH',
   amount: '100',
   taker: account,
 })
@@ -30,7 +30,7 @@ console.log(quote.minBuyAmount, quote.provider)
 const order = await tactora.orders.create(wallet, {
   type: 'limit',
   side: 'buy',
-  token: 'tETH',
+  token: 'WETH',
   spend: '100',
   price: '3100',
 })
@@ -43,7 +43,7 @@ for await (const event of tactora.orders.watch(order.id)) {
 const AGENT = `// Turn a sentence into a plan. The plan is data: read it, then decide.
 const plan = await tactora.agent.plan('buy 100 dollars of eth when it hits 3100')
 
-console.log(plan.command) // "limit buy tETH 100 USDC at 3100"
+console.log(plan.command) // "limit buy WETH 100 USDC at 3100"
 console.log(plan.fees)    // protocol fee and keeper fee, in USDC
 
 // Nothing runs until you submit it, and the wallet still signs.

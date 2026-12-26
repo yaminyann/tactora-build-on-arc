@@ -43,10 +43,10 @@ function Btn({ primary, loading, className, children, ...rest }: React.ButtonHTM
   )
 }
 
-function NetworkBadge({ testnet, label }: { testnet: boolean; label: string }) {
+function NetworkBadge({ label }: { label: string }) {
   return (
     <span className="inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs font-medium">
-      <span className={clsx('h-1.5 w-1.5 rounded-full', testnet ? 'bg-warn' : 'bg-up')} aria-hidden="true" />
+      <span className="h-1.5 w-1.5 rounded-full bg-up" aria-hidden="true" />
       {label}
     </span>
   )
@@ -77,7 +77,7 @@ function PasskeyPanel({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState<'register' | 'login' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const supported = typeof window !== 'undefined' && 'PublicKeyCredential' in window
-  const keyFits = circleKeyMatchesChain(network.chainId)
+  const keyFits = circleKeyMatchesChain()
   // Asked once when the panel opens (read only): is this address allowed for the Client Key, and are its passkeys for this address?
   const [domain, setDomain] = useState<PasskeyDomainCheck | null>(null)
   useEffect(() => {
@@ -132,8 +132,8 @@ function PasskeyPanel({ onDone }: { onDone: () => void }) {
 
       <div className="mt-4 space-y-3">
         {!keyFits ? (
-          <Notice tone="warn" title={network.isTestnet ? 'Passkeys need a test key on Testnet' : 'Passkeys are not set up for Mainnet yet'}>
-            {network.isTestnet ? 'This site uses a live Circle key, which Circle accepts on Mainnet only.' : 'This site uses a Circle test key, which works on Testnet only. The operator must add a live Client Key for Mainnet. Switch to Testnet to use the passkey wallet now.'}
+          <Notice tone="warn" title="Passkeys are not set up yet">
+            The site operator has not added a live Circle Client Key. Use a browser wallet for now.
           </Notice>
         ) : domainProblem ? (
           <Notice tone="warn" title={domainProblem.title}>
@@ -166,11 +166,7 @@ function PasskeyPanel({ onDone }: { onDone: () => void }) {
             </div>
           </>
         )}
-        {keyFits && (network.isTestnet ? (
-          sponsorGas(network.chainId) && <p className="text-xs text-mute">Network fees on testnet are paid for you.</p>
-        ) : (
-          <p className="text-xs text-mute">{sponsorGas(network.chainId) ? 'Mainnet uses real funds. Network fees are sponsored by this site.' : 'Mainnet uses real funds. This wallet pays network fees from its own USDC balance, so send a little USDC to its address first.'}</p>
-        ))}
+        {keyFits && <p className="text-xs text-mute">{sponsorGas() ? 'This uses real funds. Network fees are sponsored by this site.' : 'This uses real funds. This wallet pays network fees from its own USDC balance, so send a little USDC to its address first.'}</p>}
         {error && (
           <Notice tone="error" title="Could not continue">
             {error}
@@ -262,8 +258,8 @@ function ConnectChoices({ onClose }: { onClose: () => void }) {
       <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3 text-xs text-mute sm:px-6">
         <span>Non-custodial: your wallet signs every transaction.</span>
         <span className="flex shrink-0 items-center gap-2">
-          <NetworkBadge testnet={network.isTestnet} label={network.label} />
-          <span className="hidden sm:inline">{network.isTestnet ? 'Test funds, no value' : 'Real funds'}</span>
+          <NetworkBadge label={network.label} />
+          <span className="hidden sm:inline">Real funds</span>
         </span>
       </div>
     </div>
@@ -337,7 +333,7 @@ function AccountView({ onClose }: { onClose: () => void }) {
         </div>
         <div className="flex items-center justify-between border-t border-line px-3.5 py-3 text-sm">
           <span className="text-mute">Network</span>
-          <NetworkBadge testnet={network.isTestnet} label={network.label} />
+          <NetworkBadge label={network.label} />
         </div>
       </div>
 

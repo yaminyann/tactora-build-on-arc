@@ -3,7 +3,7 @@ import { Notice, Segmented } from '../ui'
 import { DownloadLinks, Section } from './parts'
 
 /**
- * Real screenshots of the app on a phone, taken by scripts/brand/capture-mobile.ts (Arc Testnet, no wallet connected, live prices)
+ * Real screenshots of the app on a phone, taken by scripts/brand/capture-mobile.ts (Arc Mainnet, no wallet connected, live prices)
  * and framed here with CSS. Nothing is mocked up: if the app changes, retake the screens and the showcase images.
  */
 const SCREENS = [
@@ -32,7 +32,7 @@ export function MobileSection() {
   return (
     <Section id="mobile" title="Mobile" intro="The app on a phone: a compact header, a floating tab bar with four pages and More, and the page you are on shown by name. These are real screenshots, not drawings.">
       <Notice tone="info" title="What these are">
-        Taken from the running app on Arc Testnet with no wallet connected, at 390 by 844 and twice the pixels. Prices were live when the screens were taken. Test tokens have no value.
+        Taken from the running app on Arc Mainnet with no wallet connected, at 390 by 844 and twice the pixels. Prices were live when the screens were taken.
       </Notice>
 
       <div className="mt-5 overflow-hidden rounded-[22px] bg-panel shadow-card">

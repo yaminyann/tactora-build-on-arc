@@ -20,7 +20,6 @@ estimated. A figure that is not available is shown as a dash.
 | Price, 24h change, 24h volume, liquidity | DexScreener pools on Arc, through the backend |
 | Sparkline, 24h high and low | GeckoTerminal hourly candles (last 24 bars) |
 | Volume trend | GeckoTerminal hourly volume of the top five pools |
-| Test tokens (tBTC, tETH, tSOL, EURC, ...) on Testnet | Coinbase reference price and candles, no volume or liquidity |
 
 Backend routes (no key, cached): `GET /market/board?chainId=`, `GET /market/spark?chainId=&token=`, `GET /market/trend?chainId=`
 (`server/market/board.ts`, `server/index.ts`). Markets need at least $1,000 of liquidity. GeckoTerminal calls are limited by
@@ -40,7 +39,7 @@ Two free public APIs, no key, with the second one standing in for the first:
 | Token list (what can be traded) | KyberSwap registry | the last good list |
 
 Protection against limits (`server/market/dex.ts`): every upstream call is cached, identical concurrent requests share one call, GeckoTerminal calls
-are held under `GECKO_CALLS_PER_MIN` (default 24, the public limit is about 30) with 8 kept free for the Trade chart, a run that is cut short
+are held under `GECKO_CALLS_PER_MIN` (5, about what the service allows without a key) with part kept free for the Trade chart, an optional free CoinGecko Demo key (`COINGECKO_API_KEY`) takes the calls beyond that, a 429 pauses the keyless calls for a minute, a run that is cut short
 (budget or a 429 part way) returns what it read, says so (`coverage: top`) and asks again after 60 s instead of 5 minutes, and a failed call
 serves the last good answer. If both sources fail the endpoint answers 502 and the page says "unavailable": no number is ever filled in.
 
@@ -63,26 +62,8 @@ the deepest pool of each listed token only, which understates the chain whenever
 ## The price tape on the Trade page
 
 The small coin cards under the Trade chart were replaced by the same marquee the Markets page uses (`MarketTicker.tsx`), fixed along
-the bottom edge. `MarketTradeTicker.tsx` feeds it the same rows as the Markets page (same hooks, same Mainnet marking) and every coin is
-a button. A coin of the current network loads into the chart and the order form; a Mainnet-only coin on Testnet opens the Mainnet prompt
-(`MainnetPrompt.tsx`, shared with the Markets page) first. Choosing "Switch to Arc Mainnet" changes the network, selects the coin at once,
-and then asks a connected wallet to follow. Browser check: `scripts/verify-trade-ticker.ts`.
-
-## The Mainnet fallback and the trade warning
-
-Arc Testnet has no DEX pools, so most real markets exist on Mainnet only. The rule, in `src/trading/markets.ts`:
-
-1. On Mainnet every row is a Mainnet market.
-2. On Testnet the table starts with the Testnet tokens, then adds the Mainnet markets that have no Testnet token (a symbol a test token
-   already carries is not repeated). Their numbers are real Arc Mainnet (chain 5042) data and each row carries a **Mainnet data** mark; a
-   notice above the table says so.
-3. Pressing Trade on a Testnet market opens the Trade page on that token (`pickMarketForTrade`).
-4. Pressing Trade on a Mainnet-only market while on Testnet does not pretend a Testnet trade exists. It opens a prompt: the market is a
-   Mainnet market, nothing can be traded on Testnet, Mainnet uses real funds. The buttons are "Stay on Testnet" and "Switch to Mainnet
-   and trade", which changes the network and then opens the Trade page on the token. The wallet is not touched until the user acts.
-
-The Agent follows the same rule (see below): a buy or sell of a Mainnet-only token on Testnet gets a plain answer with the real Mainnet
-figures and an instruction to switch the network; no confirmation card is built.
+the bottom edge. `MarketTradeTicker.tsx` feeds it the same rows as the Markets page (same hooks) and every coin is
+a button. Pressing a coin loads it into the chart and the order form.
 
 ## Agent: markets and answer formats
 
@@ -93,7 +74,7 @@ New read-only commands in the strict grammar (`parser.ts`): `markets`, `top gain
 
 Any message may ask for a format (`formats.ts`): **table**, **bullets**, **short summary** ("briefly", "in short"), **JSON or code**
 (a fenced block with a Copy button), **comparison**, and **step by step** (for actions: a numbered list of what will happen and what
-the wallet will ask). The wording is removed before the message is parsed, so `buy 10 USDC of tBTC step by step` is the same trade
+the wallet will ask). The wording is removed before the message is parsed, so `buy 10 USDC of cirBTC step by step` is the same trade
 request as without it. A bare "as json" or "as a table" re-shows the last answer in that format. The format only rearranges data the
 answer already holds; it never adds a figure. The confirmation card also shows "Your wallet will ask", derived from the plan lines
 (network fee, gasless relay when it applies), so the signing step is transparent. `ArcForwarder` and every contract are unchanged;
@@ -102,5 +83,3 @@ each action is still signed once, in the wallet.
 ## Checks
 
 - `tests/markets-page.test.ts`, `tests/agent-markets.test.ts` (`bun test`)
-- Browser: `scripts/verify-agent-markets.ts` (page, filters, favorites, the Mainnet prompt, Agent answers and formats, a cancelled trade
-  card). Run with `SITE=http://localhost:5173 bun --env-file=.env.stack --env-file=.env.v4 run scripts/verify-agent-markets.ts`.

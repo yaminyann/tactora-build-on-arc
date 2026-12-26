@@ -6,8 +6,8 @@
  *   3. bun scripts/brand/capture-desktop.ts
  *
  * Output: public/brand/desktop/screens/<theme>-<name>.png (1440x900 at 1.5x). No wallet is connected, nothing is faked: what you
- * see is the app as a visitor sees it, with live prices. Trade is shown on Arc Mainnet because that is where the market chart has
- * real pools; the other screens are on Arc Testnet. Needs Chrome, Edge or Chromium (set CHROME_PATH if needed).
+ * see is the app on Arc Mainnet as a visitor sees it, with live prices.
+ * Needs Chrome, Edge or Chromium (set CHROME_PATH if needed).
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -20,7 +20,7 @@ const BASE = process.env.CAPTURE_BASE ?? 'http://localhost:5173'
 const SCREENS: Screen[] = [
   { name: 'home', path: '/', steps: [{ wait: 3500 }] },
   { name: 'markets', path: '/markets', steps: [{ wait: 6500 }] },
-  { name: 'trade', path: '/trade', network: 'arc', steps: [{ wait: 7000 }] },
+  { name: 'trade', path: '/trade', steps: [{ wait: 7000 }] },
   { name: 'agent', path: '/agent', steps: [{ wait: 2500 }] },
 ]
 

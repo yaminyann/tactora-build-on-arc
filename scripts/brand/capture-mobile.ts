@@ -6,7 +6,7 @@
  *   3. bun scripts/brand/capture-mobile.ts
  *
  * Output: public/brand/mobile/screens/<theme>-<name>.png (390x844 at 2x). No wallet is connected, nothing is faked: what you see
- * is the app on Arc Testnet as a visitor sees it, with live prices. Needs Chrome, Edge or Chromium (set CHROME_PATH if needed).
+ * is the app on Arc Mainnet as a visitor sees it, with live prices. Needs Chrome, Edge or Chromium (set CHROME_PATH if needed).
  * It drives the browser over the DevTools protocol with no packages (`cdp.ts`).
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -20,7 +20,7 @@ const BASE = process.env.CAPTURE_BASE ?? 'http://localhost:5173'
 const SCREENS: Screen[] = [
   { name: 'home', path: '/', steps: [{ wait: 3500 }] },
   { name: 'markets', path: '/markets', steps: [{ wait: 6000 }] },
-  { name: 'trade', path: '/trade', steps: [{ wait: 3500 }, { click: 'Limit', wait: 800 }] },
+  { name: 'trade', path: '/trade', steps: [{ wait: 4500 }] },
   { name: 'agent', path: '/agent', steps: [{ wait: 2500 }] },
   { name: 'more', path: '/markets', steps: [{ wait: 5000 }, { click: 'More', wait: 900 }] },
 ]

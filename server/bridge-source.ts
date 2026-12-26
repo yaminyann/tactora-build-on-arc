@@ -6,7 +6,7 @@
  * have succeeded and carry a log from the route's TokenMessenger (the contract that burns the USDC and writes DepositForBurn).
  *
  * The RPC is the public one viem lists for the chain unless CCTP_RPC_URL_<ROUTE> names another (for example CCTP_RPC_URL_BASE or
- * CCTP_RPC_URL_ETHEREUM_SEPOLIA). A failure to ask is "unknown", never "not a burn": the watcher waits and asks again.
+ * CCTP_RPC_URL_ETHEREUM). A failure to ask is "unknown", never "not a burn": the watcher waits and asks again.
  */
 import { createPublicClient, http, TransactionReceiptNotFoundError, type Hex, type PublicClient } from 'viem'
 import type { CctpRoute } from '../src/trading/cctp'

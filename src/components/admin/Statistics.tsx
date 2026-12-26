@@ -81,12 +81,11 @@ function Revenue({ data }: { data: PlatformResponse }) {
     <Card title="Revenue" hint="The fee wallet balance is the real number. The rest is worked out from the indexed trades.">
       <div className="space-y-2">
         {fee.problem && <Notice tone="error" title="Swap fee is off">{fee.problem}</Notice>}
-        {!fee.appliesOnThisChain && <Notice tone="info" title="No swap fee on testnet">The test routers do not charge a fee, so nothing reaches the fee wallet here. The fee is collected on Arc mainnet.</Notice>}
         {!fee.recipient && !fee.problem && <Notice tone="warn" title="No swap fee is being collected">Set PLATFORM_FEE_BPS and PLATFORM_FEE_RECIPIENT on the server.</Notice>}
       </div>
       <Fact label="Fee wallet">{fee.recipient ? <AddressLink chainId={chainId} address={fee.recipient} /> : 'Not set'}</Fact>
       <Fact label="Balance now (USDC, live)">{fee.balanceUnits === null ? (fee.recipient ? 'Unavailable' : 'n/a') : usd(fee.balanceUnits)}</Fact>
-      <Fact label="Swap fee rate">{!fee.appliesOnThisChain ? 'Not charged on testnet' : fee.bps ? `${(fee.bps / 100).toFixed(2)}%` : 'Off'}</Fact>
+      <Fact label="Swap fee rate">{fee.bps ? `${(fee.bps / 100).toFixed(2)}%` : 'Off'}</Fact>
       <Fact label="Swap fees earned (estimate)">
         <span className="text-up">{usd(f.swapFeeEstimateUnits)}</span>
       </Fact>
@@ -129,7 +128,7 @@ export function StatisticsTab({ token, network }: { token: string; network: Netw
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        {d && <Badge tone={d.indexer.running && !d.indexer.lastError ? 'up' : 'warn'}>{d.chainId === 5042 ? 'Arc mainnet' : 'Arc testnet'}</Badge>}
+        {d && <Badge tone={d.indexer.running && !d.indexer.lastError ? 'up' : 'warn'}>Arc mainnet</Badge>}
         {d && d.indexer.lagBlocks !== null && <span className="text-xs text-mute">Indexer {d.indexer.lagBlocks} blocks behind</span>}
         <div className="ml-auto">
           <Segmented
@@ -155,7 +154,7 @@ export function StatisticsTab({ token, network }: { token: string; network: Netw
           {d.indexer.lastError && <Notice tone="warn" title="The indexer reported an error">Numbers may be behind. {d.indexer.lastError}</Notice>}
           <StatGrid cols={4}>
             <Stat label="Total volume" value={usd(s.volumeUnits.total)} sub="USDC leg of every trade" />
-            <Stat label="Swap fees earned" value={usd(s.fees.swapFeeEstimateUnits)} tone="up" sub={!d.fee.appliesOnThisChain ? 'Not charged on testnet' : s.fees.swapFeeBps ? `Estimate at ${(s.fees.swapFeeBps / 100).toFixed(2)}%` : 'Fee is off'} />
+            <Stat label="Swap fees earned" value={usd(s.fees.swapFeeEstimateUnits)} tone="up" sub={s.fees.swapFeeBps ? `Estimate at ${(s.fees.swapFeeBps / 100).toFixed(2)}%` : 'Fee is off'} />
             <Stat label="Fee wallet" value={d.fee.balanceUnits === null ? 'n/a' : usd(d.fee.balanceUnits)} sub="USDC, live" />
             <Stat label="Users" value={fmtNum(s.users.total, 0)} sub={`${s.users.active7d} active, ${s.users.new7d} new in 7 days`} />
             <Stat label="Orders filled" value={fmtNum(s.orders.filled, 0)} sub={`${s.orders.open} open, ${s.orders.created} placed`} />

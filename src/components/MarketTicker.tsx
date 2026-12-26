@@ -1,5 +1,4 @@
 import { clsx } from 'clsx'
-import type { NetworkConfig } from '@/trading/networks'
 import { changeText, priceText, type MarketRow } from '@/trading/markets'
 import { TokenBase } from './TokenIcon'
 
@@ -10,7 +9,7 @@ import { TokenBase } from './TokenIcon'
  * that chooses that market (the Markets page and the Trade page both use it this way).
  * Desktop only (lg and up): on phones and tablets the tape took room from the screen and the markets are one tap away in the list.
  */
-export function MarketTicker({ rows, network, onPick, selected }: { rows: MarketRow[]; network: NetworkConfig; onPick?: (row: MarketRow) => void; selected?: string }) {
+export function MarketTicker({ rows, onPick, selected }: { rows: MarketRow[]; onPick?: (row: MarketRow) => void; selected?: string }) {
   if (rows.length === 0) return null
   const body = (r: MarketRow) => (
     <>
@@ -20,7 +19,6 @@ export function MarketTicker({ rows, network, onPick, selected }: { rows: Market
       <span className={clsx('num font-semibold', (r.change24hPct ?? 0) >= 0 ? 'text-up' : 'text-down')}>
         {(r.change24hPct ?? 0) >= 0 ? '↑' : '↓'} {changeText(r.change24hPct).replace(/^[+-]/, '')}
       </span>
-      {network.isTestnet && r.source === 'arc-mainnet' && <span className="rounded-full bg-raised px-1.5 py-0.5 text-[10px] text-mute">Mainnet</span>}
     </>
   )
   const item = (r: MarketRow, hidden: boolean) => (

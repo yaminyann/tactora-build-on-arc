@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { Address } from 'viem'
 import { getAggregator } from './aggregator'
 import { WAD } from './math'
-import { tradableBases, type NetworkConfig, type TokenInfo } from './networks'
+import type { NetworkConfig, TokenInfo } from './networks'
 
 interface ListedToken {
   address: string
@@ -30,22 +30,17 @@ export interface TokenListState {
 }
 
 /**
- * Tokens the terminal can trade on a network. Testnet: the harness assets that have a test feed.
- * Mainnet: everything the aggregator can route (a filtered registry served by the backend), plus any
- * token configured by hand. Market swaps work for all of them; conditional orders and DCA still need
- * an oracle feed on the order contract and say so when a token has none.
+ * Tokens the terminal can trade: everything the aggregator can route (a filtered registry served by the backend), plus any
+ * token configured by hand. Market swaps work for all of them; conditional orders and DCA still need an oracle feed on the
+ * order contract and say so when a token has none.
  */
 export function useTokenList(network: NetworkConfig): TokenListState {
-  const remote = !network.isTestnet
   const q = useQuery({
     queryKey: ['token-list', network.chainId],
-    enabled: remote,
     staleTime: 5 * 60_000,
     retry: 1,
     queryFn: () => fetchTokenList(network.chainId),
   })
-
-  if (!remote) return { tokens: tradableBases(network), loading: false, error: false, retry: () => undefined }
 
   const quote = network.quote.address.toLowerCase()
   const configured = network.bases

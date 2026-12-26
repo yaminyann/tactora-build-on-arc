@@ -36,7 +36,7 @@ export const ENDPOINTS: Endpoint[] = [
     response: `{
   "ok": true,
   "zeroEx": { "configured": true, "chains": [5042] },
-  "keeper": { "enabled": true, "running": true, "network": "arc-testnet", "openOrders": 0, "openDcas": 0 },
+  "keeper": { "enabled": true, "running": true, "network": "arc", "openOrders": 0, "openDcas": 0 },
   "agentChat": { "enabled": true },
   "platformFee": { "bps": 30 }
 }`,
@@ -49,7 +49,7 @@ export const ENDPOINTS: Endpoint[] = [
     group: 'Quotes',
     summary: 'An indicative price for a swap. No transaction is returned.',
     params: [
-      { name: 'chainId', type: 'integer', required: true, note: '5042 for Arc mainnet, 5042002 for Arc Testnet (served by test routers). Other chains return CHAIN_NOT_SUPPORTED.' },
+      { name: 'chainId', type: 'integer', required: true, note: '5042, Arc mainnet. Other chains return CHAIN_NOT_SUPPORTED.' },
       { name: 'sellToken', type: 'address', required: true, note: 'Token you sell. Must differ from buyToken.' },
       { name: 'buyToken', type: 'address', required: true, note: 'Token you buy.' },
       { name: 'sellAmount', type: 'integer', required: true, note: 'Positive integer in the sell token base units.' },
@@ -131,7 +131,7 @@ export const ENDPOINTS: Endpoint[] = [
     "pool": "0x..."
   }
 }`,
-    notes: ['`market` is `null` when there is no liquid pool, or with `"reason": "unsupported_chain"` on Testnet, which has no DEX data.', 'Free sources, no key: DexScreener for the pool and price, GeckoTerminal for candles.'],
+    notes: ['`market` is `null` when there is no liquid pool, or with `"reason": "unsupported_chain"` for any chain but Arc.', 'Free sources, no key: DexScreener for the pool and price, GeckoTerminal for candles.'],
   },
   {
     id: 'market-candles',
@@ -151,7 +151,7 @@ export const ENDPOINTS: Endpoint[] = [
   "stale": false,
   "source": "geckoterminal"
 }`,
-    notes: ['`stale: true` means cached candles were served because the upstream budget or the upstream itself was unavailable.', '`{ "market": null, "candles": [], "reason": "no_pool" }` means there is nothing to chart.'],
+    notes: ['`stale: true` means cached candles were served because the upstream budget or the upstream itself was unavailable.', '`{ "market": null, "candles": [], "reason": "no_pool" }` means there is nothing to chart.', 'The endpoint answers `503 CHART_BUSY` with `retry-after` when the data source limit is used up and nothing is cached yet.'],
   },
   {
     id: 'agent-chat',
@@ -166,10 +166,10 @@ export const ENDPOINTS: Endpoint[] = [
     ],
     request: `curl -X POST ${API_BASE}/agent-chat \\
   -H "content-type: application/json" \\
-  -d '{"text":"buy 100 dollars of eth when it hits 3100","tokens":["tETH","tBTC"],"quote":"USDC"}'`,
+  -d '{"text":"buy 100 dollars of eth when it hits 3100","tokens":["WETH","cirBTC"],"quote":"USDC"}'`,
     response: `{
   "reply": "I read that as a limit buy.",
-  "command": "limit buy tETH 100 USDC at 3100"
+  "command": "limit buy WETH 100 USDC at 3100"
 }`,
     notes: [
       'The command is only a proposal. The app still reads it back and your wallet still signs.',

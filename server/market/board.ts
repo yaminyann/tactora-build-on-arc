@@ -40,8 +40,8 @@ export interface Board {
 /** Pools with at least this much liquidity are listed; below it a "price" is one trade away from meaning nothing. */
 const MIN_LIQUIDITY_USD = 1_000
 /** Sparklines and trend calls leave this many Gecko calls per minute for the chart. */
-const CHART_RESERVE = 8
-const SPARK_TTL_MS = 10 * 60_000
+const CHART_RESERVE = 3
+const SPARK_TTL_MS = 30 * 60_000
 
 export function boardRow(pool: DexPool, listed: Map<string, ListedToken>): BoardMarket {
   const t = listed.get(pool.token)

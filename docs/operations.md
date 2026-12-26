@@ -27,7 +27,7 @@ bun run server     # backend on :3001, ROLE=all, SQLite in ./data
 Bun and Vite read `.env` only at start: restart after editing it, and restart Vite after changing a `VITE_` variable. A backend with a keeper for one network:
 
 ```bash
-KEEPER_ENABLED=true KEEPER_NETWORK=arc-testnet KEEPER_PRIVATE_KEY=<dedicated key> bun run server
+KEEPER_ENABLED=true KEEPER_PRIVATE_KEY_ARC=<dedicated key> bun run server
 ```
 
 | Task | Command |
@@ -42,14 +42,14 @@ Result on 2026-12-20: typecheck and `oxlint` (one old unused-import warning) cle
 
 ## Docker and Coolify
 
-One compose file runs everything. Testnet and mainnet run side by side; a network whose contract address is empty stays idle and says so on the admin System tab.
+One compose file runs everything. Everything runs on Arc mainnet. Without a contract address the keeper and indexer stay idle and say so on the admin System tab.
 
 | Service | Image | What it does | Health |
 | --- | --- | --- | --- |
 | `web` | `ghcr.io/yaminyann/tactora-web` | nginx: the app on port 80, `/api` to `api`, writes `/env.js` from `VITE_*` values at start | `GET /healthz` |
 | `api` | `ghcr.io/yaminyann/tactora-api` (`ROLE=api`) | Quote gateway, market data, history, Agent, admin API, relayer | `GET :3001/health` |
-| `keeper-testnet`, `keeper-mainnet` | same api image, `bun server/worker.ts` (`ROLE=keeper`) | Sends order and DCA executions, one wallet per network | `GET :3002/healthz` |
-| `indexer-testnet`, `indexer-mainnet` | same api image (`ROLE=indexer`) | Writes contract events to Postgres | `GET :3002/healthz` |
+| `keeper-mainnet` | same api image, `bun server/worker.ts` (`ROLE=keeper`) | Sends order and DCA executions from the keeper wallet | `GET :3002/healthz` |
+| `indexer-mainnet` | same api image (`ROLE=indexer`) | Writes contract events to Postgres | `GET :3002/healthz` |
 | `postgres` | `postgres:16-alpine` | Shared database; rows carry the chain id | `pg_isready` |
 | `redis` | `redis:7-alpine`, append-only, `noeviction`, 256 MB | Leader locks, claims, heartbeats, admin commands, sessions, rate limits, cache | `PING` |
 
@@ -59,21 +59,21 @@ Images are built by GitHub Actions (`.github/workflows/images.yml`), not on the 
 
 ### Deploy on Coolify
 
-1. Generate the environment: `bun run scripts/coolify/gen-env.ts --new-keeper-key` (add `--mainnet` for mainnet defaults, `--force` to overwrite and rotate the admin token). It writes `deploy/coolify/production.env` (git-ignored) with random `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, new keeper and relayer wallets for both networks, and prints their addresses. `deploy/coolify/production.env.example` is the same file without secrets.
-2. Fund the keeper wallet (and the relayer wallet if you use gasless) with a little USDC for gas. Testnet: Circle's faucet.
+1. Generate the environment: `bun run scripts/coolify/gen-env.ts --new-keeper-key` (add `--force` to overwrite and rotate the admin token). It writes `deploy/coolify/production.env` (git-ignored) with random `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, new keeper and relayer wallets, and prints their addresses. `deploy/coolify/production.env.example` is the same file without secrets.
+2. Fund the keeper wallet (and the relayer wallet if you use gasless) with a little USDC for gas.
 3. Edit the file: `ALLOWED_ORIGINS` (your public origin), `PLATFORM_ADMIN_ADDRESSES`, and `PLATFORM_FEE_BPS` with `PLATFORM_FEE_RECIPIENT` if you charge a swap fee.
 4. Check it: `bun run scripts/coolify/preflight.ts deploy/coolify/production.env`. It asks the chain whether the RPC is the right network, the order contract has code and who owns it, the keeper wallet has gas, the keeper key is not the owner key, the fee settings are valid, and it pings both market APIs. Exit code 1 means fix before deploying.
 5. In Coolify: Project, New resource, Docker Compose from this repository (branch `main`, base directory `/`, file `/docker-compose.yml`). Paste the file into Environment Variables (Developer view). Set the `web` service domain to your host with port 80, for example `https://terminal.example.com:80`; leave `api` without a domain.
 6. Wait for a green Images run on GitHub. The first time, make both packages (`tactora-api`, `tactora-web`) public, or run `docker login ghcr.io` on the server with a token that has `read:packages`. `TACTORA_TAG` pins both images to one build (default `latest`; pin a commit sha on a live host). The Images workflow pushes every build as `latest` and as the full 40-character commit sha, so set `TACTORA_TAG=<sha>` (the sha is in the title of the Images run and on the commit) to run exactly that build; to roll back, set it to the previous sha and redeploy. The Bun version in the images is fixed by `ARG BUN_VERSION` in the Dockerfile, the same as `.bun-version`, which CI uses.
-7. Deploy. Compose health checks order the start: `postgres` and `redis`, then `api` and the four workers, then `web`.
+7. Deploy. Compose health checks order the start: `postgres` and `redis`, then `api` and the two workers, then `web`. When you upgrade from a setup that had testnet services, remove the old `keeper-testnet` and `indexer-testnet` containers if Coolify keeps them.
 
 ### Verify
 
 - `docker compose ps` shows every service healthy.
-- `https://<domain>/api/health` returns `"ok": true`. The `networks` object shows each network's contract, and keeper and indexer flags. On testnet the providers include `test-router` and `test-router-b`.
-- `docker compose logs --tail 40 keeper-testnet` shows it became leader, then a line with the number of open orders.
+- `https://<domain>/api/health` returns `"ok": true`. The `networks` object shows each network's contract, and keeper and indexer flags.
+- `docker compose logs --tail 40 keeper-mainnet` shows it became leader, then a line with the number of open orders.
 - `https://<domain>/admin`: a visitor with no wallet is sent home; any connected wallet sees the sign-in card and one not in `PLATFORM_ADMIN_ADDRESSES` is refused at the signature; with an admin wallet you sign one message (no gas) and System shows Redis, the database, keeper and indexer with Restart and Pause.
-- On testnet, place a small stop-loss with test tokens (Trade, Testnet tools), move the test price and watch the keeper fill it.
+- With the contract deployed and a price feed added, place a small stop-loss and watch the keeper fill it when the price is reached.
 - `curl -sI https://<domain>/` shows the security headers below, and the browser console on every page shows no "Content Security Policy" error.
 
 ### Security headers
@@ -89,7 +89,7 @@ The `web` image sends these from `deploy/security-headers.conf` on every respons
 
 What the policy does **not** do: `connect-src` is open to every https and wss host, because the RPC endpoints are set at run time (`VITE_RPC_URL_*`, the public Arc endpoints, the other chains the bridge reads) and WalletConnect needs its relay. A script that did run could still send data out; `script-src 'self'` is what keeps one from running. The page can be made stricter with a second policy, written at container start and **off by default** (below).
 
-**Strict `connect-src` (opt-in, M3-10).** `CSP_CONNECT_MODE` on the `web` service takes `off` (default: nothing changes), `report` or `enforce`. `deploy/41-csp-connect.sh` writes `/etc/nginx/csp-connect.conf`, which `security-headers.conf` includes, with one extra header that holds `connect-src 'self'` and the hosts the app connects to: `Content-Security-Policy-Report-Only` in `report` (the browser allows everything and logs each miss as a violation in the console) or `Content-Security-Policy` in `enforce` (a browser applies every policy it is sent, so the narrower one wins and the page can only get stricter). The list is the origins known when the image is built (`scripts/csp-hosts.ts`: the RPC endpoints of every chain in the chain facts and of the viem default of every chain in the wagmi config, Coinbase, Circle's passkey transport, WalletConnect), the origins of `VITE_RPC_URL_ARC_TESTNET`, `VITE_RPC_URL_ARC` and `VITE_CIRCLE_CLIENT_URL` (path and key dropped), and `CSP_CONNECT_EXTRA` (origins separated by spaces or commas, for a host the list does not know). A value that is not a plain `http(s)` or `ws(s)` origin is skipped with a line in the container log (never the value) and never stops the container. `tests/csp-hosts.test.ts` fails when the source gains a host the list does not know, or when an upgrade of the WalletConnect or Reown packages names a new service host. The script also touches `index.html` on every start: a browser that revalidates a cached page keeps the headers of the stored copy that the 304 answer does not repeat (seen here: after `enforce` was replaced by `off`, the cached page still carried the old policy), so without a new ETag a rollback would not reach returning visitors.
+**Strict `connect-src` (opt-in, M3-10).** `CSP_CONNECT_MODE` on the `web` service takes `off` (default: nothing changes), `report` or `enforce`. `deploy/41-csp-connect.sh` writes `/etc/nginx/csp-connect.conf`, which `security-headers.conf` includes, with one extra header that holds `connect-src 'self'` and the hosts the app connects to: `Content-Security-Policy-Report-Only` in `report` (the browser allows everything and logs each miss as a violation in the console) or `Content-Security-Policy` in `enforce` (a browser applies every policy it is sent, so the narrower one wins and the page can only get stricter). The list is the origins known when the image is built (`scripts/csp-hosts.ts`: the RPC endpoints of every chain in the chain facts and of the viem default of every chain in the wagmi config, Coinbase, Circle's passkey transport, WalletConnect), the origins of `VITE_RPC_URL_ARC` and `VITE_CIRCLE_CLIENT_URL` (path and key dropped), and `CSP_CONNECT_EXTRA` (origins separated by spaces or commas, for a host the list does not know). A value that is not a plain `http(s)` or `ws(s)` origin is skipped with a line in the container log (never the value) and never stops the container. `tests/csp-hosts.test.ts` fails when the source gains a host the list does not know, or when an upgrade of the WalletConnect or Reown packages names a new service host. The script also touches `index.html` on every start: a browser that revalidates a cached page keeps the headers of the stored copy that the 304 answer does not repeat (seen here: after `enforce` was replaced by `off`, the cached page still carried the old policy), so without a new ETag a rollback would not reach returning visitors.
 
 Turn it on in this order: `report`, then use the live site (connect each wallet type, trade, bridge a deposit and a withdrawal), read the browser console for violations, add what is missing to `CSP_CONNECT_EXTRA`, and only then `enforce`. Checked on 2026-12-20 in the built image and a browser, in `report` and `enforce`: Markets, Trade (Coinbase prices, the API's RPC proxy), Dashboard, Agent, Bridge and Settings load with no violation; the WalletConnect dialog opens and loads its wallet list with no violation (hosts seen: `pulse.walletconnect.org`, `api.web3modal.org`); a fetch and a WebSocket to an unlisted host are blocked under `enforce`. **Not run**, which is why it is not the default: a connected wallet of any kind, the passkey wallet, a bridge deposit or withdrawal, a read that falls back to the providers directly (every RPC read here went through the proxy), mainnet.
 
@@ -103,15 +103,14 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `VITE_DEFAULT_NETWORK` | `arc-testnet` | `arc` or `arc-testnet`: what a first-time visitor opens on. A visitor's own choice wins |
-| `VITE_ORDERS_ADDRESS_ARC_TESTNET`, `VITE_ORDERS_ADDRESS_ARC_MAINNET` | empty | Order contract per network. The keeper and indexer also read `..._ARC` for mainnet; the `_ARC_MAINNET` name wins |
-| `VITE_ORDERS_DEPLOY_TX_ARC_TESTNET`, `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET` | empty | Deployment transaction; history and the indexer start at its block |
-| `VITE_FORWARDER_ADDRESS_ARC_TESTNET`, `VITE_FORWARDER_ADDRESS_ARC_MAINNET` | empty | `ArcForwarder` the order contract trusts (gasless) |
+| `VITE_ORDERS_ADDRESS_ARC_MAINNET` | empty | Order contract. The keeper and indexer also read `..._ARC`; the `_ARC_MAINNET` name wins |
+| `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET` | empty | Deployment transaction; history and the indexer start at its block |
+| `VITE_FORWARDER_ADDRESS_ARC_MAINNET` | empty | `ArcForwarder` the order contract trusts (gasless) |
 | `VITE_BRIDGE_RECEIVER_ADDRESS_*`, `VITE_BRIDGE_RECEIVER_DEPLOY_TX_*` | empty | `ArcBridgeReceiver` per network. Unset: direct deposits, no fee |
-| `VITE_RPC_URL_ARC_TESTNET`, `VITE_RPC_URL_ARC` | empty | Browser RPC, one URL or a comma list. Unset uses the public endpoint, which rate-limits |
+| `VITE_RPC_URL_ARC` | empty | Browser RPC, one URL or a comma list. Unset uses the public endpoint, which rate-limits |
 | `VITE_RPC_PROXY` | on | `false` skips the API's read-only RPC proxy and goes to the providers |
 | `VITE_SWAP_TARGETS_ARC` | empty | Extra reviewed routers the browser may swap through on mainnet |
-| `VITE_CIRCLE_CLIENT_KEY`, `VITE_CIRCLE_CLIENT_URL`, `VITE_CIRCLE_SPONSOR_GAS` | empty | Circle passkey wallet. Off without the key. Sponsoring is on for testnet by default and needs a Gas Station policy on mainnet. See [api-keys.md](api-keys.md) |
+| `VITE_CIRCLE_CLIENT_KEY`, `VITE_CIRCLE_CLIENT_URL`, `VITE_CIRCLE_SPONSOR_GAS` | empty | Circle passkey wallet. Off without the key. Sponsored gas needs a Gas Station policy and `VITE_CIRCLE_SPONSOR_GAS=true`. See [api-keys.md](api-keys.md) |
 | `VITE_WALLETCONNECT_PROJECT_ID` | empty | Adds WalletConnect to the connect dialog |
 | `CSP_CONNECT_MODE`, `CSP_CONNECT_EXTRA` | `off`, empty | Strict `connect-src` for the browser: `off`, `report` or `enforce`, plus extra origins (see "Security headers"). Not `VITE_`: it is read by the nginx start script, not the app |
 | `VITE_SOCIAL_X`, `VITE_SOCIAL_DISCORD`, `VITE_SOCIAL_TELEGRAM`, `VITE_SOCIAL_GITHUB`, `VITE_DOCS_URL`, `VITE_SUPPORT_URL`, `VITE_TERMS_URL`, `VITE_PRIVACY_URL` | empty | Footer links (https only). A link shows only when set |
@@ -122,7 +121,6 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | --- | --- | --- |
 | `ROLE` | `all` | `all` (one process with keeper and indexer for one network) or `api` |
 | `API_PORT` | `3001` | Listen port |
-| `API_NETWORKS` | `arc-testnet,arc` | Networks the API answers for |
 | `ADMIN_TOKEN` | none (Compose: required) | Bearer token for `/metrics`, detailed `/health` and admin routes. Unset means loopback-only. 24+ characters |
 | `PLATFORM_ADMIN_ADDRESSES` | none | Wallets that may sign in to `/admin`. Invalid entries are ignored and logged. Not the contract owner |
 | `SECRETS_ENCRYPTION_KEY` | none | 16+ characters. Turns on saving API keys from the admin page, AES-256-GCM in `DATA_DIR/secrets.json`. Losing it means entering the keys again |
@@ -132,15 +130,17 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `RATE_LIMIT_SCALE` | `1` | Multiplier for per-client rate limits ([backend-api.md](backend-api.md)) |
 | `HTTP_IDLE_TIMEOUT_S` | `90` | Idle connection timeout. Bun defaults to 10, which cuts off streamed model answers. nginx waits 75 s on `/api` |
 | `MAX_REQUEST_BODY_BYTES` | `4194304` | Largest request body (between 64 KB and 32 MB). A voice clip is the largest real one |
-| `GATEWAY_PROVIDERS` | `0x,kyber,test-router,test-router-b` | Quote providers. `0x` needs `ZEROEX_API_KEY`; `kyber` is keyless; `test-router*` answer on testnet only |
-| `ZEROEX_API_KEY` | none | Adds 0x on mainnet. 0x does not support testnet |
+| `GATEWAY_PROVIDERS` | `0x,kyber` | Quote providers. `0x` needs `ZEROEX_API_KEY`; `kyber` is keyless |
+| `ZEROEX_API_KEY` | none | Adds 0x quotes |
 | `GATEWAY_TIMEOUT_MS`, `GATEWAY_BREAKER_THRESHOLD`, `GATEWAY_BREAKER_COOLDOWN_MS` | `4000`, `3`, `30000` | Per-provider time limit; failures that open a breaker and how long it stays open |
 | `GATEWAY_SIMULATE` | on | `false` skips the `eth_call` check of firm quotes |
 | `UPSTREAM_BUDGET_PER_MIN` | `600` | Requests this process sends to each quote provider per minute |
 | `PRICE_CACHE_TTL_MS` | `4000` | Identical `/price` requests share one upstream call |
 | `KYBER_CLIENT_ID`, `KYBER_ROUTER_ALLOWLIST` | `arc-terminal`, KyberSwap router `0x6131B5fae19EA4f9D964eAc0408E4408b66337b5` | Client id header; routers accepted from KyberSwap |
 | `PLATFORM_FEE_BPS`, `PLATFORM_FEE_RECIPIENT` | `0`, none | Swap fee (max 100 = 1%) and where the aggregator pays it. An invalid pair turns the fee off and logs a warning |
-| `GECKO_CALLS_PER_MIN` | `24` | GeckoTerminal budget shared by Markets, sparklines and the Trade chart (the chart reserves 8). The free tier allows about 30. DexScreener and GeckoTerminal need no key |
+| `GECKO_CALLS_PER_MIN` | `5` | GeckoTerminal calls a minute, shared by Markets, sparklines and the Trade chart (the chart keeps part of it). GeckoTerminal allows about 5 without a key, so higher values are capped at 5. DexScreener and GeckoTerminal need no key |
+| `COINGECKO_API_KEY` | none | Optional free CoinGecko Demo key. Candle requests use it when the keyless budget is spent, so charts wait less. Server side only |
+| `COINGECKO_CALLS_PER_DAY` | `320` | Daily cap on that key (the Demo plan has 10,000 a month); background requests use at most half |
 | `HISTORY_CACHE_MS`, `PNL_CACHE_MS` | `5000`, `10000` | Shared caches of the trade log and profit-and-loss summary |
 | `USER_SESSION_TTL_HOURS` | `168` | Agent wallet sign-in lifetime |
 | `ALERT_WEBHOOK_URL` | none | Receives `{"text": "..."}` for alerts (deduplicated, secrets redacted). See Alerts below |
@@ -171,7 +171,7 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `RELAYER_PRIVATE_KEY_ARC_TESTNET`, `RELAYER_PRIVATE_KEY_ARC` | none | One wallet per network, separate from the keeper and the owner, holding only gas money. `RELAYER_PRIVATE_KEY_FILE_<suffix>` reads it from a file |
+| `RELAYER_PRIVATE_KEY_ARC` | none | Its own wallet, separate from the keeper and the owner, holding only gas money. `RELAYER_PRIVATE_KEY_FILE_<suffix>` reads it from a file |
 | `RELAY_ENABLED` | on | `false` turns gasless off everywhere |
 | `RELAY_DAILY_TX`, `RELAY_PER_WALLET_HOURLY` | `500`, `30` | Relayed transactions per network per UTC day, requests per trader per hour |
 | `RELAY_PER_IP_DAILY` | a tenth of `RELAY_DAILY_TX`, at least 5 | Relayed transactions per client network (an IPv4 address or an IPv6 /64) per UTC day: the day's limit cannot be used up from one place. Needs a right `TRUSTED_PROXY_HOPS` behind a proxy |
@@ -183,15 +183,14 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `KEEPER_ENABLED` | off (Compose: `true`) | Must be `true` for the keeper to start |
-| `KEEPER_NETWORK`, `INDEXER_NETWORK` | `arc-testnet` | `arc-testnet` or `arc`. Compose sets them per service |
-| `KEEPER_PRIVATE_KEY_ARC_TESTNET`, `KEEPER_PRIVATE_KEY_ARC` | none | One funded wallet per network. Never the owner key, never the same key on both. Each keeper service receives only its own. `KEEPER_PRIVATE_KEY` is a testnet-only fallback. A pasted key without `0x` is accepted. `KEEPER_PRIVATE_KEY_FILE`, `..._FILE_ARC`, `..._FILE_ARC_TESTNET` read from a file |
-| `KEEPER_WS_URL_ARC_TESTNET`, `KEEPER_WS_URL_ARC` | none | WebSocket RPC; new orders and DCA plans end the idle sleep early. Polling stays as the fallback |
+| `KEEPER_PRIVATE_KEY_ARC` | none | The keeper wallet, funded with USDC for gas. Never the owner key. Compose gives it to the keeper service only. A pasted key without `0x` is accepted. `KEEPER_PRIVATE_KEY_FILE_ARC` reads it from a file |
+| `KEEPER_WS_URL_ARC` | none | WebSocket RPC; new orders and DCA plans end the idle sleep early. Polling stays as the fallback |
 | `KEEPER_INTERVAL_MS` | `15000` (Compose: `5000`) | Poll interval, 500 to 3,600,000 |
 | `KEEPER_MIN_TICK_MS` | `1000` | Minimum gap between ticks |
 | `KEEPER_MAX_ACTIONS_PER_TICK` | `25` | Cap on transactions sent per tick |
 | `KEEPER_QUOTE_CONCURRENCY` | `4` | Parallel quote requests |
 | `KEEPER_USE_BATCH`, `KEEPER_BATCH_MAX` | on, `10` | `executeMany` batching (2 to 50 per transaction); `false` sends one by one |
-| `KEEPER_REQUIRE_PROFIT` | `true` on mainnet, `false` on testnet | Skip executions whose expected keeper fee does not cover gas. Empty means the default |
+| `KEEPER_REQUIRE_PROFIT` | `true` | Skip executions whose expected keeper fee does not cover gas. Empty means the default |
 | `KEEPER_PROFIT_MARGIN_BPS`, `KEEPER_MIN_FEE_USDC_MICRO` | `0`, `0` | Extra margin over break-even; absolute minimum fee in millionths of a USDC |
 | `KEEPER_MIN_GAS_PRICE_GWEI` | `20` | Fee floor |
 | `KEEPER_PREFILTER`, `KEEPER_PREFILTER_BAND_BPS`, `KEEPER_FULL_SCAN_MS` | on, `50`, `300000` | Read only the orders near their trigger and the plans that are due (see "What the keeper reads" under Scaling); `KEEPER_PREFILTER=false` reads every open order every tick. The band is 0 to 5,000 bps; the full pass is 10 s to 1 h |
@@ -205,7 +204,6 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `KEEPER_STATE_SNAPSHOT` | on when `REDIS_URL` is set | `false` stops the keeper saving and loading its open set, so every start reads every id from 1 |
 | `KEEPER_STATE_SAVE_MS` | `30000` | How often the saved copy is written (5,000 to 3,600,000). An unchanged copy is rewritten every 6 hours |
 | `KEEPER_HISTORY_CHECK_PER_TICK` | `2` | After a restore: multicalls of 100 ids per tick that re-read the whole history (0 to 50, `0` turns it off) |
-| `KEEPER_REFRESH_TEST_FEEDS` | on for testnet | `false` stops the keeper re-stamping stale test feeds |
 | `KEEPER_REPLICAS`, `INDEXER_REPLICAS` | `1` | Compose only. `2` gives a hot standby; one leads through the Redis lock |
 | `WORKER_HEALTH_PORT` | `3002` | Port of the worker's `/healthz` |
 | `WORKER_STALL_MS`, `WORKER_START_RETRY_MS` | `180000`, `15000` | Keeper: no tick finished, or one tick running, for this long ends the process (Docker restarts it). Indexer: no pass finished and no batch stored for this long. The minimum is 60 s. First retry pause for work that has not started |
@@ -213,20 +211,19 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `INDEXER_INTERVAL_MS` | `5000` (Compose: `10000`) | Poll interval, at least 500 |
 | `INDEXER_START_BLOCK` | deployment block | First block to scan when there is no cursor |
 | `INDEXER_RESCAN_BLOCKS` | `120` | Blocks before the cursor that every pass reads again (0 to 10,000, `0` is off). Covers an RPC node that answered from behind the head. See [indexer.md](indexer.md) |
-| `TESTNET_DEPLOYER_PRIVATE_KEY` | none | Throwaway Arc Testnet key for the harness scripts (`server/testnet/*`). Never a key that held real funds |
 
 ### RPC selection
 
 Backend, in order, per chain:
 
-0. `RPC_PRIMARY_URL_Arc_Testnet`, `RPC_PRIMARY_URL_Arc` (optional): one paid endpoint, tried first by every process, with the next entry as its fallback ([rpc-scaling.md](rpc-scaling.md#adding-alchemy-or-another-paid-endpoint-after-deployment)).
-1. `RPC_URL_Arc_Testnet`, `RPC_URL_Arc`: your provider URL, or several separated by commas. Several form a pool (`server/rpc-pool.ts`): a refused request goes to the next endpoint, the refused one rests with doubling cooldowns, each role starts at a different endpoint, identical reads are merged and "already known" after a failover counts as sent. Recommended for any deployed worker.
+0. `RPC_PRIMARY_URL_Arc` (optional): one paid endpoint, tried first by every process, with the next entry as its fallback ([rpc-scaling.md](rpc-scaling.md#adding-alchemy-or-another-paid-endpoint-after-deployment)).
+1. `RPC_URL_Arc`: your provider URL, or several separated by commas. Several form a pool (`server/rpc-pool.ts`): a refused request goes to the next endpoint, the refused one rests with doubling cooldowns, each role starts at a different endpoint, identical reads are merged and "already known" after a failover counts as sent. Recommended for any deployed worker.
 2. The provisioned proxy (`RPC_PROXY_BASE_URL`, `RPC_PROXY_TOKEN`, `RPC_PROXY_CHAINS`) when present. It exists only inside Arc Studio.
 3. The public Arc RPC from the chain facts in `src/onchain-facts.ts`.
 
-The bridge's other chains (Ethereum, Base, ...) are read once per followed deposit, to check that the burn exists (`server/bridge-source.ts`, M3-5). They use the chain's public RPC unless `CCTP_RPC_URL_<ROUTE>` is set (`CCTP_RPC_URL_ETHEREUM_SEPOLIA`, `_BASE_SEPOLIA`, `_ARBITRUM_SEPOLIA`, `_OP_SEPOLIA`, `_ETHEREUM`, `_BASE`, `_ARBITRUM`, `_OPTIMISM`, `_POLYGON`); one URL each, not a pool. A source chain that cannot be asked only delays following a deposit (the browser still finishes it).
+The bridge's other chains (Ethereum, Base, ...) are read once per followed deposit, to check that the burn exists (`server/bridge-source.ts`, M3-5). They use the chain's public RPC unless `CCTP_RPC_URL_<ROUTE>` is set (`CCTP_RPC_URL_ETHEREUM`, `_BASE`, `_ARBITRUM`, `_OPTIMISM`, `_POLYGON`); one URL each, not a pool. A source chain that cannot be asked only delays following a deposit (the browser still finishes it).
 
-Browser: the API's read-only proxy (`POST /api/rpc/<network>`, shared cached answers) first, then `VITE_RPC_URL_ARC_TESTNET` or `VITE_RPC_URL_ARC`, then the public endpoint. Provider URLs can embed an API key: keep them out of `VITE_` variables and out of git. Arc lists four public endpoints per network (Circle, Blockdaemon, dRPC, QuickNode); the plan and limits are in [rpc-scaling.md](rpc-scaling.md). Public endpoint rate limits are not documented by this project: measure before relying on them.
+Browser: the API's read-only proxy (`POST /api/rpc/<network>`, shared cached answers) first, then `VITE_RPC_URL_ARC`, then the public endpoint. Provider URLs can embed an API key: keep them out of `VITE_` variables and out of git. Arc lists four public endpoints (Circle, Blockdaemon, dRPC, QuickNode); the plan and limits are in [rpc-scaling.md](rpc-scaling.md). Public endpoint rate limits are not documented by this project: measure before relying on them.
 
 ### Frontend defaults stored in the browser
 
@@ -238,13 +235,13 @@ Settings are saved under `lumarc-settings-v2` (the old prefix is kept on purpose
 | --- | --- | --- |
 | API up | `curl https://<domain>/api/health` | `"ok": true`. The public view hides the keeper address, balances and raw errors |
 | Detail and load | `curl -H "Authorization: Bearer $ADMIN_TOKEN" https://<domain>/api/metrics` (add `?format=prometheus` for Prometheus text) | `keeper.lastTickMs` well below the interval; `rateLimited` near 0; cache hits dominate |
-| Worker | `docker compose exec keeper-testnet bun -e "fetch('http://127.0.0.1:3002/healthz').then(r=>r.text()).then(console.log)"` | `running: true`, `leader: true` and a recent `lastTick` |
+| Worker | `docker compose exec keeper-mainnet bun -e "fetch('http://127.0.0.1:3002/healthz').then(r=>r.text()).then(console.log)"` | `running: true`, `leader: true` and a recent `lastTick` |
 | Everything | Admin System tab and Overview problem list | No red items; the self-test passes |
 
 Reading a worker's `/healthz`:
 
 - `"leader": false`: a standby, normal with two replicas.
-- `"degraded": "<reason>"`: the leader cannot run because of a missing key, a missing contract address or `KEEPER_ENABLED` not `true`. A restart would not help, so the container stays up and retries by itself (15 s, doubling to 5 min, with jitter). Fix the variable and run `docker compose up -d keeper-testnet`.
+- `"degraded": "<reason>"`: the leader cannot run because of a missing key, a missing contract address or `KEEPER_ENABLED` not `true`. A restart would not help, so the container stays up and retries by itself (15 s, doubling to 5 min, with jitter). Fix the variable and run `docker compose up -d keeper-mainnet`.
 - HTTP 503 with `"stalled"`: a keeper whose tick has not finished for `WORKER_STALL_MS`, or an indexer that has neither finished a pass nor stored a batch for that long (a long catch-up is fine: every batch counts as movement, and so does a pass that fails, because that one alerts). The count starts when the work started, so a standby that was just elected, a resume or a restart is not judged by an old tick. The worker ends itself after three looks 20 s apart, and Docker starts a new one.
 - A `/healthz` that does not answer at all, with Redis configured: Redis is frozen (the check waits `REDIS_COMMAND_TIMEOUT_MS`, then says 503 "redis does not answer").
 - `"attention": [...]`: orders or DCA plans that keep failing (stale oracle, slippage, balance). They back off alone, appear as Attention needed in the admin System tab, and every other item keeps being served.
@@ -261,8 +258,8 @@ Two senders:
 | Alert key | Fires when | Holds for | Do |
 | --- | --- | --- | --- |
 | `worker:keeper@<net>:missing`, `worker:indexer@<net>:missing` | The network has an order contract, the worker is not paused and there is no heartbeat (the container is stopped, crashed or cannot reach Redis) | 40 s | Start the container, read its logs. Alert arrives about 1 to 1.5 minutes after it stops |
-| `worker:<kind>@<net>:stuck` | The leader reports but cannot work: missing key, missing contract address or work switched off. The message carries the worker's own reason | 40 s | Fix the variable, `docker compose up -d keeper-testnet` |
-| `worker:<kind>@<net>:restarts` | The leader's process start time changed 3 times in 15 minutes (a crash loop, or the stall check ending the process) | at once | Read the logs of the worker container (`docker compose logs keeper-testnet`) |
+| `worker:<kind>@<net>:stuck` | The leader reports but cannot work: missing key, missing contract address or work switched off. The message carries the worker's own reason | 40 s | Fix the variable, `docker compose up -d keeper-mainnet` |
+| `worker:<kind>@<net>:restarts` | The leader's process start time changed 3 times in 15 minutes (a crash loop, or the stall check ending the process) | at once | Read the logs of the worker container (`docker compose logs keeper-mainnet`) |
 | `lag:<net>` | The indexer is more than `WATCHDOG_LAG_BLOCKS` (200) blocks behind | 2 min | Check the RPC endpoints and the database |
 | `attention:<net>` | At least `WATCHDOG_ATTENTION_MIN` (5) orders or DCA plans keep failing | 5 min | Open Admin, Workers: stale oracle, slippage, balance, no route |
 | `relayer-gas:<net>` | The relayer wallet holds less than `RELAYER_MIN_BALANCE_USDC` (1). Gasless orders and bridge mints stop at 0.05 | at once | Fund the relayer address |
@@ -311,7 +308,7 @@ Tick algorithm:
 5. Act, up to `KEEPER_MAX_ACTIONS_PER_TICK`: maintenance first, then quotes from the gateway with bounded concurrency, take the best-ranked quote whose target the owner allowlisted, simulate by gas estimation, apply the profit gate, send with explicit nonces from the pending count and confirm in parallel (a transaction that is not mined in time is sent again once with a higher fee, `KEEPER_REPLACE_BUMP_PERCENT`). When two or more executions are ready it sends one `executeMany` (v2 and later contracts) and counts which events actually appeared.
 6. Items that fail simulation, lack a route or revert back off per item (`KEEPER_BACKOFF_BASE_MS` to `KEEPER_BACKOFF_MAX_MS`) so they cannot starve healthy ones.
 
-The keeper reads state from the contract, not from event logs. With no saved state a start rebuilds its working set from the chain by reading every id from 1; with Redis it continues from a saved copy (next section). Order claims (Redis) stop two keepers sending the same fill. Its fee accounting follows contract v3: the flat fee is paid from the USDC output of a sell and from the USDC spend of a buy or DCA purchase, and the keeper quotes the swap after the platform fee. On testnet it also re-stamps stale test feeds every ten minutes. Keys can be mounted as files; KMS or HSM signing is not built.
+The keeper reads state from the contract, not from event logs. With no saved state a start rebuilds its working set from the chain by reading every id from 1; with Redis it continues from a saved copy (next section). Order claims (Redis) stop two keepers sending the same fill. Its fee accounting follows contract v3: the flat fee is paid from the USDC output of a sell and from the USDC spend of a buy or DCA purchase, and the keeper quotes the swap after the platform fee. Keys can be mounted as files; KMS or HSM signing is not built.
 
 Failure handling:
 
@@ -397,7 +394,7 @@ Capacity limits that remain: the keeper reads every order near its trigger each 
 | Rotate a quote or model API key | Save it in the admin API keys tab (needs `SECRETS_ENCRYPTION_KEY`) or set the env var and restart `api` |
 | Restart, pause or resume a worker | Admin, System, Restart, Pause or Resume; it goes through Redis and the worker acts within seconds (a resumed leader starts its work again by itself) |
 | Pause trading | Admin, Contract, Pause trading (owner wallet). Cancel and refund keep working |
-| Logs | `docker compose logs -f --tail 100 keeper-testnet api`, or Coolify logs. Secrets are redacted in log lines and alerts |
+| Logs | `docker compose logs -f --tail 100 keeper-mainnet api`, or Coolify logs. Secrets are redacted in log lines and alerts |
 | Backups | `pg-data` (history; rebuildable from the chain, slowly), `api-data` (`secrets.json`, `agent-llm.json`, `admin-settings.json`, `user-sessions.json`) and a copy of `SECRETS_ENCRYPTION_KEY` and `ADMIN_TOKEN` in a password manager. Redis holds only short-lived keys |
 | Change the database schema | The schema is a list of numbered steps in `server/indexer/db.ts` (`MIGRATIONS`). Add a step at the end with the next number and never edit one that has shipped; each step runs once, the highest one that ran is stored in `meta` (`schema_version`), and on Postgres all steps of a start share one transaction and an advisory lock, so containers starting together wait for each other and a failing step undoes the ones before it. A build that finds a newer version than its own leaves the database alone (a rolling deploy or a rollback keeps working, because steps only add). `bun scripts/migrate-db.ts --check` prints the version a database is at; without `--check` it runs the missing steps and times them. Step 8 (block numbers and times to 64-bit on Postgres) rewrites two tables under a lock: it took 33 s on 1 million events and 200,000 swaps, during which the indexer cannot write and reads of those tables wait. On a large database run the script once at a quiet moment before updating the containers. Across step 8 on Postgres do not run old and new `api` replicas side by side (an old one reads the widened columns as text), and do not roll back across it |
 | New contract version | The contracts are not upgradeable. Deploy the new one, point `VITE_ORDERS_ADDRESS_*` at it, and pause the old one so users cancel or let their orders fill. Keep the old address in history until users have exited |
@@ -424,7 +421,7 @@ Mainnet steps (owner wallet, contract deploy, timelocked config, env, verificati
 | Pull fails with `denied` or `unauthorized` | The GHCR packages are private | Make both packages public or `docker login ghcr.io` with `read:packages` |
 | App loads, "Quote service offline" | `api` unhealthy or `/api` not proxied | Check `api` logs and `/api/health` |
 | Everyone gets 429 | `TRUSTED_PROXY_HOPS=0` behind a proxy, so all users share one address | Set it to the number of proxies (2 on Coolify) |
-| Orders never fill | Keeper off, out of gas, unprofitable, or trigger not met | Admin System tab; fund the keeper; read the order's status text. Testnet: move the test price |
+| Orders never fill | Keeper off, out of gas, unprofitable, or trigger not met | Admin System tab; fund the keeper; read the order's status text. |
 | Keeper log says `no saved state used` and a start takes minutes on a busy contract | Redis is unreachable, the copy expired or was wiped, or it belongs to another contract or shard | Check Redis; the keeper reads the whole history once and then saves a new copy. Nothing is lost |
 | Keeper log says `were missing from the saved state` | The saved copy lacked open items (a bug, or the key was edited) | The keeper already serves them. Report it with the log line; delete the `keeper-state:*` key to start clean |
 | Gasless says "This network has used its share of gasless transactions today" | One client network (address) used `RELAY_PER_IP_DAILY` sent transactions today, or `TRUSTED_PROXY_HOPS` is too low and every visitor shares one address | Raise `RELAY_PER_IP_DAILY`, or fix `TRUSTED_PROXY_HOPS`. The trader's app already falls back to a normal wallet transaction |

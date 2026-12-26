@@ -7,9 +7,8 @@ The contract prices every pair from Chainlink Data Feed proxies it reads itself.
 | Network | Chainlink Data Feeds |
 | --- | --- |
 | Arc mainnet (5042) | Yes, about 30 feeds including USDC/USD, EURC/USD, BTC/USD, ETH/USD, many FX pairs |
-| Arc Testnet (5042002) | Not deployed |
 
-So on testnet the contract cannot price anything and the UI disables oracle-based orders with an explanation. Feed addresses are not hardcoded in the contract; the owner configures them. For the current list use Chainlink's Reference Data Directory and confirm each feed onchain (`description()`, `decimals()`) before queuing it.
+A token with no feed on the contract cannot be priced, and the UI disables oracle-based orders for it with an explanation. Feed addresses are not hardcoded in the contract; the owner configures them. For the current list use Chainlink's Reference Data Directory and confirm each feed onchain (`description()`, `decimals()`) before queuing it.
 
 ## How a price is built
 

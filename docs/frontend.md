@@ -6,7 +6,7 @@ React 18, Vite, TypeScript, Tailwind, wagmi v2 (injected and WalletConnect conne
 
 | Page | Component | Contents |
 | --- | --- | --- |
-| Trade | `Terminal` | Network banner, then two columns: on the left the market header (token selector, price, 24h change, volume, liquidity), chart and order tabs; on the right the trade panel (order types grouped as Market, Entry, Exit, Recurring) and the account box. Collapsible testnet tools on testnet only |
+| Trade | `Terminal` | Network banner, then two columns: on the left the market header (token selector, price, 24h change, volume, liquidity), chart and order tabs; on the right the trade panel (order types grouped as Market, Entry, Exit, Recurring) and the account box. |
 | Dashboard | `Dashboard` | Account value, available and escrowed USDC, realized and unrealized PnL, balances (zero balances of untradable tokens hidden), every order, plan, fill and position, DCA performance |
 | Home | `Landing` | The landing page, written to answer a visitor's questions in order: a hero where the real command parser reads a prompt at a live price beside a real chart, who it is for, trust (contract links, networks, token count read live, "no audit yet"), the problems in the trader's words, what you get (AI agent trading, advanced trading, dashboard), six steps from wallet to fill, what it costs (fee read live from the backend), an FAQ, and a closing call. Nothing on it is invented. A connected wallet skips this page and lands on Trade |
 | Agent | `AgentStation` | Command-driven trading with readback and one-time permission. See [agent-station.md](agent-station.md) |
@@ -20,7 +20,7 @@ The layout follows the exchange-terminal pattern: a price header, chart and orde
 
 Pages have clean addresses (`/trade`, `/agent`, `/docs/orders`), so any page can be linked and the back button works. `src/lib/route.ts` holds the list of pages and their paths (`PAGE_SLUG`), `navigate()`, and `installRouter()`, which makes a plain click on one of our own links a client-side move (files such as `/brand/tactora-brand-kit.zip`, other sites and `#fragment` links load as usual) and rewrites an old `/#/markets` address once. The API reference is `/api-reference`, not `/api`, because `/api/` is the backend proxy (`deploy/nginx.conf`, the Vite proxy); nginx serves `index.html` for every other unknown path, so a refresh on any address works. Page changes fade; landing sections reveal as they scroll into view. On phones a fixed bottom tab bar (`BottomNav`) carries Home (Dashboard once a wallet is connected), Markets, Trade, Agent and More; the current page is a named pill and the More sheet holds Bridge, Settings, the information pages and the theme. The price tape on Trade and Markets shows from lg up only. Motion obeys Settings and the system "reduce motion" request (`html[data-motion]`), and "off" removes every animation and transition.
 
-Navigation, network selector (Testnet / Mainnet), wallet button, USDC balance, theme toggle and settings live in `Header`; `Footer` shows live status (backend, network, keeper), links, socials and the risk notice. A page that crashes shows a recovery card with a reload button (`ErrorBoundary`) instead of a blank screen. Social links appear only when their `VITE_SOCIAL_*` variable is set (GitHub defaults to this repository); Terms and Privacy open a plain-language placeholder until `VITE_TERMS_URL` / `VITE_PRIVACY_URL` point at real documents.
+Navigation, the network mark (Arc Mainnet), wallet button, USDC balance, theme toggle and settings live in `Header`; `Footer` shows live status (backend, network, keeper), links, socials and the risk notice. A page that crashes shows a recovery card with a reload button (`ErrorBoundary`) instead of a blank screen. Social links appear only when their `VITE_SOCIAL_*` variable is set (GitHub defaults to this repository); Terms and Privacy open a plain-language placeholder until `VITE_TERMS_URL` / `VITE_PRIVACY_URL` point at real documents.
 
 ### Settings
 
@@ -28,7 +28,7 @@ Every setting applies the moment it changes and is remembered in this browser (`
 
 | Tab | Settings |
 | --- | --- |
-| General | Page the app opens on (Home, Trade, Dashboard), network, the testnet note |
+| General | Page the app opens on (Home, Trade, Dashboard) |
 | Look | Theme (dark, light, follow system), accent colour (soft lavender, peach, rose, sky, butter), interface size, table density, motion (full, reduced, off) |
 | Display | 12 or 24 hour time, local time or UTC, hide balances (blurs amounts) |
 | Trading | Max slippage, order expiry, which order type the form opens on |
@@ -41,7 +41,7 @@ Every setting applies the moment it changes and is remembered in this browser (`
 
 On phones Settings is a list screen; choosing a row opens it with a back button.
 
-On phones the Trade page shows one pane at a time (Order, Chart, Orders, Account) under the pair header; from the `lg` breakpoint everything is visible and the trade panel is a right-hand column. The Agent page works the same way (Chat, Permission, Commands). A network with no tokens or contract (mainnet until it is configured) shows a single "Trading is not enabled" card instead of disabled panels. Only tokens with an oracle feed are offered for trading (`tradableBases`): on testnet that is tBTC, tETH and tSOL; EURC, cirBTC and WETH only appear in the portfolio when held.
+On phones the Trade page shows one pane at a time (Order, Chart, Orders, Account) under the pair header; from the `lg` breakpoint everything is visible and the trade panel is a right-hand column. The Agent page works the same way (Chat, Permission, Commands). A setup with no tokens or contract (until it is configured) shows a single "Trading is not enabled" card instead of disabled panels. Only tokens with an oracle feed are offered for trading (`tradableBases`): the other tokens can still be swapped at market price.
 
 Token picker: on mainnet it lists every token the aggregator can route (about 60, loaded from `/api/tokens`, searchable by name, symbol or pasted address, with the contract address shown), so market swaps work for all of them. Each row says whether the token has a price feed for orders. Price, 24h change, volume, liquidity and candles for these tokens come from free DexScreener and GeckoTerminal data via the backend (`/market/token`, `/market/candles`, no keys); about two thirds of the list have a liquid pool. A token with no pool shows the aggregator's price for a 10 USDC trade and a "no chart data" note, never a made-up chart. Orders and DCA also need an oracle feed on the contract and say so when a token has none.
 

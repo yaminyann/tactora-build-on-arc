@@ -301,7 +301,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
   const seen = useRef(0)
   const messages = chat.messages
 
-  const sample = tokens[0]?.symbol ?? 'tBTC'
+  const sample = tokens[0]?.symbol ?? 'cirBTC'
   // The prompt examples talk about ETH when the list has it, and about the first listed token otherwise.
   const example = tokens.find((t) => /^[wt]?eth$/i.test(t.symbol))?.symbol ?? sample
 
@@ -754,7 +754,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
         if (!intent && modelOn) {
           setThinking(true)
           try {
-            const out = await askAgentModelStream(shown, marketTokens.map((t) => t.symbol), chatCtx.quote, network.isTestnet ? 'arc-testnet' : 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token(), account: buildAccountSnapshot(shareAccount, chatCtx.connected && !chatCtx.unread, chatCtx, openOrderCount, lastCommand.current) }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)))
+            const out = await askAgentModelStream(shown, marketTokens.map((t) => t.symbol), chatCtx.quote, 'arc', { language: lang, history: chat.context().slice(0, -1), token: chat.token(), account: buildAccountSnapshot(shareAccount, chatCtx.connected && !chatCtx.unread, chatCtx, openOrderCount, lastCommand.current) }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)))
             const p = out.command ? parseCommand(out.command) : null
             const chips: Chip[] = out.suggestions.length ? out.suggestions : chipsAfter('idle', lang)
             if (p?.ok && out.command) {
@@ -807,7 +807,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
       }
       await startAction(source, intent, lang, false, fx.format)
     },
-    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, marketTokens, modelOn, shareAccount, openOrderCount, network.isTestnet, answerReadOnly, showAnswer, startAction, drawer, controlStrategy, nlCtx, offerStrategy],
+    [thinking, push, confirmLatest, cancelLatest, say, chat, chatCtx, symbols, marketTokens, modelOn, shareAccount, openOrderCount, answerReadOnly, showAnswer, startAction, drawer, controlStrategy, nlCtx, offerStrategy],
   )
 
   // The microphone. The clip becomes text, and the text goes through submit() exactly like typing: same parser, same card, same buttons.

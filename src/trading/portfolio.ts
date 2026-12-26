@@ -61,7 +61,7 @@ export function computePositions(orders: OrderView[], dcas: DcaView[], dec: Deci
   for (const p of map.values()) {
     const bd = dec.base(p.base)
     if (bd === undefined) continue
-    // A sell can exceed what was bought through the contract (tokens from a faucet, a wallet swap or
+    // A sell can exceed what was bought through the contract (tokens from an airdrop, a wallet swap or
     // another device). Only the part with a known cost basis counts: the quantity never goes negative
     // and the rest of the proceeds are left out of realized PnL instead of being booked as pure gain.
     p.quantity = p.bought > p.sold ? p.bought - p.sold : 0n

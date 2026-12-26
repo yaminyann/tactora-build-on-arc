@@ -8,11 +8,7 @@ services:
       context: .
       target: api
     pull_policy: build
-  keeper-testnet:
-    pull_policy: never
   keeper-mainnet:
-    pull_policy: never
-  indexer-testnet:
     pull_policy: never
   indexer-mainnet:
     pull_policy: never

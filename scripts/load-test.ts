@@ -3,7 +3,7 @@
  * way a busy terminal does, so the numbers show how well the shared price cache and request coalescing
  * absorb the load.
  *
- *   bun run scripts/load-test.ts --url http://localhost:3001 --chain 5042002 --requests 600 --wallets 60 --concurrency 30
+ *   bun run scripts/load-test.ts --url http://localhost:3001 --chain 5042 --requests 600 --wallets 60 --concurrency 30
  *
  * Start the backend with RATE_LIMIT_SCALE=100 (or higher) so the per-client limiter does not hide the
  * results: every simulated wallet comes from one IP. Reads only; it sends no transactions.
@@ -12,17 +12,13 @@ const args = new Map<string, string>()
 for (let i = 2; i < process.argv.length; i += 2) args.set(process.argv[i].replace(/^--/, ''), process.argv[i + 1] ?? '')
 
 const url = args.get('url') ?? 'http://localhost:3001'
-const chain = Number(args.get('chain') ?? 5042002)
+const chain = Number(args.get('chain') ?? 5042)
 const total = Number(args.get('requests') ?? 400)
 const wallets = Number(args.get('wallets') ?? 40)
 const concurrency = Number(args.get('concurrency') ?? 25)
 
 const USDC = '0x3600000000000000000000000000000000000000'
 const PAIRS: Record<number, { buy: string; amounts: string[] }[]> = {
-  5042002: [
-    { buy: '0x661bf226688f011115a84f5a1243ca6b467c8dfe', amounts: ['1000000', '5000000'] },
-    { buy: '0x4e15db0f6872c3c54df4ebf87528b582746e020b', amounts: ['1000000', '5000000'] },
-  ],
   5042: [{ buy: '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1', amounts: ['1000000', '10000000'] }],
 }
 const pairs = PAIRS[chain]

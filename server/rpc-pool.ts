@@ -237,7 +237,7 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
   }
 }
 
-/** A stable small number from a name, so "keeper@arc-testnet" and "indexer@arc-testnet" start at different endpoints. */
+/** A stable small number from a name, so "keeper@arc" and "indexer@arc" start at different endpoints. */
 export function spreadStart(name: string): number {
   let h = 0
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0
@@ -253,7 +253,7 @@ export function rpcPoolStats() {
 
 /** True when the URL is one the operator named as primary, so every process tries it first. */
 const isPrimary = (url: string | undefined, env: Record<string, string | undefined> = process.env): boolean =>
-  Boolean(url) && [env.RPC_PRIMARY_URL_Arc, env.RPC_PRIMARY_URL_Arc_Testnet].some((v) => v?.trim() === url)
+  Boolean(url) && env.RPC_PRIMARY_URL_Arc?.trim() === url
 
 /** A viem transport over a pool. One URL still works (it just has nothing to fail over to). */
 export function makePool(urls: readonly string[], name: string, opts: PoolOptions = {}): RpcPool {

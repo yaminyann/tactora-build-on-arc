@@ -50,10 +50,9 @@ import { SecretStore, isSecretName, validSecretValue } from './secrets'
 import { computeUserStats, pageUserList } from './platform-stats'
 import { erc20Abi, type Address, type Hex } from 'viem'
 import { getChain, getUsdc } from '../src/onchain-facts'
-import harness from '../src/trading/testnet-harness.json'
 import { publicClientFor } from './rpc'
 import { indexedChainIds, indexerDb, indexerProblem, indexerStatus, initIndexerReadonly, startIndexer, type IndexerHandle } from './indexer/runtime'
-import { NET_KEYS, NETS, netByChainId, ordersAddressFor, parseNetKey, scoped, type NetKey } from './networks'
+import { NET_KEYS, NETS, netByChainId, ordersAddressFor, scoped, type NetKey } from './networks'
 import { isPaused, pushCommand, readHeartbeat, redisConfigured, redisHealthy, redisLastError, releaseLock, renewLock, setPaused, sharedAllow, tryLock, type Component } from './redis'
 import { factsFrom, startWatchdog, type RelayerFacts } from './watchdog'
 import { openDb, type Db } from './indexer/db'
@@ -70,7 +69,7 @@ import { StatsFeed } from './platform-feed'
 import { isEntryPoint, recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
 import { createTokenList } from './gateway/tokens'
-import { DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
+import { ChartBusyError, DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
 import { activityFor, buildBoard, sparkFor, trendFor } from './market/board'
 import { parsePlatformFee } from './gateway/fee'
 import { budgetMessage, budgetShares, cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
@@ -152,7 +151,7 @@ function chatDb(): Promise<Db | null> {
   return chatDbPromise
 }
 
-const RPC_PATH = new RegExp('^/rpc/(arc|arc-testnet)$')
+const RPC_PATH = new RegExp('^/rpc/(arc)$')
 const rpcProxies = new Map<NetKey, RpcProxy>()
 /** One read-only RPC proxy per network, over its own endpoint pool (its own starting endpoint, so it does not queue behind the keeper). */
 function rpcProxyFor(net: NetKey): RpcProxy {
@@ -243,7 +242,12 @@ const statsCache = new Map<string, { at: number; body: unknown }>()
 const statsFeeds = new Map<string, StatsFeed>()
 
 const tokenList = createTokenList()
-const dexData = new DexData({ geckoPerMinute: Math.max(1, Math.floor(Number(process.env.GECKO_CALLS_PER_MIN ?? 24)) || 24) })
+const dexData = new DexData({
+  // Capped at 5: GeckoTerminal refuses more than about that without a key, so a higher setting would only collect 429 answers.
+  geckoPerMinute: Math.min(5, Math.max(1, Math.floor(Number(process.env.GECKO_CALLS_PER_MIN || 5)) || 5)),
+  coingeckoKey: process.env.COINGECKO_API_KEY,
+  coingeckoPerDay: Math.max(0, Math.floor(Number(process.env.COINGECKO_CALLS_PER_DAY || 320)) || 0),
+})
 const platform = parsePlatformFee()
 if (platform.problem) console.warn(`[api] ${platform.problem}`)
 if (platform.fee) console.log(`[api] platform fee ${platform.fee.bps} bps to ${platform.fee.recipient} on browser market swaps`)
@@ -268,14 +272,11 @@ let indexerHandle: IndexerHandle | null = null
 const localPaused: Record<Component, boolean> = { keeper: false, indexer: false }
 const lockOwner = `${process.env.HOSTNAME ?? 'local'}:${process.pid}`
 
-// Networks. A single process (ROLE=all) runs the keeper and the indexer for the one network in KEEPER_NETWORK and
-// INDEXER_NETWORK. With separate workers the API serves every network listed in API_NETWORKS (default: both) and reads
-// each one's worker through Redis, so testnet and mainnet are independent.
-const localNet = parseNetKey(process.env.INDEXER_NETWORK)
-const apiNets: NetKey[] = monolith
-  ? [localNet]
-  : NET_KEYS.filter((n) => parseList(process.env.API_NETWORKS ?? NET_KEYS.join(',')).includes(n))
-const defaultNet: NetKey = monolith ? localNet : apiNets.includes(parseNetKey(process.env.VITE_DEFAULT_NETWORK)) ? parseNetKey(process.env.VITE_DEFAULT_NETWORK) : (apiNets[0] ?? 'arc-testnet')
+// The one network this backend serves. A single process (ROLE=all) runs the keeper and the indexer for it; with separate
+// workers the API reads each worker's state through Redis.
+const localNet: NetKey = 'arc'
+const apiNets: NetKey[] = [localNet]
+const defaultNet: NetKey = localNet
 
 /**
  * The site and chain a wallet sign-in message names (EIP-4361, see siwe.ts), or the answer to send when the request is refused.
@@ -288,7 +289,7 @@ function signInContext(req: Request, chain: unknown, requireConfigured: boolean)
   return { ok: true, ctx: { ...site.ctx, chainId: netByChainId(asked) ? asked : NETS[defaultNet].chainId } }
 }
 
-/** The network a request is about: ?network=arc|arc-testnet or ?chainId=<id>; the default network when neither is given. */
+/** The network a request is about: ?network=arc or ?chainId=<id>; the default network when neither is given. */
 function netOf(url: URL, bodyChainId?: unknown): NetKey | null {
   const byName = url.searchParams.get('network')
   const raw = bodyChainId ?? url.searchParams.get('chainId')
@@ -302,7 +303,7 @@ const bridgeWatchers = new Map<NetKey, BridgeWatcher>()
 function bridgeWatcherFor(net: NetKey): BridgeWatcher {
   let w = bridgeWatchers.get(net)
   if (!w) {
-    const env: CctpEnv = net === 'arc' ? 'mainnet' : 'testnet'
+    const env: CctpEnv = 'mainnet'
     const relayer = relayers.get(net) ?? relayers.set(net, new Relayer(net)).get(net)!
     w = new BridgeWatcher({
       env,
@@ -343,11 +344,8 @@ async function startLocalIndexer() {
 }
 
 const NO_WORKER = 'No worker is reporting. Check that its container is running and that REDIS_URL, DATABASE_URL and the contract address are set.'
-const NOT_HERE = 'This single process runs only one network. Use separate workers (ROLE=api plus keeper and indexer workers) to run both.'
-
 async function keeperView(net: NetKey = defaultNet) {
   if (monolith) {
-    if (net !== localNet) return { ...keeperStatus(), running: false, enabled: false, lastError: NOT_HERE, leader: false, paused: false, worker: false, heartbeatAgeSec: null as number | null }
     return { ...keeperStatus(), leader: true, paused: localPaused.keeper, worker: false, heartbeatAgeSec: 0 }
   }
   const id = scoped('keeper', net)
@@ -361,7 +359,6 @@ async function indexerView(net: NetKey = defaultNet) {
   const chainId = NETS[net].chainId
   const contract = ordersAddressFor(net) ?? null
   if (monolith) {
-    if (net !== localNet) return { ...indexerStatus(), running: false, chainId, contract, lastError: NOT_HERE, leader: false, paused: false, worker: false, heartbeatAgeSec: null as number | null }
     return { ...indexerStatus(), leader: true, paused: localPaused.indexer, worker: false, heartbeatAgeSec: 0 }
   }
   const id = scoped('indexer', net)
@@ -415,7 +412,6 @@ async function controlComponent(net: NetKey, component: Component, action: 'rest
     await setPaused(id, action === 'pause')
     return { ok: true, message: `${label} ${action === 'pause' ? 'paused' : 'resumed'}. Workers see it within a few seconds.` }
   }
-  if (net !== localNet) return { ok: false, message: NOT_HERE }
   const stop = () => (component === 'keeper' ? keeperHandle?.stop() : indexerHandle?.stop())
   const start = async () => (component === 'keeper' ? startLocalKeeper() : startLocalIndexer())
   if (action === 'pause') {
@@ -658,7 +654,7 @@ const server = Bun.serve({
       // so this is not an open proxy. The answers are cached for a few seconds so many tabs cost Circle one request.
       const env = url.searchParams.get('env') as CctpEnv | null
       const domain = Number(url.searchParams.get('domain'))
-      if ((env !== 'testnet' && env !== 'mainnet') || (domain !== ARC_DOMAIN && !CCTP_ROUTES.some((r) => r.env === env && r.domain === domain))) return json({ error: { code: 'INPUT_INVALID', message: 'env must be testnet or mainnet, and domain a supported source chain.' } }, 400)
+      if (env !== 'mainnet' || (domain !== ARC_DOMAIN && !CCTP_ROUTES.some((r) => r.env === env && r.domain === domain))) return json({ error: { code: 'INPUT_INVALID', message: 'env must be mainnet, and domain a supported source chain.' } }, 400)
       // Fees can be asked for a burn on Arc too (Arc to another chain): then `dst` names that other chain. Otherwise the burn ends on Arc.
       const dstRaw = url.searchParams.get('dst')
       const dst = dstRaw === null ? ARC_DOMAIN : Number(dstRaw)
@@ -893,7 +889,7 @@ const server = Bun.serve({
       if (handled) return handled
 
       if (url.pathname === '/admin/system' && req.method === 'GET') return json(await systemView())
-      const control = /^\/admin\/system\/(arc|arc-testnet)\/(keeper|indexer)\/(restart|pause|resume)$/.exec(url.pathname)
+      const control = /^\/admin\/system\/(arc)\/(keeper|indexer)\/(restart|pause|resume)$/.exec(url.pathname)
       if (control && req.method === 'POST') {
         if (!apiNets.includes(control[1] as NetKey)) return badNetwork()
         const outcome = await controlComponent(control[1] as NetKey, control[2] as Component, control[3] as 'restart' | 'pause' | 'resume')
@@ -948,11 +944,7 @@ const server = Bun.serve({
         let feed = statsFeeds.get(feedKey)
         if (!feed) statsFeeds.set(feedKey, (feed = new StatsFeed({ db: idx.db, chainId: idx.chainId, contract: idx.contract, usdc })))
         const nowSec = Math.floor(Date.now() / 1000)
-        // The platform fee is taken by the real aggregators, which exist on mainnet only. The test routers on testnet charge nothing,
-        // so an estimate there would show earnings that never reach the fee wallet.
-        // On testnet the fee exists once the market router (the testnet stand-in for the aggregator) is deployed.
-        const feeApplies = idx.chainId === NETS.arc.chainId || Boolean((harness as { marketRouter?: string }).marketRouter)
-        await feed.refresh(feeApplies ? (platform.fee?.bps ?? null) : null)
+        await feed.refresh(platform.fee?.bps ?? null)
         const stats = feed.stats({ nowSec, days, topUsers })
         const recipient = platform.fee?.recipient ?? null
         let balanceUnits: string | null = null
@@ -983,7 +975,7 @@ const server = Bun.serve({
           stats,
           wallets: countWallets(traded, profiles, nowSec),
           ...(asUsers ? { listed: listUsers(stats.topUsers, traded, profiles) } : {}),
-          fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits, tokens, appliesOnThisChain: feeApplies },
+          fee: { bps: platform.fee?.bps ?? null, recipient, problem: platform.problem ?? null, balanceUnits, tokens },
           indexer: await indexerView(net),
           feed: feed.status(),
         }
@@ -1121,7 +1113,8 @@ const server = Bun.serve({
         const out = await dexData.candles(chainId, token, tf as Timeframe)
         if (!out) return json({ market: null, candles: [], reason: 'no_pool' })
         return json({ market: out.pool, candles: out.candles, stale: out.stale, source: 'geckoterminal' }, 200, { 'cache-control': 'public, max-age=10' })
-      } catch {
+      } catch (e) {
+        if (e instanceof ChartBusyError) return json({ error: { code: 'CHART_BUSY', message: e.message } }, 503, { 'retry-after': '15' })
         metrics.http.upstreamErrors += 1
         return json({ error: { code: 'MARKET_DATA_UNAVAILABLE', message: 'Chart data is temporarily unavailable.' } }, 502)
       }

@@ -1,9 +1,7 @@
 /**
  * Starts the indexer from environment and exposes its status. Off unless INDEXER_ENABLED=true.
  *
- *   INDEXER_ENABLED=true
- *   INDEXER_NETWORK=arc-testnet|arc     which chain this process indexes (default arc-testnet). One worker per chain; the
- *                                       API process reads every configured chain from the same database.
+ *   INDEXER_ENABLED=true                follows Arc mainnet; the API process reads the same database
  *   INDEXER_INTERVAL_MS=5000            poll interval
  *   INDEXER_START_BLOCK=<n>             first block when there is no cursor (default: the deployment block)
  *   INDEXER_RESCAN_BLOCKS=120           blocks before the cursor every pass reads again (0 = off). Covers an RPC node that was
@@ -11,8 +9,8 @@
  *   DATABASE_URL=sqlite://./data/indexer.db | postgres://...
  */
 import { parseEventLogs, type Hex, type PublicClient } from 'viem'
-import { arc, arcTestnet } from 'viem/chains'
-import { deployTxFor, envNamesFor, NETS, ordersAddressFor, parseNetKey, type NetKey } from '../networks'
+import { arc } from 'viem/chains'
+import { deployTxFor, envNamesFor, NETS, ordersAddressFor, type NetKey } from '../networks'
 import { publicClientFor } from '../rpc'
 import { redactSecrets } from '../security'
 import { alerter } from '../alerts'
@@ -170,8 +168,7 @@ async function prepare(net: NetKey, own = true, clientOverride?: PublicClient): 
     status.lastError = null
   }
   if (!enabled) return null
-  const mainnet = net === 'arc'
-  const chain = mainnet ? arc : arcTestnet
+  const chain = arc
   const contract = ordersAddressFor(net)
   const fail = (message: string) => {
     problems.set(net, message)
@@ -228,7 +225,7 @@ export async function initIndexerReadonly(nets: readonly NetKey[]): Promise<NetK
  * (tests pass a fake one).
  */
 export async function startIndexer(opts: { client?: PublicClient } = {}): Promise<IndexerHandle | null> {
-  const net = parseNetKey(process.env.INDEXER_NETWORK)
+  const net: NetKey = 'arc'
   const prepared = await prepare(net, true, opts.client)
   if (!prepared) return null
   return runIndexerLoop(prepared.cfg, { net, interval: prepared.interval })

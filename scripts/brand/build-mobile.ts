@@ -54,7 +54,7 @@ function page(theme: 'light' | 'dark'): string {
   <img class="logo" src="${logo}" alt="">
   <h1>Trade on Arc from your phone.</h1>
   <p>Markets, the terminal and the Agent in one app shell, with the page you are on shown by name.</p>
-  <div class="note">Screens from the live app on Arc Testnet, no wallet connected. Prices were live when the screens were taken.</div>
+  <div class="note">Screens from the live app on Arc Mainnet, no wallet connected. Prices were live when the screens were taken.</div>
   ${phones}
 </div></body></html>`
 }

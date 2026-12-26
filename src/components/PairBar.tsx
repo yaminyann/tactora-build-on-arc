@@ -80,13 +80,9 @@ export function TokenSelector({ network, bases, value, onChange, feeds }: { netw
                   <span className="min-w-0 truncate text-xs text-mute">{t.name}</span>
                   <span className="ml-auto flex shrink-0 items-center gap-1.5">
                     {supportsOrders(t) && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-ink">Orders</span>}
-                    {t.isTest ? (
-                      <span className="rounded-full bg-[rgb(255_236_190)] px-2 py-0.5 text-[10px] font-semibold text-[rgb(120_80_0)]">TEST</span>
-                    ) : (
-                      <span className="num text-[10px] text-mute" title={t.address}>
+                    <span className="num text-[10px] text-mute" title={t.address}>
                         {t.address.slice(0, 6)}…{t.address.slice(-4)}
                       </span>
-                    )}
                   </span>
                 </button>
               </li>

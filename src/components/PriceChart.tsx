@@ -164,7 +164,7 @@ export function PriceChart({ candles, loading, error, timeframe, sourceLabel, li
         {error && (
           <div className="absolute inset-x-3 top-3">
             <Notice tone="error" title="Market data unavailable">
-              {error}.
+              {error.replace(/\.$/, '')}.
             </Notice>
           </div>
         )}

@@ -4,15 +4,15 @@ Type a command, read the exact terms back, say yes, and the agent sends it. It c
 
 You can **chat in plain words** ("sell half my bitcoin if it falls to 80k") or type a command. Underneath, every action is **one command of a small fixed grammar** (`src/trading/agent/parser.ts`), and the same text always gives the same result. Understanding your message costs nothing by default:
 
-1. **Strict grammar** (`parser.ts`). Typed commands are read exactly. A common token name is mapped to the listed symbol ("bitcoin" to tBTC).
-2. **Built-in chat rules** (`chat.ts`, runs in your browser, no network, no model, no cost). Plain wording is rewritten into a command and shown ("I read that as: stop loss 50% tBTC at 80000"). The rules also answer questions about order types, why an order is waiting, the oracle, testnet and mainnet, wallets, refunds and what Tactora does not do (English and Bangla written in Latin letters), and suggest setups from what you hold. When a detail is missing (amount, price, duration) they ask for it instead of guessing.
+1. **Strict grammar** (`parser.ts`). Typed commands are read exactly. A common token name is mapped to the listed symbol ("bitcoin" to cirBTC).
+2. **Built-in chat rules** (`chat.ts`, runs in your browser, no network, no model, no cost). Plain wording is rewritten into a command and shown ("I read that as: stop loss 50% cirBTC at 80000"). The rules also answer questions about order types, why an order is waiting, the oracle, the network, wallets, refunds and what Tactora does not do (English and Bangla written in Latin letters), and suggest setups from what you hold. When a detail is missing (amount, price, duration) they ask for it instead of guessing.
 3. **Optional language model** (`server/agent-llm.ts`, `server/agent-chat.ts`, off by default). Only when the admin switches it on, wording the rules could not read is sent to an OpenAI-compatible endpoint: OpenRouter, Google Gemini, OpenAI or your own server. The admin picks a primary model and an optional fallback on the Platform page. The model is given the Tactora facts in `src/trading/agent/knowledge.ts` and the network the trader is on, answers only about Tactora, and replies in the language the trader wrote. Keep that file true to the app when behaviour changes. See below.
 
 Whichever route produced it, the result is the same: one command, a plan built from live data, a readback with exact numbers, your yes, and a wallet signature. Nothing in this chain can skip those steps.
 
 ## The flow
 
-1. You type a command. Read-only ones (`help`, `balance`, `orders`, `price tBTC`) answer at once.
+1. You type a command. Read-only ones (`help`, `balance`, `orders`, `price cirBTC`) answer at once.
 2. For an action, the agent builds a **plan from live data**: your real balance, the oracle price, a real quote from the aggregator, the contract's minimum order size. If something does not hold (not enough balance, stop above the price, token has no feed, no route) it says so and stops.
 3. It shows the plan: action, amounts, prices, minimum output, slippage, expiry, fees, warnings. It asks **"Is this exactly what you want?"**
 4. You answer `yes` (or click **Yes, run it**). `no` or **Cancel** drops it. Typing a new command replaces an unanswered one, so a stray "yes" can only confirm the latest command.
@@ -26,18 +26,18 @@ A plan older than **one minute** is rebuilt and asked about again, because price
 
 **More questions have fixed answers**: the difference between any two order types ("dca vs limit", "DCA ar limit order er moddhe difference ki" gives both explanations side by side), whether you can lose more than you put in, the cancel fee, what a stop-limit is, networks, deposits and withdrawals, official links (no handle is ever guessed). Greetings, thanks, goodbyes and a joke get a short in-scope reply, in the user's language where there is a translation.
 
-**A miss is never a red wall.** A command word a letter or two off ("balnce", "ordres", "prise tBTC") is offered back as a button, without calling the model. Anything else gets one friendly line, the three most useful buttons, and (when the operator's model is on) a real answer from it. A command the user did type (`buy tBTC` with no amount) still gets its own precise error with an example.
+**A miss is never a red wall.** A command word a letter or two off ("balnce", "ordres", "prise cirBTC") is offered back as a button, without calling the model. Anything else gets one friendly line, the three most useful buttons, and (when the operator's model is on) a real answer from it. A command the user did type (`buy cirBTC` with no amount) still gets its own precise error with an example.
 
 Examples the built-in rules understand:
 
 | You write | It reads |
 | --- | --- |
-| `I want to buy bitcoin for 10 dollars` | `buy 10 USDC of tBTC` |
-| `sell half my bitcoin if it falls to 80k` | `stop loss 50% tBTC at 80000` |
-| `sell all btc when it reaches 100k` | `take profit all tBTC at 100000` |
-| `sell all bitcoin if it drops 10%` | `stop loss all tBTC at <10% below the oracle price>` |
-| `buy 5 dollars of bitcoin every day for a week` | `dca 5 USDC into tBTC daily for 7 days` |
-| `put a 5% trailing stop on all my btc` | `trailing stop all tBTC 5%` |
+| `I want to buy bitcoin for 10 dollars` | `buy 10 USDC of cirBTC` |
+| `sell half my bitcoin if it falls to 80k` | `stop loss 50% cirBTC at 80000` |
+| `sell all btc when it reaches 100k` | `take profit all cirBTC at 100000` |
+| `sell all bitcoin if it drops 10%` | `stop loss all cirBTC at <10% below the oracle price>` |
+| `buy 5 dollars of bitcoin every day for a week` | `dca 5 USDC into cirBTC daily for 7 days` |
+| `put a 5% trailing stop on all my btc` | `trailing stop all cirBTC 5%` |
 | `what is a stop loss?` | an explanation, with an example to edit |
 | `what should I do?` | setups based on your holdings, each with its reason |
 
@@ -133,15 +133,15 @@ One sentence can set up several orders. The chat reads it into one command of th
 
 | You write | It reads | What the card shows and what happens |
 | --- | --- | --- |
-| `Buy $2,000 ETH if it dips 4%, take profit +12%, stop loss -3%` | `bracket buy 2000 USDC of tETH dip 4% tp +12% sl -3%` | Entry, take-profit and stop-loss as prices and percentages from the entry. A limit entry waits in the contract; **when it fills this chat offers the exits as one OCO order for exactly the coins bought** (the contract cannot hold an exit before you own the coins, and there are no session keys). A market entry buys, then places the OCO for the coins that arrived. |
-| `TWAP buy $10k ETH over 2 hours` | `twap buy 10000 USDC of tETH over 2 hours` | A DCA plan with its own spacing: buys now, after 1 hour and after 2 hours. The contract's shortest interval (1 hour by default) is respected and explained, never silently stretched. Dust that does not divide evenly is left out and said. |
+| `Buy $2,000 ETH if it dips 4%, take profit +12%, stop loss -3%` | `bracket buy 2000 USDC of WETH dip 4% tp +12% sl -3%` | Entry, take-profit and stop-loss as prices and percentages from the entry. A limit entry waits in the contract; **when it fills this chat offers the exits as one OCO order for exactly the coins bought** (the contract cannot hold an exit before you own the coins, and there are no session keys). A market entry buys, then places the OCO for the coins that arrived. |
+| `TWAP buy $10k ETH over 2 hours` | `twap buy 10000 USDC of WETH over 2 hours` | A DCA plan with its own spacing: buys now, after 1 hour and after 2 hours. The contract's shortest interval (1 hour by default) is respected and explained, never silently stretched. Dust that does not divide evenly is left out and said. |
 | `Split $5,000 into 10 equal buys of ARB every 4 hours` | `twap buy 5000 USDC of tARB 10 buys every 4 hours` | The same, from a count and an interval. |
-| `Scale into $3,000 BTC between $88,000 and $91,000 across 5 limit orders` | `ladder buy 3000 USDC of tBTC from 88000 to 91000 in 5 orders` | Every rung with its share and price. The shares add up to the total exactly. The first order approves (or, gasless, signs a permit for) the whole total once. |
-| `Close 50% of my ETH position and move stop-loss to breakeven` | `close 50% of tETH and move stop to breakeven` | Cancels the old stop-type orders, sells that part at market, places one new stop on the rest at your average cost (from the trade log; if it cannot be worked out, it says so and asks for a price). Take-profits, limits and OCO orders are left alone and never counted as sellable. A stop at or above the current price is refused. |
+| `Scale into $3,000 BTC between $88,000 and $91,000 across 5 limit orders` | `ladder buy 3000 USDC of cirBTC from 88000 to 91000 in 5 orders` | Every rung with its share and price. The shares add up to the total exactly. The first order approves (or, gasless, signs a permit for) the whole total once. |
+| `Close 50% of my ETH position and move stop-loss to breakeven` | `close 50% of WETH and move stop to breakeven` | Cancels the old stop-type orders, sells that part at market, places one new stop on the rest at your average cost (from the trade log; if it cannot be worked out, it says so and asks for a price). Take-profits, limits and OCO orders are left alone and never counted as sellable. A stop at or above the current price is refused. |
 | `Cancel all open limit orders below current market price` | `cancel limit orders below market` | The orders that match, listed by id; each cancel needs its own confirmation (or signature, gasless). |
-| `Bridge 1,000 USDC from Arbitrum and set a limit buy for ETH at $3,100` | `bridge 1000 usdc from arbitrum` (opens the deposit panel) and a `limit buy tETH 1000 USDC at 3100` button | The deposit panel opens with the amount and chain filled in. The limit order is only offered to edit and send **after the USDC has arrived**: funds are not on Arc until the transfer lands. |
+| `Bridge 1,000 USDC from Arbitrum and set a limit buy for ETH at $3,100` | `bridge 1000 usdc from arbitrum` (opens the deposit panel) and a `limit buy WETH 1000 USDC at 3100` button | The deposit panel opens with the amount and chain filled in. The limit order is only offered to edit and send **after the USDC has arrived**: funds are not on Arc until the transfer lands. |
 
-Arithmetic lives in `src/trading/agent/strategies.ts` (integers only, no floating point), the plans in `strategyPlans.ts`, the reading of plain words in `chat.ts`. Tests: `agent-strategies`, `agent-advanced`, `agent-strategy-chat` and `agent-strategy-plans` (the plans are built against fake chain data, so a wrong sign or a lost unit shows up as a failing test). Browser check: `scripts/verify-agent-strategies.ts` (six prompts, no Confirm pressed, the chain proves nothing was created).
+Arithmetic lives in `src/trading/agent/strategies.ts` (integers only, no floating point), the plans in `strategyPlans.ts`, the reading of plain words in `chat.ts`. Tests: `agent-strategies`, `agent-advanced`, `agent-strategy-chat` and `agent-strategy-plans` (the plans are built against fake chain data, so a wrong sign or a lost unit shows up as a failing test).
 
 ## Strategy history and the database
 
@@ -163,29 +163,29 @@ The Agent page has a two-way toggle: **Agent Chat** and **Strategy Builder** (th
 - **Saved list** (`strategyStore.ts`): per network in `localStorage` (`tactora-strategies-v1:<chainId>`), grouped Active, Paused, Draft and waiting for approval, Completed and cancelled, with parameters, budget, execution count ("0 of 1 order filled"), the linked order and DCA ids, and Edit, Pause, Resume, Cancel and refund, Duplicate and Delete (two taps). The list follows the chain: fills, cancels and expiries made elsewhere update it. An unsaved builder draft survives a reload and a page change in the tab (`sessionStorage`). Strategies are not stored on the server.
 - **Chat follow-ups**: after a proposal the chips are Activate, Edit in builder, My strategies; after creation My strategies, Pause it, Cancel it. The words `my strategies` and `edit|activate|pause|resume|cancel strategy` act on the newest strategy.
 
-Honest limits: pausing an order-based strategy cancels its orders (see above); Rebalance is a sell then a buy, two swaps on one card; "% change" is measured from the price at activation, not over a time window; a strategy runs only while its orders sit on chain (nothing runs off-chain). Tests: `tests/agent-strategy-builder.test.ts` (91). Browser check: `scripts/verify-agent-strategy.ts` (`LIFECYCLE=1` runs a real 1 USDC strategy on Arc Testnet through Active, Pause, Cancel and refund).
+Honest limits: pausing an order-based strategy cancels its orders (see above); Rebalance is a sell then a buy, two swaps on one card; "% change" is measured from the price at activation, not over a time window; a strategy runs only while its orders sit on chain (nothing runs off-chain). Tests: `tests/agent-strategy-builder.test.ts` (91).
 
 ## Commands
 
 | What | Example |
 | --- | --- |
-| Market buy (USDC to spend) | `buy 10 USDC of tBTC` · `buy tBTC with 10 usdc` · `buy $10 of tBTC` |
-| Market sell | `sell 0.001 tBTC` · `sell 50% of tBTC` · `sell half tBTC` · `sell all tBTC` |
-| Limit | `limit buy tBTC 5 USDC at 70000` · `limit sell 0.001 tBTC @ 95000` |
-| Stop-loss | `stop loss 0.001 tBTC at 80000` · `sl 25% tBTC at 80000` |
-| Take-profit | `take profit 0.001 tBTC at 100000` · `tp all tBTC at 100000` |
-| Stop-limit | `stop limit 0.001 tBTC stop 80000 limit 79000` |
-| Trailing stop | `trailing stop 0.001 tBTC 5%` |
-| OCO | `oco 0.001 tBTC sl 80000 tp 100000` |
-| DCA | `dca 1 USDC into tBTC daily for 7 days` · add `cap 90000` · frequencies hourly, daily, weekly, monthly |
+| Market buy (USDC to spend) | `buy 10 USDC of cirBTC` · `buy cirBTC with 10 usdc` · `buy $10 of cirBTC` |
+| Market sell | `sell 0.001 cirBTC` · `sell 50% of cirBTC` · `sell half cirBTC` · `sell all cirBTC` |
+| Limit | `limit buy cirBTC 5 USDC at 70000` · `limit sell 0.001 cirBTC @ 95000` |
+| Stop-loss | `stop loss 0.001 cirBTC at 80000` · `sl 25% cirBTC at 80000` |
+| Take-profit | `take profit 0.001 cirBTC at 100000` · `tp all cirBTC at 100000` |
+| Stop-limit | `stop limit 0.001 cirBTC stop 80000 limit 79000` |
+| Trailing stop | `trailing stop 0.001 cirBTC 5%` |
+| OCO | `oco 0.001 cirBTC sl 80000 tp 100000` |
+| DCA | `dca 1 USDC into cirBTC daily for 7 days` · add `cap 90000` · frequencies hourly, daily, weekly, monthly |
 | Manage | `cancel order 12` · `pause dca 3` · `resume dca 3` · `cancel dca 3` |
 | Cancel everything | `cancel all orders` · `cancel all dca` · `cancel all` (an action: one card, then **one wallet confirmation per item**, at most 25; if you reject one the rest stop) |
-| Look up | `help` · `balance` · `orders` · `price tBTC` |
+| Look up | `help` · `balance` · `orders` · `price cirBTC` |
 | One order | `order 12` (type, status, escrow, trigger, oracle price now, slippage, dates) · `why order 12` or `why` (the contract's own reason for each open order and DCA: waiting for trigger, ready to execute, oracle unavailable, expired) |
-| Lists | `dcas` · `tokens` (what can be traded on this network) · `holding tBTC` (available, in orders, value at the oracle price) |
-| Check before you trade | `estimate buy 100 USDC of tBTC` · `estimate sell 50% of tBTC` (a live quote, labelled an estimate: nothing is sent) |
+| Lists | `dcas` · `tokens` (what can be traded on this network) · `holding cirBTC` (available, in orders, value at the oracle price) |
+| Check before you trade | `estimate buy 100 USDC of cirBTC` · `estimate sell 50% of cirBTC` (a live quote, labelled an estimate: nothing is sent) |
 | System | `status` (backend, keeper, quotes, history service, order contract: from the backend's own health, no personal data) |
-| Markets | `markets` · `top gainers` · `top losers` · `new markets` · `market WETH` · `compare bitcoin and ether` (real Arc pool data; Mainnet-only markets are marked and cannot be traded on Testnet: see `docs/markets.md`) |
+| Markets | `markets` · `top gainers` · `top losers` · `new markets` · `market WETH` · `compare bitcoin and ether` (real Arc pool data: see `docs/markets.md`) |
 | Answer format | add `as a table`, `in bullet points`, `briefly`, `as json`, or `step by step` to any request; a bare `as json` reshapes the last answer (a rearrangement of real data, never new figures) |
 
 Tokens are matched by symbol from the network's tradable list, or by contract address. If two tokens share a symbol the agent lists their addresses and asks you to use one. A market **buy** needs the USDC to spend so the result is exact; sells take an amount, a percentage or `all`.

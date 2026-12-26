@@ -2,7 +2,7 @@
 
 `/admin`. Only a wallet in `PLATFORM_ADMIN_ADDRESSES` gets in (one signature, 8 hour session; `ADMIN_TOKEN` stays as the API break-glass key).
 
-**A full page of its own.** The admin has no app header, footer or bottom bar. A thin top bar holds the status pill ("All working" or how many problems; it opens the Overview), the **Mainnet / Testnet switch** (every number follows it), the signed-in wallet, a link back to the app and Sign out. Below it are a navigation column (a scrolling row of pills on a phone) and one screen. The page itself never scrolls: the navigation and the screen scroll on their own, with a reserved scrollbar gutter, so nothing jumps when a list grows.
+**A full page of its own.** The admin has no app header, footer or bottom bar. A thin top bar holds the status pill ("All working" or how many problems; it opens the Overview), the signed-in wallet, a link back to the app and Sign out. Below it are a navigation column (a scrolling row of pills on a phone) and one screen. The page itself never scrolls: the navigation and the screen scroll on their own, with a reserved scrollbar gutter, so nothing jumps when a list grows.
 
 **Every screen has its own address:** `/admin/overview`, `/admin/users`, `/admin/stats`, `/admin/strategies`, `/admin/bridge`, `/admin/logs`, `/admin/agent`, `/admin/models`, `/admin/voice`, `/admin/wallets`, `/admin/markets`, `/admin/workers`, `/admin/keys`, `/admin/contract`, and one wallet at `/admin/users/0x...`. They can be linked, reloaded and reached with the back button. The old `/admin/platform` opens Statistics.
 
@@ -37,7 +37,7 @@ Two roles control the platform, and they are checked separately. The **contract 
 | Disable a token feed or a swap router | Takes effect at once; existing orders can still be refunded | None | Re-adding is queued |
 | Queue a token feed or swap router | Becomes applicable after the contract's delay and expires 14 days after it is ready. Listed with a countdown, with Apply and Cancel | Yes | Cancel before apply |
 
-Rules of thumb: allow only audited aggregator routers and never allow a token, or any contract with privileges over the orders contract, as a swap target. Set a feed's staleness a little above its heartbeat (Chainlink feeds on Arc: 24 hours). Use a multisig as owner and a delay of 48 hours or more on mainnet, and rehearse every change on testnet. The queued-changes list and the recent owner actions come from the indexer and are confirmed against the chain, so they need `INDEXER_ENABLED=true`. Contract details: [contract-reference.md](contract-reference.md).
+Rules of thumb: allow only audited aggregator routers and never allow a token, or any contract with privileges over the orders contract, as a swap target. Set a feed's staleness a little above its heartbeat (Chainlink feeds on Arc: 24 hours). Use a multisig as owner and a delay of 48 hours or more on mainnet, and check the calldata of every change before signing it. The queued-changes list and the recent owner actions come from the indexer and are confirmed against the chain, so they need `INDEXER_ENABLED=true`. Contract details: [contract-reference.md](contract-reference.md).
 
 ### Swap fee and where it goes
 
@@ -84,7 +84,7 @@ The server decides which site a message names, from `ALLOWED_ORIGINS`:
 
 So **`ALLOWED_ORIGINS` is required for the admin wallet sign-in on a public host**. `ADMIN_TOKEN` still opens the admin API. The API logs a warning at start when admins are listed and the list is empty. The chat (agent) sign-in uses the same message format but does not need the list: with it empty it names the origin that asked.
 
-The chain in the message is the wallet's own when it is Arc Testnet or Arc Mainnet, and the server's default network otherwise. It is a label for the wallet: a session is not tied to one chain, because the admin works on both networks. A signature over a message that names another site or chain opens nothing: the server checks the signature against the message it issued, and a challenge works once. Tests: `tests/siwe.test.ts`, `tests/admin-signin.integration.test.ts` (a real server and a real signature).
+The chain named in the message is Arc Mainnet. It is a label for the wallet: a session is not tied to a chain. A signature over a message that names another site or chain opens nothing: the server checks the signature against the message it issued, and a challenge works once. Tests: `tests/siwe.test.ts`, `tests/admin-signin.integration.test.ts` (a real server and a real signature).
 
 ## One wallet
 
@@ -111,7 +111,7 @@ The overview is computed on the server from live facts and refreshes every 8 sec
 
 ## Logs
 
-- **Server log**: everything the process prints, kept in memory (the last 2,000 lines, a restart empties it), with level, source (the `[keeper@arc-testnet]` tag) and message. Keys, bearer tokens and secrets are removed before a line is kept. *Follow live* streams new lines (a fetch with the admin token reads the event stream, since a browser EventSource cannot send one; it reconnects from the last line seen). With live off the same log is a table paged by the server (50 a page).
+- **Server log**: everything the process prints, kept in memory (the last 2,000 lines, a restart empties it), with level, source (the `[keeper@arc]` tag) and message. Keys, bearer tokens and secrets are removed before a line is kept. *Follow live* streams new lines (a fetch with the admin token reads the event stream, since a browser EventSource cannot send one; it reconnects from the last line seen). With live off the same log is a table paged by the server (50 a page).
 - **Agent events** (`agent_events` table, schema version 5, kept 30 days): one row per model call, voice clip, test, error and admin action: time, wallet, result, duration, provider and model, streamed or plain, language, tokens, and a short machine-written note. It never holds a message, a reply, audio or a key.
 - **Admin actions**: the rows of that table made by operators: model choice, key saved or removed (the name only), worker restart, pause or resume, voice switched, caches cleared.
 
@@ -123,4 +123,4 @@ The admin sees how much each wallet talks to the Agent and when, never what was 
 
 `GET /admin/overview`, `POST /admin/selftest`, `GET /admin/logs?level&source&q&page&limit`, `GET /admin/logs/stream?after=<id>` (event stream), `GET /admin/events?kind&ok&wallet&page&limit`, `GET /admin/events/stats?hours`, `GET /admin/chat/stats`, `GET /admin/chat/threads?q&page&limit`, `GET|PUT /admin/voice`, `POST /admin/voice/test`, `POST /admin/cache/clear`, `GET /admin/agent-llm/catalog?provider&q&sort&free&json&noreasoning&page&limit`, `POST /admin/agent-llm/test`, `GET|PUT /admin/agent-llm`, `GET /admin/platform/users?network&page&limit&q&sort&kind` (sort: volume, recent, newest, orders, swaps; kind: passkey, injected, walletconnect, coinbase, other, unknown; the answer also carries `usersTotal`, `active7d`, `new7d` and `wallets`, the counts by wallet type), `GET /admin/user?address&network` (with `connection`, the wallet's type), `GET /admin/strategies?chainId&wallet&status&page&logPage`, plus the existing system, secrets and platform routes. Every list takes `page` (from 1) and `limit` and returns `rows`, `page`, `limit`, `total` and `pages`.
 
-Checks: `tests/admin-backend.test.ts` (SQLite, and Postgres with `PG_TEST_URL`), `tests/admin.integration.test.ts` (the real backend with stand-ins for the model and speech services), `tests/admin-strategies.test.ts`, `tests/admin-wallet-counts.integration.test.ts` (passkey and browser wallet counts on a real server), `scripts/verify-admin-panel.ts` (a real browser, every tab).
+Checks: `tests/admin-backend.test.ts` (SQLite, and Postgres with `PG_TEST_URL`), `tests/admin.integration.test.ts` (the real backend with stand-ins for the model and speech services), `tests/admin-strategies.test.ts`, `tests/admin-wallet-counts.integration.test.ts` (passkey and browser wallet counts on a real server).

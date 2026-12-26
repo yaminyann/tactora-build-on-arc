@@ -209,7 +209,6 @@ export function Footer() {
                 <li>Orders run only when a keeper submits them. If no keeper runs, nothing happens until one does.</li>
                 <li>Tokens in the list can be routed, which is not an endorsement. Anyone can create a token, and many are worthless or hostile.</li>
                 <li>The Agent turns text into transactions. Read each confirmation, and set limits you can afford to lose.</li>
-                <li>Testnet assets have no value, and testnet prices are not market prices.</li>
               </ul>
             </>
           )}

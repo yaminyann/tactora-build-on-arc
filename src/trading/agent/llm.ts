@@ -35,7 +35,7 @@ export interface AccountSnapshot {
   lastCommand?: string
 }
 
-export async function askAgentModel(text: string, tokens: string[], quote: string, network?: 'arc-testnet' | 'arc', ctx: ModelContext = {}, signal?: AbortSignal): Promise<ModelAnswer> {
+export async function askAgentModel(text: string, tokens: string[], quote: string, network?: 'arc', ctx: ModelContext = {}, signal?: AbortSignal): Promise<ModelAnswer> {
   const history = (ctx.history ?? []).slice(-10).map((m) => ({ role: m.role, content: m.content.slice(0, 300) }))
   const res = await fetch('/api/agent-chat', {
     method: 'POST',
@@ -94,7 +94,7 @@ async function failure(res: Response): Promise<Error> {
  * Like askAgentModel, but the reply arrives word by word (Server-Sent Events): `onDelta` gets each new piece as the model writes it,
  * and the returned answer is the checked final one. A backend or proxy that answers with plain JSON still works, just all at once.
  */
-export async function askAgentModelStream(text: string, tokens: string[], quote: string, network: 'arc-testnet' | 'arc' | undefined, ctx: ModelContext, onDelta: (piece: string) => void, signal?: AbortSignal): Promise<ModelAnswer> {
+export async function askAgentModelStream(text: string, tokens: string[], quote: string, network: 'arc' | undefined, ctx: ModelContext, onDelta: (piece: string) => void, signal?: AbortSignal): Promise<ModelAnswer> {
   const history = (ctx.history ?? []).slice(-10).map((m) => ({ role: m.role, content: m.content.slice(0, 300) }))
   const res = await fetch('/api/agent-chat', {
     method: 'POST',

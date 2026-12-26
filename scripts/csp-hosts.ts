@@ -47,7 +47,7 @@ export function originOf(url: string): string | null {
 /** Every origin that is known when the image is built, sorted and without repeats. */
 export function fixedConnectHosts(): string[] {
   const urls: string[] = [...COINBASE_HOSTS, ...CIRCLE_HOSTS, ...WALLETCONNECT_HOSTS]
-  for (const c of ONCHAIN_CHAINS) urls.push(...c.rpcUrls)
+  for (const c of ONCHAIN_CHAINS) if (!c.isTestnet) urls.push(...c.rpcUrls)
   for (const c of CONFIG_CHAINS) {
     const d: { http: readonly string[]; webSocket?: readonly string[] } = c.rpcUrls.default
     urls.push(...d.http, ...(d.webSocket ?? []))

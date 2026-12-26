@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { arcTestnet } from 'viem/chains'
 import { env } from '@/runtimeEnv'
 import { circleConfig, sponsorGas } from '@/wallet/circle'
 import { fmtNum, shortAddr } from '@/trading/format'
@@ -63,7 +62,7 @@ export const ERROR_HELP: Record<string, string> = {
   domain: 'The passkey belongs to a different website address. Add this address as the Passkey Domain in the Circle Console.',
   unsupported: 'The browser or device has no passkey support.',
   mainnet_policy: 'Mainnet needs a Gas Station policy in the Circle Console before an account can be created (Circle error 155509).',
-  key_mismatch: 'A test Client Key is used on Mainnet or a live one on Testnet. Set the matching key.',
+  key_mismatch: 'A test Client Key is set. Set a live Client Key.',
   chain_unsupported: 'Circle does not support passkey wallets on that network (Circle error 155507).',
   owner_not_found: 'Circle could not find the owner of the wallet (Circle error 155512). Signing in again or creating a new wallet usually fixes it.',
   key_rejected: 'Circle rejected the Client Key. Check VITE_CIRCLE_CLIENT_KEY and the Passkey Domain.',
@@ -105,13 +104,12 @@ function BuildConfig() {
   const cfg = circleConfig()
   const prefix = cfg ? (cfg.clientKey.includes(':') ? cfg.clientKey.split(':')[0] : 'unrecognised format') : null
   const wc = Boolean(env.VITE_WALLETCONNECT_PROJECT_ID?.trim())
-  const receiver = Boolean(env.VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET?.trim() || env.VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET?.trim())
+  const receiver = Boolean(env.VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET?.trim())
   return (
     <Card title="Wallet setup of this site" hint="Read from this build's public settings. Keys are never shown.">
       <Fact label="Passkey wallet">{cfg ? <Badge tone="up">On</Badge> : <Badge tone="mute">Off (no Client Key)</Badge>}</Fact>
       <Fact label="Client Key type">{prefix ?? '-'}</Fact>
-      <Fact label="Gas paid by Circle (Testnet)">{sponsorGas(arcTestnet.id) ? 'Yes' : 'No'}</Fact>
-      <Fact label="Gas paid by Circle (Mainnet)">{sponsorGas(5042) ? 'Yes' : 'No (needs a Gas Station policy)'}</Fact>
+      <Fact label="Gas paid by Circle">{sponsorGas() ? 'Yes' : 'No (needs a Gas Station policy)'}</Fact>
       <Fact label="WalletConnect">{wc ? <Badge tone="up">On</Badge> : <Badge tone="mute">Off</Badge>}</Fact>
       <Fact label="Bridge receiver set">{receiver ? 'Yes' : 'No'}</Fact>
     </Card>
@@ -164,7 +162,7 @@ export function WalletsTab({ token }: { token: string }) {
 
           {steps === 0 && (
             <Notice tone="info" title="No passkey attempts reported yet">
-              Counting starts with the first real sign-up or sign-in on this site. Until then this screen cannot say whether the passkey wallet works. Try one yourself from Connect wallet, then Passkey wallet, on Testnet.
+              Counting starts with the first real sign-up or sign-in on this site. Until then this screen cannot say whether the passkey wallet works. Try one yourself from Connect wallet, then Passkey wallet.
             </Notice>
           )}
           {failed > 0 && real > 0 && (

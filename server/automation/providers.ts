@@ -50,7 +50,7 @@ export function listProviders(keeperRunning?: boolean): ProviderInfo[] {
       id: 'chainlink-cre',
       name: 'Chainlink CRE',
       state: 'unverified',
-      summary: 'Live on Arc Testnet only and tenant-dependent. Not on Arc mainnet. No adapter is built.',
+      summary: 'Not on Arc mainnet, and access depends on the tenant. No adapter is built.',
       evidence: 'Chainlink CRE forwarder directory; Arc availability table',
     },
     {

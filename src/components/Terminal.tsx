@@ -13,13 +13,12 @@ import { MarketTradeTicker } from './MarketTradeTicker'
 import { TradePanel } from './TradePanel'
 import { OrderTabs } from './OrderTabs'
 import { NetworkBanner } from './NetworkBanner'
-import { TestnetTools } from './TestnetTools'
 import { AccountPanel } from './AccountPanel'
 
 type Pane = 'order' | 'chart' | 'orders' | 'account'
 
 export function Terminal({ network }: { network: NetworkConfig }) {
-  const { setNetworkKey, defaultTimeframe } = useSettings()
+  const { defaultTimeframe } = useSettings()
   const [baseAddr, setBaseAddr] = useState<string | undefined>(peekPickedMarket)
   useEffect(() => clearPickedMarket(), [])
   const pickBase = (t: TokenInfo) => setBaseAddr(t.address)
@@ -39,12 +38,12 @@ export function Terminal({ network }: { network: NetworkConfig }) {
   // Market data: Coinbase for the few assets it lists, otherwise the token's deepest real pool on the chain.
   const hasCex = Boolean(base?.referenceProduct)
   const cex = useMarket(base?.referenceProduct, tf)
-  const dex = useDexMarket(network.chainId, base?.address, tf, !hasCex && !network.isTestnet && Boolean(base))
+  const dex = useDexMarket(network.chainId, base?.address, tf, !hasCex && Boolean(base))
   const market = hasCex ? cex : dex
   const hasChart = market.kind !== null && !market.noPool
   const oracle = useOracle(network, base)
   const feeds = useOraclePrices(network, network.ordersAddress ? bases : [])
-  const indicative = useIndicativePrice(network, base, !network.isTestnet && !(market.kind !== null && market.last !== null && !market.error))
+  const indicative = useIndicativePrice(network, base, !(market.kind !== null && market.last !== null && !market.error))
 
   // Nothing to trade yet: say why, instead of a shell of disabled panels.
   if (!base) {
@@ -68,10 +67,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
           ) : (
             <>
               <h1 className="text-2xl">Trading is not enabled on {network.label} yet</h1>
-              <p className="mx-auto mt-2 max-w-sm text-sm text-mute">No tokens are available for this network. Switch to Arc Testnet to try every order type with test tokens.</p>
-              <Button variant="primary" className="mt-5" onClick={() => setNetworkKey('arc-testnet')}>
-                Use Arc Testnet
-              </Button>
+              <p className="mx-auto mt-2 max-w-sm text-sm text-mute">No tokens are available for this network yet. Check back shortly.</p>
             </>
           )}
         </Panel>
@@ -121,9 +117,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
                 <div className="mt-5 rounded-2xl bg-panel/60 p-5 text-sm">
                   <h2 className="text-lg">No chart for {base.symbol}</h2>
                   <p className="mt-1 max-w-xl text-mute">
-                    {network.isTestnet
-                      ? `${base.symbol} is a test token that follows a public test price, so there is no market to chart. Use the Testnet tools to move its price.`
-                      : market.error
+                    {market.error
                         ? 'The chart service did not answer. The swap form still shows a live aggregator quote and route for your exact size.'
                         : market.loading
                           ? 'Loading market data...'
@@ -142,7 +136,6 @@ export function Terminal({ network }: { network: NetworkConfig }) {
           </div>
           <aside className={clsx('order-5 min-w-0 space-y-4', only('account'))}>
             <AccountPanel network={network} />
-            <TestnetTools network={network} base={base} />
           </aside>
         </div>
       </div>
@@ -155,7 +148,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
       )}
 
       {/* The Markets page's price tape: pressing a coin loads it into the chart and the order form. */}
-      <MarketTradeTicker network={network} selected={base.address} onSelect={setBaseAddr} />
+      <MarketTradeTicker selected={base.address} onSelect={setBaseAddr} />
     </div>
   )
 }

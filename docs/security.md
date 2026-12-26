@@ -141,7 +141,7 @@ Not covered by the suite: real DEX routers, real Chainlink feeds, fee-on-transfe
 
 ## 9. v2 changes (unaudited)
 
-`ArcTradeOrders` v2 (Arc Testnet only) closes several items from the limitations list above. None of this has had an independent review.
+`ArcTradeOrders` v2 closes several items from the limitations list above. None of this has had an independent review.
 
 | Earlier limitation | v2 |
 | --- | --- |

@@ -103,7 +103,7 @@ export function BridgeTab({ token, network, go }: { token: string; network: Netw
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        {d && <Badge tone={d.scan.error ? 'warn' : 'up'}>{d.chainId === 5042 ? 'Arc mainnet' : 'Arc testnet'}</Badge>}
+        {d && <Badge tone={d.scan.error ? 'warn' : 'up'}>Arc mainnet</Badge>}
         {d?.scan.lagBlocks != null && d.configured && <span className="text-xs text-mute">Ledger {d.scan.lagBlocks} blocks behind</span>}
         <div className="ml-auto">
           <Segmented

@@ -38,10 +38,10 @@ export function passkeyErrorMessage(e: unknown): string {
 
   // Circle's own codes. 155509: mainnet needs a Gas Station policy before any smart account can be created.
   if (code === 155509 || /155509|paymaster policy/i.test(all)) {
-    return 'Mainnet wallets need a Gas Station policy in the Circle Console before an account can be created. The operator must create one (Console, Gas Station, Policies), or you can use the passkey wallet on Testnet meanwhile.'
+    return 'Mainnet wallets need a Gas Station policy in the Circle Console before an account can be created. The operator must create one (Console, Gas Station, Policies).'
   }
   if (/TEST_API key cannot be used|LIVE_API key cannot be used/i.test(all)) {
-    return 'This site uses a Circle test key, which only works on Testnet. For Mainnet the operator must set a live Client Key (it starts with LIVE_). Switch to Testnet to use the passkey wallet now.'
+    return 'This site uses a Circle test key. The operator must set a live Client Key (it starts with LIVE_).'
   }
   if (code === 155507 || /155507/.test(all)) return 'Circle does not support passkey wallets on this network.'
   if (code === 155512 || /155512/.test(all)) return 'Circle could not find the owner of this passkey wallet. Try "Sign in" again, or create a new wallet.'

@@ -1,5 +1,5 @@
 import { ConnectWalletButton } from '@/wallet/ConnectDialog'
-import { ArrowDownToLine, ExternalLink } from 'lucide-react'
+import { ArrowDownToLine } from 'lucide-react'
 import type { NetworkConfig } from '@/trading/networks'
 import { useAccountSummary } from '@/trading/account'
 import { useSettings } from '@/trading/settings'
@@ -70,7 +70,7 @@ export function AccountPanel({ network }: { network: NetworkConfig }) {
         </>
       )}
 
-      <div className={clsx('mt-4 grid gap-2 empty:hidden', a.connected && network.isTestnet ? 'sm:grid-cols-2' : 'grid-cols-1')}>
+      <div className="mt-4 grid grid-cols-1 gap-2 empty:hidden">
       {a.connected && (
         // The quick way to bring USDC in without leaving the chart. It is the main button when the balance is low, a quiet link otherwise.
         <button
@@ -86,11 +86,6 @@ export function AccountPanel({ network }: { network: NetworkConfig }) {
         </button>
       )}
 
-      {network.isTestnet && (
-        <a href="https://faucet.circle.com" target="_blank" rel="noopener noreferrer" className="press flex min-h-[48px] items-center justify-center gap-1.5 rounded-full bg-panel text-sm font-semibold shadow-card hover:bg-raised">
-          Get test USDC <ExternalLink className="h-3 w-3" />
-        </a>
-      )}
       </div>
     </Panel>
   )

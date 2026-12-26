@@ -4,7 +4,6 @@
  * Env (backend only):
  *   KEEPER_ENABLED=true               start the loop
  *   KEEPER_PRIVATE_KEY=0x...          the operator's own funded key (pays gas, earns the keeper fee)
- *   KEEPER_NETWORK=arc-testnet|arc    which network to watch (default arc-testnet)
  *   KEEPER_INTERVAL_MS=15000          poll interval
  *   KEEPER_SHARD_INDEX / KEEPER_SHARD_COUNT   split work across several keeper instances (default 0 / 1)
  *   KEEPER_MAX_ACTIONS_PER_TICK=25    cap on transactions sent per tick
@@ -24,7 +23,7 @@
  */
 import { createPublicClient, createWalletClient, erc20Abi, parseEventLogs, webSocket, type Address, type Hex, type PublicClient } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { arc, arcTestnet } from 'viem/chains'
+import { arc } from 'viem/chains'
 import { ordersAbi } from '../src/trading/ordersAbi'
 import { getChain } from '../src/onchain-facts'
 import { gateway } from './gateway/instance'
@@ -37,8 +36,7 @@ import { redisConfigured } from './redis'
 import { redactSecrets } from './security'
 import { confirmOrReplace, replaceBumpPercent } from './keeper-send'
 import { dcaNotDue, farFromTrigger, skippableType, type OrderMeta } from './keeper-prefilter'
-import harness from '../src/trading/testnet-harness.json'
-import { NETS, ordersAddressFor, parseNetKey, wsUrlFor, type NetKey } from './networks'
+import { NETS, ordersAddressFor, wsUrlFor, type NetKey } from './networks'
 
 const OPEN = 0
 const ACTIVE_DCA = 0
@@ -78,7 +76,7 @@ interface Status {
 const status: Status = {
   enabled: false,
   running: false,
-  network: 'arc-testnet',
+  network: 'arc',
   keeperAddress: null,
   role: 'primary',
   lastTick: null,
@@ -234,9 +232,6 @@ async function multi<T>(ctx: Ctx, calls: { functionName: string; args: readonly 
 const PARAMS_TTL_MS = Math.max(0, Number(process.env.KEEPER_PARAMS_TTL_MS ?? 30_000) || 0)
 const BALANCE_TTL_MS = Math.max(0, Number(process.env.KEEPER_BALANCE_TTL_MS ?? 30_000) || 0)
 
-/** The network this process keeps, for log lines. */
-const keeperNetKey = () => parseNetKey(process.env.KEEPER_NETWORK)
-
 export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
   status.enabled = process.env.KEEPER_ENABLED === 'true'
   status.notes = []
@@ -245,14 +240,12 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     status.notes.push('Keeper disabled (KEEPER_ENABLED is not "true").')
     return null
   }
-  const net = parseNetKey(process.env.KEEPER_NETWORK)
-  const mainnet = net === 'arc'
-  const chain = mainnet ? arc : arcTestnet
-  const compassChain = mainnet ? 'Arc' : 'Arc_Testnet'
+  const net: NetKey = 'arc'
+  const chain = arc
   const ordersAddress = ordersAddressFor(net)
   const facts = getChain(chain.id)
   if (!ordersAddress || !facts) {
-    status.lastError = `Orders contract address is not configured for ${mainnet ? 'Arc mainnet (VITE_ORDERS_ADDRESS_ARC_MAINNET)' : 'Arc Testnet (VITE_ORDERS_ADDRESS_ARC_TESTNET)'}.`
+    status.lastError = 'Orders contract address is not configured for Arc mainnet (VITE_ORDERS_ADDRESS_ARC_MAINNET).'
     return null
   }
   const loaded = loadKeeperKey(process.env, undefined, net)
@@ -269,7 +262,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     status.lastError = `KEEPER_SHARD_COUNT=${shardCount} cannot be used by a keeper worker: the replicas of a network share one leader lock, so only one of them works and the orders of the other ${shardCount - 1} shard(s) would never be executed. Remove KEEPER_SHARD_COUNT (a second replica is a standby, see KEEPER_REPLICAS), or run each shard as its own process with its own key.`
     return null
   }
-  const transport = transportFor(resolveRpcUrls(compassChain, facts.rpcUrls), `keeper:${compassChain}`)
+  const transport = transportFor(resolveRpcUrls('Arc', facts.rpcUrls), 'keeper:Arc')
   const account = privateKeyToAccount(pk as Hex)
   const ctx: Ctx = {
     publicClient: createPublicClient({ chain, transport }) as PublicClient,
@@ -292,10 +285,9 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     backoff: new Backoff(envInt('KEEPER_BACKOFF_BASE_MS', 5_000, 500, 600_000), envInt('KEEPER_BACKOFF_MAX_MS', 60_000, 1_000, 3_600_000)),
     role,
     standby: new StandbyGate(envInt('KEEPER_STANDBY_GRACE_MS', 90_000, 1000, 3_600_000)),
-    // Testnet fees are worth nothing, so profitability only gates mainnet unless set explicitly.
+    // Run only what pays for its gas, unless KEEPER_REQUIRE_PROFIT=false (an empty value counts as not set).
     profit: {
-      // An empty value (a compose variable with no default) counts as not set.
-      require: (process.env.KEEPER_REQUIRE_PROFIT?.trim() || (mainnet ? 'true' : 'false')) !== 'false',
+      require: (process.env.KEEPER_REQUIRE_PROFIT?.trim() || 'true') !== 'false',
       marginBps: envInt('KEEPER_PROFIT_MARGIN_BPS', 0, 0, 100_000),
       minFeeUsdc6: BigInt(envInt('KEEPER_MIN_FEE_USDC_MICRO', 0, 0, 1_000_000_000)),
     },
@@ -315,7 +307,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     dcaNext: new Map(),
     replaceBumpPercent: replaceBumpPercent(process.env.KEEPER_REPLACE_BUMP_PERCENT),
   }
-  status.network = mainnet ? 'arc' : 'arc-testnet'
+  status.network = net
   status.keeperAddress = account.address
   status.role = role
   status.shard = ctx.shard
@@ -324,8 +316,6 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
   if (role === 'standby') status.notes.push(`Standby: acts on an item only after it stayed actionable for ${envInt('KEEPER_STANDBY_GRACE_MS', 90_000, 1000, 3_600_000)} ms.`)
   if (!gateway.supportsChain(chain.id)) {
     status.notes.push('No swap provider supports this chain: only maintenance calls (expire, activate, trail) run, swaps cannot.')
-  } else if (!mainnet) {
-    status.notes.push(`Testnet: swaps are filled through the test routers (${gateway.providers.filter((p) => p.supports(chain.id)).map((p) => p.id).join(', ')}) at the public test-feed price.`)
   }
 
   const interval = envInt('KEEPER_INTERVAL_MS', 15_000, 500, 3_600_000)
@@ -335,9 +325,6 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
   // Polling stays as the fallback, so a dropped socket only costs latency, never correctness.
   const wsUrl = wsUrlFor(net)
   if (wsUrl) status.notes.push('Event wake enabled (WebSocket). Polling remains the fallback.')
-  // Testnet only: the test price feeds go stale after a few hours, and a stale feed makes the contract refuse
-  // every new order. Re-stamping them (price unchanged) is free for users and keeps the testnet usable.
-  const keepFeedsFresh = !mainnet && process.env.KEEPER_REFRESH_TEST_FEEDS !== 'false'
   const snapshots = opts.snapshots !== undefined ? opts.snapshots : redisConfigured() && process.env.KEEPER_STATE_SNAPSHOT !== 'false' ? redisSnapshotStore(net, ctx.shard) : null
   const state = snapshots ? stateHooks(snapshots, envInt('KEEPER_STATE_SAVE_MS', 30_000, 5_000, 3_600_000), envInt('KEEPER_HISTORY_CHECK_PER_TICK', 2, 0, 50), net) : {}
   return runKeeperLoop(ctx, {
@@ -346,9 +333,7 @@ export function startKeeper(opts: KeeperOptions = {}): KeeperHandle | null {
     keeperAddress: account.address,
     interval,
     minTickGap,
-    keepFeedsFresh,
     tick,
-    refreshFeeds: refreshStaleTestFeeds,
     watch: wsUrl
       ? (wake) =>
           startEventWake(ctx, chain, wsUrl, () => {
@@ -393,9 +378,7 @@ export interface LoopDeps {
   keeperAddress: Address
   interval: number
   minTickGap: number
-  keepFeedsFresh: boolean
   tick: (ctx: Ctx) => Promise<unknown>
-  refreshFeeds: (ctx: Ctx) => Promise<void>
   /** Starts the event wake. Calling `wake` ends the idle sleep early. Returns what stops it. */
   watch?: (wake: () => void) => (() => void) | null
   /** Pause after a pass of the loop crashed (milliseconds). */
@@ -432,7 +415,6 @@ export function runKeeperLoop(ctx: Ctx, d: LoopDeps): KeeperHandle {
   // The tick checks this before it claims and before each send, so a stopped keeper does not finish a round it began as leader.
   ctx.alive = () => !stopped
   const unwatch = d.watch ? d.watch(() => wakeIdle?.()) : null
-  let lastFeedCheck = 0
   let lastIdleLog = 0
   let restored = false
   const loop = async () => {
@@ -445,13 +427,6 @@ export function runKeeperLoop(ctx: Ctx, d: LoopDeps): KeeperHandle {
       try {
         status.tickStartedAt = started
         await d.tick(ctx)
-        if (d.keepFeedsFresh && started - lastFeedCheck > 10 * 60_000) {
-          lastFeedCheck = started
-          await d.refreshFeeds(ctx).catch((e: unknown) => {
-            status.notes = status.notes.filter((n) => !n.startsWith('Test feed refresh'))
-            status.notes.push(`Test feed refresh failed: ${e instanceof Error ? redactSecrets(e.message).slice(0, 120) : 'unknown error'}`)
-          })
-        }
         status.lastError = null
         metrics.keeper.consecutiveTickErrors = 0
         metrics.keeper.lastOkTickAt = Date.now()
@@ -517,33 +492,6 @@ export function runKeeperLoop(ctx: Ctx, d: LoopDeps): KeeperHandle {
       // The next leader starts from the freshest copy. If the store is down this simply fails.
       void d.persist?.(ctx, true).catch(() => undefined)
     },
-  }
-}
-
-const feedAbi = [
-  { type: 'function', name: 'latestRoundData', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint80' }, { type: 'int256' }, { type: 'uint256' }, { type: 'uint256' }, { type: 'uint80' }] },
-  { type: 'function', name: 'refresh', stateMutability: 'nonpayable', inputs: [], outputs: [] },
-] as const
-
-/** Test feeds older than this get re-stamped. The contract's own limit is up to 48 hours. */
-const TEST_FEED_MAX_AGE_S = 6 * 3600
-
-/** Re-stamps the harness test feeds (USDC and every test asset) that are close to going stale. */
-async function refreshStaleTestFeeds(ctx: Ctx): Promise<void> {
-  const h = harness as { usdcFeed?: string; assets?: { feed: string }[] }
-  const feeds = [h.usdcFeed, ...(h.assets ?? []).map((a) => a.feed)].filter((a): a is string => Boolean(a)) as Address[]
-  if (feeds.length === 0) return
-  const reads = await ctx.publicClient.multicall({
-    contracts: feeds.map((f) => ({ address: f, abi: feedAbi, functionName: 'latestRoundData' as const })),
-    allowFailure: true,
-  })
-  const now = Math.floor(Date.now() / 1000)
-  for (let i = 0; i < feeds.length; i++) {
-    const r = reads[i]
-    if (r.status !== 'success') continue
-    if (now - Number(r.result[3]) < TEST_FEED_MAX_AGE_S) continue
-    await ctx.wallet.writeContract({ address: feeds[i], abi: feedAbi, functionName: 'refresh', account: ctx.wallet.account, chain: ctx.wallet.chain } as never)
-    metrics.keeper.maintenanceCalls += 1
   }
 }
 
@@ -1003,7 +951,7 @@ export async function tick(ctx: Ctx) {
     } catch (e) {
       // A failed send can leave a nonce gap. Stop here; the next tick re-reads the pending count.
       metrics.keeper.txFailed += 1
-      console.log(`[keeper@${keeperNetKey()}] ${p.job.fn} could not be sent: ${e instanceof Error ? redactSecrets(e.message).split(/\r?\n/)[0].slice(0, 160) : 'unknown error'}`)
+      console.log(`[keeper@arc] ${p.job.fn} could not be sent: ${e instanceof Error ? redactSecrets(e.message).split(/\r?\n/)[0].slice(0, 160) : 'unknown error'}`)
       break
     }
   }
@@ -1025,11 +973,11 @@ export async function tick(ctx: Ctx) {
       const hash = done.hash
       if (done.replaced) {
         metrics.keeper.txReplaced += 1
-        console.log(`[keeper@${keeperNetKey()}] ${p.job.fn} ${first} was not mined in ${Math.round(ctx.confirmMs / 1000)} s, sent again with a higher fee`)
+        console.log(`[keeper@arc] ${p.job.fn} ${first} was not mined in ${Math.round(ctx.confirmMs / 1000)} s, sent again with a higher fee`)
       }
       const { job } = p
       // One line per transaction so the operator can see what the keeper did without a debugger.
-      console.log(`[keeper@${keeperNetKey()}] ${job.fn} ${job.members ? `x${job.members.length}` : String(job.args[0] ?? '')} ${ok ? 'confirmed' : 'FAILED'} ${hash}`)
+      console.log(`[keeper@arc] ${job.fn} ${job.members ? `x${job.members.length}` : String(job.args[0] ?? '')} ${ok ? 'confirmed' : 'FAILED'} ${hash}`)
       if (job.members) {
         // executeMany skips items that cannot execute: count what actually ran from the receipt events.
         let done = new Set<string>()
@@ -1103,7 +1051,7 @@ interface Prepared {
  * Subscribes to order and DCA lifecycle events over WebSocket and calls `onEvent` for each batch.
  * viem reconnects the socket by itself; errors are logged and never stop the polling loop.
  */
-function startEventWake(ctx: Ctx, chain: typeof arc | typeof arcTestnet, wsUrl: string, onEvent: () => void): (() => void) | null {
+function startEventWake(ctx: Ctx, chain: typeof arc, wsUrl: string, onEvent: () => void): (() => void) | null {
   try {
     const client = createPublicClient({ chain, transport: webSocket(wsUrl, { reconnect: true, retryCount: 5 }) })
     const events = ordersAbi.filter((x) => x.type === 'event' && ['OrderCreated', 'DcaCreated', 'DcaResumed'].includes(x.name))
