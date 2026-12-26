@@ -12,7 +12,7 @@ Provider and keeper status for the UI.
 {
   "ok": true,
   "zeroEx": { "configured": true, "chains": [5042] },
-  "keeper": { "enabled": true, "running": true, "network": "arc-testnet", "keeperAddress": "0x...",
+  "keeper": { "enabled": true, "running": true, "network": "arc", "keeperAddress": "0x...",
               "lastTick": 1794408379561, "lastError": null, "executed": 0,
               "shard": { "index": 0, "count": 1 }, "openOrders": 0, "openDcas": 0, "backedOff": 0, "notes": [] },
   "automationProviders": [ { "id": "local-keeper", "name": "...", "state": "active", "summary": "...", "evidence": "..." } ]
@@ -60,14 +60,14 @@ Providers: `openrouter`, `openai`, `gemini` (keys `OPENROUTER_API_KEY`, `OPENAI_
 
 Free market data for any token the picker lists, from DexScreener (price, 24h change, volume, liquidity, best pool) and GeckoTerminal (candles). Neither needs a key. Query: `chainId`, `token` (address), and for candles `tf` (`1m`, `5m`, `15m`, `1h`, `4h`, `1D`, `1W`).
 
-- `/market/token` returns `{ "market": {...} | null }`. `null` means no liquid pool, or `"reason": "unsupported_chain"` (testnet has no DEX data).
+- `/market/token` returns `{ "market": {...} | null }`. `null` means no liquid pool, or `"reason": "unsupported_chain"` (a chain other than Arc).
 - `/market/candles` returns `{ market, candles, stale, source }`. `stale: true` means cached candles were served because the upstream budget or the upstream itself was unavailable. `{ market: null, candles: [], reason: "no_pool" }` means there is nothing to chart.
 - Responses are cached and coalesced per pair, not per visitor. GeckoTerminal calls are limited to `GECKO_CALLS_PER_MIN` (default 24, the upstream allows about 30). Upstream failure returns `502 MARKET_DATA_UNAVAILABLE`.
 - Pool ids are validated as a 20-byte address or a 32-byte id (newer DexScreener pools) before they are put in an upstream URL.
 
 ### `GET /tokens?chainId=5042`
 
-The tradable token list for the swap picker, from KyberSwap's public registry (keyless), cached 10 minutes with the last good list served if the registry is down. Only whitelisted tokens that are not flagged honeypot or fee-on-transfer are returned; text is sanitised and logos must be https. Chains without a registry (testnet) return `{ "tokens": [] }`. Being listed means the aggregator can route the token, not that it is safe.
+The tradable token list for the swap picker, from KyberSwap's public registry (keyless), cached 10 minutes with the last good list served if the registry is down. Only whitelisted tokens that are not flagged honeypot or fee-on-transfer are returned; text is sanitised and logos must be https. Chains without a registry return `{ "tokens": [] }`. Being listed means the aggregator can route the token, not that it is safe.
 
 ```json
 { "tokens": [ { "address": "0xbef5...", "symbol": "EURC", "name": "EURC", "decimals": 6, "logoURI": "https://..." } ] }
@@ -140,9 +140,7 @@ Trust rules per provider: the KyberSwap router the API returns must be in `KYBER
 
 Adding a provider: implement `QuoteProvider` (`server/gateway/types.ts`), normalize to `GatewayQuote`, register it in `server/gateway/instance.ts`, add its router to the frontend `swapTargets` and queue it on the orders contract (timelocked) before keepers can use it.
 
-### Testnet providers
-
-Arc Testnet has no real aggregator, so the gateway also serves `test-router` and `test-router-b`, the two deployed `TestSwapRouter` contracts from the harness record. They price at the public test feeds minus 0.10% and exist so that the whole path (gateway ranking, keeper selection among allowlisted targets, execution) can be rehearsed on testnet before mainnet. Limit providers with `GATEWAY_PROVIDERS`.
+Limit providers with `GATEWAY_PROVIDERS`.
 
 ## History endpoints
 
@@ -176,7 +174,7 @@ All errors use `{ "error": { "code": "...", "message": "..." } }`.
 | Code | HTTP | Meaning |
 | --- | --- | --- |
 | `INPUT_INVALID` | 400 | A query parameter failed validation |
-| `CHAIN_NOT_SUPPORTED` | 400 | 0x does not support that chain (Arc Testnet) |
+| `CHAIN_NOT_SUPPORTED` | 400 | 0x does not support that chain |
 | `ZEROEX_NOT_CONFIGURED` | 503 | `ZEROEX_API_KEY` is not set |
 | `RATE_LIMITED` | 429 | Too many requests from this client |
 | `UPSTREAM_ERROR` or a 0x error name (for example `TOKEN_NOT_SUPPORTED`) | upstream status | 0x rejected the request |
@@ -190,7 +188,7 @@ All errors use `{ "error": { "code": "...", "message": "..." } }`.
 - **Global upstream budget**: `UPSTREAM_BUDGET_PER_MIN` (default 600) caps all calls to 0x from this process. When exceeded, `/price` and `/quote` return `503 UPSTREAM_BUDGET_EXCEEDED`.
 - **Origin gate**: with `ALLOWED_ORIGINS` set, `/price` and `/quote` require a matching `Origin` or `Referer`, otherwise `403 ORIGIN_NOT_ALLOWED`. This stops casual use from other sites; it is not authentication.
 - **Operator endpoints**: `/metrics` returns `403` unless the request carries `Authorization: Bearer $ADMIN_TOKEN`. Without `ADMIN_TOKEN` only a direct loopback connection without `x-forwarded-for` qualifies. The public `/health` omits the keeper address and replaces raw keeper errors (which can embed RPC URLs) with a generic message.
-- **Frontend pinning**: the browser accepts a market-swap transaction or approval spender only if it names a contract in `NETWORKS[...].swapTargets` (the 0x AllowanceHolder on Arc mainnet, the test router on testnet) and sends no native value. A compromised or spoofed backend cannot make the wallet sign a transaction to another contract through this path.
+- **Frontend pinning**: the browser accepts a market-swap transaction or approval spender only if it names a contract in `NETWORKS[...].swapTargets` (the 0x AllowanceHolder or the KyberSwap router) and sends no native value. A compromised or spoofed backend cannot make the wallet sign a transaction to another contract through this path.
 
 ## Security notes
 

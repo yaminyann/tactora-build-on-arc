@@ -1,6 +1,6 @@
 /*
  * What shipped, newest first. Every entry comes from the project notes (AGENTS.md and docs/): dates are the days the work
- * landed, and anything that is testnet only or not verified says so.
+ * landed, and anything that is not verified says so.
  */
 
 export type ChangeTag = 'Feature' | 'Improvement' | 'Reliability' | 'Contracts' | 'Design'
@@ -14,6 +14,18 @@ export interface ChangeEntry {
 }
 
 export const CHANGELOG: ChangeEntry[] = [
+  {
+    date: '2026-12-27',
+    title: 'Arc mainnet only',
+    tag: 'Improvement',
+    summary: 'The test network and its tools are gone. Tactora runs on Arc mainnet with real USDC.',
+    points: [
+      'The network switch, the faucet, the test tokens and the test routers are removed.',
+      'The order, forwarder and bridge contracts are deployed on Arc mainnet. They are unaudited.',
+      'Charts stay inside the free data limit, and a chart that has to wait shows as loading instead of failing.',
+      'In the Agent, "btc" and "eth" mean cirBTC and WETH.',
+    ],
+  },
   {
     date: '2026-12-20',
     title: 'A new logo, the Geist typeface and a brand kit',
@@ -57,8 +69,8 @@ export const CHANGELOG: ChangeEntry[] = [
     tag: 'Feature',
     summary: 'A board of Arc markets, the bridge in both directions and a second source for pool data.',
     points: [
-      'Markets lists Arc pools with price, change, volume and liquidity. On Testnet, coins without a test token show real Mainnet data with a mark, and trading one asks you to switch network.',
-      'Bridge works from other chains to Arc and back, USDC only. The fee badge is read from the contract and is 0% on Testnet.',
+      'Markets lists Arc pools with price, change, volume and liquidity.',
+      'Bridge works from other chains to Arc and back, USDC only. The fee badge is read from the contract.',
       'GeckoTerminal is now a second pool source behind DexScreener, so one outage no longer empties the board.',
       'The Agent can read markets: top gainers and losers, new markets, compare two tokens.',
     ],
@@ -72,7 +84,6 @@ export const CHANGELOG: ChangeEntry[] = [
       'Order contract v4 adds a trusted forwarder. Create and cancel can be signed as EIP-712 requests, with daily and per-wallet limits.',
       'Bridge deposits to Arc with live Fast fees and an optional receiver contract.',
       'Agent strategies: bracket, TWAP, ladder, close part with the stop moved, cancel by price, deposit.',
-      'v4 is on Arc Testnet only.',
     ],
   },
   {
@@ -89,14 +100,14 @@ export const CHANGELOG: ChangeEntry[] = [
   },
   {
     date: '2026-12-01',
-    title: 'Order contract v3 on Arc Testnet',
+    title: 'Order contract v3',
     tag: 'Contracts',
     summary: 'Every fee in USDC, a flat keeper fee, and every operating setting behind a ceiling and a timelock.',
     points: [
-      'Protocol fee 0.10% and a flat 0.01 USDC keeper fee, both paid in USDC only.',
-      'Minimum order 1 USDC, the size planned for Mainnet.',
+      'A protocol fee and a flat keeper fee, both paid in USDC only.',
+      'A minimum order size set by the contract owner.',
       'Raises of fees and cuts of the delay are queued behind the timelock. Drops are instant.',
-      'Unaudited, and not deployed on Mainnet.',
+      'Unaudited.',
     ],
   },
   {

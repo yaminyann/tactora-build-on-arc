@@ -2,7 +2,7 @@ import { NetworkArbitrumOne, NetworkArc, NetworkBase, NetworkEthereum, NetworkOp
 
 type Icon = typeof NetworkArc
 
-/** Chain logos from the @web3icons package. A testnet wears the logo of the chain it imitates; its name next to it says it is a testnet. */
+/** Chain logos from the @web3icons package. */
 const ICONS: Record<string, Icon> = {
   arc: NetworkArc,
   ethereum: NetworkEthereum,
@@ -13,9 +13,9 @@ const ICONS: Record<string, Icon> = {
   polygon: NetworkPolygon,
 }
 
-/** `chain` is a route id ("base-sepolia", "arbitrum") or "arc". Unknown chains get a neutral disc with their initial, never a wrong logo. */
+/** `chain` is a route id ("arbitrum", "base") or "arc". Unknown chains get a neutral disc with their initial, never a wrong logo. */
 export function ChainIcon({ chain, size = 22 }: { chain: string; size?: number }) {
-  const key = chain.toLowerCase().replace(/-sepolia$|-testnet$/, '')
+  const key = chain.toLowerCase()
   const Known = ICONS[key]
   if (Known) return <Known variant={key === 'arc' ? 'background' : 'branded'} size={size} className="shrink-0 overflow-hidden rounded-full" aria-hidden="true" />
   return (

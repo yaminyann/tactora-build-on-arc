@@ -121,7 +121,7 @@ export interface PlatformResponse {
     topUsers: UserStat[]
     recent: ActivityItem[]
   }
-  fee: { bps: number | null; recipient: string | null; problem: string | null; balanceUnits: string | null; tokens: { address: string; symbol: string; decimals: number; balanceUnits: string }[]; appliesOnThisChain: boolean }
+  fee: { bps: number | null; recipient: string | null; problem: string | null; balanceUnits: string | null; tokens: { address: string; symbol: string; decimals: number; balanceUnits: string }[] }
   indexer: { running: boolean; lagBlocks: number | null; lastError: string | null; indexedEvents: number }
   wallets: WalletCountsDto
 }

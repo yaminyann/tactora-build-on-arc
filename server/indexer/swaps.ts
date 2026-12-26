@@ -30,7 +30,7 @@ export interface TxReader {
 
 /**
  * Arc emits an ERC-20 style Transfer for the native gas fee from this pseudo-address (18-decimal value).
- * Observed on Arc Testnet; it is not a token the user swapped, so it is ignored.
+ * Seen on Arc; it is not a token the user swapped, so it is ignored.
  */
 export const NATIVE_GAS_PSEUDO_TOKEN = '0xfffffffffffffffffffffffffffffffffffffffe'
 

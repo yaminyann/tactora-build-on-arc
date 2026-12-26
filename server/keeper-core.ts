@@ -118,8 +118,8 @@ export function normalizePrivateKey(raw: string | undefined): `0x${string}` | nu
 /**
  * Loads the keeper key. KEEPER_PRIVATE_KEY_FILE (for example a Docker or Kubernetes secret mount)
  * wins over KEEPER_PRIVATE_KEY so the key never has to sit in the process environment.
- * With `net`, that network's own variables (KEEPER_PRIVATE_KEY_FILE_ARC, KEEPER_PRIVATE_KEY_ARC_TESTNET, ...) come first
- * and the shared ones are only a fallback, so a testnet key is never used on mainnet by accident of naming.
+ * With `net`, that network's own variables (KEEPER_PRIVATE_KEY_FILE_ARC, KEEPER_PRIVATE_KEY_ARC) come first
+ * and the shared ones are only a fallback.
  */
 export function loadKeeperKey(env: Record<string, string | undefined> = process.env, read: (p: string) => string = (p) => fs.readFileSync(p, 'utf8'), net?: NetKey): { key?: `0x${string}`; error?: string } {
   const suffix = net ? NETS[net].suffix : null

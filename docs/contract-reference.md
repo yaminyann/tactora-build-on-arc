@@ -634,7 +634,7 @@ stateDiagram-v2
 
 Timelock: `queueTokenConfig` and `queueSwapTarget` are the only way to add or change a feed or to allow a target. They take effect no earlier than `configDelay` after queueing and must be applied explicitly by the owner (there is no expiry on a queued entry). Disabling a feed or a target, lowering the fee, and pausing are immediate because they only reduce risk or functionality and cannot take escrow.
 
-## v2 additions (unaudited, deployed on Arc Testnet only)
+## v2 additions (unaudited)
 
 | Addition | Behaviour |
 | --- | --- |

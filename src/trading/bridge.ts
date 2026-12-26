@@ -164,7 +164,7 @@ export function useBridgeRunner(network: NetworkConfig) {
   const qc = useQueryClient()
   const [step, setStep] = useState<RunStep>('idle')
   const [error, setError] = useState<string | null>(null)
-  const env: CctpEnv = network.isTestnet ? 'testnet' : 'mainnet'
+  const env: CctpEnv = 'mainnet'
 
   /** Switch, approve if short, burn. Resolves with the saved transfer once the burn is confirmed on the source chain. */
   const start = useCallback(
@@ -259,7 +259,7 @@ export function useTransferWatcher(network: NetworkConfig) {
   const busy = useRef(new Set<string>())
   const handed = useRef(new Set<string>())
   const relayOn = mintStatus.data?.enabled === true
-  const env: CctpEnv = network.isTestnet ? 'testnet' : 'mainnet'
+  const env: CctpEnv = 'mainnet'
 
   useEffect(() => {
     const waiting = list.filter((t) => t.env === env && (t.state === 'burning' || t.state === 'attesting' || t.state === 'ready' || t.state === 'minting'))

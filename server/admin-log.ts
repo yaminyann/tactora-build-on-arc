@@ -2,7 +2,7 @@
  * The server's own log, kept in memory for the admin panel: what the API, keeper, indexer and gateway printed, newest last.
  *
  * Everything the process writes with console.log, warn or error is copied into a ring buffer (the last 2,000 lines) as it is printed,
- * with its level and its source (the "[keeper@arc-testnet]" tag at the start of a line, when there is one). The admin panel reads it
+ * with its level and its source (the "[keeper@arc]" tag at the start of a line, when there is one). The admin panel reads it
  * a page at a time and can follow it live. It is a window onto the running process, not an archive: a restart empties it. What must
  * outlive a restart (model calls, voice clips, admin actions) goes to the database instead, see agent-events.ts.
  *

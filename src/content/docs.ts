@@ -1,6 +1,6 @@
 /*
  * User docs, in the order they appear in the sidebar. Written from docs/features.md and the product itself: each page says what
- * works, what is testnet only and what is not verified. Plain Markdown (see components/content/DocText.tsx).
+ * works and what is not verified. Plain Markdown (see components/content/DocText.tsx).
  */
 
 export interface DocPage {
@@ -16,12 +16,12 @@ export const DOCS: DocPage[] = [
     slug: 'start',
     group: 'Basics',
     title: 'Getting started',
-    summary: 'What Tactora is and your first five minutes on Arc Testnet.',
+    summary: 'What Tactora is and your first five minutes on Arc.',
     body: `Tactora is a non-custodial trading terminal on Arc. You trade from your own wallet: Tactora never holds your keys or your funds, and your wallet signs every transaction.
 
 ## What you can do
 
-- Swap at market through a quote gateway that compares KyberSwap and 0x (on Testnet, two test routers).
+- Swap at market through a quote gateway that compares KyberSwap and 0x.
 - Place conditional orders that wait in an escrow contract until a keeper fills them: limit, stop-loss, take-profit, stop-limit, trailing stop and OCO.
 - Buy on a schedule with DCA.
 - Describe a strategy to the Agent in plain words and approve the plan it builds.
@@ -29,17 +29,17 @@ export const DOCS: DocPage[] = [
 
 ## Your first five minutes
 
-1. Open the app and choose **Testnet** in the header. Test tokens have no value, so this is the place to learn.
-2. Connect a wallet. See [Wallets](/docs/wallets).
-3. Open **Trade**. The Testnet tools give you free test tokens.
-4. Place a small market swap, then a limit order a few percent away from the price.
+1. Connect a wallet. See [Wallets](/docs/wallets). The app runs on Arc Mainnet and uses real USDC.
+2. No USDC on Arc yet? Bring it over with the [Bridge](/docs/bridge).
+3. Open **Trade** and place a small market swap.
+4. Then place a limit order a few percent away from the price. Orders need a price feed for the coin.
 5. Open **Dashboard** to watch the order, and cancel it for a refund if you like.
 
 > Arc uses USDC as its gas token, so one USDC balance covers both trading and fees.
 
-## Testnet and Mainnet
+## Real funds
 
-Testnet is for trying everything. Mainnet is the real network. The order contract is unaudited, and no contract of this project is deployed on Arc mainnet yet, so treat anything on Mainnet as early and risk only what you can lose. Read [Safety and limits](/docs/safety).`,
+Tactora runs on Arc Mainnet only: there is no test network. The order contract is unaudited, so start small and risk only what you can lose. Read [Safety and limits](/docs/safety).`,
   },
   {
     slug: 'wallets',
@@ -71,7 +71,7 @@ A connected wallet goes straight to Markets instead of the landing page. The hea
 
 ## How the quote is found
 
-The quote gateway asks every configured provider at once (KyberSwap and 0x on Mainnet, test routers on Testnet), drops the ones that fail or time out, and ranks the rest by the amount you are guaranteed to receive. A firm quote is also checked with a dry run from your address, and one that fails is ranked below the ones that pass.
+The quote gateway asks every configured provider at once (KyberSwap and 0x), drops the ones that fail or time out, and ranks the rest by the amount you are guaranteed to receive. A firm quote is also checked with a dry run from your address, and one that fails is ranked below the ones that pass.
 
 ## What the browser checks before you sign
 
@@ -122,7 +122,7 @@ Where the relayer is switched on, you sign a request and the relayer pays the ga
 
 ## Size and fees
 
-The testnet contract charges a 0.10% protocol fee and a flat 0.01 USDC keeper fee per execution, both in USDC, and asks for a minimum order of 1 USDC. The form shows the fees and warns when your slippage is smaller than they are.`,
+The contract charges a protocol fee and a flat keeper fee per execution, both in USDC, and asks for a minimum order size. The planned values are 0.10%, 0.02 USDC and 5 USDC. The form always shows what the contract charges and warns when your slippage is smaller than the fees.`,
   },
   {
     slug: 'dca',
@@ -226,7 +226,7 @@ The same flow in reverse. You sign the burn on Arc, and your wallet mints on the
 
 ## Fee
 
-The bridge adds no fee of its own right now: the badge shows the fee read from the contract, 0% on Testnet. Circle's own Fast fee, when you choose Fast, is separate.
+The bridge adds no fee of its own right now: the badge shows the fee read from the contract, 0% today. Circle's own Fast fee, when you choose Fast, is separate.
 
 ## The passkey wallet
 
@@ -247,7 +247,7 @@ It cannot bridge because it has no address on other chains.`,
 | Bridge fee | Deposits through the bridge receiver | The receiver treasury | Contract owner, ceiling 1%, 0% today |
 | Gas | Every transaction | The chain | Arc |
 
-The percentages and amounts for orders are those of the current Arc Testnet contract. The values for Mainnet are chosen when the owner deploys.`,
+The amounts for orders are set on the contract by its owner. The order form shows the values in force.`,
   },
   {
     slug: 'safety',
@@ -269,7 +269,7 @@ The percentages and amounts for orders are those of the current Arc Testnet cont
 - Listed tokens are routable, not endorsed. Anyone can create a token.
 - There is no order book. Arc liquidity is pool based, and the form shows the live quote and route for your size.
 
-> Testnet assets have no value, and testnet prices are not market prices. Trading can lose all of its value.`,
+> Trading can lose all of its value.`,
   },
 ]
 

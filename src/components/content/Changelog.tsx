@@ -10,7 +10,7 @@ export function ChangelogPage() {
   const [tag, setTag] = useState<ChangeTag | 'All'>('All')
   const entries = CHANGELOG.filter((e) => tag === 'All' || e.tag === tag)
   return (
-    <ContentPage title="Changelog" intro="What shipped, newest first. Anything that works only on Testnet or has not been verified says so.">
+    <ContentPage title="Changelog" intro="What shipped, newest first. Anything that has not been verified says so.">
       <div className="mb-6 flex flex-wrap gap-2" role="group" aria-label="Filter by type">
         {TAGS.map((t) => (
           <Chip key={t} active={tag === t} onClick={() => setTag(t)} className="min-h-[40px] px-4 text-sm">

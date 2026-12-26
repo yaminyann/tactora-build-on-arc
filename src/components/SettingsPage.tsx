@@ -4,7 +4,6 @@ import { clsx } from 'clsx'
 import { BRAND } from '@/brand'
 import { buildAddressExplorerUrl } from '@/onchain-facts'
 import type { NetworkConfig } from '@/trading/networks'
-import { NETWORK_LIST } from '@/trading/networks'
 import { ACCENTS, SCALES, TIMEFRAME_CHOICES, useSettings, type Accent, type Density, type Motion, type Scale, type StartPage, type ThemePref, type TimeFormat, type TimeZoneMode, type ToastMode, type ToastPosition } from '@/trading/settings'
 import { useBackendHealth, useNowSeconds } from '@/trading/hooks'
 import { clearUsage, isGrantActive, loadSpentToday } from '@/trading/agent-permission'
@@ -143,10 +142,6 @@ export function SettingsPage({ network }: { network: NetworkConfig }) {
                   <Group title="Open the app on" hint="A link such as /agent always wins. A connected wallet always opens Markets, never the landing page.">
                     <Segmented className="w-full" value={s.startPage} onChange={(v: StartPage) => s.set('startPage', v)} options={[{ id: 'home', label: 'Home' }, { id: 'trade', label: 'Trade' }, { id: 'dashboard', label: 'Dashboard' }]} />
                   </Group>
-                  <Group title="Network" hint="The network the app reads and trades on right now.">
-                    <Segmented className="w-full" value={s.networkKey} onChange={(v) => s.setNetworkKey(v)} options={NETWORK_LIST.map((n) => ({ id: n.key, label: n.isTestnet ? 'Arc Testnet' : 'Arc Mainnet' }))} />
-                  </Group>
-                  <Switch checked={s.showNetworkBanner} onChange={(v) => s.set('showNetworkBanner', v)} label="Show the testnet explanation" hint="The short note about test tokens at the top of the trade page" />
                 </>
               )}
 

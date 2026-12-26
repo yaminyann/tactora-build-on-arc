@@ -11,7 +11,7 @@ Everything below is also done by a small kit, so that going live is "fill in val
 1. `cp deploy/mainnet-config.example.json deploy/mainnet-config.json` (git-ignored) and fill every `FILL_IN` value: owner (a Safe on chain 5042), treasury, the Chainlink feeds (USDC and each coin; verify them against Chainlink's directory first), the USDC escrow cap, and cirBTC (its own feed and cap, or delete the entry and do not list it: it has no feed of its own). The dry run names every value still missing and stops. Check the fees (defaults: protocol 0.10%, flat keeper fee 0.02 USDC, smallest order 5 USDC, bridge 0% (a free bridge; the owner can raise it later with one transaction, ceiling 1%), 48 h delay) and the routers. Each feed has a maximum price age (default 90,000 s, 25 h) and an optional escrow cap ("0": none). At the gas price of 2026-12-24 an execution costs about 0.011 to 0.018 USDC, which the 0.02 flat fee covers: see "Keeper fee against gas" in the report.
 2. `bun run scripts/mainnet/deploy.ts` is a **dry run**: it checks the RPC is Arc mainnet, USDC and Circle's CCTP contracts are there, every feed answers with a fresh price, each constructor would succeed (an eth_call of the deployment) and the order contract fits the size limit. It prints a code fingerprint per contract (compare it with the report) and an estimate of the gas in USDC with how much to fund the deployer with. It sends nothing and needs no key. It exits 1 until everything is right.
 3. `MAINNET_DEPLOYER_PRIVATE_KEY=0x... MAINNET_CONFIRM=DEPLOY_TO_MAINNET bun run scripts/mainnet/deploy.ts --broadcast` deploys ArcForwarder, ArcTradeOrders and ArcBridgeReceiver, queues the timelocked settings when the deployer is the owner (otherwise prints each owner transaction as calldata for the multisig) and prints the five environment lines to paste. Do not type the key inside the command: shells save command lines to a history file. On Windows use the `Read-Host` form in section 10 of the readiness report.
-4. `bun run scripts/coolify/gen-env.ts --mainnet --new-keeper-key` writes the production environment with the secrets and the four hot wallets (keeper and relayer, testnet and mainnet) generated; `deploy/coolify/production.env.example` is the same file with no secrets, to read or copy. Paste the five lines from step 3 and fill `PLATFORM_ADMIN_ADDRESSES` and `ALLOWED_ORIGINS`.
+4. `bun run scripts/coolify/gen-env.ts --new-keeper-key` writes the production environment with the secrets and the two hot wallets (keeper and relayer) generated; `deploy/coolify/production.env.example` is the same file with no secrets, to read or copy. Paste the five lines from step 3 and fill `PLATFORM_ADMIN_ADDRESSES` and `ALLOWED_ORIGINS`.
 5. Fund the keeper and the relayer with a few USDC each, then `bun run scripts/coolify/preflight.ts deploy/coolify/production.env`. It checks the order contract, that it trusts the forwarder, the bridge receiver (owner, fee, treasury, that it points at Circle's transmitter) and both wallets' gas.
 6. After the config delay, `bun run scripts/mainnet/apply-config.ts` lists what is queued and applies what is ready (`--broadcast` with the owner key, or calldata for the multisig). A queued change lapses 14 days after it is ready. Then `bun run scripts/mainnet/verify.ts` checks code, ownership, fees, feeds, routers and caps against the chain (read-only).
 7. Deploy the stack, then the checks in section 6. In the admin, **Bridge** shows every deposit and the fee it took; **Contract** changes the bridge fee, with no redeploy.
@@ -24,7 +24,7 @@ The mainnet deploy was never run from this repository. On 2026-12-23 the dry run
 | --- | --- | --- |
 | Contract owner | Owner functions on the order contract (timelocked config, pause, fees, keeper list) | A multisig (Safe), or a hardware wallet. Never on the server |
 | Platform admin(s) | Sign in to `/admin` (monitoring, restart or pause the workers, API keys, chat model) | Hardware or personal wallet. Listed in `PLATFORM_ADMIN_ADDRESSES`. Put the owner here too if it is a single-key wallet (a multisig cannot sign in) |
-| Keeper (one per network) | Pays gas and earns the keeper fee | A hot key in that network's keeper container only (`KEEPER_PRIVATE_KEY_ARC` for mainnet, `KEEPER_PRIVATE_KEY_ARC_TESTNET` for testnet). A few USDC. Never the owner key, never shared between networks |
+| Keeper | Pays gas and earns the keeper fee | A hot key in the keeper container only (`KEEPER_PRIVATE_KEY_ARC`). A few USDC. Never the owner key |
 | Relayer (one per network) | Pays the gas of gasless orders and of the free mint for bridge deposits | A hot key in the api container only (`RELAYER_PRIVATE_KEY_ARC`). A few USDC. Never the keeper, never the owner |
 | Treasury | Receives the protocol fee from the contract and the bridge fee from the receiver | Any address you control. Defaults to the owner at deploy |
 | Fee recipient | Receives the aggregator swap fee | Set in `PLATFORM_FEE_RECIPIENT` |
@@ -38,7 +38,7 @@ The servers run images that `.github/workflows/images.yml` builds from `main` on
 1. External audit of `contracts/ArcTradeOrders.sol` at the exact commit and compiler settings (`foundry.toml`, `via_ir = true`, optimizer runs as set there). Fix, re-run `forge test`, re-audit changes.
 2. `forge build --sizes` shows the runtime size under 24,576 bytes (24,240 on 2026-12-23).
 3. Decide: owner (multisig), `configDelay` (use 172,800 s or more), the first set of feeds and tokens (verify each Chainlink feed address and its `decimals()` against Chainlink's directory), the routers to allowlist.
-4. Rehearse every step below on Arc Testnet with your own owner. Use the v4 testnet stack (`docs/gasless.md`) and run the admin tab against it.
+4. Dry-run every step first (`scripts/mainnet/deploy.ts` without `--broadcast`, and `bun run scripts/fork-mainnet-test.ts` against a local fork).
 
 ## 2. Deploy the contract
 
@@ -167,9 +167,9 @@ Preflight reads the chain: the RPC is the right network, the contract exists, wh
 
 Coolify: new Docker Compose resource from the repository, compose file `/docker-compose.yml`, paste the environment file (the images are prebuilt, so every variable is read at container start and `web` writes the `VITE_*` values into `/env.js`), give the `web` service your domain on port 80. Details in [operations.md](operations.md#docker-and-coolify).
 
-Services: `web`, `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `indexer-mainnet`, `postgres`, `redis`. Each has a health check and `restart: unless-stopped`.
+Services: `web`, `api`, `keeper-mainnet`, `indexer-mainnet`, `postgres`, `redis`. Each has a health check and `restart: unless-stopped`.
 
-**Testnet stays up.** The testnet services keep running with their own contract, wallet and workers while mainnet goes live, so you can keep testing. Until you set `VITE_ORDERS_ADDRESS_ARC_MAINNET` the mainnet keeper and indexer idle (the System tab says "contract address is not configured"). Setting or changing mainnet values touches mainnet only. A new mainnet contract: set the new addresses and deploy tx, then recreate `api`, `keeper-mainnet`, `indexer-mainnet` and `web` (Redeploy in Coolify; `docker compose restart` keeps the old values; nothing is rebuilt). The indexer's cursor is kept per chain and contract, so the new contract is indexed from its own deploy block.
+Until you set `VITE_ORDERS_ADDRESS_ARC_MAINNET` the keeper and indexer idle (the System tab says "contract address is not configured"). A new contract: set the new addresses and deploy tx, then recreate `api`, `keeper-mainnet`, `indexer-mainnet` and `web` (Redeploy in Coolify; `docker compose restart` keeps the old values; nothing is rebuilt). The indexer's cursor is kept per chain and contract, so the new contract is indexed from its own deploy block.
 
 ## 6. Verify (all of these)
 
@@ -187,7 +187,7 @@ Services: `web`, `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `
 | Hot standby keeper | `KEEPER_REPLICAS=2`. One leads through a Redis lock, the other takes over when the lock expires (within 30 s). A per-order claim prevents both sending the same fill |
 | Stop all execution quickly | System tab > Keeper > Pause (workers stop within a few seconds). This does not stop third-party keepers |
 | Stop everything on-chain | The owner calls `pause` (single-key: Contract tab > Pause; multisig: the calldata in section 3). New orders and executions stop; cancel, refund and withdraw keep working |
-| Rotate the mainnet keeper key | Fund the new wallet, change `KEEPER_PRIVATE_KEY_ARC`, redeploy `keeper-mainnet` only (testnet is unaffected). If the allowlist is on, add the new address first |
+| Rotate the mainnet keeper key | Fund the new wallet, change `KEEPER_PRIVATE_KEY_ARC`, redeploy `keeper-mainnet` only. If the allowlist is on, add the new address first |
 | Rotate the admin token | Change `ADMIN_TOKEN`, redeploy `api` |
 | Add an admin | Add the address to `PLATFORM_ADMIN_ADDRESSES`, recreate `api` (a plain restart keeps the old value) |
 | Replace the contract | There is no upgrade path. Pause the old one, announce, let users cancel, deploy the new one, repeat steps 2 to 6 |

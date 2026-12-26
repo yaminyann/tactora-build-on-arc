@@ -7,9 +7,9 @@
  * contract's deployment block and kept in a small file in the data directory, so a restart continues instead of starting over.
  *
  * Settings per network (see server/networks.ts):
- *   VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET | _ARC_MAINNET           the receiver (without it the bridge has no platform fee and no ledger)
- *   VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_TESTNET | _ARC_MAINNET         its deployment transaction: where the scan starts
- *   BRIDGE_STATS_FROM_BLOCK_ARC_TESTNET | BRIDGE_STATS_FROM_BLOCK_ARC  or the block itself
+ *   VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET           the receiver (without it the bridge has no platform fee and no ledger)
+ *   VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET         its deployment transaction: where the scan starts
+ *   BRIDGE_STATS_FROM_BLOCK_ARC                        or the block itself
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -291,7 +291,7 @@ export class BridgeStats {
   /** Circle's current Fast Transfer fee toward Arc from every source chain the app offers, cached for five minutes. */
   private async circleRates(): Promise<BridgeRate[]> {
     if (this.rates && this.now() - this.rates.at < 300_000) return this.rates.value
-    const env: CctpEnv = this.net === 'arc' ? 'mainnet' : 'testnet'
+    const env: CctpEnv = 'mainnet'
     const f = this.deps.fetchFn ?? fetch
     const out = await Promise.all(
       CCTP_ROUTES.filter((r) => r.env === env).map(async (r): Promise<BridgeRate> => {

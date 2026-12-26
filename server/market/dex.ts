@@ -6,10 +6,11 @@
  * Coinbase only lists a handful of assets (BTC, ETH, EURC), so every other token on the picker used to have no chart.
  * This module finds the token's deepest pool and serves its candles, so each listed token has a real chart and price.
  *
- * The free tiers are small (GeckoTerminal allows about 30 calls a minute), so everything here is cached, concurrent
- * identical requests share one upstream call, a request budget keeps the process under the limit, and when an upstream
- * fails the last good answer is served instead of an error. Nothing is invented: when no pool has liquidity the caller
- * gets "no market".
+ * The free tiers are small (GeckoTerminal answers only about 5 calls a minute without a key, measured 2026-12-27), so
+ * everything here is cached, concurrent identical requests share one upstream call, a request budget keeps the process
+ * under the limit, a 429 pauses the keyless calls for a minute, and when an upstream fails the last good answer is served
+ * instead of an error. An optional free CoinGecko Demo key (COINGECKO_API_KEY) takes the candle calls the keyless budget
+ * cannot: CoinGecko serves the same pool data. Nothing is invented: when no pool has liquidity the caller gets "no market".
  */
 
 export type Timeframe = '1m' | '5m' | '15m' | '1h' | '4h' | '1D' | '1W'
@@ -46,6 +47,17 @@ export const CHAIN_SLUGS: Readonly<Record<number, string>> = { 5042: 'arc' }
 
 const DEXSCREENER = 'https://api.dexscreener.com'
 const GECKO = 'https://api.geckoterminal.com/api/v2'
+/** The same pool data behind a free Demo key: 10,000 calls a month, so it only takes what the keyless budget cannot. */
+const COINGECKO = 'https://api.coingecko.com/api/v3/onchain'
+const COOLDOWN_MS = 60_000
+
+/** No call is free right now and nothing is cached: the caller should try again shortly. Not a failure of the data. */
+export class ChartBusyError extends Error {
+  constructor() {
+    super('The chart is waiting for the data source. It will appear in a moment.')
+    this.name = 'ChartBusyError'
+  }
+}
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 /** A pool is a 20-byte contract address, or a 32-byte pool id for Uniswap v4. */
 const POOL_RE = /^0x(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/
@@ -267,14 +279,14 @@ interface GeckoSpec {
 }
 
 const SPECS: Record<Timeframe, GeckoSpec> = {
-  '1m': { unit: 'minute', aggregate: 1, step: 60, ttlMs: 20_000 },
-  '5m': { unit: 'minute', aggregate: 5, step: 300, ttlMs: 30_000 },
-  '15m': { unit: 'minute', aggregate: 15, step: 900, ttlMs: 45_000 },
-  '1h': { unit: 'hour', aggregate: 1, step: 3600, ttlMs: 90_000 },
-  '4h': { unit: 'hour', aggregate: 4, step: 14_400, ttlMs: 180_000 },
-  '1D': { unit: 'day', aggregate: 1, step: 86_400, ttlMs: 600_000 },
+  '1m': { unit: 'minute', aggregate: 1, step: 60, ttlMs: 60_000 },
+  '5m': { unit: 'minute', aggregate: 5, step: 300, ttlMs: 120_000 },
+  '15m': { unit: 'minute', aggregate: 15, step: 900, ttlMs: 300_000 },
+  '1h': { unit: 'hour', aggregate: 1, step: 3600, ttlMs: 600_000 },
+  '4h': { unit: 'hour', aggregate: 4, step: 14_400, ttlMs: 1_800_000 },
+  '1D': { unit: 'day', aggregate: 1, step: 86_400, ttlMs: 3_600_000 },
   // GeckoTerminal has no weekly bars: they are built from daily bars (weeks start Monday 00:00 UTC).
-  '1W': { unit: 'day', aggregate: 1, step: 86_400, bucket: 604_800, ttlMs: 900_000 },
+  '1W': { unit: 'day', aggregate: 1, step: 86_400, bucket: 604_800, ttlMs: 3_600_000 },
 }
 
 export const TIMEFRAME_IDS = Object.keys(SPECS) as Timeframe[]
@@ -316,8 +328,12 @@ interface CacheEntry<T> {
 export interface DexDataOptions {
   fetchFn?: Fetch
   now?: () => number
-  /** GeckoTerminal calls per minute this process may make. The public limit is about 30. */
+  /** Keyless GeckoTerminal calls per minute this process may make. The service answers only about 5. */
   geckoPerMinute?: number
+  /** A free CoinGecko Demo key, used for candles when the keyless budget is spent. */
+  coingeckoKey?: string
+  /** How many calls a day may use that key (the Demo plan has 10,000 a month). */
+  coingeckoPerDay?: number
   poolTtlMs?: number
 }
 
@@ -330,9 +346,10 @@ interface NetworkPoolsResult {
   retrySoon: boolean
 }
 
-const NETWORK_PAGES = 5
+// Two pages (the 40 busiest pools) every quarter hour: more would use up the calls the charts need.
+const NETWORK_PAGES = 2
 const NETWORK_PAGE_SIZE = 20
-const NETWORK_TTL_MS = 5 * 60_000
+const NETWORK_TTL_MS = 15 * 60_000
 
 export class DexData {
   private pools = new Map<string, CacheEntry<DexPool | null>>()
@@ -343,6 +360,11 @@ export class DexData {
   private candleCache = new Map<string, CacheEntry<DexCandle[]>>()
   private inflight = new Map<string, Promise<unknown>>()
   private geckoCalls: number[] = []
+  private cooldownUntil = 0
+  private keyedDay = 0
+  private keyedCalls = 0
+  private readonly coingeckoKey: string
+  private readonly coingeckoPerDay: number
   private readonly doFetch: Fetch
   private readonly health_ = { dexscreener: blankHealth('dexscreener'), geckoterminal: blankHealth('geckoterminal') }
   private readonly now: () => number
@@ -353,7 +375,7 @@ export class DexData {
     const raw: Fetch = opts.fetchFn ?? ((input, init) => fetch(input, init))
     // Every upstream call goes through here so the admin panel can say how each service is doing. The answer itself is passed on untouched.
     this.doFetch = async (input, init) => {
-      const id: SourceHealth['id'] = input.startsWith(GECKO) ? 'geckoterminal' : 'dexscreener'
+      const id: SourceHealth['id'] = input.startsWith(GECKO) || input.startsWith(COINGECKO) ? 'geckoterminal' : 'dexscreener'
       const h = this.health_[id]
       const started = this.now()
       h.calls += 1
@@ -367,7 +389,10 @@ export class DexData {
         if (res.ok) h.lastOkAt = this.now()
         else {
           h.failures += 1
-          if (res.status === 429) h.rateLimited += 1
+          if (res.status === 429) {
+            h.rateLimited += 1
+            if (input.startsWith(GECKO)) this.cooldownUntil = this.now() + COOLDOWN_MS
+          }
           h.lastErrorAt = this.now()
           h.lastError = `answered ${res.status}`
         }
@@ -380,7 +405,9 @@ export class DexData {
       }
     }
     this.now = opts.now ?? (() => Date.now())
-    this.geckoPerMinute = Math.max(1, opts.geckoPerMinute ?? 24)
+    this.geckoPerMinute = Math.max(1, opts.geckoPerMinute ?? 5)
+    this.coingeckoKey = (opts.coingeckoKey ?? '').trim()
+    this.coingeckoPerDay = Math.max(0, opts.coingeckoPerDay ?? 320)
     this.poolTtl = opts.poolTtlMs ?? 60_000
   }
 
@@ -411,10 +438,36 @@ export class DexData {
   /** `reserve` calls per minute are kept free for the chart: background work (sparklines) passes a reserve, the chart passes none. */
   private geckoAllowed(reserve = 0): boolean {
     const t = this.now()
+    if (t < this.cooldownUntil) return false
     this.geckoCalls = this.geckoCalls.filter((x) => t - x < 60_000)
     if (this.geckoCalls.length >= Math.max(1, this.geckoPerMinute - reserve)) return false
     this.geckoCalls.push(t)
     return true
+  }
+
+  /** Whether the keyed source may take one more call today. Background work (a reserve) stops at half, so charts keep the rest. */
+  private keyedAllowed(reserve: number): boolean {
+    if (!this.coingeckoKey) return false
+    const day = Math.floor(this.now() / 86_400_000)
+    if (day !== this.keyedDay) {
+      this.keyedDay = day
+      this.keyedCalls = 0
+    }
+    if (this.keyedCalls >= (reserve > 0 ? Math.floor(this.coingeckoPerDay / 2) : this.coingeckoPerDay)) return false
+    this.keyedCalls += 1
+    return true
+  }
+
+  /** One candle call: keyless first, the keyed source when that budget is spent or refuses. `null` when neither may be asked now. */
+  private async candleFetch(path: string, reserve: number): Promise<Response | null> {
+    const init = (extra: Record<string, string> = {}): RequestInit => ({ headers: { accept: 'application/json', ...extra }, signal: AbortSignal.timeout(10_000) })
+    let res: Response | null = null
+    if (this.geckoAllowed(reserve)) {
+      res = await this.doFetch(`${GECKO}${path}`, init())
+      if (res.status !== 429) return res
+    }
+    if (this.keyedAllowed(reserve)) return this.doFetch(`${COINGECKO}${path}`, init({ 'x-cg-demo-api-key': this.coingeckoKey }))
+    return res
   }
 
   /** Deepest pool and market numbers for a token. `null` means no pool with liquidity exists. */
@@ -600,15 +653,11 @@ export class DexData {
     const key = `${pool.pair}:${token.toLowerCase()}:${tf}`
     const hit = this.candleCache.get(key)
     if (hit && this.now() - hit.at < Math.max(spec.ttlMs, opts.minTtlMs ?? 0)) return { pool, candles: hit.value, stale: false }
-    if (!this.geckoAllowed(opts.reserve ?? 0)) {
-      if (hit) return { pool, candles: hit.value, stale: true }
-      throw new Error('The chart service is busy. Try again in a moment.')
-    }
     try {
       const candles = await this.share(`ohlcv:${key}`, async () => {
         const limit = spec.bucket ? 600 : 300
-        const url = `${GECKO}/networks/${pool.chain}/pools/${pool.pair}/ohlcv/${spec.unit}?aggregate=${spec.aggregate}&limit=${limit}&currency=usd&token=${token.toLowerCase()}`
-        const res = await this.doFetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) })
+        const res = await this.candleFetch(`/networks/${pool.chain}/pools/${pool.pair}/ohlcv/${spec.unit}?aggregate=${spec.aggregate}&limit=${limit}&currency=usd&token=${token.toLowerCase()}`, opts.reserve ?? 0)
+        if (!res || res.status === 429) throw new ChartBusyError()
         if (!res.ok) throw new Error(`geckoterminal answered ${res.status}`)
         const json = (await res.json()) as { data?: { attributes?: { ohlcv_list?: unknown } } }
         const raw = parseOhlcv(json.data?.attributes?.ohlcv_list)

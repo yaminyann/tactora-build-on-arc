@@ -20,7 +20,7 @@
 
 | ট্যাব | কী বদলানো যায় |
 | --- | --- |
-| General | App কোন পেজে খুলবে, network, testnet নোট |
+| General | App কোন পেজে খুলবে |
 | Look | Theme (Dark / Light / System), accent রঙ (৫টি), interface size, table density, motion (Full / Reduced / Off) |
 | Display | ১২/২৪ ঘণ্টা সময়, local বা UTC, balance লুকানো (ঝাপসা) |
 | Trading | Max slippage, order expiry, order form কোন টাইপে খুলবে |
@@ -38,7 +38,7 @@
 - **বিনা খরচে (ডিফল্ট):** ব্রাউজারেই নিয়ম দিয়ে পড়া হয়, কোনো model বা নেটওয়ার্ক কল নেই। সাধারণ লেখা command এ বদলে "I read that as: ..." দেখায়, order type নিয়ে প্রশ্নের উত্তর দেয়, আর "what should I do?" লিখলে আপনার holding দেখে ঝুঁকি-নিয়ম থেকে setup প্রস্তাব করে (প্রতিটির কারণসহ; এটা ভবিষ্যদ্বাণী বা financial advice নয়)। অ্যামাউন্ট, দাম বা সময় না থাকলে আন্দাজ না করে জিজ্ঞেস করে।
 - **ঐচ্ছিক model:** backend এ `AGENT_LLM_URL` ও `AGENT_LLM_MODEL` দিলে (যেমন লোকাল Ollama, খরচ নেই, বা কোনো free-tier API) নিয়ম যা পড়তে পারেনি সেই লেখা model এ যায়। শুধু আপনার একটি মেসেজ ও token এর নাম যায়, balance বা address নয়। Model শুধু একটি command দিতে পারে, যা আবার কড়া parser পার হতে হয়; তারপরও readback, আপনার yes আর wallet এর সই লাগে। দৈনিক কলের সীমা আছে।
 
-1. কমান্ড লিখুন: `buy 10 USDC of tBTC`, `sell 50% of tBTC`, `stop loss 0.001 tBTC at 80000`, `take profit ...`, `limit buy tBTC 5 USDC at 70000`, `trailing stop 0.001 tBTC 5%`, `oco 0.001 tBTC sl 80000 tp 100000`, `dca 1 USDC into tBTC daily for 7 days`, `cancel order 12`, `pause dca 3`। দেখার জন্য: `help`, `balance`, `orders`, `price tBTC`।
+1. কমান্ড লিখুন: `buy 10 USDC of cirBTC`, `sell 50% of cirBTC`, `stop loss 0.001 cirBTC at 80000`, `take profit ...`, `limit buy cirBTC 5 USDC at 70000`, `trailing stop 0.001 cirBTC 5%`, `oco 0.001 cirBTC sl 80000 tp 100000`, `dca 1 USDC into cirBTC daily for 7 days`, `cancel order 12`, `pause dca 3`। দেখার জন্য: `help`, `balance`, `orders`, `price cirBTC`।
 2. Agent আসল balance, oracle, quote ও contract এর minimum দিয়ে **plan বানায়** ও দেখায়: কত দিচ্ছেন, কত পাবেন (ন্যূনতম), slippage, expiry, fee, সতর্কতা। তারপর জিজ্ঞেস করে: **"Is this exactly what you want?"**
 3. আপনি `yes` লিখলে (বা বোতামে চাপলে) তবেই চলে। `no` বা Cancel করলে কিছু যায় না।
 4. এক মিনিটের পুরনো plan আবার নতুন করে বানিয়ে আবার জিজ্ঞেস করে। Market swap পাঠানোর সময় দাম 0.5% এর বেশি খারাপ হলে পাঠায় না।
@@ -51,11 +51,10 @@
 
 ---
 
-## ১. কয়েন "মাত্র ৩টা" কেন ছিল, এখন কী বদলেছে
+## ১. কোন কোন কয়েন চলে
 
 | নেটওয়ার্ক | কয়েন | কারণ |
 | --- | --- | --- |
-| **Arc Testnet** | tBTC, tETH, tSOL (টেস্ট টোকেন) | Testnet এ কোনো aggregator (0x/KyberSwap) নেই, Chainlink price feed নেই। তাই প্রতিটি অর্ডার টাইপ চেষ্টা করার জন্য প্রজেক্ট নিজের টেস্ট টোকেন, টেস্ট price feed ও টেস্ট রাউটার দেয়। এই ৩টাই testnet এ trade করা যায়। EURC, cirBTC, WETH এর testnet এ কোনো feed বা রাউটার নেই, তাই সেগুলো শুধু portfolio তে দেখা যায় |
 | **Arc Mainnet** | **৫৯টি টোকেন** (USDC বাদে) | KyberSwap এর রেজিস্ট্রি থেকে লাইভ লোড হয়: `GET /api/tokens`। শুধু whitelisted এবং honeypot / fee-on-transfer নয় এমন টোকেন। নাম, সিম্বল বা কন্ট্রাক্ট অ্যাড্রেস দিয়ে সার্চ করা যায় |
 
 Mainnet এ লিস্ট করা প্রতিটি টোকেনে **market swap** কাজ করে (USDC ↔ টোকেন)। **Limit / stop-loss / DCA** এর জন্য কন্ট্রাক্টে ওই টোকেনের oracle feed লাগে। Feed না থাকলে ফর্মে পরিষ্কার লেখা দেখায়: "No oracle feed for X"।
@@ -78,7 +77,7 @@ Mainnet এ লিস্ট করা প্রতিটি টোকেনে *
 
 সীমা:
 - Order / DCA তে swap fee নেই। ওখানে আপনার রাজস্ব = keeper fee, তাই **নিজের keeper চালান**।
-- Testnet এ swap fee নেই (টেস্ট রাউটার ফি নেয় না)। Mainnet এ ফি শুধু **quote** দেখে যাচাই করুন, ট্রেড করে নয়।
+- অ্যাপ শুধু Arc Mainnet এ চলে, তাই ফি যাচাই করুন **quote** দেখে। ট্রেড করলে আসল টাকা লাগে।
 - ভুল সেটিং হলে ফি **বন্ধ** হয়ে যায়, চালু নয় (100 এর বেশি bps, recipient না থাকা, সংখ্যা না হওয়া)।
 - Recipient সার্ভার ঠিক করে। সার্ভার হ্যাক হলে ফির রাজস্ব সরে যেতে পারে (ইউজারের টাকা নয়)। তাই recipient হিসেবে multisig বা cold wallet দিন।
 - 0x এর fee প্যারামিটার কোডে আছে কিন্তু লাইভ 0x key দিয়ে চালানো হয়নি। KyberSwap এরটা লাইভ যাচাই হয়েছে।
@@ -97,7 +96,7 @@ Owner wallet কানেক্ট করলে হেডারে **Admin** ট
 | **Minimum order size** | ছোট (dust) অর্ডার বন্ধ, 0 থেকে 10,000 USDC | নেই | হ্যাঁ |
 | **Transfer ownership** | দুই ধাপ: আপনি offer দেন, নতুন owner accept করে। Renounce বন্ধ | নেই | accept এর আগে হ্যাঁ |
 | **Lower keeper fee** | Keeper fee কমানো | নেই | **না** (স্থায়ী, বাড়ানো যায় না) |
-| **Queue token feed** | নতুন টোকেন + price feed + max staleness (60 থেকে 172,800 সেকেন্ড) | হ্যাঁ (testnet 1 ঘণ্টা, mainnet এ 48 ঘণ্টা+) | Apply এর আগে Cancel |
+| **Queue token feed** | নতুন টোকেন + price feed + max staleness (60 থেকে 172,800 সেকেন্ড) | হ্যাঁ (48 ঘণ্টা বা বেশি) | Apply এর আগে Cancel |
 | **Queue swap router** | রাউটার allow / revoke | হ্যাঁ | Apply এর আগে Cancel |
 | **Disable now** (token / router) | তাৎক্ষণিক বন্ধ | নেই | আবার queue করে |
 | **Backend status** | Keeper, gas balance, provider breaker, indexer lag | n/a | n/a |
@@ -121,7 +120,7 @@ bun run dev                 # frontend, localhost:5173
 bun run server              # backend, localhost:3001 (keeper চালু করতে .env তে KEEPER_ENABLED=true)
 ```
 
-`.env` (লোকাল) এ কমপক্ষে: `VITE_ORDERS_ADDRESS_ARC_TESTNET`, `KEEPER_PRIVATE_KEY`, `KEEPER_ENABLED=true`, `ADMIN_TOKEN`।
+`.env` (লোকাল) এ কমপক্ষে: `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `KEEPER_PRIVATE_KEY_ARC`, `KEEPER_ENABLED=true`, `ADMIN_TOKEN`।
 
 ### টেস্ট
 
@@ -131,20 +130,13 @@ bun run contracts:test      # 191 Foundry টেস্ট
 bun run typecheck && bun run lint
 ```
 
-### যা লাইভ টেস্ট করা হয়েছে (Arc Testnet, ব্রাউজারে, টেস্ট wallet দিয়ে)
-
-- Market swap (approve + swap), stop-loss তৈরি ও keeper এর fill, DCA তৈরি/pause/resume/cancel (refund সহ), OCO তৈরি/cancel।
-- Admin: owner wallet এ Admin ট্যাব আসে, pause → resume, router change queue → cancel (লাইভ transaction), pending list ও countdown।
-- Mainnet UI: ৫৯ টোকেনের সার্চ, ARCMAN এর লাইভ quote ও 0.30% platform fee সারি।
-- সম্পূর্ণ লাইভ e2e (আগের রান): 14/14 ও security 8/8, রিপোর্ট `docs/test-reports/README.md`।
-
 ---
 
 ## ৫. Coolify তে ডেপ্লয় (Docker Compose)
 
 ফাইল: `Dockerfile`, `docker-compose.yml`, `deploy/nginx.conf`, `scripts/coolify/gen-env.ts`, `scripts/coolify/preflight.ts`।
 
-দুটি সার্ভিস: **web** (nginx, পাবলিক, পোর্ট 80) এবং **api** (Bun: quote gateway + keeper + indexer + admin status, ইন্টারনাল)। **api এর একটাই কপি চালান**: keeper ও indexer এ state আছে, দুটো চালালে একই অর্ডারে race হবে।
+সার্ভিস: **web** (nginx, পাবলিক, পোর্ট 80), **api** (quote gateway ও admin, ইন্টারনাল), **keeper-mainnet**, **indexer-mainnet**, **postgres** ও **redis**। আগের testnet সার্ভিস আর নেই।
 
 ### ধাপ ১: `.env` বানান
 
@@ -152,10 +144,10 @@ bun run typecheck && bun run lint
 bun run scripts/coolify/gen-env.ts --new-keeper-key
 ```
 
-এটা `deploy/coolify/production.env` লেখে (git-ignored): র‍্যান্ডম 64 অক্ষরের `ADMIN_TOKEN`, নতুন keeper wallet (ঠিকানা প্রিন্ট করে), লোকাল `.env` থেকে পাবলিক মান, বাকি সব ডিফল্ট ও কমেন্ট সহ। Mainnet ডিফল্টের জন্য `--mainnet`, নতুন করে লিখতে `--force` (এতে admin token বদলে যায়)।
+এটা `deploy/coolify/production.env` লেখে (git-ignored): র‍্যান্ডম 64 অক্ষরের `ADMIN_TOKEN`, নতুন keeper wallet (ঠিকানা প্রিন্ট করে), লোকাল `.env` থেকে পাবলিক মান, বাকি সব ডিফল্ট ও কমেন্ট সহ। নতুন করে লিখতে `--force` (এতে admin token বদলে যায়)।
 
 তারপর:
-1. **Keeper wallet এ gas এর জন্য কিছু USDC পাঠান** (testnet: Circle faucet)।
+1. **Keeper wallet এ gas এর জন্য কিছু USDC পাঠান** (আসল USDC, Arc নেটওয়ার্কে)।
 2. ফাইলে `ALLOWED_ORIGINS=https://আপনার-ডোমেইন` দিন। Swap fee চাইলে `PLATFORM_FEE_BPS` ও `PLATFORM_FEE_RECIPIENT` দিন।
 3. যাচাই:
 
@@ -179,24 +171,21 @@ Preflight দেখে: RPC ঠিক নেটওয়ার্কের ক�
 1. ডোমেইন খুলুন: অ্যাপ লোড হবে।
 2. `https://ডোমেইন/api/health` → `"ok": true`।
 3. Owner wallet কানেক্ট করুন → **Admin** ট্যাব → Backend status এ `ADMIN_TOKEN` দিন → keeper running, gas balance, provider ও indexer দেখুন।
-4. Testnet এ ছোট stop-loss বানিয়ে (Testnet tools থেকে টোকেন নিয়ে, price নামিয়ে) keeper এর fill দেখুন।
+4. ছোট অঙ্কে একটি stop-loss বানিয়ে keeper এর fill দেখুন (আসল USDC লাগবে)।
 
 ### `.env` ভ্যারিয়েবল
 
 | ভ্যারিয়েবল | লাগবে? | কাজ |
 | --- | --- | --- |
 | `ADMIN_TOKEN` | **হ্যাঁ** | Operator endpoint এর টোকেন, কমপক্ষে 24 অক্ষর |
-| `VITE_DEFAULT_NETWORK` | না (`arc-testnet`) | নতুন ভিজিটর কোন নেটওয়ার্কে খুলবে: `arc` / `arc-testnet` |
-| `KEEPER_NETWORK`, `INDEXER_NETWORK` | না | keeper ও indexer কোন নেটওয়ার্ক দেখবে (ডিফল্ট নেটওয়ার্কের সমান রাখুন) |
-| `VITE_ORDERS_ADDRESS_ARC_TESTNET`, `VITE_ORDERS_DEPLOY_TX_ARC_TESTNET` | testnet order এ | কন্ট্রাক্ট ও ডেপ্লয় tx |
 | `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET` | mainnet order এ | আপনি mainnet এ ডেপ্লয়ের পর |
 | `VITE_SWAP_TARGETS_ARC` | না | mainnet এ অতিরিক্ত যাচাইকৃত রাউটার |
 | `KEEPER_ENABLED` | না (`true`) | `api` এর ভেতরে keeper চালায় |
-| `KEEPER_PRIVATE_KEY` | keeper চালু থাকলে | আলাদা, কম ব্যালেন্সের wallet। **কখনো owner key নয়** |
+| `KEEPER_PRIVATE_KEY_ARC` | keeper চালু থাকলে | আলাদা, কম ব্যালেন্সের wallet। **কখনো owner key নয়** |
 | `PLATFORM_FEE_BPS`, `PLATFORM_FEE_RECIPIENT` | না (`0`) | swap fee (সর্বোচ্চ 100 = 1%) ও recipient |
-| `GATEWAY_PROVIDERS` | না | quote provider। ডিফল্টে testnet রাউটার ও 0x, kyber। Testnet রাউটার mainnet এ উত্তর দেয় না |
+| `GATEWAY_PROVIDERS` | না | quote provider। ডিফল্ট `0x,kyber` |
 | `ZEROEX_API_KEY` | না | mainnet এ 0x যোগ করে। KyberSwap এ key লাগে না |
-| `RPC_URL_Arc`, `RPC_URL_Arc_Testnet` | না | কমা দিয়ে RPC লিস্ট (failover)। খালি = public RPC |
+| `RPC_URL_Arc` | না | কমা দিয়ে RPC লিস্ট (failover)। খালি = public RPC |
 | `KEEPER_WS_URL` | না | নতুন order এ keeper সঙ্গে সঙ্গে জাগে |
 | `INDEXER_ENABLED`, `INDEXER_INTERVAL_MS`, `DATABASE_URL` | না | ডিফল্টে চালু, volume এ SQLite। Postgres সম্ভব, তবে SQLite টেস্ট করা পথ |
 | `TRUSTED_PROXY_HOPS` | না (`2`) | ইন্টারনেট আর api এর মাঝে প্রক্সি সংখ্যা: Coolify proxy + nginx = 2, Cloudflare থাকলে 3 |

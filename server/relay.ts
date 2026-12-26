@@ -16,10 +16,10 @@
  *   - Several API replicas may run it on one key: the counters, the send turn and the nonce are shared through Redis (server/relay-state.ts).
  *     Without REDIS_URL they live in this process, which is right for one process only.
  *
- * Settings per network (see server/networks.ts):
- *   VITE_FORWARDER_ADDRESS_ARC_TESTNET | _ARC_MAINNET   the ArcForwarder the orders contract trusts (public, the web app reads it too)
- *   VITE_BRIDGE_RECEIVER_ADDRESS_ARC_TESTNET | _ARC_MAINNET   the ArcBridgeReceiver (optional): deposits that go through it carry the platform fee
- *   RELAYER_PRIVATE_KEY_ARC_TESTNET | RELAYER_PRIVATE_KEY_ARC   the relayer wallet (or RELAYER_PRIVATE_KEY_FILE_<suffix>)
+ * Settings (see server/networks.ts):
+ *   VITE_FORWARDER_ADDRESS_ARC_MAINNET   the ArcForwarder the orders contract trusts (public, the web app reads it too)
+ *   VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET   the ArcBridgeReceiver (optional): deposits that go through it carry the platform fee
+ *   RELAYER_PRIVATE_KEY_ARC   the relayer wallet (or RELAYER_PRIVATE_KEY_FILE_<suffix>)
  *   RELAY_ENABLED=false     turns it off everywhere
  *   RELAY_DAILY_TX          most relayed transactions per network per UTC day (default 500)
  *   RELAY_PER_WALLET_HOURLY most requests per trader per hour (default 30)
@@ -131,7 +131,7 @@ function selectorOf(sig: string): string {
   return keccak256(toBytes(sig)).slice(0, 10)
 }
 
-/** USDC at its fixed address on Arc, testnet and mainnet: the order contract's quote token. */
+/** USDC at its fixed address on Arc: the order contract's quote token. */
 const ARC_USDC: Address = '0x3600000000000000000000000000000000000000'
 const MAX_DATA_BYTES = 1024
 const MAX_SIGNATURE_BYTES = 4096
@@ -442,7 +442,7 @@ export class Relayer {
     const message = hex(b.message, 2048)
     const attestation = hex(b.attestation, 2048)
     if (!message || !attestation) return { ok: false, status: 400, message: 'message and attestation must be hex.' }
-    const env: CctpEnv = this.net === 'arc' ? 'mainnet' : 'testnet'
+    const env: CctpEnv = 'mainnet'
     const arc = ARC_CCTP[env]
     const d = decodeMessage(message)
     if (!d) return { ok: false, status: 400, message: 'That is not a CCTP message.' }

@@ -81,7 +81,7 @@ The colour mark has two tone sets in `scripts/brand/shared.ts`: `light` (brand t
 
 - Nothing that is not live looks live. Liquidity Hub is "Coming soon" with no figures and no notify form. The SDK page says `@tactora/sdk` does not exist. Announcements are labelled demo data and API samples are labelled sample responses.
 - Partner banners are templates. Arc and Circle appear as plain text; use the partners' official marks when a real partnership banner is made.
-- The Mobile section shows real screenshots of the app (Arc Testnet, no wallet, live prices at capture time) and says so. The Desktop section does the same for a wide screen (Trade on Arc Mainnet, the rest on Arc Testnet) and says so. There are no laptop frames or drawn dashboards in the kit; add them only when asked.
+- The Mobile section shows real screenshots of the app (Arc Mainnet, no wallet, live prices at capture time) and says so. The Desktop section does the same for a wide screen and says so. There are no laptop frames or drawn dashboards in the kit; add them only when asked.
 - No Leaderboard page.
 
 ## Information pages

@@ -91,14 +91,12 @@ export interface Screen {
   name: string
   /** The address of the page, such as '/markets'. */
   path: string
-  /** Arc Testnet by default. */
-  network?: 'arc' | 'arc-testnet'
   steps?: { click?: string; wait?: number }[]
 }
 
 /**
  * Takes `screens` in light and dark at the given size and writes `<theme>-<name>.png` into `outDir`. Every screen is a full page load
- * with the real Settings key seeded (theme, network), no wallet, and reduced motion so nothing is caught mid-slide.
+ * with the real Settings key seeded (theme), no wallet, and reduced motion so nothing is caught mid-slide.
  */
 export async function captureScreens(opts: { base: string; outDir: string; width: number; height: number; dpr: number; mobile: boolean; screens: Screen[]; write: (file: string, data: Buffer) => void }) {
   const b = await openBrowser()
@@ -111,7 +109,7 @@ export async function captureScreens(opts: { base: string; outDir: string; width
       for (const s of opts.screens) {
         await b.send('Page.navigate', { url: `${opts.base}/` })
         await sleep(1200)
-        await b.evaluate(`localStorage.clear(); localStorage.setItem('lumarc-settings-v2', JSON.stringify({ themePref: '${theme}', networkKey: '${s.network ?? 'arc-testnet'}', motion: 'reduced' })); sessionStorage.clear(); true`)
+        await b.evaluate(`localStorage.clear(); localStorage.setItem('lumarc-settings-v2', JSON.stringify({ themePref: '${theme}', motion: 'reduced' })); sessionStorage.clear(); true`)
         // A full load of the target address. (A hash change followed by a reload can race and reload the old address.)
         await b.send('Page.navigate', { url: 'about:blank' })
         await sleep(300)

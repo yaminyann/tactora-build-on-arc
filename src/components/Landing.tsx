@@ -408,7 +408,7 @@ function Developers() {
 // ---------- trust, said plainly ----------
 
 function Trust() {
-  const testnet = NETWORKS['arc-testnet']
+  const arcNet = NETWORKS.arc
   const health = useBackendHealth()
   const fee = health.data?.platformFee
   const link = (href: string, label: ReactNode) => (
@@ -420,10 +420,10 @@ function Trust() {
     { title: 'Non-custodial', body: `Your wallet signs everything. ${BRAND.name} never holds your keys or funds.` },
     {
       title: 'Public contract',
-      body: testnet.ordersAddress ? <>Orders sit in escrow at {link(buildAddressExplorerUrl(testnet.chainId, testnet.ordersAddress), shortAddr(testnet.ordersAddress))} on Arc Testnet. Mainnet is not deployed yet.</> : 'The order contract is not configured here.',
+      body: arcNet.ordersAddress ? <>Orders sit in escrow at {link(buildAddressExplorerUrl(arcNet.chainId, arcNet.ordersAddress), shortAddr(arcNet.ordersAddress))} on Arc.</> : 'The order contract is not configured here.',
     },
     { title: 'Open code', body: <>Read it, run it. {link(BRAND.links.github, 'Source code')}</> },
-    { title: 'Not audited', body: 'There are automated tests and a live testnet run, but no independent audit yet. Risk only what you can lose.' },
+    { title: 'Not audited', body: 'There are automated tests, but no independent audit yet. Risk only what you can lose.' },
   ]
   return (
     <section className={clsx(wrap, 'mt-20 sm:mt-28')} aria-labelledby="trust-title">
@@ -453,7 +453,7 @@ const FAQ: { q: string; a: string }[] = [
   { q: 'Does the Agent trade on its own?', a: 'No. It turns your words into one proposal and shows it. Your wallet still asks you to sign. Inside limits you set, a command can run right after the readback if you allow it.' },
   { q: 'What if a transaction fails?', a: 'Nothing is lost. The wallet shows the error, the Agent says nothing was completed, and you can edit the command and try again.' },
   { q: 'What if the price moves past my stop?', a: 'A triggered order is not guaranteed to fill at that price. The contract refuses any fill below its own floor, so in a fast market an order can stay open. Funds stay in escrow until it fills, you cancel or it expires.' },
-  { q: 'Which network does it use?', a: 'Arc, and Arc Testnet for trying everything with test tokens. Pick it in the header.' },
+  { q: 'Which network does it use?', a: 'Arc mainnet. Trades use real USDC, and the Bridge brings it over from other chains.' },
 ]
 
 function Faq() {
@@ -495,9 +495,9 @@ function Closing({ onTrade }: { onTrade: () => void }) {
         <div className="grid items-center gap-10 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-16">
           <div>
             <h2 id="closing-title" className="text-5xl font-medium leading-[1.02] tracking-tight sm:text-7xl">
-              Try it on Arc Testnet first.
+              Start small.
             </h2>
-            <p className={clsx(lead, 'mt-6 max-w-md')}>Test tokens have no value. Place an order and watch it fill.</p>
+            <p className={clsx(lead, 'mt-6 max-w-md')}>Place a small order first and watch how it fills.</p>
             <button type="button" onClick={onTrade} className={clsx(cta, 'mt-8')}>
               Open the terminal
             </button>

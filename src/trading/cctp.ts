@@ -20,11 +20,11 @@
  * message header) are shared by the web app and the server.
  */
 import { encodeAbiParameters, pad, type Address, type Hex } from 'viem'
-import { arbitrum, arbitrumSepolia, arc, arcTestnet, base, baseSepolia, mainnet, optimism, optimismSepolia, polygon, sepolia } from 'viem/chains'
+import { arbitrum, arc, base, mainnet, optimism, polygon } from 'viem/chains'
 import { getUsdc } from '../onchain-facts'
 import type { Chain } from 'viem'
 
-export type CctpEnv = 'testnet' | 'mainnet'
+export type CctpEnv = 'mainnet'
 
 export interface CctpRoute {
   /** Stable id, used in saved transfers and URLs. */
@@ -45,23 +45,16 @@ export interface CctpRoute {
 
 const TM_MAINNET = '0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d' as const
 const MT_MAINNET = '0x81D40F21F12A8F0E3252Bccb954D722d4c464B64' as const
-const TM_TESTNET = '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA' as const
-const MT_TESTNET = '0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275' as const
 
-/** Arc is CCTP domain 26 on both networks. */
+/** Arc is CCTP domain 26. */
 export const ARC_DOMAIN = 26
 
 export const ARC_CCTP = {
   mainnet: { domain: ARC_DOMAIN, tokenMessenger: TM_MAINNET, messageTransmitter: MT_MAINNET },
-  testnet: { domain: ARC_DOMAIN, tokenMessenger: TM_TESTNET, messageTransmitter: MT_TESTNET },
 } as const satisfies Record<CctpEnv, { domain: number; tokenMessenger: Address; messageTransmitter: Address }>
 
 /** Source chains a connected browser wallet can burn from. Solana and the other non-EVM chains need a different kind of wallet and are not offered. */
 export const CCTP_ROUTES: readonly CctpRoute[] = [
-  { id: 'ethereum-sepolia', env: 'testnet', label: 'Ethereum Sepolia', domain: 0, chain: sepolia, usdc: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', tokenMessenger: TM_TESTNET, messageTransmitter: MT_TESTNET, fast: true, standardTime: 'about 15 to 20 minutes' },
-  { id: 'base-sepolia', env: 'testnet', label: 'Base Sepolia', domain: 6, chain: baseSepolia, usdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', tokenMessenger: TM_TESTNET, messageTransmitter: MT_TESTNET, fast: true, standardTime: 'about 15 to 20 minutes' },
-  { id: 'arbitrum-sepolia', env: 'testnet', label: 'Arbitrum Sepolia', domain: 3, chain: arbitrumSepolia, usdc: '0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d', tokenMessenger: TM_TESTNET, messageTransmitter: MT_TESTNET, fast: true, standardTime: 'about 15 to 20 minutes' },
-  { id: 'op-sepolia', env: 'testnet', label: 'OP Sepolia', domain: 2, chain: optimismSepolia, usdc: '0x5fd84259d66Cd46123540766Be93DFE6D43130D7', tokenMessenger: TM_TESTNET, messageTransmitter: MT_TESTNET, fast: true, standardTime: 'about 15 to 20 minutes' },
   { id: 'ethereum', env: 'mainnet', label: 'Ethereum', domain: 0, chain: mainnet, usdc: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', tokenMessenger: TM_MAINNET, messageTransmitter: MT_MAINNET, fast: true, standardTime: 'about 15 to 20 minutes' },
   { id: 'base', env: 'mainnet', label: 'Base', domain: 6, chain: base, usdc: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', tokenMessenger: TM_MAINNET, messageTransmitter: MT_MAINNET, fast: true, standardTime: 'about 15 to 20 minutes' },
   { id: 'arbitrum', env: 'mainnet', label: 'Arbitrum', domain: 3, chain: arbitrum, usdc: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', tokenMessenger: TM_MAINNET, messageTransmitter: MT_MAINNET, fast: true, standardTime: 'about 15 to 20 minutes' },
@@ -78,13 +71,13 @@ export type Direction = 'in' | 'out'
  * for pickers and for what the server will talk to. A burn on Arc names the other chain as its destination.
  */
 export function arcRoute(env: CctpEnv): CctpRoute {
-  const chain = env === 'testnet' ? arcTestnet : arc
+  const chain = arc
   const usdc = getUsdc(chain.id)?.address as Address | undefined
   if (!usdc) throw new Error(`USDC is missing from onchain facts for chain ${chain.id}`)
   return {
-    id: env === 'testnet' ? 'arc-testnet' : 'arc',
+    id: 'arc',
     env,
-    label: env === 'testnet' ? 'Arc Testnet' : 'Arc',
+    label: 'Arc',
     domain: ARC_DOMAIN,
     chain,
     usdc,
@@ -106,10 +99,9 @@ export const isMine = (t: SavedTransfer, address: string | undefined): boolean =
 
 export const routesFor = (env: CctpEnv): CctpRoute[] => CCTP_ROUTES.filter((r) => r.env === env)
 export const routeById = (id: string): CctpRoute | undefined => CCTP_ROUTES.find((r) => r.id === id)
-export const envOf = (isTestnet: boolean): CctpEnv => (isTestnet ? 'testnet' : 'mainnet')
 
 /** Circle's attestation service. The browser asks Tactora's backend, which asks Circle, so no browser has to reach Circle itself. */
-export const IRIS_HOST: Record<CctpEnv, string> = { mainnet: 'https://iris-api.circle.com', testnet: 'https://iris-api-sandbox.circle.com' }
+export const IRIS_HOST: Record<CctpEnv, string> = { mainnet: 'https://iris-api.circle.com' }
 
 /** The two finality thresholds the burn can ask for. */
 export const FINALITY = { fast: 1000, standard: 2000 } as const
@@ -334,7 +326,7 @@ export function isSaved(v: unknown): v is SavedTransfer {
   const t = v as Record<string, unknown>
   return (
     typeof t.id === 'string' &&
-    (t.env === 'testnet' || t.env === 'mainnet') &&
+    t.env === 'mainnet' &&
     typeof t.sourceId === 'string' &&
     routeById(t.sourceId) !== undefined &&
     (t.speed === 'fast' || t.speed === 'standard') &&

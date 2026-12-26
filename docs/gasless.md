@@ -5,8 +5,8 @@ A trader can create, cancel, pause and resume orders and DCA plans **without sen
 ## What was checked on Arc first
 
 - Gas on Arc is USDC itself (the native view has 18 decimals, the ERC-20 view 6). A new trader therefore always needs some USDC to move, which is the friction this removes.
-- Arc's USDC is a Circle USDC v2 proxy. On Arc Testnet it answers `name()` = USDC, `version()` = 2, `DOMAIN_SEPARATOR()`, `nonces()` and `authorizationState()`, so **EIP-2612 permit works** (checked with `eth_call`, and the permit is signed against exactly that domain). It is also an EIP-3009 token.
-- Arc's documentation names no ERC-4337 bundler or paymaster and no EIP-7702 support, so this does not depend on them. Passkey (Circle) wallets already have sponsored fees on testnet, so they keep their own route.
+- Arc's USDC is a Circle USDC v2 proxy. On Arc it answers `name()` = USDC, `version()` = 2, `DOMAIN_SEPARATOR()`, `nonces()` and `authorizationState()`, so **EIP-2612 permit works** (checked with `eth_call`, and the permit is signed against exactly that domain). It is also an EIP-3009 token.
+- Arc's documentation names no ERC-4337 bundler or paymaster and no EIP-7702 support, so this does not depend on them. Passkey (Circle) wallets already can have sponsored fees, so they keep their own route.
 - Other tokens (a coin you sell) usually have no permit. A sell needs an approval you already gave, or one normal approval transaction; the form says which.
 
 ## How it works
@@ -46,19 +46,17 @@ Without Redis, or while it does not answer, each call falls back to this process
 
 | Setting | Where | Meaning |
 | --- | --- | --- |
-| `VITE_FORWARDER_ADDRESS_ARC_TESTNET`, `VITE_FORWARDER_ADDRESS_ARC_MAINNET` | server | The ArcForwarder the order contract trusts |
-| `RELAYER_PRIVATE_KEY_ARC_TESTNET`, `RELAYER_PRIVATE_KEY_ARC` (or `..._FILE_<suffix>`) | server only | The relayer wallet. Never the keeper key, never the owner key |
+| `VITE_FORWARDER_ADDRESS_ARC_MAINNET` | server | The ArcForwarder the order contract trusts |
+| `RELAYER_PRIVATE_KEY_ARC` (or `RELAYER_PRIVATE_KEY_FILE_ARC`) | server only | The relayer wallet. Never the keeper key, never the owner key |
 | `RELAY_ENABLED=false` | server | Switch it off everywhere |
 | `RELAY_DAILY_TX`, `RELAY_PER_WALLET_HOURLY`, `RELAY_PER_IP_DAILY`, `RELAY_MIN_GAS_PRICE_GWEI` | server | Limits and the Arc fee floor (20 gwei) |
 | `RELAY_MAX_GAS` | server | Most gas one relayed transaction may need (1,500,000). A permit is also only taken for the token the call escrows |
 
-## Putting v4 on a network
+## Turning it on
 
-1. `forge build`, then `bun run scripts/gen-abi.ts`.
-2. `bun --env-file=.env.stack run server/testnet/deploy-orders-v4.ts` deploys the forwarder and the order contract and queues the same feeds, routers and fees as the live one behind the 1 hour timelock. **Nothing else switches**: the live contract keeps working until you change `VITE_ORDERS_ADDRESS_ARC_TESTNET` yourself.
-3. After the delay: `bun --env-file=.env.stack run server/testnet/apply-config.ts`.
-4. Set `VITE_ORDERS_ADDRESS_ARC_TESTNET`, `VITE_ORDERS_DEPLOY_TX_ARC_TESTNET`, `VITE_FORWARDER_ADDRESS_ARC_TESTNET` and the relayer key, fund the relayer wallet with a little USDC, restart.
-5. `scripts/verify-gasless.ts` proves it on the chain: the transaction is sent by the relayer, and the trader's balance falls by the escrow and nothing else.
+1. `scripts/mainnet/deploy.ts` deploys the forwarder together with the order contract and prints the env lines (see [mainnet-runbook.md](mainnet-runbook.md)).
+2. Set `VITE_FORWARDER_ADDRESS_ARC_MAINNET` and `RELAYER_PRIVATE_KEY_ARC`, fund the relayer wallet with a little USDC, redeploy.
+3. Do one small gasless order yourself and check on the explorer that the relayer sent the transaction and your balance fell by the escrow only.
 
 Orders on the old contract are not moved (an order contract is immutable): their owners cancel them there (`cancelOrder`), or let them run. Mainnet is deployed by the operator; v4 needs the same steps and an outside audit like v3.
 

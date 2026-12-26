@@ -1,10 +1,9 @@
 import type { Address, Hex } from 'viem'
-import { arc, arcTestnet } from 'viem/chains'
+import { arc } from 'viem/chains'
 import { getChain, getUsdc } from '@/onchain-facts'
-import harness from './testnet-harness.json'
 import { env } from '@/runtimeEnv'
 
-export type NetworkKey = 'arc-testnet' | 'arc'
+export type NetworkKey = 'arc'
 
 export interface TokenInfo {
   symbol: string
@@ -13,29 +12,14 @@ export interface TokenInfo {
   decimals: number
   /** Coinbase Exchange product used ONLY for the reference chart (not an Arc pool price). */
   referenceProduct?: string
-  /** Testnet-only token from the trading harness. It has no value and its price is set by a public test feed. */
-  isTest?: boolean
-  /** Public test price feed (testnet harness only). */
-  testFeed?: Address
   /** Token logo from the aggregator's registry (https only). */
   logoURI?: string
-  /** Amount one call to the token's faucet hands out, in whole tokens. */
-  faucetAmount?: string
-}
-
-/** Testnet-only stand-ins for the oracle and aggregator that Arc Testnet does not have. */
-export interface TestHarness {
-  router: Address
-  usdcFeed: Address
-  /** The testnet stand-in for the aggregator used by browser market swaps; it pays the platform fee in USDC like the real one. */
-  marketRouter?: Address
 }
 
 export interface NetworkConfig {
   key: NetworkKey
   chainId: number
   label: string
-  isTestnet: boolean
   /** Deployed ArcTradeOrders contract. Read from VITE_ORDERS_ADDRESS_* in .env. */
   ordersAddress?: Address
   /** Deployment transaction, used to find the first block to read logs from. */
@@ -43,8 +27,6 @@ export interface NetworkConfig {
   quote: TokenInfo
   /** Tradable base tokens. A token is only tradable when the contract has an oracle feed for it. */
   bases: TokenInfo[]
-  /** Present only on Arc Testnet. Replaces 0x for market swaps and Chainlink for prices, and says so in the UI. */
-  testHarness?: TestHarness
   zeroEx: { supported: boolean; reason: string }
   oracle: { supported: boolean; reason: string }
   /**
@@ -75,68 +57,17 @@ function usdcFor(chainId: number): TokenInfo {
   return { symbol: 'USDC', name: 'USD Coin', address: fact.address as Address, decimals: fact.decimals }
 }
 
-const testAssets: TokenInfo[] = harness.assets.map((a) => ({
-  symbol: a.symbol,
-  name: a.name,
-  address: a.address as Address,
-  decimals: a.decimals,
-  referenceProduct: a.referenceProduct,
-  isTest: true,
-  testFeed: a.feed as Address,
-  faucetAmount: a.faucetAmount,
-}))
-
-const TESTNET_ID = arcTestnet.id
 const MAINNET_ID = arc.id
 
 /**
- * Arc Testnet tokens come from https://docs.arc.io/arc/references/contract-addresses
- * (EURC, cirBTC, WETH). Mainnet base tokens are intentionally empty until the mainnet
- * configuration is confirmed: add them with their oracle feeds on the contract.
+ * Arc mainnet is the only network. Base tokens are intentionally empty here: the picker loads the tokens the aggregator can
+ * route from the backend, and orders work for the ones that have an oracle feed on the contract.
  */
 export const NETWORKS: Record<NetworkKey, NetworkConfig> = {
-  'arc-testnet': {
-    key: 'arc-testnet',
-    chainId: TESTNET_ID,
-    label: 'Arc Testnet',
-    isTestnet: true,
-    ordersAddress: addr(env.VITE_ORDERS_ADDRESS_ARC_TESTNET),
-    deployTxHash: env.VITE_ORDERS_DEPLOY_TX_ARC_TESTNET as Hex | undefined,
-    quote: usdcFor(TESTNET_ID),
-    testHarness: { router: harness.router as Address, usdcFeed: harness.usdcFeed as Address, marketRouter: (harness as { marketRouter?: string }).marketRouter as Address | undefined },
-    bases: [
-      ...testAssets,
-      {
-        symbol: 'EURC',
-        name: 'Euro Coin',
-        address: '0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a',
-        decimals: 6,
-        referenceProduct: 'EURC-USDC',
-      },
-      {
-        symbol: 'cirBTC',
-        name: 'Circle Bitcoin',
-        address: '0xf0C4a4CE82A5746AbAAd9425360Ab04fbBA432BF',
-        decimals: 8,
-        referenceProduct: 'BTC-USD',
-      },
-      {
-        symbol: 'WETH',
-        name: 'Wrapped Ether',
-        address: '0x2c4047028a72803939b6fb674D01bC059B5C4961',
-        decimals: 18,
-        referenceProduct: 'ETH-USD',
-      },
-    ],
-    zeroEx: { supported: false, reason: '0x does not support Arc Testnet. Testnet swaps use the test router instead.' },
-    oracle: { supported: false, reason: 'Chainlink Data Feeds are not deployed on Arc Testnet. Only the test assets have (public, settable) test feeds.' },
-    swapTargets: [harness.router as Address, ...(((harness as { marketRouter?: string }).marketRouter ? [(harness as { marketRouter?: string }).marketRouter] : []) as Address[])],
-  },
   arc: {
     key: 'arc',
     chainId: MAINNET_ID,
     label: 'Arc',
-    isTestnet: false,
     ordersAddress: addr(env.VITE_ORDERS_ADDRESS_ARC_MAINNET),
     deployTxHash: env.VITE_ORDERS_DEPLOY_TX_ARC_MAINNET as Hex | undefined,
     quote: usdcFor(MAINNET_ID),
@@ -148,14 +79,11 @@ export const NETWORKS: Record<NetworkKey, NetworkConfig> = {
   },
 }
 
-export const NETWORK_LIST: NetworkConfig[] = [NETWORKS['arc-testnet'], NETWORKS.arc]
+export const NETWORK_LIST: NetworkConfig[] = [NETWORKS.arc]
 
-/**
- * Tokens the terminal can actually trade. On Arc Testnet only the harness assets have an oracle feed,
- * so the other listed tokens (EURC, cirBTC, WETH) are shown in the portfolio but not offered for trading.
- */
+/** Tokens the terminal can trade from the network's own list. */
 export function tradableBases(network: NetworkConfig): TokenInfo[] {
-  return network.testHarness ? network.bases.filter((t) => t.isTest) : network.bases
+  return network.bases
 }
 
 export function networkByChainId(chainId: number | undefined): NetworkConfig | undefined {

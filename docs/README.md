@@ -8,7 +8,7 @@ Each page names the date it was checked against the code. Facts about third-part
 
 | If you want to | Read |
 | --- | --- |
-| Know what the product does and what is testnet only or unverified | [features.md](features.md) |
+| Know what the product does and what is unverified | [features.md](features.md) |
 | Understand how the pieces fit and what each may do | [architecture.md](architecture.md) |
 | Run, configure, deploy, scale and troubleshoot | [operations.md](operations.md) |
 | Launch on Arc mainnet | [the readiness report](../DEPLOYMENT_READINESS_REPORT.md) (open gates first), [go-live-checklist.md](go-live-checklist.md), then [mainnet-runbook.md](mainnet-runbook.md); hand-over summary in Bengali: [mainnet-handover.bn.md](mainnet-handover.bn.md) |
@@ -45,8 +45,6 @@ Each page names the date it was checked against the code. Facts about third-part
 | Doc | Contents |
 | --- | --- |
 | [testing.md](testing.md) | Contract and application test suites and how to run them |
-| [testnet-harness.md](testnet-harness.md) | Test tokens, test price feeds and test routers for trying every order type on Arc Testnet |
-| [test-reports/](test-reports/README.md) | Recorded live testnet campaigns with transaction hashes |
 | [social-marketing.md](social-marketing.md) | The social post kit and its honesty rules |
 | [glossary.md](glossary.md) | Terms used across the docs |
 | [guide-bn.md](guide-bn.md) | A Bengali guide to the product. It still carries the Lumarc name and predates several features, so check it against [features.md](features.md) |
@@ -54,9 +52,8 @@ Each page names the date it was checked against the code. Facts about third-part
 ## Repository map
 
 ```
-contracts/                     ArcTradeOrders, ArcForwarder, ArcBridgeReceiver, testnet/ test contracts, test/ Foundry tests
+contracts/                     ArcTradeOrders, ArcForwarder, ArcBridgeReceiver, test/ Foundry tests
 server/                        Bun backend: API, keeper and indexer workers, gateway, relayer, market data
-server/testnet/                Harness deploy and end-to-end scripts (Arc Testnet only)
 src/                           React app: trading/ (config, hooks, agent/), components/, wallet/
 scripts/                       Checks, mainnet deploy kit (mainnet/), Coolify env tools (coolify/), social kit (social/)
 deploy/                        nginx config, mainnet config example

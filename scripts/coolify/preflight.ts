@@ -1,7 +1,7 @@
 /**
  * Checks an env file before you deploy. Reads the same variables docker-compose.yml uses and, where it
- * can, asks each chain: is there code at the order contract, who owns it, does the keeper wallet have gas.
- * Testnet and mainnet are checked separately; a network with no contract address yet only warns.
+ * can, asks Arc mainnet: is there code at the order contract, who owns it, does the keeper wallet have gas.
+ * With no contract address yet it only warns.
  *
  *   bun run scripts/coolify/preflight.ts deploy/coolify/production.env
  *
@@ -10,9 +10,9 @@
 import { readFileSync } from 'node:fs'
 import { createPublicClient, formatUnits, http, isAddress, type Abi, type Address, type Hex } from 'viem'
 import { privateKeyToAddress } from 'viem/accounts'
-import { arc, arcTestnet } from 'viem/chains'
+import { arc } from 'viem/chains'
 import { parsePlatformFee } from '../../server/gateway/fee'
-import { NET_KEYS, NETS, keeperKeyEnvFor, ordersAddressFor, type NetKey } from '../../server/networks'
+import { NET_KEYS, NETS, deployTxFor, ordersAddressFor, type NetKey } from '../../server/networks'
 import { ordersAbi } from '../../src/trading/ordersAbi'
 import { bridgeReceiverAbi } from '../../src/trading/bridgeReceiverAbi'
 const looseReceiverAbi: Abi = bridgeReceiverAbi
@@ -43,8 +43,11 @@ const bad = (m: string) => {
   console.log(`  FAIL  ${m}`)
 }
 
-const defaultNet: NetKey = env.VITE_DEFAULT_NETWORK === 'arc' ? 'arc' : 'arc-testnet'
-console.log(`Preflight for ${file} (testnet and mainnet run side by side; the app opens on ${NETS[defaultNet].label})`)
+console.log(`Preflight for ${file} (Arc mainnet)`)
+
+// Settings of the removed test network. They are ignored, but leaving them invites mistakes.
+const unused = Object.keys(env).filter((k) => /TESTNET|SEPOLIA|_Testnet$|^API_NETWORKS$|^VITE_DEFAULT_NETWORK$|^KEEPER_REFRESH_TEST_FEEDS$/.test(k))
+if (unused.length) warn(`no longer used, remove them: ${unused.sort().join(', ')}`)
 
 // --- secrets and basics
 if ((env.ADMIN_TOKEN ?? '').length >= 24) ok('ADMIN_TOKEN is set and long enough')
@@ -59,7 +62,7 @@ else bad('REDIS_PASSWORD must be at least 16 characters (compose refuses to star
 if (!/^[A-Za-z0-9._~-]*$/.test(env.POSTGRES_PASSWORD ?? '') || !/^[A-Za-z0-9._~-]*$/.test(env.REDIS_PASSWORD ?? '')) {
   bad('POSTGRES_PASSWORD and REDIS_PASSWORD go into connection URLs: use only letters, digits and . _ ~ -')
 }
-if (Number(env.KEEPER_REPLICAS ?? 1) > 1) ok(`${env.KEEPER_REPLICAS} keeper replicas per network: one leads, the rest are hot standbys`)
+if (Number(env.KEEPER_REPLICAS ?? 1) > 1) ok(`${env.KEEPER_REPLICAS} keeper replicas: one leads, the rest are hot standbys`)
 const admins = (env.PLATFORM_ADMIN_ADDRESSES ?? '').split(',').map((s) => s.trim()).filter(Boolean)
 if (admins.length === 0) warn('PLATFORM_ADMIN_ADDRESSES is empty: nobody can sign in to the Platform dashboard with a wallet (only the ADMIN_TOKEN works)')
 else if (admins.some((a) => !isAddress(a))) bad('PLATFORM_ADMIN_ADDRESSES contains an address that is not valid')
@@ -67,9 +70,8 @@ else ok(`${admins.length} platform admin wallet(s)`)
 
 if (env.INDEXER_ENABLED !== 'true') warn('INDEXER_ENABLED is not true: the admin page cannot list tokens, routers or queued changes')
 if ((env.TRUSTED_PROXY_HOPS ?? '') === '0') warn('TRUSTED_PROXY_HOPS=0 makes every user share one rate-limit bucket behind the proxy; use 2')
-// Mainnet is live when it has an order contract or the app opens on it. From then on a missing or wrong ALLOWED_ORIGINS is a FAIL.
-const mainnetLive = Boolean(ordersAddressFor('arc', env)) || defaultNet === 'arc'
-for (const f of checkAllowedOrigins(env.ALLOWED_ORIGINS, { mainnetLive, admins: admins.length })) {
+// Real funds are at stake, so a missing or wrong ALLOWED_ORIGINS is a FAIL.
+for (const f of checkAllowedOrigins(env.ALLOWED_ORIGINS, { mainnetLive: true, admins: admins.length })) {
   if (f.level === 'ok') ok(f.message)
   else if (f.level === 'warn') warn(f.message)
   else bad(f.message)
@@ -82,10 +84,11 @@ else if (fee.fee) ok(`platform fee ${fee.fee.bps / 100}% to ${fee.fee.recipient}
 else ok('platform fee is off')
 
 // --- market data: the Markets page, sparklines and the Trade chart live off two free public APIs
-const gecko = Number(env.GECKO_CALLS_PER_MIN || 24)
-if (!Number.isFinite(gecko) || gecko < 10) bad('GECKO_CALLS_PER_MIN must be a number of at least 10 (the chart keeps 8 of it)')
-else if (gecko > 30) warn(`GECKO_CALLS_PER_MIN=${gecko} is above GeckoTerminal's free limit (about 30 a minute): charts will start failing with 429`)
-else ok(`market data budget ${gecko} GeckoTerminal calls a minute (8 kept for the Trade chart)`)
+const gecko = Number(env.GECKO_CALLS_PER_MIN || 5)
+if (!Number.isFinite(gecko) || gecko < 1) bad('GECKO_CALLS_PER_MIN must be a number of at least 1')
+else if (gecko > 5) warn(`GECKO_CALLS_PER_MIN=${gecko} is above GeckoTerminal's limit without a key (about 5 a minute); the server caps it at 5. Set 5`)
+else ok(`market data budget ${gecko} GeckoTerminal calls a minute`)
+if (!env.COINGECKO_API_KEY) warn('No COINGECKO_API_KEY: charts rely on about 5 free requests a minute, so some wait a moment before showing. A free CoinGecko Demo key adds capacity')
 for (const [name, url] of [
   ['DexScreener', 'https://api.dexscreener.com/tokens/v1/arc/0x3600000000000000000000000000000000000000'],
   ['GeckoTerminal', 'https://api.geckoterminal.com/api/v2/networks/arc/pools?page=1'],
@@ -101,36 +104,30 @@ for (const [name, url] of [
 if (!env.GROQ_API_KEY && !env.AGENT_STT_URL && env.AGENT_STT_PROVIDER !== 'openai') warn('No GROQ_API_KEY: the Agent microphone stays off until a key is set here or saved in Admin > API keys')
 if (!env.OPENROUTER_API_KEY && !env.GEMINI_API_KEY && !env.OPENAI_API_KEY && !env.AGENT_LLM_API_KEY) warn('No chat model key: the Agent answers with its fixed rules only (fine, but it cannot understand free wording beyond them)')
 
-// --- quote providers. Testnet has no real aggregator: its keeper can only swap through the test routers.
-const providers = (env.GATEWAY_PROVIDERS ?? "0x,kyber,test-router,test-router-b").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
-if (ordersAddressFor("arc-testnet", env) && !providers.some((p) => p.startsWith("test-router"))) {
-  bad("GATEWAY_PROVIDERS has no test-router: the testnet keeper could not execute any swap (orders stay at Ready to execute). Use 0x,kyber,test-router,test-router-b; the test routers never answer on mainnet")
-} else ok(`quote providers: ${providers.join(", ")}`)
+// --- quote providers
+const providers = (env.GATEWAY_PROVIDERS || '0x,kyber').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
+if (!providers.some((p) => p === '0x' || p === 'kyber')) bad('GATEWAY_PROVIDERS names neither 0x nor kyber: no swap can be quoted. Use 0x,kyber')
+else ok(`quote providers: ${providers.filter((p) => p === '0x' || p === 'kyber').join(', ')}`)
 
 // --- RPC endpoints: a list is a pool (failover, rest after a refusal); one URL has nothing to fall back to.
 // RPC_PRIMARY_URL_* (optional, a paid keyed endpoint) is tried first by every process, with the RPC_URL_* list behind it.
-for (const [suffix, label] of [['Arc_Testnet', 'testnet'], ['Arc', 'mainnet']] as const) {
+for (const suffix of ['Arc'] as const) {
   const name = `RPC_URL_${suffix}`
   const primary = env[`RPC_PRIMARY_URL_${suffix}`]?.trim()
   const list = (env[name] ?? '').split(',').map((s) => s.trim()).filter(Boolean)
   if (primary && !/^https?:[/][/][^,\s]+$/.test(primary)) bad(`RPC_PRIMARY_URL_${suffix} must be a single http(s) URL; put the other endpoints in ${name}`)
   if (primary && list.length === 0) warn(`${name} is empty: behind RPC_PRIMARY_URL_${suffix} there is only the one public endpoint. Add the list from docs/rpc-scaling.md`)
-  else if (list.length === 0) warn(`${name} is empty: the ${label} workers use the one public endpoint, which rate-limits. Use the list in docs/rpc-scaling.md`)
+  else if (list.length === 0) warn(`${name} is empty: the workers use the one public endpoint, which rate-limits. Use the list in docs/rpc-scaling.md`)
   else if (!primary && list.length === 1) warn(`${name} has one endpoint: a refusal (rate limit) has nowhere to go. Add the other public endpoints from docs/rpc-scaling.md`)
   else ok(`${name}: ${list.length} endpoint(s)${primary ? `, behind the primary ${hostOf(primary)}` : ' (pool with failover)'}`)
 }
 // The browser reads env.js, so anything in VITE_RPC_URL_* is public. A URL with a key in it belongs in RPC_URL_* (server side) only.
-for (const name of ['VITE_RPC_URL_ARC_TESTNET', 'VITE_RPC_URL_ARC']) {
-  if (/[/]v2[/][A-Za-z0-9_-]{16,}|[?&](api[_-]?key|key|token)=/i.test(env[name] ?? '')) bad(`${name} looks like it contains an API key. It is written into /env.js for every visitor. Put a keyed URL in ${name === 'VITE_RPC_URL_ARC' ? 'RPC_PRIMARY_URL_Arc' : 'RPC_PRIMARY_URL_Arc_Testnet'} (server side) and let the browser use the proxy`)
+for (const name of ['VITE_RPC_URL_ARC']) {
+  if (/[/]v2[/][A-Za-z0-9_-]{16,}|[?&](api[_-]?key|key|token)=/i.test(env[name] ?? '')) bad(`${name} looks like it contains an API key. It is written into /env.js for every visitor. Put a keyed URL in RPC_PRIMARY_URL_Arc (server side) and let the browser use the proxy`)
 }
 if (env.VITE_RPC_PROXY === 'false') warn('VITE_RPC_PROXY=false: browsers read from the providers directly, with no shared answers')
 
-// --- the two keeper wallets must differ, or one network's key is also the other's
-// The shared KEEPER_PRIVATE_KEY is a testnet-only fallback (compose never gives it to the mainnet keeper), so only an explicit
-// mainnet key can collide with the testnet one.
-const keyOf = (n: NetKey) => (n === 'arc' ? (env.KEEPER_PRIVATE_KEY_ARC ?? '') : (keeperKeyEnvFor(n, env).value ?? ''))
-if (keyOf('arc') && keyOf('arc') === keyOf('arc-testnet')) bad('the testnet and mainnet keepers use the same key. Use a separate wallet per network')
-if (env.KEEPER_PRIVATE_KEY && !env.KEEPER_PRIVATE_KEY_ARC_TESTNET) warn('KEEPER_PRIVATE_KEY is only used as the testnet fallback; set KEEPER_PRIVATE_KEY_ARC_TESTNET and KEEPER_PRIVATE_KEY_ARC')
+if (env.KEEPER_PRIVATE_KEY && !env.KEEPER_PRIVATE_KEY_ARC) warn('KEEPER_PRIVATE_KEY is not given to the keeper container: set KEEPER_PRIVATE_KEY_ARC')
 
 type Client = ReturnType<typeof createPublicClient>
 
@@ -140,7 +137,7 @@ async function checkGasless(client: Client, net: NetKey, orders: Address | undef
   const forwarder = forwarderAddressFor(net, env)
   const relayer = relayerKeyFor(net, env, () => '')
   if (!forwarder && !relayer.key) {
-    warn(`${label}: gasless orders are off (no VITE_FORWARDER_ADDRESS_${NETS[net].suffix === 'ARC' ? 'ARC_MAINNET' : 'ARC_TESTNET'} and no relayer key). Traders pay their own gas; everything else works`)
+    warn(`${label}: gasless orders are off (no VITE_FORWARDER_ADDRESS_ARC_MAINNET and no relayer key). Traders pay their own gas; everything else works`)
     return
   }
   if (forwarder && orders) {
@@ -171,7 +168,7 @@ async function checkBridge(client: Client, net: NetKey) {
   const label = NETS[net].label
   const receiver = bridgeReceiverFor(net, env)
   if (!receiver) {
-    warn(`${label}: no bridge receiver (VITE_BRIDGE_RECEIVER_ADDRESS_${NETS[net].suffix === 'ARC' ? 'ARC_MAINNET' : 'ARC_TESTNET'}): CCTP deposits go straight to the trader and no bridge fee is taken`)
+    warn(`${label}: no bridge receiver (VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET): CCTP deposits go straight to the trader and no bridge fee is taken`)
     return
   }
   const code = await client.getCode({ address: receiver })
@@ -182,7 +179,7 @@ async function checkBridge(client: Client, net: NetKey) {
   try {
     const read = (functionName: string) => client.readContract({ address: receiver, abi: looseReceiverAbi, functionName })
     const [owner, fee, max, treasury, transmitter] = await Promise.all([read('owner'), read('feeBps'), read('MAX_FEE_BPS'), read('treasury'), read('transmitter')])
-    const expected = ARC_CCTP[net === 'arc' ? 'mainnet' : 'testnet'].messageTransmitter
+    const expected = ARC_CCTP.mainnet.messageTransmitter
     if (String(transmitter).toLowerCase() !== expected.toLowerCase()) bad(`${label}: the bridge receiver points at ${String(transmitter)}, not Circle's MessageTransmitter ${expected}`)
     else ok(`${label}: bridge receiver ${receiver}: fee ${Number(fee) / 100}% (ceiling ${Number(max) / 100}%), owner ${String(owner)}, treasury ${String(treasury)}`)
     const ownerCode = await client.getCode({ address: owner as Address })
@@ -190,21 +187,20 @@ async function checkBridge(client: Client, net: NetKey) {
   } catch {
     bad(`${label}: ${receiver} does not answer like an ArcBridgeReceiver (owner, feeBps, treasury, transmitter)`)
   }
-  if (!env[`VITE_BRIDGE_RECEIVER_DEPLOY_TX_${NETS[net].suffix === 'ARC' ? 'ARC_MAINNET' : 'ARC_TESTNET'}`]) warn(`${label}: VITE_BRIDGE_RECEIVER_DEPLOY_TX is not set: the admin Bridge ledger will start from the last 200,000 blocks only`)
+  if (!env.VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET) warn(`${label}: VITE_BRIDGE_RECEIVER_DEPLOY_TX is not set: the admin Bridge ledger will start from the last 200,000 blocks only`)
 }
 
-// --- per network
+// --- the chain
 async function checkNet(net: NetKey) {
-  const isMain = net === 'arc'
   const label = NETS[net].label
-  const chain = isMain ? arc : arcTestnet
+  const chain = arc
   console.log(`\n${label}`)
-  const rpcName = isMain ? 'Arc' : 'Arc_Testnet'
+  const rpcName = NETS[net].compass
   // The endpoint the servers try first. Only its host is printed: a provider's URL carries the API key.
   const rpc = resolveRpcUrls(rpcName, chain.rpcUrls.default.http, env)[0]
   const client = createPublicClient({ chain, transport: http(rpc, { timeout: 10_000 }) })
-  const keeperVar = keeperKeyEnvFor(net, env)
-  const keyValue = keeperVar.name === 'KEEPER_PRIVATE_KEY' && isMain ? '' : (keeperVar.value ?? '')
+  // Only the network's own variable: docker-compose does not give the keeper the shared KEEPER_PRIVATE_KEY.
+  const keyValue = env.KEEPER_PRIVATE_KEY_ARC ?? ''
   try {
     const id = await client.getChainId().catch((e: { details?: string; shortMessage?: string; message: string }) => {
       const why = redactSecrets(String(e.details ?? e.shortMessage ?? e.message).split('\n')[0]).slice(0, 160)
@@ -226,7 +222,7 @@ async function checkNet(net: NetKey) {
 
     const orders: Address | undefined = ordersAddressFor(net, env)
     if (!orders) {
-      warn(`${label}: no order contract set. Its keeper and indexer stay idle; market swaps still work. Set VITE_ORDERS_ADDRESS_${NETS[net].suffix} after you deploy`)
+      warn(`${label}: no order contract set. Its keeper and indexer stay idle; market swaps still work. Set VITE_ORDERS_ADDRESS_ARC_MAINNET after you deploy`)
     } else {
       const code = await client.getCode({ address: orders })
       if (!code || code === '0x') bad(`${label}: no contract code at ${orders}`)
@@ -235,8 +231,8 @@ async function checkNet(net: NetKey) {
         const paused = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'paused' })
         const delay = await client.readContract({ address: orders, abi: ordersAbi, functionName: 'configDelay' })
         ok(`${label}: order contract found, owner ${owner}${paused ? ' (PAUSED)' : ''}, config delay ${Number(delay) / 3600} h`)
-        if (isMain && Number(delay) < 48 * 3600) warn('mainnet config delay is under 48 hours (see docs/go-live-checklist.md)')
-        if (!env[`VITE_ORDERS_DEPLOY_TX_${NETS[net].suffix}`]) warn(`${label}: deploy tx not set, the indexer will start from the last 50,000 blocks only`)
+        if (Number(delay) < 48 * 3600) warn('config delay is under 48 hours (see docs/go-live-checklist.md)')
+        if (!deployTxFor(net, env)) warn(`${label}: VITE_ORDERS_DEPLOY_TX_ARC_MAINNET is not set, the indexer will start from the last 50,000 blocks only`)
         if (keyValue && /^0x[0-9a-fA-F]{64}$/.test(keyValue) && privateKeyToAddress(keyValue as Hex).toLowerCase() === owner.toLowerCase()) {
           bad(`${label}: the keeper key is the contract owner key. Use a separate low-balance wallet`)
         }
@@ -273,8 +269,8 @@ async function checkNet(net: NetKey) {
     if (env.KEEPER_ENABLED === 'true') {
       if (!/^0x[0-9a-fA-F]{64}$/.test(keyValue)) {
         // Only an error when the network is meant to run (it has a contract).
-        if (orders) bad(`${label}: needs KEEPER_PRIVATE_KEY_${NETS[net].suffix} (0x + 64 hex)${isMain ? ' (the shared KEEPER_PRIVATE_KEY is never used on mainnet)' : ''}`)
-        else warn(`${label}: KEEPER_PRIVATE_KEY_${NETS[net].suffix} is not set; fine until you deploy a contract here`)
+        if (orders) bad(`${label}: needs KEEPER_PRIVATE_KEY_ARC (0x + 64 hex)`)
+        else warn(`${label}: KEEPER_PRIVATE_KEY_ARC is not set; fine until you deploy the contracts`)
       } else {
         const addr = privateKeyToAddress(keyValue as Hex)
         const bal = await client.getBalance({ address: addr })

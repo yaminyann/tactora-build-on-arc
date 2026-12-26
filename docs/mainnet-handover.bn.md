@@ -2,7 +2,7 @@
 
 তারিখ: 2026-12-26। Branch: `audit/mainnet-readiness`।
 
-**অবস্থা: mainnet broadcast No-Go।** mainnet-এ কিছুই পাঠানো হয়নি, contract-এর কোনো কোড বদলায়নি।
+**আপডেট 2026-12-27:** মালিক নিজে তিনটি contract Arc Mainnet-এ ডেপ্লয় করেছেন (ঠিকানা [architecture.md](architecture.md)-এ) এবং অ্যাপ থেকে testnet সরানো হয়েছে। নিচের অনেক ধাপ ডেপ্লয়ের আগের পরিকল্পনা। External audit হয়নি।
 
 সব command চালাবেন এই folder-এ (মূল `F:\tactora.xyz` অন্য branch-এ আছে):
 
@@ -88,7 +88,7 @@ powershell -ExecutionPolicy Bypass -File F:\tactora.xyz\.claude\worktrees\mainne
 | --- | --- | --- |
 | A | branch push ও PR | আমি, আপনি "হ্যাঁ" বললে |
 | B | `main`-এ merge, "Images" workflow সবুজ হওয়া | আপনি |
-| C | database backup, `TACTORA_TAG` বসিয়ে redeploy, testnet-এ নতুন কোড পরীক্ষা | আপনি (বাইরে থেকে health দেখব আমি) |
+| C | database backup, `TACTORA_TAG` বসিয়ে redeploy, নতুন কোড পরীক্ষা | আপনি (বাইরে থেকে health দেখব আমি) |
 | D | External audit | আপনি ও auditor |
 | E | Safe বানানো ও test transaction | আপনি |
 | F | config-এর বাকি ঘর: ঠিকানা ও cap দেওয়া | আপনি দেবেন; আমি বসিয়ে dry run চালাব |
@@ -137,7 +137,7 @@ powershell -ExecutionPolicy Bypass -File F:\tactora.xyz\.claude\worktrees\mainne
 
 ### 4.1 নতুন কোড server-এ (ধাপ A থেকে C)
 
-tactora.xyz এখন চলছে testnet-এ (order contract v3), mainnet contract বসানো নেই। Server-এর image শুধু `main` থেকে build হয়, তাই merge-এর আগে redeploy করলে পুরোনো কোডই থাকবে।
+অ্যাপ এখন শুধু Arc Mainnet-এ চলে, testnet সরানো হয়েছে। Server-এর image শুধু `main` থেকে build হয়, তাই merge-এর আগে redeploy করলে পুরোনো কোডই থাকবে।
 
 1. push ও PR, তারপর `main`-এ merge।
 2. "Images" workflow সবুজ হওয়া পর্যন্ত অপেক্ষা।
@@ -148,7 +148,7 @@ docker exec <postgres-container> pg_dump -U tactora tactora > tactora-backup.sql
 ```
 
 4. Coolify-তে `TACTORA_TAG=<merge commit-এর পুরো sha>`, তারপর Redeploy। database-এর দুটি schema ধাপ নিজে থেকে চলবে।
-5. mainnet ঠিকানা বসানোর **আগেই** testnet-এ পরীক্ষা করুন: market buy, একটি limit order, cancel, Admin > System।
+5. redeploy-এর পরে দেখুন: Admin > System-এ keeper ও indexer running, তারপর ছোট অঙ্কে একটি market buy (আসল USDC)।
 
 ### 4.2 Safe ও config (ধাপ E, F)
 
@@ -256,7 +256,7 @@ VITE_RPC_URL_ARC=https://rpc.mainnet.arc.io,https://rpc.blockdaemon.mainnet.arc.
 RPC_PRIMARY_URL_Arc=<Alchemy URL, ঐচ্ছিক>
 ```
 
-সাথে দেখে নিন: `ALLOWED_ORIGINS` = `https://tactora.xyz`, `PLATFORM_ADMIN_ADDRESSES`-এ আপনার admin wallet। `KEEPER_REQUIRE_PROFIT` খালি থাকলে mainnet-এ `true` ধরা হয়, তখন gas বাড়লে order আটকে থাকে। `VITE_DEFAULT_NETWORK` এখন `arc-testnet`-ই রাখুন।
+সাথে দেখে নিন: `ALLOWED_ORIGINS` = `https://tactora.xyz`, `PLATFORM_ADMIN_ADDRESSES`-এ আপনার admin wallet। `KEEPER_REQUIRE_PROFIT` খালি থাকলে mainnet-এ `true` ধরা হয়, তখন gas বাড়লে order আটকে থাকে।
 
 তারপর **Redeploy**। Coolify ছাড়া সাধারণ Compose হলে server-এ:
 
@@ -278,7 +278,7 @@ docker compose --env-file deploy/coolify/production.env up -d --no-deps api keep
 & "$HOME\.bun\bin\bun.exe" run scripts/mainnet/verify.ts
 ```
 
-`verify.ts` পাস করলে explorer.arc.io-তে source verify, ছোট order দিয়ে pause ও cancel-এর মহড়া, অল্প টাকার smoke test, তারপর ঘোষণা ও `VITE_DEFAULT_NETWORK=arc`। প্রথম 48 ঘণ্টা order বা DCA চলবে না; market swap ও bridge চলবে।
+`verify.ts` পাস করলে explorer.arc.io-তে source verify, ছোট order দিয়ে pause ও cancel-এর মহড়া, অল্প টাকার smoke test, তারপর ঘোষণা। প্রথম 48 ঘণ্টা order বা DCA চলবে না; market swap ও bridge চলবে।
 
 ## 5. আর্কিটেকচার ও service
 
@@ -304,8 +304,8 @@ Browser (wallet সই করে)
 | `api` | quote, admin, history, relayer, RPC proxy, chat, alert | contract-এর 5টি লাইন, `RELAYER_PRIVATE_KEY_ARC`, `ALLOWED_ORIGINS`, `PLATFORM_ADMIN_ADDRESSES`, RPC |
 | `keeper-mainnet` | order ও DCA execute | order contract, `KEEPER_PRIVATE_KEY_ARC`, `KEEPER_WS_URL_ARC`, `KEEPER_REQUIRE_PROFIT`, RPC |
 | `indexer-mainnet` | event database-এ লেখা | order contract ও deploy tx, RPC |
-| `web` | app | order contract ও deploy tx, `VITE_RPC_URL_ARC`, `VITE_DEFAULT_NETWORK` |
-| `keeper-testnet`, `indexer-testnet`, `postgres`, `redis` | আগের মতোই | নতুন কিছু লাগে না |
+| `web` | app | order contract ও deploy tx, `VITE_RPC_URL_ARC` |
+| `postgres`, `redis` | আগের মতোই | নতুন কিছু লাগে না |
 
 ### পরে কিছু বদলালে কোনটি recreate
 
@@ -313,10 +313,9 @@ Browser (wallet সই করে)
 | --- | --- |
 | contract-এর 5টি লাইন | `api`, `keeper-mainnet`, `indexer-mainnet`, `web` |
 | `KEEPER_PRIVATE_KEY_ARC`, `KEEPER_WS_URL_ARC` | `keeper-mainnet` |
-| `KEEPER_REQUIRE_PROFIT` | `keeper-mainnet`, `keeper-testnet` |
+| `KEEPER_REQUIRE_PROFIT` | `keeper-mainnet` |
 | `RELAYER_PRIVATE_KEY_ARC`, `PLATFORM_ADMIN_ADDRESSES`, `ALLOWED_ORIGINS`, `PLATFORM_FEE_*` | `api` |
 | `RPC_PRIMARY_URL_Arc` | `api`, `keeper-mainnet`, `indexer-mainnet` |
-| `VITE_DEFAULT_NETWORK` | `api`, `web` |
 
 ### Alchemy পরে যোগ করা
 

@@ -1,48 +1,46 @@
 # Features
 
-What Tactora does today, what is only on testnet, and what is not built or not verified. Checked against the code and `AGENTS.md` on 2026-12-19. For how the parts fit together see [architecture.md](architecture.md); for running it see [operations.md](operations.md).
+What Tactora does today, on Arc mainnet, and what is not built or not verified. Checked against the code and `AGENTS.md` on 2026-12-19. For how the parts fit together see [architecture.md](architecture.md); for running it see [operations.md](operations.md).
 
 Status words used here:
 
-- **Works**: implemented and covered by tests or by a recorded run on Arc Testnet.
-- **Testnet only**: needs the test harness, so it has no mainnet equivalent yet.
+- **Works**: implemented and covered by tests.
 - **Not verified**: implemented, but the real external flow was never run from this repository.
 - **Not built**: absent on purpose or not started.
 
-No contract of this project is deployed on Arc mainnet, and the order contract is unaudited. Everything marked "Works" on mainnet below means "the code path exists and is tested against fixtures or a read-only dry run", not "live with real funds".
+The three contracts are deployed on Arc mainnet (2026-12-27, addresses in [architecture.md](architecture.md)) and are unaudited. Their price feeds wait behind the 48 hour delay until 2026-12-29. Everything marked "Works" below means "the code path exists and is tested against fixtures or a dry run", not "proven with real funds".
 
 ## At a glance
 
-| Area | Arc Testnet | Arc mainnet |
-| --- | --- | --- |
-| Market swaps (instant buy and sell) | Works, through the test routers | Code path works through KyberSwap; 0x needs `ZEROEX_API_KEY` (0x fee parameters never run against a live key) |
-| Conditional orders and DCA | Works, with test feeds anyone can set | Needs the owner to deploy the contract and add Chainlink feeds |
-| Gasless create and cancel | Works on the v4 contracts (deployed on testnet; `.env.example` still points at v3, so switch `VITE_ORDERS_ADDRESS_ARC_TESTNET` and set the forwarder and a funded relayer wallet) | Needs mainnet forwarder, order contract and `RELAYER_PRIVATE_KEY_ARC` |
-| Bridge deposits to Arc (CCTP V2) | Works; a funded wallet should do one real Standard transfer before announcing | Same code, mainnet receiver not deployed |
-| Agent chat and strategies | Works | Same code; strategies running on mainnet not verified |
-| Passkey wallet (Circle Modular Wallets) | Not verified | Not verified |
-| WalletConnect | Works when `VITE_WALLETCONNECT_PROJECT_ID` is set (QR dialog checked) | Same |
-| Admin dashboard | Works | Works |
-| Social post publisher | Off by default, never run against the live X API | Not applicable |
+| Area | State |
+| --- | --- |
+| Market swaps (instant buy and sell) | Works through KyberSwap; 0x needs `ZEROEX_API_KEY` (0x fee parameters never run against a live key) |
+| Conditional orders and DCA | Need the order contract and, per token, a Chainlink feed the owner adds through the timelock |
+| Gasless create and cancel | Needs the forwarder, the order contract and a funded `RELAYER_PRIVATE_KEY_ARC` |
+| Bridge deposits to Arc (CCTP V2) | Needs the bridge receiver for the fee ledger; do one small real transfer before announcing |
+| Agent chat and strategies | Works; strategies running with real funds are not verified |
+| Passkey wallet (Circle Modular Wallets) | Not verified |
+| WalletConnect | Works when `VITE_WALLETCONNECT_PROJECT_ID` is set (QR dialog checked) |
+| Admin dashboard | Works |
+| Social post publisher | Off by default, never run against the live X API |
 
 ## Trade
 
 | Feature | Details | Where |
 | --- | --- | --- |
-| Market swap | Quote gateway ranks KyberSwap and 0x (testnet: test routers). The browser decodes the calldata and refuses anything that does not match the request before the wallet signs. A platform fee in USDC is added by the aggregator when `PLATFORM_FEE_BPS` and `PLATFORM_FEE_RECIPIENT` are set (hard cap 100 bps, no fee when neither side is USDC) | `server/gateway/`, `src/trading/aggregator.ts`, [backend-api.md](backend-api.md) |
+| Market swap | Quote gateway ranks KyberSwap and 0x. The browser decodes the calldata and refuses anything that does not match the request before the wallet signs. A platform fee in USDC is added by the aggregator when `PLATFORM_FEE_BPS` and `PLATFORM_FEE_RECIPIENT` are set (hard cap 100 bps, no fee when neither side is USDC) | `server/gateway/`, `src/trading/aggregator.ts`, [backend-api.md](backend-api.md) |
 | Order types | Limit (buy or sell), stop-loss, take-profit, stop-limit, trailing stop, OCO. Stop-style orders are sell-side only; buy-side stops are not built | `contracts/ArcTradeOrders.sol`, [order-types.md](order-types.md) |
 | DCA | Recurring buys with a fixed amount per buy, interval and optional price cap. Pause, resume and cancel work, cancel refunds the rest | [order-types.md](order-types.md) |
 | Escrow rules | Each order spends its whole input in one swap or reverts; there are no partial fills. The owner can always cancel; anyone can refund an expired order. Cancel and refund keep working while the contract is paused | [security.md](security.md) |
-| Fees on orders | Protocol fee 0.10% and a flat keeper fee of 0.01 USDC per execution on the current testnet contract, both in USDC. Mainnet minimum order size is planned at 1 USDC (an owner setting, not enforced by this repository). Fees are owner settings with compiled-in ceilings: raises are queued behind the timelock, drops are instant | [contract-reference.md](contract-reference.md) |
+| Fees on orders | A protocol fee and a flat keeper fee per execution, both in USDC, and a minimum order size. Planned values: 0.10%, 0.02 USDC and 5 USDC (`deploy/mainnet-config.example.json`). Fees are owner settings with compiled-in ceilings: raises are queued behind the timelock, drops are instant | [contract-reference.md](contract-reference.md) |
 | Gasless create and cancel | The user signs an EIP-712 request, the relayer pays gas. Daily cap per network (default 500) and per-wallet hourly cap (default 30). The app falls back to the normal wallet route if the relayer is off | `src/trading/gasless.ts`, `server/relay.ts`, [gasless.md](gasless.md) |
-| Testnet tools | Free test tokens (`faucet()`) and a price setter for the test feeds, so a stop, limit or trailing order can be triggered on demand | `src/components/TestnetTools.tsx`, [testnet-harness.md](testnet-harness.md) |
 | Token picker | Mainnet: about 60 aggregator-routable tokens from `GET /api/tokens`; market swaps work for all of them, orders need an oracle feed on the contract. Roughly a third of the list has no liquid pool and shows a quote with no chart, never a fake one | `server/gateway/tokens.ts` |
 
 ## Markets and Dashboard
 
 | Feature | Details |
 | --- | --- |
-| Markets page | Arc pools from DexScreener (price, 24 h change, volume, liquidity), GeckoTerminal as a second pool source and for candles, a Spot volume card for the whole chain, sparklines. On testnet, coins with no test token show real mainnet data with a "Mainnet data" mark; trading one opens a prompt to switch network, never a fake testnet trade. See [markets.md](markets.md) |
+| Markets page | Arc pools from DexScreener (price, 24 h change, volume, liquidity), GeckoTerminal as a second pool source and for candles, a Spot volume card for the whole chain, sparklines. See [markets.md](markets.md) |
 | Trade chart | Candles from GeckoTerminal or Coinbase (BTC, ETH, EURC) and a live price tape. Free sources only; their limits are tracked by `GECKO_CALLS_PER_MIN` |
 | Dashboard | Positions, orders, DCA plans, trade and fee history (`GET /api/activity`, paged), profit and loss at average cost (`GET /api/pnl`, never estimated) |
 | History | Contract events come from the indexer. Market swaps appear only when the browser reported them to the indexer, so the history of swaps is incomplete by design |
@@ -63,7 +61,7 @@ Details and the grammar: [agent-station.md](agent-station.md).
 
 ## Bridge
 
-CCTP V2 between other chains and Arc, in both directions, USDC only (no other assets, no Solana). Fast fees are read live from Circle, never hard-coded. Deposits go through `ArcBridgeReceiver` when its address is set; the app shows the contract's own fee live and it is 0% on testnet (owner ceiling 1%). The passkey wallet cannot bridge because it has no address on other chains. Details: [bridge.md](bridge.md).
+CCTP V2 between other chains and Arc, in both directions, USDC only (no other assets, no Solana). Fast fees are read live from Circle, never hard-coded. Deposits go through `ArcBridgeReceiver` when its address is set; the app shows the contract's own fee live and it is 0% today (owner ceiling 1%). The passkey wallet cannot bridge because it has no address on other chains. Details: [bridge.md](bridge.md).
 
 ## Wallets
 
@@ -91,7 +89,7 @@ Statistics come from the indexer of one chain. Volume counts the USDC leg only, 
 | Bridge fee | CCTP deposits through `ArcBridgeReceiver` | USDC | Receiver `treasury` | Contract owner; ceiling 1%, 0% today |
 | Gas | Every transaction | USDC (Arc's gas token) | The chain | Arc, with a 20 gwei fee floor below which transactions are dropped silently |
 
-Figures for the protocol fee and keeper fee are those of the current Arc Testnet deployment (`AGENTS.md`); the mainnet values are chosen when the owner deploys (`deploy/mainnet-config.example.json`).
+The fee values are chosen when the owner deploys (`deploy/mainnet-config.example.json`) and can be changed later within the ceilings.
 
 ## Limitations
 

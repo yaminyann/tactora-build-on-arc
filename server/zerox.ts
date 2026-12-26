@@ -1,7 +1,6 @@
 /**
  * 0x Swap API client (server side only: the API key never reaches the browser).
- * Uses the AllowanceHolder endpoints. 0x supports Arc mainnet (5042) only;
- * Arc Testnet (5042002) is not a supported 0x chain.
+ * Uses the AllowanceHolder endpoints. 0x supports Arc mainnet (5042) only.
  */
 
 const ZEROEX_BASE = 'https://api.0x.org'

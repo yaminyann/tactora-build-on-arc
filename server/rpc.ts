@@ -1,7 +1,7 @@
 /**
  * RPC selection shared by the keeper and the quote gateway.
  *
- * Order of preference for a chain (`name` is `Arc` or `Arc_Testnet`):
+ * Order of preference for a chain (`name` is `Arc`):
  *   0. RPC_PRIMARY_URL_<name> (optional): tried first by every process, with the list below as its fallback. Put a paid
  *      provider's keyed URL here.
  *   1. RPC_URL_<name>: one URL or a comma-separated list. With several, requests fail over in order.
@@ -9,7 +9,7 @@
  *   3. The public RPC from the generated chain facts.
  */
 import { createPublicClient, http, type Chain, type PublicClient, type Transport } from 'viem'
-import { arc, arcTestnet } from 'viem/chains'
+import { arc } from 'viem/chains'
 import { getChain } from '../src/onchain-facts'
 import { poolTransport } from './rpc-pool'
 
@@ -42,7 +42,6 @@ export function transportFor(urls: readonly string[], name = `${process.env.ROLE
 
 export const CHAIN_NAMES: Readonly<Record<number, { chain: Chain; rpcName: string }>> = {
   [arc.id]: { chain: arc, rpcName: 'Arc' },
-  [arcTestnet.id]: { chain: arcTestnet, rpcName: 'Arc_Testnet' },
 }
 
 const clients = new Map<number, PublicClient>()

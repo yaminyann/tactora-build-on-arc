@@ -59,29 +59,29 @@ export const READ_ONLY_KINDS: readonly Intent['kind'][] = ['help', 'balance', 'o
 export const isReadOnly = (i: Intent) => READ_ONLY_KINDS.includes(i.kind)
 
 export const EXAMPLES = {
-  buy: 'buy 10 USDC of tBTC',
-  sell: 'sell 50% of tBTC',
-  limit: 'limit buy tBTC 5 USDC at 70000',
-  stopLoss: 'stop loss 0.001 tBTC at 80000',
-  takeProfit: 'take profit 0.001 tBTC at 100000',
-  stopLimit: 'stop limit 0.001 tBTC stop 80000 limit 79000',
-  trailing: 'trailing stop 0.001 tBTC 5%',
-  oco: 'oco 0.001 tBTC sl 80000 tp 100000',
-  dca: 'dca 1 USDC into tBTC daily for 7 days',
+  buy: 'buy 10 USDC of cirBTC',
+  sell: 'sell 50% of cirBTC',
+  limit: 'limit buy cirBTC 5 USDC at 70000',
+  stopLoss: 'stop loss 0.001 cirBTC at 80000',
+  takeProfit: 'take profit 0.001 cirBTC at 100000',
+  stopLimit: 'stop limit 0.001 cirBTC stop 80000 limit 79000',
+  trailing: 'trailing stop 0.001 cirBTC 5%',
+  oco: 'oco 0.001 cirBTC sl 80000 tp 100000',
+  dca: 'dca 5 USDC into cirBTC daily for 7 days',
   cancel: 'cancel order 12',
   dcaManage: 'pause dca 3',
   orderInfo: 'order 12',
   why: 'why order 12',
-  holding: 'holding tBTC',
+  holding: 'holding cirBTC',
   markets: 'markets · top gainers · top losers · most traded',
   market: 'market WETH',
   compare: 'compare cirBTC WETH',
-  estimate: 'estimate buy 100 USDC of tBTC',
+  estimate: 'estimate buy 100 USDC of cirBTC',
   cancelAll: 'cancel all orders',
-  bracket: 'bracket buy 2000 USDC of tETH dip 4% tp +12% sl -3%',
-  twap: 'twap buy 10000 USDC of tETH over 2 hours',
-  ladder: 'ladder buy 3000 USDC of tBTC from 88000 to 91000 in 5 orders',
-  reduce: 'close 50% of tETH and move stop to breakeven',
+  bracket: 'bracket buy 2000 USDC of WETH dip 4% tp +12% sl -3%',
+  twap: 'twap buy 10000 USDC of WETH over 2 hours',
+  ladder: 'ladder buy 3000 USDC of cirBTC from 88000 to 91000 in 5 orders',
+  reduce: 'close 50% of WETH and move stop to breakeven',
   cancelWhere: 'cancel limit orders below market',
   bridge: 'bridge 1000 USDC from arbitrum',
 } as const
@@ -373,7 +373,7 @@ function parseBridge(rest: string[]): ParseResult {
 }
 
 export function parseCommand(text: string): ParseResult {
-  // "token" and "coins" are filler words in a trade ("buy 5 USDC of token tBTC"), so the bare word is read before they are dropped.
+  // "token" and "coins" are filler words in a trade ("buy 5 USDC of token WETH"), so the bare word is read before they are dropped.
   if (TOKEN_LIST.test(text)) return { ok: true, intent: { kind: 'tokens' } }
   const market = parseMarketCommand(text)
   if (market) return market
@@ -438,7 +438,7 @@ export function parseCommand(text: string): ParseResult {
       if (err) return err
       const amount = f.amount!
       if (side === 'buy' && amount.kind !== 'usdc') return fail('An estimate for a buy needs the USDC to spend.', EXAMPLES.estimate)
-      if (side === 'sell' && amount.kind === 'usdc') return fail('An estimate for a sell needs an amount of the token, a percentage, or "all".', 'estimate sell 0.001 tBTC')
+      if (side === 'sell' && amount.kind === 'usdc') return fail('An estimate for a sell needs an amount of the token, a percentage, or "all".', 'estimate sell 0.001 cirBTC')
       return { ok: true, intent: { kind: 'estimate', side, token: f.token, amount } }
     }
     case 'history':
@@ -461,7 +461,7 @@ export function parseCommand(text: string): ParseResult {
     case 'price':
     case 'quote': {
       const token = rest.find((w) => SYMBOL.test(w) && !RESERVED.has(w))
-      return token ? { ok: true, intent: { kind: 'price', token } } : fail('Which token? For example: price tBTC')
+      return token ? { ok: true, intent: { kind: 'price', token } } : fail('Which token? For example: price cirBTC')
     }
 
     case 'buy':
@@ -491,7 +491,7 @@ export function parseCommand(text: string): ParseResult {
       if (!p) return fail('A limit order needs a price: "at 70000".', EXAMPLES.limit)
       const amount = f.amount!
       if (side === 'buy' && amount.kind !== 'usdc') return fail('A limit buy needs the USDC to spend.', EXAMPLES.limit)
-      if (side === 'sell' && amount.kind === 'usdc') return fail('A limit sell needs an amount of the token, a percentage, or "all".', 'limit sell 0.001 tBTC at 95000')
+      if (side === 'sell' && amount.kind === 'usdc') return fail('A limit sell needs an amount of the token, a percentage, or "all".', 'limit sell 0.001 cirBTC at 95000')
       return { ok: true, intent: { kind: 'limit', side, token: f.token, amount, price: p } }
     }
 
@@ -561,7 +561,7 @@ export function parseCommand(text: string): ParseResult {
       if (!f.token) return fail('Which token?', EXAMPLES.dca)
       const err = amountError(f.amount, EXAMPLES.dca)
       if (err) return err
-      if (f.amount!.kind !== 'usdc') return fail('A DCA plan spends USDC each time: "dca 1 USDC into tBTC daily for 7 days".', EXAMPLES.dca)
+      if (f.amount!.kind !== 'usdc') return fail('A DCA plan spends USDC each time: "dca 5 USDC into cirBTC daily for 7 days".', EXAMPLES.dca)
       const forIdx = rest.indexOf('for')
       // The unit after "for 7 days" is a duration, not the frequency.
       const freqWord = rest.find((w, i) => FREQ[w] && !(forIdx >= 0 && i === forIdx + 2))
@@ -582,7 +582,7 @@ export function parseCommand(text: string): ParseResult {
       return parseTwap(rest)
     case 'split':
     case 'spread':
-      return rest.includes('buys') || rest.includes('over') ? parseTwap(rest) : fail('Say how to split it: "split 5000 USDC into 10 buys of tETH every 4 hours".', EXAMPLES.twap)
+      return rest.includes('buys') || rest.includes('over') ? parseTwap(rest) : fail('Say how to split it: "split 5000 USDC into 10 buys of WETH every 4 hours".', EXAMPLES.twap)
     case 'ladder':
     case 'scale':
     case 'grid':
@@ -625,7 +625,7 @@ export function parseCommand(text: string): ParseResult {
 /** The lines shown under "help". */
 export const HELP_LINES: [string, string][] = [
   ['Market buy', EXAMPLES.buy],
-  ['Market sell', EXAMPLES.sell + '  (or: sell all tBTC, sell 0.001 tBTC)'],
+  ['Market sell', EXAMPLES.sell + '  (or: sell all cirBTC, sell 0.001 cirBTC)'],
   ['Limit order', EXAMPLES.limit],
   ['Stop-loss', EXAMPLES.stopLoss],
   ['Take-profit', EXAMPLES.takeProfit],
@@ -635,11 +635,11 @@ export const HELP_LINES: [string, string][] = [
   ['DCA', EXAMPLES.dca + '  (optional: cap 90000)'],
   ['Cancel an order', EXAMPLES.cancel],
   ['Pause, resume or cancel a DCA', EXAMPLES.dcaManage],
-  ['Look things up', 'price tBTC · balance · orders · dcas · tokens · status'],
+  ['Look things up', 'price cirBTC · balance · orders · dcas · tokens · status'],
   ['Arc markets (real pool data)', EXAMPLES.markets],
   ['One market, or two side by side', EXAMPLES.market + ' · ' + EXAMPLES.compare + '  (add "as a table", "as json", "in bullets" or "short" to any answer)'],
-  ['One order, and why it waits', 'order 12 · why order 12 · holding tBTC'],
-  ['Estimate a swap', 'estimate buy 100 USDC of tBTC'],
+  ['One order, and why it waits', 'order 12 · why order 12 · holding cirBTC'],
+  ['Estimate a swap', 'estimate buy 100 USDC of cirBTC'],
   ['Cancel everything', 'cancel all orders · cancel all dca'],
   ['Cancel by price', EXAMPLES.cancelWhere + '  (or: above market, or below 90000)'],
   ['Bracket (entry, take-profit, stop-loss)', EXAMPLES.bracket],

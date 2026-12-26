@@ -8,7 +8,7 @@ Companion documents: [features.md](features.md) (what the product does and does 
 
 | Part | Where | Role |
 | --- | --- | --- |
-| Contracts | `contracts/` | `ArcTradeOrders` (escrow, oracle checks, orders, DCA), `ArcForwarder` (EIP-712 gasless requests), `ArcBridgeReceiver` (CCTP V2 mint recipient and fee), test-only contracts in `contracts/testnet/` |
+| Contracts | `contracts/` | `ArcTradeOrders` (escrow, oracle checks, orders, DCA), `ArcForwarder` (EIP-712 gasless requests), `ArcBridgeReceiver` (CCTP V2 mint recipient and fee) |
 | Browser app | `src/` | React 18, Vite, wagmi, viem. Reads chain state, builds transactions, the wallet signs |
 | API | `server/index.ts` (`ROLE=api` or `ROLE=all`) | Quote gateway, market data, history, Agent chat, admin API, gasless relayer, read-only RPC proxy |
 | Keeper worker | `server/worker.ts` with `ROLE=keeper` | Executes orders and DCA buys, one process per network |
@@ -40,9 +40,9 @@ Companion documents: [features.md](features.md) (what the product does and does 
 | API operator | No | Never holds user funds or user keys. Can refuse to quote, stop workers, change the swap fee, rotate keys. The relayer and keeper keys are hot wallets that must stay low-balance |
 | Platform admin (wallet in `PLATFORM_ADMIN_ADDRESSES`) | No | Reads statistics, manages API keys and the chat model through the admin page. Cannot change the contract. Separate from the contract owner |
 | Swap router (KyberSwap, 0x, test routers) | Up to the exact approved amount during one call | The order contract approves exactly the order input and resets it to zero. Targets must be on the owner's allowlist |
-| Oracle (Chainlink feed, or the test feeds on testnet) | Sets trigger and floor | Freshness, sign and round are checked. See [oracle-and-pricing.md](oracle-and-pricing.md) |
+| Oracle (Chainlink feed) | Sets trigger and floor | Freshness, sign and round are checked. See [oracle-and-pricing.md](oracle-and-pricing.md) |
 
-The contract is unaudited. No mainnet deployment exists from this repository; the owner deploys after an outside audit ([mainnet-runbook.md](mainnet-runbook.md), [audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md)).
+The contracts are unaudited. The owner deployed them to Arc Mainnet on 2026-12-27: `ArcTradeOrders` `0x30b00a9f79f6ea360763d61564802ea6ce6c612a`, `ArcForwarder` `0x1b6fa2f95d1a655c5447ed8258fcad362156367d`, `ArcBridgeReceiver` `0x9e6fe4897bb133b4b1597768586f329f2ba06210`. An outside audit is still open ([audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md), [mainnet-runbook.md](mainnet-runbook.md)).
 
 ## Contracts
 
@@ -50,10 +50,9 @@ The contract is unaudited. No mainnet deployment exists from this repository; th
 | --- | --- | --- |
 | `ArcTradeOrders` | `contracts/ArcTradeOrders.sol` | Order types `LIMIT`, `STOP_LOSS`, `TAKE_PROFIT`, `STOP_LIMIT`, `TRAILING_STOP`, `OCO`, plus DCA plans. v3 adds owner setters for every operating parameter (each with a compiled-in ceiling), a flat keeper fee in USDC, optional keeper allowlist. v4 adds one immutable `trustedForwarder`. Runtime size 23,956 of 24,576 bytes, checked with `forge build --sizes` |
 | `ArcForwarder` | `contracts/ArcForwarder.sol` | EIP-712 signed requests, free nonces, ERC-1271 for smart accounts, optional ERC-2612 permit. Only create and cancel order, create and cancel DCA, pause, resume |
-| `ArcBridgeReceiver` | `contracts/ArcBridgeReceiver.sol` | Mint recipient of CCTP V2 deposits made with a hook. `finish(message, attestation)` mints, pays `feeBps` (owner setting, ceiling 1%, currently 0 on testnet) to `treasury`, and sends the rest to the trader named in the hook |
-| Test contracts | `contracts/testnet/` | `TestToken`, `TestPriceFeed`, `TestControllableFeed`, `TestSwapRouter`, `TestMarketRouter`. Never deploy to mainnet. See [testnet-harness.md](testnet-harness.md) |
+| `ArcBridgeReceiver` | `contracts/ArcBridgeReceiver.sol` | Mint recipient of CCTP V2 deposits made with a hook. `finish(message, attestation)` mints, pays `feeBps` (owner setting, ceiling 1%, 0 today) to `treasury`, and sends the rest to the trader named in the hook |
 
-Deployed addresses are recorded in `src/trading/testnet-harness.json` and in the Deployed contracts section of `AGENTS.md`. On Arc Testnet the harness JSON points `orders` at v4 while `.env.example` still sets `VITE_ORDERS_ADDRESS_ARC_TESTNET` to the v3 contract; the app and workers follow the environment variable. No contract is deployed on Arc mainnet.
+The deployed addresses are set with the `VITE_*_ARC_MAINNET` variables (`scripts/mainnet/deploy.ts` prints them).
 
 Escrow safety does not depend on the backend. The invariants the Foundry suite protects (277 tests in 16 suites on 2026-12-19, `contracts/test/`): exact-amount approvals reset to zero, full input spent, net output above the oracle-derived minimum, owner cannot reach escrow, cancel and expiry refund work while paused.
 
@@ -70,11 +69,11 @@ Trailing-stop peaks and stop-limit activation are persisted only by `pokeTrailin
 
 ### Market swap (no escrow)
 
-The browser asks `GET /api/price` and `/api/quote`. The gateway (`server/gateway/`) queries KyberSwap, 0x (needs `ZEROEX_API_KEY`) and, on testnet only, the test routers, ranks the answers and simulates firm quotes with `eth_call` unless `GATEWAY_SIMULATE=false`. Before the wallet is asked to sign, `assertSwapMatchesRequest` in `src/trading/aggregator.ts` decodes the calldata and refuses anything that does not match the request (tokens, receiver, amount, minimum return). Public Arc RPC endpoints have no `eth_simulateV1`, which is why the browser decodes instead of simulating. The platform fee is taken by the aggregator in USDC (`server/gateway/fee.ts`, `PLATFORM_FEE_BPS`, hard cap 100). Swaps made from the browser are not recorded by the order contract; the app keeps the hash locally and reports it to `POST /api/swaps` for the indexer's history.
+The browser asks `GET /api/price` and `/api/quote`. The gateway (`server/gateway/`) queries KyberSwap and 0x (needs `ZEROEX_API_KEY`), ranks the answers and simulates firm quotes with `eth_call` unless `GATEWAY_SIMULATE=false`. Before the wallet is asked to sign, `assertSwapMatchesRequest` in `src/trading/aggregator.ts` decodes the calldata and refuses anything that does not match the request (tokens, receiver, amount, minimum return). Public Arc RPC endpoints have no `eth_simulateV1`, which is why the browser decodes instead of simulating. The platform fee is taken by the aggregator in USDC (`server/gateway/fee.ts`, `PLATFORM_FEE_BPS`, hard cap 100). Swaps made from the browser are not recorded by the order contract; the app keeps the hash locally and reports it to `POST /api/swaps` for the indexer's history.
 
 ### Gasless order
 
-The app signs an EIP-712 request in `src/trading/gasless.ts` and posts it to `POST /api/relay/submit`. `server/relay.ts` simulates first, applies a daily cap per network (`RELAY_DAILY_TX`, default 500), a per-wallet hourly cap (`RELAY_PER_WALLET_HOURLY`, default 30) and a daily share per client network (`RELAY_PER_IP_DAILY`, default a tenth of the daily cap), then sends it from its own wallet (`RELAYER_PRIVATE_KEY_ARC_TESTNET` or `_ARC`). With `REDIS_URL` the counters, the send turn and the nonce are shared (`server/relay-state.ts`), so several `api` replicas on one relayer key act as one. If the relayer is off or refuses, the app falls back to the normal wallet route. Details: [gasless.md](gasless.md).
+The app signs an EIP-712 request in `src/trading/gasless.ts` and posts it to `POST /api/relay/submit`. `server/relay.ts` simulates first, applies a daily cap per network (`RELAY_DAILY_TX`, default 500), a per-wallet hourly cap (`RELAY_PER_WALLET_HOURLY`, default 30) and a daily share per client network (`RELAY_PER_IP_DAILY`, default a tenth of the daily cap), then sends it from its own wallet (`RELAYER_PRIVATE_KEY_ARC`). With `REDIS_URL` the counters, the send turn and the nonce are shared (`server/relay-state.ts`), so several `api` replicas on one relayer key act as one. If the relayer is off or refuses, the app falls back to the normal wallet route. Details: [gasless.md](gasless.md).
 
 ### Bridge (CCTP V2)
 
@@ -88,10 +87,10 @@ The Agent page runs only commands of a deterministic grammar (`src/trading/agent
 
 | Mode | How | Use |
 | --- | --- | --- |
-| Single process | `ROLE=all` (default) with `bun run server`. Keeper and indexer start inside the API for one network (`KEEPER_NETWORK`, `INDEXER_NETWORK`). SQLite, no Redis needed | Development, small testnet |
-| Split | `ROLE=api` plus `server/worker.ts` with `ROLE=keeper` or `ROLE=indexer`, one process per component and network | `docker-compose.yml`: `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `indexer-mainnet`, `web`, `postgres`, `redis` |
+| Single process | `ROLE=all` (default) with `bun run server`. Keeper and indexer start inside the API. SQLite, no Redis needed | Development |
+| Split | `ROLE=api` plus `server/worker.ts` with `ROLE=keeper` or `ROLE=indexer`, one process per component | `docker-compose.yml`: `api`, `keeper-mainnet`, `indexer-mainnet`, `web`, `postgres`, `redis` |
 
-Testnet and mainnet run side by side. `server/networks.ts` scopes every per-network value: contract address (`VITE_ORDERS_ADDRESS_ARC_TESTNET`, `VITE_ORDERS_ADDRESS_ARC_MAINNET` or `_ARC`), keeper key, relayer key, WebSocket URL, and the Redis names (`keeper@arc`, `indexer@arc-testnet`, order claims `item:<net>:<id>`). The API serves both networks (`API_NETWORKS`) and picks one per request from `?network=` or `?chainId=`. A network whose contract address is empty idles and says so.
+The app runs on Arc mainnet only. `server/networks.ts` holds its settings: contract address (`VITE_ORDERS_ADDRESS_ARC_MAINNET` or `_ARC`), keeper key, relayer key, WebSocket URL and the Redis names (`keeper@arc`, `indexer@arc`, order claims `item:arc:<id>`). A request that names another chain is refused. Without a contract address the workers idle and say so.
 
 Worker behaviour (`server/worker.ts`, `server/leader.ts`):
 
@@ -113,15 +112,15 @@ Sessions, rate limits and the response cache live in Redis. Since M1-8 so do the
 | Admin log, model usage totals, `/metrics` | in memory | The admin page shows the replica that answers it |
 | Keys saved on the admin page and workers | the keeper and indexer workers read their own environment only | An admin-saved `ZEROEX_API_KEY` reaches the API, not the keeper: set it in the keeper's environment too |
 
-## Networks
+## Network
 
-| Capability | Arc Testnet (5042002) | Arc mainnet (5042) |
-| --- | --- | --- |
-| Order contract | Deployed (harness, owner = deployer key, unaudited) | Not deployed; the owner deploys |
-| Swaps | Test routers (`TestMarketRouter` for the instant buy, `TestSwapRouter` for keeper executions) | KyberSwap (keyless, live on Arc) and 0x (needs `ZEROEX_API_KEY`) |
-| Price feeds for orders | Test feeds anyone can set; the keeper re-stamps stale ones | Chainlink Data Feeds (24 h heartbeat); each feed is added by the owner through the timelock |
-| Tokens in the picker | Test tokens plus the real testnet tokens | About 60 aggregator-routable tokens from `GET /api/tokens` (`bases` in `src/trading/networks.ts` stay empty on purpose) |
-| Market data | Mainnet data shown with a "Mainnet data" mark for coins that have no test token | DexScreener pools, GeckoTerminal candles, Coinbase for BTC, ETH, EURC |
+| Capability | Arc mainnet (5042) |
+| --- | --- |
+| Order contract | The owner deploys it (unaudited) |
+| Swaps | KyberSwap (keyless, live on Arc) and 0x (needs `ZEROEX_API_KEY`) |
+| Price feeds for orders | Chainlink Data Feeds (24 h heartbeat); each feed is added by the owner through the timelock |
+| Tokens in the picker | About 60 aggregator-routable tokens from `GET /api/tokens` (`bases` in `src/trading/networks.ts` stay empty on purpose) |
+| Market data | DexScreener pools, GeckoTerminal candles, Coinbase for BTC, ETH, EURC |
 
 Arc's native gas token is USDC. The app shows one USDC balance from the 6-decimal ERC-20 view. Arc emits a `Transfer` log for the native gas fee from `0xfffffffffffffffffffffffffffffffffffffffe`; code that derives swaps from receipts ignores it.
 
@@ -130,14 +129,14 @@ Arc's native gas token is USDC. The app shows one USDC balance from the 6-decima
 | Path | Responsibility |
 | --- | --- |
 | `src/App.tsx` | Hash router and page shell. Pages: Home, Markets, Trade, Dashboard, Agent, Bridge, Settings, Admin |
-| `src/trading/networks.ts`, `hooks.ts`, `math.ts`, `tx.ts` | Per-network config, multicall reads, pure math mirrored from the contract, write and receipt handling |
+| `src/trading/networks.ts`, `hooks.ts`, `math.ts`, `tx.ts` | Network config, multicall reads, pure math mirrored from the contract, write and receipt handling |
 | `src/trading/aggregator.ts`, `gasless.ts`, `bridge.ts`, `cctp.ts` | Quote adapter with calldata checks, gasless signing, bridge runner and routes |
 | `src/trading/agent/` | Parser, engine, chat rules, strategies, voice |
 | `src/wallet/` | Circle passkey smart-account provider and wagmi connector (only when `VITE_CIRCLE_CLIENT_KEY` is set) |
 | `src/components/admin/` | Admin pages, one route per tab (`/admin/<tab>`) |
 | `src/onchain-facts.ts`, `src/onchain-money.ts` | Chain facts and exact amount math supplied by the Arc Studio scaffold; imported widely, leave as they are |
 | `server/index.ts` | HTTP server, routing, rate-limit buckets, admin and user sessions |
-| `server/gateway/` | Providers (`zeroex`, `kyber`, `testrouter`), ranking, circuit breakers, fee, token list |
+| `server/gateway/` | Providers (`zeroex`, `kyber`), ranking, circuit breakers, fee, token list |
 | `server/keeper.ts`, `keeper-core.ts`, `scale.ts` | Keeper loop, pure decision helpers, cache, rate limiter, backoff |
 | `server/indexer/` | Event indexer, schema (`db.ts`), paged queries, swap reports |
 | `server/relay.ts`, `bridge-watch.ts` | Gasless relayer, CCTP mint relay and burn follower |
@@ -145,5 +144,4 @@ Arc's native gas token is USDC. The app shows one USDC balance from the 6-decima
 | `server/market/` | DexScreener and GeckoTerminal clients, Markets board |
 | `server/admin-api.ts`, `admin-auth.ts`, `user-auth.ts`, `secrets.ts` | Admin routes, wallet-signature sessions, encrypted API-key store |
 | `server/agent-*.ts`, `chat-store.ts`, `strategy-store.ts` | Chat model, voice, saved conversation and strategies |
-| `server/testnet/` | Deploy and test scripts for the harness |
 | `scripts/mainnet/`, `scripts/coolify/` | Mainnet deploy kit (dry run by default), environment generator and preflight |

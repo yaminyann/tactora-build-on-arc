@@ -23,7 +23,7 @@ The code uses Bun's SQL client, so one code path runs on both engines:
 
 ## How scanning works
 
-Each pass reads the chain head, then fetches logs from the cursor in ranges (2,000 blocks to start). If the RPC rejects a range, the range halves until it is accepted. The cursor moves forward after every committed batch. Logs are requested for the contract address only and decoded locally, because a filter listing every event topic exceeded the public testnet RPC's request limit.
+Each pass reads the chain head, then fetches logs from the cursor in ranges (2,000 blocks to start). If the RPC rejects a range, the range halves until it is accepted. The cursor moves forward after every committed batch. Logs are requested for the contract address only and decoded locally, because a filter listing every event topic exceeded a public RPC's request limit.
 
 The first run starts at the deployment block (from `VITE_ORDERS_DEPLOY_TX_ARC_*`), or `INDEXER_START_BLOCK`, or the last 50,000 blocks if neither is set. Arc has deterministic finality, so there is no reorg handling; do not point this at a chain that can reorg without a longer re-read window (below).
 
@@ -50,7 +50,7 @@ All read endpoints return `503 INDEXER_DISABLED` when the indexer is off, and ho
 | `GET /pnl?owner=0x..` | Profit and loss, win rate, volume, fees (protocol, flat keeper, gas), positions at average cost and a per-day series, worked out from the owner's whole trade log (newest 5,000 rows). Cached 10 seconds. See [agent-station.md](agent-station.md) for the method |
 | `GET /activity?owner=0x..&page=1&limit=20&gas=1` | The trade and fee log: order fills, DCA buys and market swaps in one list, each with its type, amounts, price, protocol fee, flat keeper fee and (with `gas=1`) the filling transaction's gas in USDC units. Always paged |
 | `GET /stats` | Cursor, head, lag in blocks, event counts per name, swap count |
-| `POST /swaps` `{ "chainId": 5042002, "hash": "0x.." }` | Report a confirmed market swap |
+| `POST /swaps` `{ "chainId": 5042, "hash": "0x.." }` | Report a confirmed market swap |
 
 **Schema.** The tables are built by numbered steps (`MIGRATIONS` in `server/indexer/db.ts`, version kept in `meta`); see "Change the database schema" in [operations.md](operations.md). On Postgres `block_number` and `block_time` are `bigint` since step 8, which the driver returns as text, so every reader converts them with `Number()`; a new query that reads them must do the same.
 
@@ -64,10 +64,10 @@ All read endpoints return `503 INDEXER_DISABLED` when the indexer is off, and ho
 
 Market swaps never touch the order contract, so nothing onchain marks them as this app's. The browser reports a transaction hash after it confirms, and the backend ignores everything else the caller says. It fetches the receipt itself and accepts the swap only if:
 
-1. the transaction succeeded and was sent to a known swap contract for that chain (0x AllowanceHolder, the KyberSwap router, or the testnet routers; see `server/gateway/targets.ts`);
+1. the transaction succeeded and was sent to a known swap contract for that chain (0x AllowanceHolder or the KyberSwap router; see `server/gateway/targets.ts`);
 2. exactly one token left the sender and exactly one other token arrived, derived from the ERC-20 `Transfer` logs (a refund of part of the input is netted out).
 
-Arc emits a `Transfer`-shaped log for the native gas fee from the pseudo-address `0xfffffffffffffffffffffffffffffffffffffffe`; it is ignored. This was found by running the verifier against a real testnet swap: without the exception the swap was rejected as ambiguous.
+Arc emits a `Transfer`-shaped log for the native gas fee from the pseudo-address `0xfffffffffffffffffffffffffffffffffffffffe`; it is ignored. This was found by running the verifier against a real swap: without the exception the swap was rejected as ambiguous.
 
 **Passkey wallets.** A Circle smart account does not send its own transaction: a bundler calls `handleOps` on the ERC-4337 EntryPoint (v0.7), so the receipt names the bundler and the EntryPoint. For such a receipt the backend reads the transaction input, and accepts a wallet's operation only if it succeeded and every call in it goes to a known swap contract or is a token approval for one. The amounts come from the `Transfer` logs of that operation alone, and each wallet in a bundle gets its own row (the `swaps` key is chain, transaction and wallet, schema version 9). Before this, passkey market swaps were refused and missing from the history and the admin counts.
 
@@ -81,7 +81,7 @@ A wrong or forged hash can therefore only fail verification. `POST /swaps` has i
 | `indexer.lastError` set | The last pass failed | An alert is sent once per 15 minutes when `ALERT_WEBHOOK_URL` is set; most RPC failures clear on the next pass |
 | Cursor stuck | A single block range keeps failing | Check the RPC; the indexer halves the range down to one block before giving up |
 
-Configuration: `INDEXER_ENABLED`, `INDEXER_NETWORK` (`arc-testnet` or `arc`), `INDEXER_INTERVAL_MS`, `INDEXER_START_BLOCK`, `DATABASE_URL`. See [operations.md](operations.md#configuration-reference).
+Configuration: `INDEXER_ENABLED`, `INDEXER_INTERVAL_MS`, `INDEXER_START_BLOCK`, `DATABASE_URL`. See [operations.md](operations.md#configuration-reference).
 
 ## Limits
 

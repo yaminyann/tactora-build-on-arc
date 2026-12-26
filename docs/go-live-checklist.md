@@ -4,7 +4,7 @@ Do these in order. Items marked **you** cannot be done by the code or by an assi
 
 ## 1. Decisions only you can make
 
-- [ ] **Audit.** `ArcTradeOrders` has an automated Foundry suite (277 tests across all contracts on 2026-12-19) and live testnet runs, but **no independent audit**. Decide whether to launch without one, cap the size, or commission one first. Say so to users: the landing page already states it.
+- [ ] **Audit.** `ArcTradeOrders` has an automated Foundry suite (277 tests across all contracts on 2026-12-19) and was run live before launch, but has **no independent audit**. Decide whether to launch without one, cap the size, or commission one first. Say so to users: the landing page already states it.
 - [ ] **Fee rate.** `PLATFORM_FEE_BPS` is a business decision (30 = 0.30%, maximum 100). It is off until you set it. The code does not pick one.
 - [ ] **Legal pages.** Terms of Service and Privacy Policy must exist before you take real users (`VITE_TERMS_URL`, `VITE_PRIVACY_URL`). Until set, the footer opens a plain placeholder. Check what applies where you and your users are (money services, sanctions, consumer rules). This project does not provide legal advice.
 - [ ] **Who holds which key** (all **you**): contract owner, platform admin wallet, fee wallet, keeper wallet. Keep them separate (see section 5).
@@ -33,7 +33,7 @@ Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-ke
 | `PLATFORM_FEE_RECIPIENT` | Where swap fees are paid. Currently `0x378862A20B312298dc54585CbabC531D70F9baE9` |
 | `PLATFORM_FEE_BPS` | Your chosen rate (0 keeps the fee off) |
 | `SECRETS_ENCRYPTION_KEY` | 16+ random characters. Needed to save API keys from the dashboard. Keep a copy |
-| `KEEPER_PRIVATE_KEY_ARC` | A dedicated low-balance wallet with a little USDC for gas. Never the owner or admin key, never the testnet keeper's key. `KEEPER_PRIVATE_KEY` is a testnet-only fallback and is never used on mainnet |
+| `KEEPER_PRIVATE_KEY_ARC` | A dedicated low-balance wallet with a little USDC for gas. Never the owner or admin key |
 | `RELAYER_PRIVATE_KEY_ARC` | Only if you offer gasless orders: its own low-balance wallet, also used to mint bridge deposits for travellers |
 | `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | 16+ characters from `A-Za-z0-9._~-`; compose refuses to start without them |
 | `INDEXER_ENABLED` | `true` (the dashboard and history need it) |
@@ -47,7 +47,7 @@ Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-ke
 
 | Variable | Purpose |
 | --- | --- |
-| `VITE_CIRCLE_CLIENT_KEY` (`LIVE_API_KEY:...`), `VITE_CIRCLE_CLIENT_URL`, `VITE_CIRCLE_SPONSOR_GAS` | Passkey wallet. Build-time. Needs the Passkey Domain set to your production host, and a Gas Station policy for sponsored fees. A testnet key does not work on mainnet |
+| `VITE_CIRCLE_CLIENT_KEY` (`LIVE_API_KEY:...`), `VITE_CIRCLE_CLIENT_URL`, `VITE_CIRCLE_SPONSOR_GAS` | Passkey wallet. Build-time. Needs the Passkey Domain set to your production host, and a Gas Station policy for sponsored fees. It must be a `LIVE_` key |
 | `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | Agent chat model. Or paste them on the Platform page |
 | `ZEROEX_API_KEY` | Second quote source next to KyberSwap |
 | `ALERT_WEBHOOK_URL` | Slack or Discord alerts for the workers, indexer, relayer, RPC and quote providers |
@@ -79,11 +79,10 @@ In Coolify mark `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `KEEPER_PRIVATE_KEY_ARC
 
 ## 6. Known limits to be honest about
 
-- The order contract is unaudited and not yet on mainnet. Users should be told.
+- The order contract is unaudited. It was deployed to Arc Mainnet on 2026-12-27 and its price feeds are behind the 48 hour delay until 2026-12-29. Users should be told that it is unaudited.
 - The swap fee is paid by the aggregator inside the swap. Swap statistics depend on the user's browser reporting the swap; the fee wallet balance is the figure that cannot miss.
 - 21 of the 60 listed tokens have no liquid pool, so they show a quote and no chart. Orders need a price feed for the token on the contract.
 - The passkey wallet needs two fingerprint prompts for an approve-then-order flow, loses access if the passkey is lost without sync, and cannot be a platform admin.
-- Statistics cover one chain at a time (the Mainnet / Testnet switch).
 - **Oracle quality.** Chainlink feeds on Arc have a 24 hour heartbeat and about a 0.5% deviation threshold, so stop-loss and trailing triggers follow a lagging price. A second or low-latency oracle with a deviation guard is not built.
 - **Real aggregator calldata** passed the exact-spend and net-output checks for KyberSwap on a mainnet fork (`scripts/fork-mainnet-test.ts`, with a stand-in for USDC). 0x calldata has not been run. See [DEPLOYMENT_READINESS_REPORT.md](../DEPLOYMENT_READINESS_REPORT.md) for the open gates.
 - **Keeper key storage.** Keys are environment variables or mounted files. KMS or HSM signing is not built.

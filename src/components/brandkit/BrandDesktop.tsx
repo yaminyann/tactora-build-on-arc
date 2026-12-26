@@ -7,10 +7,10 @@ import { DownloadLinks, Section } from './parts'
  * and framed here with CSS. Nothing is mocked up: if the app changes, retake the screens and the showcase images.
  */
 const SCREENS = [
-  { id: 'home', title: 'Home', note: 'The landing page with the agent prompt, on Arc Testnet.' },
-  { id: 'markets', title: 'Markets', note: 'Every token with a real pool on Arc, on Arc Testnet.' },
-  { id: 'trade', title: 'Trade', note: 'Chart, order form and the price tape, on Arc Mainnet.' },
-  { id: 'agent', title: 'Agent', note: 'Plain words in, a plan you approve out, on Arc Testnet.' },
+  { id: 'home', title: 'Home', note: 'The landing page with the agent prompt.' },
+  { id: 'markets', title: 'Markets', note: 'Every token with a real pool on Arc.' },
+  { id: 'trade', title: 'Trade', note: 'Chart, order form and the price tape.' },
+  { id: 'agent', title: 'Agent', note: 'Plain words in, a plan you approve out.' },
 ] as const
 
 type Theme = 'light' | 'dark'
@@ -22,7 +22,7 @@ export function DesktopSection() {
   return (
     <Section id="desktop" title="Desktop" intro="The app on a wide screen: one slim header, full-width pages on the soft wash, and a live price tape along the bottom of Markets and Trade. These are real screenshots, not drawings.">
       <Notice tone="info" title="What these are">
-        Taken from the running app with no wallet connected, at 1440 by 900 and one and a half times the pixels. Trade is on Arc Mainnet because that is where the chart has real pools; the order contract is not set up on Mainnet yet, and the page says so. The other screens are on Arc Testnet, where test tokens have no value. Prices were live when the screens were taken.
+        Taken from the running app on Arc Mainnet with no wallet connected, at 1440 by 900 and one and a half times the pixels. Prices were live when the screens were taken.
       </Notice>
 
       <div className="mt-5 overflow-hidden rounded-[22px] bg-panel shadow-card">

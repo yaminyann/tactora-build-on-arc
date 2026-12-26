@@ -5,7 +5,7 @@
  * gone, stuck in a crash loop or cannot start at all, nobody is left to send that alert, so stop-losses stop executing in silence.
  * This watchdog runs in the API process, reads what the workers publish through Redis, and sends the alert on their behalf.
  *
- * What it watches (each rule has its own alert key, so testnet and mainnet alert separately):
+ * What it watches (each rule has its own alert key):
  *   - a worker that is not reporting: no heartbeat although the network has an order contract and nobody paused it
  *   - a worker that reports but cannot run: the leader has no key, no address or is switched off
  *   - a worker that keeps restarting: three or more different process start times in 15 minutes
@@ -121,7 +121,8 @@ export function watchConfigFromEnv(env: Record<string, string | undefined> = pro
   }
 }
 
-const SERVICE = (kind: 'keeper' | 'indexer', net: NetKey) => `${kind}-${net === 'arc' ? 'mainnet' : 'testnet'}`
+/** The compose service that runs a worker, for the "check the container" hint in an alert. */
+const SERVICE = (kind: 'keeper' | 'indexer') => `${kind}-mainnet`
 
 /**
  * The conditions that should alert right now, as a list of "is it bad, and what to say". `restarts` is how many process starts the
@@ -153,21 +154,21 @@ export function evaluate(f: WatchFacts, cfg: WatchConfig = DEFAULT_WATCH, restar
       out.push({
         key: `worker:${id}:missing`,
         bad: ruling(expected && !w.reporting),
-        message: `${n.label}: the ${kind} is not reporting (no heartbeat for 30 s or more). ${impact}. Check the ${SERVICE(kind, n.key)} container and its logs.`,
+        message: `${n.label}: the ${kind} is not reporting (no heartbeat for 30 s or more). ${impact}. Check the ${SERVICE(kind)} container and its logs.`,
         holdMs: HOLD.short,
       })
       const why = w.startError ?? w.lastError
       out.push({
         key: `worker:${id}:stuck`,
         bad: ruling(expected && w.reporting && w.leader && !w.running),
-        message: `${n.label}: the ${kind} is running as leader but cannot do its work${why ? ` (${why})` : ''}. ${impact}. ${why ? 'Fix that' : `Read the logs of ${SERVICE(kind, n.key)}`}, then redeploy it.`,
+        message: `${n.label}: the ${kind} is running as leader but cannot do its work${why ? ` (${why})` : ''}. ${impact}. ${why ? 'Fix that' : `Read the logs of ${SERVICE(kind)}`}, then redeploy it.`,
         holdMs: HOLD.short,
       })
       const starts = restarts.get(id) ?? 0
       out.push({
         key: `worker:${id}:restarts`,
         bad: ruling(heartbeats && starts >= cfg.crashRestarts),
-        message: `${n.label}: the ${kind} started ${starts} times in the last ${Math.round(cfg.crashWindowMs / 60_000)} minutes. It is probably crashing or being stopped by its stall check. Read the logs of ${SERVICE(kind, n.key)}.`,
+        message: `${n.label}: the ${kind} started ${starts} times in the last ${Math.round(cfg.crashWindowMs / 60_000)} minutes. It is probably crashing or being stopped by its stall check. Read the logs of ${SERVICE(kind)}.`,
         holdMs: HOLD.quick,
       })
     }

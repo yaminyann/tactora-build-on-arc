@@ -1,11 +1,10 @@
 /**
  * Background worker: runs the keeper or the indexer as its own process, apart from the API.
  *
- *   ROLE=keeper   KEEPER_NETWORK=arc|arc-testnet    bun run server/worker.ts     sends the order executions
- *   ROLE=indexer  INDEXER_NETWORK=arc|arc-testnet   bun run server/worker.ts     writes chain events to the database
+ *   ROLE=keeper    bun run server/worker.ts     sends the order executions
+ *   ROLE=indexer   bun run server/worker.ts     writes chain events to the database
  *
- * One worker serves one network. Run one keeper and one indexer per network: their locks, heartbeats, commands and
- * claims are named after the network, so testnet and mainnet cannot affect each other.
+ * Both work on Arc mainnet. Their locks, heartbeats, commands and claims carry the network name (keeper@arc).
  *
  * Run as many copies as you like. With REDIS_URL set, the copies elect a leader: only the holder of the lock works,
  * the others wait and take over within the lock TTL if it stops (a crash, a lost network, a restart). A keeper also
@@ -26,7 +25,7 @@
 import { keeperStatus, startKeeper } from './keeper'
 import { indexerStallView, indexerStatus, startIndexer } from './indexer/runtime'
 import { redisConfigured, redisHealthy } from './redis'
-import { parseNetKey, scoped } from './networks'
+import { scoped, type NetKey } from './networks'
 import { healthResponse, makeItemClaims, run, safe, StallStrikes, stalledReason, stallLimitMs, type Spec } from './worker-run'
 
 const role = process.env.ROLE
@@ -37,7 +36,7 @@ if (role !== 'keeper' && role !== 'indexer') {
   process.exit(1)
 }
 
-const net = parseNetKey(role === 'keeper' ? process.env.KEEPER_NETWORK : process.env.INDEXER_NETWORK)
+const net: NetKey = 'arc'
 
 const { claimItem, releaseItem } = makeItemClaims(net, lockOwner)
 

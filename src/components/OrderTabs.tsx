@@ -1,8 +1,6 @@
 import { useMemo, useState } from 'react'
-import { useAccount, usePublicClient } from 'wagmi'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { erc20Abi, type Address } from 'viem'
-import harness from '@/trading/testnet-harness.json'
+import { useAccount } from 'wagmi'
+import { useQueryClient } from '@tanstack/react-query'
 import { clsx } from 'clsx'
 import { useDcas, useExecutionLogs, useNowSeconds, useOracle, useOrders } from '@/trading/hooks'
 import { useLocalTrades } from '@/trading/localTrades'
@@ -28,32 +26,6 @@ const TABS = [
   { id: 'positions', label: 'Positions' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
-
-/**
- * Testnet only. The test routers pay every output from their own USDC balance, so a sell that pays more than a router holds cannot
- * be filled however long the keeper waits. This says so, with the balances, instead of leaving an order on "Ready to execute".
- */
-function RouterLiquidity({ network }: { network: NetworkConfig }) {
-  const client = usePublicClient({ chainId: network.chainId })
-  const routers = [
-    { name: 'Router A', address: (harness as { router?: string }).router },
-    { name: 'Router B', address: (harness as { routerB?: string }).routerB },
-  ].filter((r): r is { name: string; address: string } => Boolean(r.address))
-  const balances = useQuery({
-    queryKey: ['router-liquidity', network.chainId],
-    enabled: Boolean(client) && routers.length > 0,
-    refetchInterval: 20_000,
-    retry: false,
-    queryFn: async () => Promise.all(routers.map(async (r) => ({ ...r, usdc: await client!.readContract({ address: network.quote.address, abi: erc20Abi, functionName: 'balanceOf', args: [r.address as Address] }) }))),
-  })
-  if (!balances.data) return null
-  return (
-    <p className="mt-1.5">
-      Test router USDC: {balances.data.map((b) => `${b.name} ${formatToken(b.usdc, network.quote.decimals, 2)}`).join(', ')}. A sell is paid out of this balance, so an order that pays more than a router holds waits until it is topped up
-      (send test USDC to the router address; the Circle faucet accepts any address).
-    </p>
-  )
-}
 
 export function OrderTabs({ network }: { network: NetworkConfig }) {
   const { address } = useAccount()
@@ -118,18 +90,10 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
         const stuck = all.filter((o) => o.status === Status.OPEN && now < o.expiry && o.reasonCode === 0)
         body = (
           <>
-            {network.testHarness && all.some((o) => o.status === Status.OPEN) && (
-              <div className="px-3 pt-3">
-                <Notice tone="info" title="Testnet orders trigger on the test price, not the chart">
-                  The chart shows the Coinbase reference price. Here an order compares with the test price feed shown in Testnet tools (open it, then set a price to trigger an order).
-                </Notice>
-              </div>
-            )}
             {stuck.length > 0 && (
               <div className="px-3 pt-3">
                 <Notice tone="warn" title={`${stuck.length} order(s) ready but not filled yet`}>
                   They wait for a keeper. If the market is worse than your limit or minimum output they stay open until they expire; you can cancel and get the escrow back at any time.
-                  {network.testHarness && <RouterLiquidity network={network} />}
                 </Notice>
               </div>
             )}

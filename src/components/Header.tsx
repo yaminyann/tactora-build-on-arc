@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAccount, useSwitchChain } from 'wagmi'
-import { ChevronDown, Menu, Moon, Settings as SettingsIcon, ShieldCheck, Sun, X } from 'lucide-react'
+import { Menu, Moon, Settings as SettingsIcon, ShieldCheck, Sun, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { BRAND } from '@/brand'
 import { RESOURCES } from '@/content/nav'
 import { ConnectWalletButton } from '@/wallet/ConnectDialog'
-import { NETWORK_LIST, type NetworkConfig } from '@/trading/networks'
+import type { NetworkConfig } from '@/trading/networks'
 import { useSettings, type Page } from '@/trading/settings'
 import { useBalances } from '@/trading/hooks'
 import { useKnownAdminWallet } from '@/trading/platform'
@@ -97,25 +97,10 @@ export function Header({ network }: { network: NetworkConfig }) {
 
           <ConnectWalletButton className="h-10 px-4 text-xs md:h-9" />
 
-          <div className="relative">
-            <label className="sr-only" htmlFor="network">
-              Network
-            </label>
-            <select
-              id="network"
-              value={s.networkKey}
-              onChange={(e) => s.setNetworkKey(e.target.value as typeof s.networkKey)}
-              className="h-10 cursor-pointer appearance-none rounded-full bg-panel py-0 pl-8 pr-8 md:h-9 text-xs font-semibold text-ink shadow-card hover:bg-raised"
-            >
-              {NETWORK_LIST.map((n) => (
-                <option key={n.key} value={n.key}>
-                  {n.isTestnet ? 'Testnet' : 'Mainnet'}
-                </option>
-              ))}
-            </select>
-            <span className={clsx('pointer-events-none absolute left-3.5 top-1/2 h-2.5 w-2.5 -translate-y-1/2 rounded-full', network.isTestnet ? 'bg-warn' : 'bg-up')} aria-hidden="true" />
-            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-mute" aria-hidden="true" />
-          </div>
+          <span className="hidden h-9 items-center gap-2 rounded-full bg-panel px-3.5 text-xs font-semibold text-ink shadow-card sm:inline-flex">
+            <span className="h-2.5 w-2.5 rounded-full bg-up" aria-hidden="true" />
+            Mainnet
+          </span>
 
           <button aria-label="Switch between light and dark" onClick={s.toggleTheme} className={clsx(iconBtn, 'hidden lg:grid')}>
             {s.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}

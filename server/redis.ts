@@ -287,7 +287,7 @@ export async function docSeed(name: string, value: string): Promise<boolean | nu
 // ---------- heartbeats and commands ----------
 
 export type Component = 'keeper' | 'indexer'
-/** A worker is named by kind and network (for example keeper@arc), so testnet and mainnet never share a lock, a heartbeat or a command. */
+/** A worker is named by kind and network (for example keeper@arc). */
 export type WorkerId = string
 export const WORKER_INSTANCE = `${process.env.HOSTNAME ?? 'local'}:${process.pid}`
 /** When this process started, to the second. A container restart keeps its hostname and often its pid, so only this tells two runs apart (the watchdog counts them). */

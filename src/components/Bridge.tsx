@@ -5,7 +5,7 @@ import { CIRCLE_CONNECTOR_ID } from '@/wallet/circleConnector'
 import { AlertTriangle, ArrowDownUp, ArrowRight, BadgeCheck, Check, ChevronDown, Circle, ExternalLink, Flame, ListChecks, Loader2, Sparkles, Trash2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { buildTxExplorerUrl } from '@/onchain-facts'
-import { ARC_CCTP, endsOf, envOf, isMine, quoteFor, routeById, routesFor, type CctpRoute, type Direction, type SavedTransfer, type Speed } from '@/trading/cctp'
+import { ARC_CCTP, endsOf, isMine, quoteFor, routeById, routesFor, type CctpRoute, type Direction, type SavedTransfer, type Speed } from '@/trading/cctp'
 import { removeTransfer, useBridgeReceiver, useBridgeRunner, useFastFee, useRelayMint, useSelfMint, useSourceWallet, useTransferWatcher, useTransfers } from '@/trading/bridge'
 import { shortAddr } from '@/trading/format'
 import { useNowSeconds } from '@/trading/hooks'
@@ -21,7 +21,7 @@ const SOURCE_KEY = 'tactora-bridge-source'
 const DIRECTION_KEY = 'tactora-bridge-direction'
 
 const explorerTx = (route: CctpRoute, hash: string) => `${route.chain.blockExplorers?.default.url ?? ''}/tx/${hash}`
-const shortName = (r: CctpRoute) => r.label.replace(/ (Sepolia|Mainnet|Testnet)$/, '')
+const shortName = (r: CctpRoute) => r.label.replace(/ Mainnet$/, '')
 
 function Step({ state, label, detail }: { state: 'done' | 'active' | 'todo'; label: string; detail?: React.ReactNode }) {
   return (
@@ -246,7 +246,7 @@ export function BridgePanel({ network, preset, compact, lockDirection, onSelect 
   const { address, isConnected, connector } = useAccount()
   const { gasless } = useSettings()
   const passkey = connector?.id === CIRCLE_CONNECTOR_ID
-  const env = envOf(network.isTestnet)
+  const env = 'mainnet' as const
   const routes = useMemo(() => routesFor(env), [env])
   const [sourceId, setSourceId] = useState<string>(() => {
     try {
@@ -268,7 +268,7 @@ export function BridgePanel({ network, preset, compact, lockDirection, onSelect 
     }
   })
   const dir: Direction = lockDirection ? 'in' : dirChoice
-  // A different network (testnet or mainnet) has different chains: until one is picked again, the first of its list is used.
+  // A saved choice that is no longer offered falls back to the first chain of the list.
   const other = routes.find((r) => r.id === sourceId) ?? routes[0]
   const { from, to } = useMemo(() => endsOf(env, other, dir), [env, other, dir])
   const [amount, setAmount] = useState(preset?.amount ?? '')
@@ -506,12 +506,6 @@ export function BridgePanel({ network, preset, compact, lockDirection, onSelect 
           <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0 text-warn" aria-hidden="true" />
           <span>
             <span className="font-semibold">No {symbol} for the network fee</span> on {from.label}.
-            {network.isTestnet && (
-              <>
-                {' '}
-                Test funds: <a href="https://faucet.circle.com" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">faucet.circle.com</a>.
-              </>
-            )}
           </span>
         </p>
       )}
@@ -562,7 +556,7 @@ export function BridgePanel({ network, preset, compact, lockDirection, onSelect 
               <ConfirmRow label="Arrives in" value={quote.eta} />
               <ConfirmRow label="To" value={recipient ? shortAddr(recipient) : '-'} />
             </div>
-            {!network.isTestnet && <p className="mt-3 rounded-xl bg-raised/60 px-3 py-2 text-xs leading-snug">{dir === 'in' ? 'This is real USDC. A burn cannot be undone, and the USDC arrives only at your own address on Arc.' : `This is real USDC. A burn cannot be undone, and the USDC arrives only at your connected wallet${recipient ? ` (${shortAddr(recipient)})` : ''} on ${to.label}.`}</p>}
+            <p className="mt-3 rounded-xl bg-raised/60 px-3 py-2 text-xs leading-snug">{dir === 'in' ? 'This is real USDC. A burn cannot be undone, and the USDC arrives only at your own address on Arc.' : `This is real USDC. A burn cannot be undone, and the USDC arrives only at your connected wallet${recipient ? ` (${shortAddr(recipient)})` : ''} on ${to.label}.`}</p>
             <p className="mt-3 text-xs text-mute">
               Your wallet will ask you to approve exactly this amount (only if needed) and then confirm the {noun}.{' '}
               {dir === 'in' ? (mintStatus.data?.enabled && gasless ? 'Tactora pays the network fee on Arc.' : 'The network fee on Arc is paid in USDC.') : `Finishing it on ${to.label} is a second step in your wallet, with that chain's network fee in ${to.chain.nativeCurrency.symbol}.`}
@@ -617,7 +611,7 @@ function Guide({ network, sel, active }: { network: NetworkConfig; sel: BridgeSe
   const speed = active?.speed ?? sel?.speed ?? 'fast'
   const dir: Direction = active ? (active.dir === 'out' ? 'out' : 'in') : (sel?.dir ?? 'in')
   if (!other) return null
-  const { from, to } = endsOf(envOf(network.isTestnet), other, dir)
+  const { from, to } = endsOf('mainnet', other, dir)
   const stage = !active ? -1 : active.state === 'burning' ? 0 : active.state === 'attesting' ? 1 : active.state === 'done' ? 3 : 2
   const arcPays = mintStatus.data?.enabled && gasless ? 'Tactora pays the network fee on Arc.' : 'The network fee on Arc is paid in USDC.'
   const steps = [
@@ -694,7 +688,7 @@ function Guide({ network, sel, active }: { network: NetworkConfig; sel: BridgeSe
  */
 export function BridgePage({ network }: { network: NetworkConfig }) {
   const { address } = useAccount()
-  const env = envOf(network.isTestnet)
+  const env = 'mainnet' as const
   const all = useTransfers()
   const now = useNowSeconds(10_000)
   const [tab, setTab] = useState<'bridge' | 'guide'>('bridge')

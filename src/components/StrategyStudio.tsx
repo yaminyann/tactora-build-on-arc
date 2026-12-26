@@ -327,7 +327,7 @@ const ENTRY_OPTIONS: Record<StrategyAction, { id: Entry['type']; label: string }
 
 export function StrategyStudio({ network, env, items, draft, setDraft, store, runner, nl, toggle, onFix, onShowChat }: StudioProps) {
   const quote = network.quote.symbol
-  const first = env.symbols.find((x) => x.toLowerCase() !== quote.toLowerCase()) ?? 'tBTC'
+  const first = env.symbols.find((x) => x.toLowerCase() !== quote.toLowerCase()) ?? 'cirBTC'
   const [texts, setTexts] = useState<Record<string, string>>({})
   const [prompt, setPrompt] = useState('')
   const [promptMsg, setPromptMsg] = useState<{ tone: 'error' | 'ok'; text: string } | null>(null)

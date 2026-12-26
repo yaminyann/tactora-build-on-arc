@@ -1,43 +1,31 @@
 /**
- * Data and rules of the Markets page. Arc tokens only, real data only.
- *
- * Where the numbers come from:
- *  - Arc Mainnet: every token with a real pool (DexScreener, through the backend: /api/market/board), with a sparkline, 24h high and low
- *    from pool candles (/api/market/spark).
- *  - Arc Testnet: the test tokens that follow a Coinbase reference price (live stats and candles). Testnet has no pools of its own.
- *    Markets that exist only on Mainnet are still listed, with their real Mainnet numbers and a "Mainnet data" mark, so the table is
- *    never empty. A Mainnet-sourced market is never traded on Testnet: choosing it opens a prompt (see `tradeRoute`).
+ * Data and rules of the Markets page. Arc mainnet tokens only, real data only: every token with a real pool (DexScreener, through the
+ * backend: /api/market/board), with a sparkline, 24h high and low from pool candles (/api/market/spark).
  */
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
-import { useQueries, useQuery } from '@tanstack/react-query'
-import { fetchCandles, fetchStats } from './market'
-import { NETWORKS, type NetworkConfig, type TokenInfo } from './networks'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { NETWORKS } from './networks'
 
 /** The chain whose pools supply real market data. */
 export const MARKET_DATA_CHAIN = NETWORKS.arc.chainId
 
-export type MarketSource = 'arc-mainnet' | 'arc-testnet'
-
 export interface MarketRow {
-  /** Unique: the source chain and the token address there. */
+  /** Unique per token. */
   key: string
   symbol: string
   name: string
   logoURI: string | null
-  /** Token address on the source chain. */
+  /** Token address on Arc. */
   address: string
-  source: MarketSource
   /** USD price. */
   price: number
   change24hPct: number | null
   /** USD traded in 24 hours. */
   volume24hUsd: number | null
   liquidityUsd: number | null
-  /** Known up front on Testnet (Coinbase stats); on Mainnet they come from the sparkline call. */
+  /** Filled by the sparkline call. */
   high24h: number | null
   low24h: number | null
-  /** Coinbase product, Testnet rows only. */
-  product?: string
   dex?: string
   url?: string | null
 }
@@ -101,16 +89,16 @@ export interface SparkResponse {
   busy?: boolean
 }
 
-export const marketKey = (source: MarketSource, address: string) => `${source}:${address.toLowerCase()}`
+/** The key favorites are saved under; its prefix is kept so saved favorites survive. */
+export const marketKey = (address: string) => `arc-mainnet:${address.toLowerCase()}`
 
 export function rowsFromBoard(board: BoardResponse | undefined): MarketRow[] {
   return (board?.markets ?? []).map((m) => ({
-    key: marketKey('arc-mainnet', m.token),
+    key: marketKey(m.token),
     symbol: m.symbol,
     name: m.name,
     logoURI: m.logoURI,
     address: m.token,
-    source: 'arc-mainnet' as const,
     price: m.priceUsd,
     change24hPct: m.change24hPct,
     volume24hUsd: m.volume24hUsd,
@@ -120,71 +108,6 @@ export function rowsFromBoard(board: BoardResponse | undefined): MarketRow[] {
     dex: m.dex,
     url: m.url,
   }))
-}
-
-export interface TestnetStat {
-  token: TokenInfo
-  last: number
-  changePct: number
-  high: number
-  low: number
-}
-
-export function rowsFromTestnet(stats: (TestnetStat | undefined)[]): MarketRow[] {
-  const out: MarketRow[] = []
-  for (const s of stats) {
-    if (!s || !(s.last > 0)) continue
-    out.push({
-      key: marketKey('arc-testnet', s.token.address),
-      symbol: s.token.symbol,
-      name: s.token.name,
-      logoURI: s.token.logoURI ?? null,
-      address: s.token.address,
-      source: 'arc-testnet',
-      price: s.last,
-      change24hPct: s.changePct * 100,
-      // Coinbase's volume is the exchange's, not Arc's, so it is not shown as the market's volume.
-      volume24hUsd: null,
-      liquidityUsd: null,
-      high24h: s.high,
-      low24h: s.low,
-      product: s.token.referenceProduct,
-    })
-  }
-  return out
-}
-
-/**
- * The table for the chosen network. On Mainnet: its pools. On Testnet: the test tokens that have live reference prices, then the
- * Mainnet markets that Testnet has no token for (a Mainnet market whose symbol a test token already carries is not repeated).
- */
-export function buildRows(network: NetworkConfig, mainnet: MarketRow[], testnet: MarketRow[]): MarketRow[] {
-  if (!network.isTestnet) return mainnet
-  const taken = new Set(testnet.map((r) => r.symbol.toUpperCase()))
-  return [...testnet, ...mainnet.filter((r) => !taken.has(r.symbol.toUpperCase()))]
-}
-
-/** The source whose markets lead the lists on this network. */
-export const nativeSource = (network: NetworkConfig): MarketSource => (network.isTestnet ? 'arc-testnet' : 'arc-mainnet')
-
-/** Whether the market's data (and its token) live on the network the app is on. */
-export function isOnNetwork(row: MarketRow, network: NetworkConfig): boolean {
-  return row.source === nativeSource(network)
-}
-
-export type TradeRoute =
-  | { kind: 'trade' }
-  /** The data comes from Arc Mainnet while the app is on Testnet: ask before anything else. `twin` is a Testnet token with the same symbol, if there is one. */
-  | { kind: 'mainnet-prompt'; twin: TokenInfo | null }
-
-/** What happens when someone chooses to trade a market. A Mainnet-sourced row on Testnet never trades silently. */
-export function tradeRoute(row: MarketRow, network: NetworkConfig): TradeRoute {
-  if (isOnNetwork(row, network)) return { kind: 'trade' }
-  if (row.source === 'arc-mainnet' && network.isTestnet) {
-    const twin = network.bases.find((t) => t.symbol.toUpperCase() === row.symbol.toUpperCase()) ?? null
-    return { kind: 'mainnet-prompt', twin }
-  }
-  return { kind: 'trade' }
 }
 
 // ---------------------------------------------------------------- tabs, sorting, filtering
@@ -239,24 +162,20 @@ export function filterRows(rows: MarketRow[], query: string): MarketRow[] {
  * The rows of a tab. Top: busiest first. Trending: the same, but only markets that moved at least 1% either way. Gainers: biggest rise first.
  * New: no listing date is known for a token, so this tab is the smallest pools (the ones most likely to be new), and says so in the page.
  */
-/** Busiest first; with `first` set, markets of that source come ahead of the rest (a Testnet row has no volume figure of its own). */
-function byVolume(rows: MarketRow[], first?: MarketSource): MarketRow[] {
-  const sorted = sortRows(rows, { key: 'volume', dir: 'desc' })
-  return first ? [...sorted.filter((r) => r.source === first), ...sorted.filter((r) => r.source !== first)] : sorted
-}
+const byVolume = (rows: MarketRow[]): MarketRow[] => sortRows(rows, { key: 'volume', dir: 'desc' })
 
-export function tabRows(rows: MarketRow[], tab: MarketTab, favorites: ReadonlySet<string>, first?: MarketSource): MarketRow[] {
+export function tabRows(rows: MarketRow[], tab: MarketTab, favorites: ReadonlySet<string>): MarketRow[] {
   switch (tab) {
     case 'favorites':
       return rows.filter((r) => favorites.has(r.key))
     case 'trending':
-      return byVolume(rows.filter((r) => Math.abs(num(r.change24hPct, 0)) >= 1), first)
+      return byVolume(rows.filter((r) => Math.abs(num(r.change24hPct, 0)) >= 1))
     case 'new':
       return sortRows(rows.filter((r) => r.liquidityUsd !== null), { key: 'liquidity', dir: 'asc' })
     case 'gainers':
       return sortRows(rows.filter((r) => num(r.change24hPct, 0) > 0), { key: 'change', dir: 'desc' })
     default:
-      return byVolume(rows, first)
+      return byVolume(rows)
   }
 }
 
@@ -269,8 +188,8 @@ export function movers(rows: MarketRow[], side: 'gainers' | 'losers', count = 5)
 }
 
 /** The busiest markets and the newest-by-liquidity ones, for the first card. */
-export function trending(rows: MarketRow[], by: 'volume' | 'new', count = 5, first?: MarketSource): MarketRow[] {
-  return by === 'volume' ? byVolume(rows, first).slice(0, count) : sortRows(rows.filter((r) => r.liquidityUsd !== null), { key: 'liquidity', dir: 'asc' }).slice(0, count)
+export function trending(rows: MarketRow[], by: 'volume' | 'new', count = 5): MarketRow[] {
+  return by === 'volume' ? byVolume(rows).slice(0, count) : sortRows(rows.filter((r) => r.liquidityUsd !== null), { key: 'liquidity', dir: 'asc' }).slice(0, count)
 }
 
 // ---------------------------------------------------------------- formatting
@@ -380,12 +299,12 @@ export async function fetchBoard(): Promise<BoardResponse> {
   return (await res.json()) as BoardResponse
 }
 
-/** Every Arc Mainnet token with a real pool. Always asked from Mainnet: it is the only chain with pools. */
+/** Every Arc token with a real pool. */
 export function useMainnetBoard(enabled = true) {
   return useQuery({ queryKey: BOARD_KEY, enabled, refetchInterval: 60_000, staleTime: 30_000, retry: 1, queryFn: fetchBoard })
 }
 
-/** Volume, liquidity and active pools of the whole chain. Always Mainnet: the only chain with pools. */
+/** Volume, liquidity and active pools of the whole chain. */
 export function useChainActivity(enabled = true) {
   return useQuery({
     queryKey: ['markets-activity', MARKET_DATA_CHAIN],
@@ -416,25 +335,6 @@ export function useVolumeTrend(enabled: boolean) {
   })
 }
 
-/** Coinbase stats for the Testnet tokens that follow a reference price. */
-export function useTestnetStats(network: NetworkConfig) {
-  const tokens = useMemo(() => (network.isTestnet ? network.bases.filter((t) => t.referenceProduct) : []), [network])
-  const queries = useQueries({
-    queries: tokens.map((t) => ({
-      queryKey: ['markets-testnet-stats', t.referenceProduct],
-      refetchInterval: 30_000,
-      staleTime: 20_000,
-      retry: 1,
-      queryFn: () => fetchStats(t.referenceProduct as string),
-    })),
-  })
-  const stats: (TestnetStat | undefined)[] = tokens.map((token, i) => {
-    const s = queries[i]?.data
-    return s ? { token, last: s.last, changePct: s.changePct, high: s.high, low: s.low } : undefined
-  })
-  return { stats, loading: queries.some((q) => q.isLoading) }
-}
-
 // Sparklines are loaded a few at a time so a page of fifty rows does not fire fifty requests at once.
 let active = 0
 const waiting: (() => void)[] = []
@@ -454,7 +354,7 @@ function slot<T>(job: () => Promise<T>): Promise<T> {
   })
 }
 
-/** The hourly line, 24h high and low of one row. Mainnet: pool candles through the backend. Testnet: Coinbase candles. `null` while unknown. */
+/** The hourly line, 24h high and low of one row, from pool candles through the backend. `null` while unknown. */
 export function useRowSpark(row: MarketRow, enabled = true) {
   const q = useQuery({
     queryKey: ['markets-spark', row.key],
@@ -462,12 +362,10 @@ export function useRowSpark(row: MarketRow, enabled = true) {
     staleTime: 8 * 60_000,
     gcTime: 30 * 60_000,
     retry: 0,
+    // "busy" means the data source had no call free, not that there is no line: ask again in a while.
+    refetchInterval: (query) => ((query.state.data as { busy?: boolean } | undefined)?.busy ? 60_000 : false),
     queryFn: (): Promise<SparkResponse> =>
       slot(async () => {
-        if (row.source === 'arc-testnet' && row.product) {
-          const candles = (await fetchCandles(row.product, '1h', 1)).slice(-24)
-          return { points: candles.map((c) => c.close), high: candles.length ? Math.max(...candles.map((c) => c.high)) : null, low: candles.length ? Math.min(...candles.map((c) => c.low)) : null }
-        }
         const res = await fetch(`/api/market/spark?chainId=${MARKET_DATA_CHAIN}&token=${row.address}`)
         if (!res.ok) return { points: [], high: null, low: null }
         return (await res.json()) as SparkResponse

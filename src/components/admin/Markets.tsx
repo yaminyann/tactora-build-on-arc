@@ -91,9 +91,6 @@ export function MarketsTab({ token }: { token: string }) {
 
   return (
     <div className="space-y-3">
-      <Notice tone="info" title="Real pools exist on Arc Mainnet only">
-        This screen shows Mainnet coin data, which is what the Markets page shows. Testnet coins are test tokens that follow reference prices (Coinbase), so they have no pools to read here.
-      </Notice>
 
       {q.isLoading && <Skeleton className="h-72" />}
       {q.isError && (

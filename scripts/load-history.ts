@@ -7,7 +7,7 @@
  */
 const BASE = process.env.BASE ?? 'http://localhost:3001'
 const OWNER = process.env.OWNER
-const CHAIN = process.env.CHAIN_ID ?? '5042002'
+const CHAIN = process.env.CHAIN_ID ?? '5042'
 if (!OWNER) throw new Error('set OWNER to a wallet address that has trades')
 
 async function wave(name: string, path: string, n = 100) {

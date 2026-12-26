@@ -3,8 +3,8 @@
  */
 
 import { fallback, http, createConfig } from 'wagmi'
-import { arbitrum, arbitrumSepolia, base, baseSepolia, mainnet, optimism, optimismSepolia, polygon, sepolia } from 'wagmi/chains'
-import { arc, arcTestnet } from 'viem/chains'
+import { arbitrum, base, mainnet, optimism, polygon } from 'wagmi/chains'
+import { arc } from 'viem/chains'
 import { injected, walletConnect } from 'wagmi/connectors'
 import { getChain } from './onchain-facts'
 import { CONFIG_CHAINS } from './chainList'
@@ -13,7 +13,7 @@ import { circlePasskey } from './wallet/circleConnector'
 import { env } from './runtimeEnv'
 
 /**
- * RPC URLs for a chain: VITE_RPC_URL_ARC_TESTNET / VITE_RPC_URL_ARC (comma-separated, tried in order) win over
+ * RPC URLs for Arc: VITE_RPC_URL_ARC (comma-separated, tried in order) wins over
  * the public endpoint from the chain facts. The public endpoint rate-limits, so a deployment should set its own.
  */
 function rpcUrls(custom: string | undefined, fromFacts: string | undefined, viemDefault: string): string[] {
@@ -28,7 +28,7 @@ function rpcUrls(custom: string | undefined, fromFacts: string | undefined, viem
 export const RPC_BATCH_SIZE = { proxy: 50, direct: 10 } as const
 
 /** JSON-RPC batching turns the many small reads a page makes into a few requests, which keeps rate limits away. */
-function transportFor(urls: string[], proxyNetwork: 'arc-testnet' | 'arc') {
+function transportFor(urls: string[], proxyNetwork: 'arc') {
   const one = (u: string, batchSize: number) => http(u, { batch: { wait: 25, batchSize }, retryCount: 2, retryDelay: 400, timeout: 12_000 })
   // With several endpoints each visitor starts at a random one (so thousands of visitors spread over all of them) and moves
   // on to the next when one refuses.
@@ -43,12 +43,11 @@ function transportFor(urls: string[], proxyNetwork: 'arc-testnet' | 'arc') {
 }
 
 /** The passkey wallet reads the chain through the same server proxy and endpoint list as the rest of the app, so one rate-limited endpoint cannot break it. */
-function passkeyRpc(urls: string[], proxyNetwork: 'arc-testnet' | 'arc'): string[] {
+function passkeyRpc(urls: string[], proxyNetwork: 'arc'): string[] {
   const proxied = env.VITE_RPC_PROXY !== 'false' && typeof window !== 'undefined'
   return proxied ? [new URL(`/api/rpc/${proxyNetwork}`, window.location.origin).href, ...urls] : urls
 }
 
-const testnetUrls = rpcUrls(env.VITE_RPC_URL_ARC_TESTNET, getChain(arcTestnet.id)?.rpcUrls[0], arcTestnet.rpcUrls.default.http[0])
 const mainnetUrls = rpcUrls(env.VITE_RPC_URL_ARC, getChain(arc.id)?.rpcUrls[0], arc.rpcUrls.default.http[0])
 
 /** WalletConnect (phone and desktop wallets that are not in this browser). Offered only when the operator sets a free project id from cloud.reown.com. */
@@ -60,21 +59,16 @@ export const config = createConfig({
   // while a deposit is being sent, and Ethereum mainnet also serves ENS names.
   chains: CONFIG_CHAINS,
   // The passkey wallet is offered only when the operator has set a Circle Client Key. Browser wallets always work.
-  connectors: [injected(), ...(walletConnectId ? [walletConnect({ projectId: walletConnectId, showQrModal: true, metadata: { name: 'Tactora', description: 'Non-custodial trading terminal on Arc', url: typeof window === 'undefined' ? 'https://tactora.xyz' : window.location.origin, icons: [] } })] : []), ...(circleEnabled ? [circlePasskey({ rpcUrls: { [arcTestnet.id]: passkeyRpc(testnetUrls, 'arc-testnet'), [arc.id]: passkeyRpc(mainnetUrls, 'arc') } })] : [])],
+  connectors: [injected(), ...(walletConnectId ? [walletConnect({ projectId: walletConnectId, showQrModal: true, metadata: { name: 'Tactora', description: 'Non-custodial trading terminal on Arc', url: typeof window === 'undefined' ? 'https://tactora.xyz' : window.location.origin, icons: [] } })] : []), ...(circleEnabled ? [circlePasskey({ rpcUrls: { [arc.id]: passkeyRpc(mainnetUrls, 'arc') } })] : [])],
   // viem splits a multicall into requests of at most 1 KB of calldata by default, so one table refresh became
   // four or five requests. 16 KB keeps each refresh to a single request.
   batch: { multicall: { batchSize: 16_384, wait: 25 } },
   transports: {
-    [arcTestnet.id]: transportFor(testnetUrls, 'arc-testnet'),
     [arc.id]: transportFor(mainnetUrls, 'arc'),
     [mainnet.id]: http(), // ENS resolution uses mainnet
-    [sepolia.id]: http(),
     [base.id]: http(),
-    [baseSepolia.id]: http(),
     [arbitrum.id]: http(),
-    [arbitrumSepolia.id]: http(),
     [optimism.id]: http(),
-    [optimismSepolia.id]: http(),
     [polygon.id]: http(),
   },
 })

@@ -223,7 +223,7 @@ interface DexCandlesResponse {
   candles?: Candle[]
   stale?: boolean
   reason?: string
-  error?: { message?: string }
+  error?: { code?: string; message?: string }
 }
 
 /** Chart decimals that keep small prices readable: 0.0001462 must not render as 0.00. */
@@ -245,18 +245,21 @@ export function useDexMarket(chainId: number, token: string | undefined, tf: Tim
   const q = useQuery({
     queryKey: ['dex-market', chainId, token?.toLowerCase(), tf],
     enabled: enabled && Boolean(token),
-    refetchInterval: tf === '1m' || tf === '5m' ? 20_000 : 45_000,
+    // A chart still waiting for its first candles asks again soon; one that has them polls at the normal pace.
+    refetchInterval: (query) => (query.state.status === 'error' && !query.state.data ? 15_000 : tf === '1m' || tf === '5m' ? 20_000 : 45_000),
     staleTime: 10_000,
     retry: 1,
     queryFn: async (): Promise<DexCandlesResponse> => {
       const res = await fetch(`/api/market/candles?chainId=${chainId}&token=${token}&tf=${tf}`)
       const body = (await res.json().catch(() => ({}))) as DexCandlesResponse
-      if (!res.ok) throw new Error(body.error?.message ?? 'Chart data is temporarily unavailable')
+      if (!res.ok) throw Object.assign(new Error(body.error?.message ?? 'Chart data is temporarily unavailable.'), { busy: body.error?.code === 'CHART_BUSY' })
       return body
     },
   })
   if (!enabled || !token) return EMPTY
   if (q.isLoading) return { ...EMPTY, kind: 'dex', loading: true }
+  // The data source has no call free right now: keep showing "loading" and try again, it is not a fault.
+  if (q.isError && !q.data && (q.error as { busy?: boolean } | null)?.busy) return { ...EMPTY, kind: 'dex', loading: true }
   if (q.isError && !q.data) return { ...EMPTY, kind: 'dex', error: q.error instanceof Error ? q.error.message : 'Chart data is temporarily unavailable' }
   const d = q.data
   if (!d || !d.market) return { ...EMPTY, kind: 'dex', noPool: true }

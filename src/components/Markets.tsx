@@ -1,32 +1,24 @@
 import { useMemo, useRef, useState } from 'react'
-import { useAccount, useSwitchChain } from 'wagmi'
 import { clsx } from 'clsx'
 import { ArrowDown, ArrowUp, ArrowUpRight, ChevronsUpDown, Search, Star, TriangleAlert } from 'lucide-react'
-import { arc } from 'viem/chains'
-import type { NetworkConfig } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
 import {
-  buildRows,
   changeText,
   compactUsd,
   filterRows,
   movers,
-  nativeSource,
   pickMarketForTrade,
   priceText,
   rowsFromBoard,
-  rowsFromTestnet,
   SOURCE_NAMES,
   sortRows,
   tabRows,
-  tradeRoute,
   trending,
   useFavorites,
   useChainActivity,
   useMainnetBoard,
   useRowSpark,
   useSlashFocus,
-  useTestnetStats,
   type MarketRow,
   type MarketTab,
   type SortKey,
@@ -37,7 +29,6 @@ import { Pager } from './Pager'
 import { BrandVideo } from './BrandVideo'
 import { TokenBase } from './TokenIcon'
 import { MarketTicker } from './MarketTicker'
-import { MainnetPrompt } from './MainnetPrompt'
 
 const PAGE_SIZE = 15
 
@@ -72,20 +63,12 @@ function Star_({ on, onClick, symbol }: { on: boolean; onClick: () => void; symb
   )
 }
 
-function Pair({ row, network, size = 30, short }: { row: MarketRow; network: NetworkConfig; size?: number; short?: boolean }) {
-  const fromMainnet = network.isTestnet && row.source === 'arc-mainnet'
+function Pair({ row, size = 30 }: { row: MarketRow; size?: number }) {
   return (
     <span className="flex min-w-0 items-center gap-2.5">
       <TokenBase token={{ symbol: row.symbol, logoURI: row.logoURI ?? undefined }} size={size} />
       <span className="min-w-0">
-        <span className="flex items-center gap-1.5">
-          <span className="truncate text-sm font-semibold">{row.symbol}</span>
-          {fromMainnet && (
-            <span title="Real Arc Mainnet data. This token cannot be traded on Testnet.">
-              <Badge tone="warn">{short ? 'Mainnet' : 'Mainnet data'}</Badge>
-            </span>
-          )}
-        </span>
+        <span className="block truncate text-sm font-semibold">{row.symbol}</span>
         <span className="block truncate text-xs text-mute">{row.name}</span>
       </span>
     </span>
@@ -94,7 +77,7 @@ function Pair({ row, network, size = 30, short }: { row: MarketRow; network: Net
 
 // ------------------------------------------------------------------------------------------ the three summary cards
 
-function MiniList({ rows, onPick, network, empty, metric }: { rows: MarketRow[]; onPick: (r: MarketRow) => void; network: NetworkConfig; empty: string; metric?: 'liquidity' }) {
+function MiniList({ rows, onPick, empty, metric }: { rows: MarketRow[]; onPick: (r: MarketRow) => void; empty: string; metric?: 'liquidity' }) {
   if (rows.length === 0) return <p className="px-2 py-8 text-center text-sm text-mute">{empty}</p>
   return (
     <ol className="divide-y divide-line">
@@ -103,7 +86,7 @@ function MiniList({ rows, onPick, network, empty, metric }: { rows: MarketRow[];
           <button type="button" onClick={() => onPick(r)} className="press flex min-h-[52px] w-full items-center gap-3 px-2 py-2 text-left hover:bg-raised/60">
             <span className="num w-4 text-xs text-mute">{i + 1}</span>
             <span className="min-w-0 flex-1">
-              <Pair row={r} network={network} size={26} short />
+              <Pair row={r} size={26} />
             </span>
             {metric === 'liquidity' ? (
               <span className="flex flex-col items-end leading-tight">
@@ -147,7 +130,7 @@ function Pending({ loading }: { loading: boolean }) {
   return loading ? <span className="inline-block h-3 w-12 animate-pulse rounded-full bg-raised align-middle" aria-label="Loading" /> : <span className="text-mute">-</span>
 }
 
-function MarketTr({ row, network, fav, onFav, onTrade }: { row: MarketRow; network: NetworkConfig; fav: boolean; onFav: () => void; onTrade: (r: MarketRow) => void }) {
+function MarketTr({ row, fav, onFav, onTrade }: { row: MarketRow; fav: boolean; onFav: () => void; onTrade: (r: MarketRow) => void }) {
   const spark = useRowSpark(row)
   const high = row.high24h ?? spark?.high ?? null
   const low = row.low24h ?? spark?.low ?? null
@@ -167,7 +150,7 @@ function MarketTr({ row, network, fav, onFav, onTrade }: { row: MarketRow; netwo
         <Star_ on={fav} onClick={onFav} symbol={row.symbol} />
       </td>
       <td className="max-w-[92px] py-2 pr-1 sm:max-w-[220px] sm:pr-3">
-        <Pair row={row} network={network} />
+        <Pair row={row} />
       </td>
       {COLUMNS.map((c) => (
         <td key={c.key} className={clsx('num whitespace-nowrap px-1 py-2 text-[12px] sm:px-3 sm:text-sm', c.align === 'right' && 'text-right', c.cls)}>
@@ -209,18 +192,13 @@ const TABS: { id: MarketTab; label: string }[] = [
   { id: 'gainers', label: 'Gainers' },
 ]
 
-export function MarketsPage({ network }: { network: NetworkConfig }) {
+export function MarketsPage() {
   const s = useSettings()
-  const { isConnected } = useAccount()
-  const { switchChainAsync } = useSwitchChain()
   const board = useMainnetBoard()
-  const test = useTestnetStats(network)
   const activity = useChainActivity()
   const { favorites, toggle } = useFavorites()
 
-  const mainnetRows = useMemo(() => rowsFromBoard(board.data), [board.data])
-  const testnetRows = rowsFromTestnet(test.stats)
-  const rows = buildRows(network, mainnetRows, testnetRows)
+  const rows = useMemo(() => rowsFromBoard(board.data), [board.data])
 
   const [tab, setTab] = useState<MarketTab>('top')
   const [sort, setSort] = useState<SortState | null>(null)
@@ -228,12 +206,11 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
   const [page, setPage] = useState(1)
   const [leaders, setLeaders] = useState<'volume' | 'new'>('volume')
   const [side, setSide] = useState<'gainers' | 'losers'>('gainers')
-  const [prompt, setPrompt] = useState<{ row: MarketRow; twinSymbol: string | null; twinAddress: string | null } | null>(null)
   const search = useRef<HTMLInputElement>(null)
   useSlashFocus(() => search.current?.focus())
 
-  const loading = (board.isLoading && rows.length === 0) || (network.isTestnet && test.loading && rows.length === 0)
-  const filtered = filterRows(tabRows(rows, tab, favorites, nativeSource(network)), query)
+  const loading = board.isLoading && rows.length === 0
+  const filtered = filterRows(tabRows(rows, tab, favorites), query)
   const list = sort ? sortRows(filtered, sort) : filtered
   const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE))
   const shown = list.slice((Math.min(page, pages) - 1) * PAGE_SIZE, Math.min(page, pages) * PAGE_SIZE)
@@ -246,25 +223,11 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
     pickMarketForTrade(address)
     s.setPage('trade')
   }
-  const onTrade = (row: MarketRow) => {
-    const route = tradeRoute(row, network)
-    if (route.kind === 'trade') return goTrade(row.address)
-    setPrompt({ row, twinSymbol: route.twin?.symbol ?? null, twinAddress: route.twin?.address ?? null })
-  }
-  const toMainnet = async () => {
-    if (!prompt) return
-    const row = prompt.row
-    setPrompt(null)
-    s.setNetworkKey('arc')
-    goTrade(row.address)
-    // A connected wallet is asked to follow; if it declines, the header still offers "Switch network".
-    if (isConnected) await switchChainAsync({ chainId: arc.id }).catch(() => undefined)
-  }
+  const onTrade = (row: MarketRow) => goTrade(row.address)
 
-  const volumeRows = trending(rows, leaders === 'volume' ? 'volume' : 'new', 5, nativeSource(network))
+  const volumeRows = trending(rows, leaders === 'volume' ? 'volume' : 'new', 5)
   const moversRows = movers(rows, side)
   const liquidRows = sortRows(rows.filter((r) => r.liquidityUsd !== null), { key: 'liquidity', dir: 'desc' }).slice(0, 5)
-  const onMainnet = !network.isTestnet
 
   return (
     <div className="mx-auto w-full max-w-[1500px] space-y-4 lg:pb-14">
@@ -297,26 +260,15 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
         </div>
       </section>
 
-      {(network.isTestnet || board.isError) && (
-      <Panel glass className="space-y-3 p-4 sm:p-5">
-        {network.isTestnet && (
-          <div>
-            <Notice tone="info" title="Arc Testnet">
-              Test tokens follow a live Coinbase reference price. Testnet has no pools of its own, so markets that exist only on Arc Mainnet are listed with their real Mainnet numbers and a Mainnet data mark. They cannot be traded here: choosing one asks you to switch networks first.
-            </Notice>
-          </div>
-        )}
-        {board.isError && (
-          <div>
-            <Notice tone="warn" title="Mainnet market data is unavailable">
-              {onMainnet ? 'No prices can be shown right now.' : 'Testnet prices still show; Mainnet-only markets are missing.'}{' '}
-              <button className="font-semibold underline" onClick={() => void board.refetch()}>
-                Try again
-              </button>
-            </Notice>
-          </div>
-        )}
-      </Panel>
+      {board.isError && (
+        <Panel glass className="p-4 sm:p-5">
+          <Notice tone="warn" title="Market data is unavailable">
+            No prices can be shown right now.{' '}
+            <button className="font-semibold underline" onClick={() => void board.refetch()}>
+              Try again
+            </button>
+          </Notice>
+        </Panel>
       )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -325,7 +277,7 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
             <CardHead title="Trending pairs">
               <Segmented value={leaders} onChange={setLeaders} options={[{ id: 'volume', label: 'Volume' }, { id: 'new', label: 'New' }]} className="[&_button]:min-h-[32px] [&_button]:px-3 [&_button]:text-xs" />
             </CardHead>
-            {loading ? <Skeleton className="m-3 h-48" /> : <MiniList rows={volumeRows} onPick={onTrade} network={network} empty="No markets yet." />}
+            {loading ? <Skeleton className="m-3 h-48" /> : <MiniList rows={volumeRows} onPick={onTrade} empty="No markets yet." />}
           </div>
         </Panel>
         <Panel glass className="min-w-0 p-2">
@@ -333,7 +285,7 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
             <CardHead title="Top movers">
               <Segmented value={side} onChange={setSide} options={[{ id: 'gainers', label: 'Gainers' }, { id: 'losers', label: 'Losers' }]} className="[&_button]:min-h-[32px] [&_button]:px-3 [&_button]:text-xs" />
             </CardHead>
-            {loading ? <Skeleton className="m-3 h-48" /> : <MiniList rows={moversRows} onPick={onTrade} network={network} empty={side === 'gainers' ? 'No market is up today.' : 'No market is down today.'} />}
+            {loading ? <Skeleton className="m-3 h-48" /> : <MiniList rows={moversRows} onPick={onTrade} empty={side === 'gainers' ? 'No market is up today.' : 'No market is down today.'} />}
           </div>
         </Panel>
         <Panel glass className="min-w-0 p-2">
@@ -341,7 +293,7 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
             <CardHead title="Deepest liquidity">
               <Badge tone="mute">Pool size</Badge>
             </CardHead>
-            {loading ? <Skeleton className="m-3 h-48" /> : <MiniList rows={liquidRows} onPick={onTrade} network={network} metric="liquidity" empty="No pool liquidity is known yet." />}
+            {loading ? <Skeleton className="m-3 h-48" /> : <MiniList rows={liquidRows} onPick={onTrade} metric="liquidity" empty="No pool liquidity is known yet." />}
           </div>
         </Panel>
       </div>
@@ -408,7 +360,7 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
                 </thead>
                 <tbody>
                   {shown.map((r) => (
-                    <MarketTr key={r.key} row={r} network={network} fav={favorites.has(r.key)} onFav={() => toggle(r.key)} onTrade={onTrade} />
+                    <MarketTr key={r.key} row={r} fav={favorites.has(r.key)} onFav={() => toggle(r.key)} onTrade={onTrade} />
                   ))}
                 </tbody>
               </table>
@@ -422,9 +374,8 @@ export function MarketsPage({ network }: { network: NetworkConfig }) {
         </p>
       </Panel>
 
-      <MarketTicker rows={tabRows(rows, 'top', favorites, nativeSource(network)).slice(0, 16)} network={network} onPick={onTrade} />
+      <MarketTicker rows={tabRows(rows, 'top', favorites).slice(0, 16)} onPick={onTrade} />
 
-      {prompt && <MainnetPrompt row={prompt.row} twinSymbol={prompt.twinSymbol} onClose={() => setPrompt(null)} onSwitch={() => void toMainnet()} onTwin={() => (prompt.twinAddress ? (setPrompt(null), goTrade(prompt.twinAddress)) : undefined)} />}
     </div>
   )
 }

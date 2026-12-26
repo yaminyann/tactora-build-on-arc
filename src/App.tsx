@@ -91,7 +91,7 @@ function Shell() {
         <PageFade key={page} pageKey={page} className={fitWindow ? 'h-full' : undefined}>
             <ErrorBoundary resetKey={page}>
               {page === 'home' && (reconnecting ? <Skeleton className="h-[60vh]" /> : showLanding ? <Landing /> : null)}
-              {page === 'markets' && <MarketsPage network={network} />}
+              {page === 'markets' && <MarketsPage />}
               {page === 'trade' && <Terminal network={network} />}
               {page === 'dashboard' && <Dashboard network={network} />}
               {page === 'agent' && <AgentStation network={network} />}

@@ -61,7 +61,7 @@ function page(theme: 'light' | 'dark'): string {
   <img class="logo" src="${logo}" alt="">
   <h1>Trade on Arc from your desktop.</h1>
   <p>Markets, the terminal and the Agent on one wide screen, with a live price tape along the bottom.</p>
-  <div class="note">Screens from the running app, no wallet connected. Markets is on Arc Testnet, Trade on Arc Mainnet. Prices were live when the screens were taken.</div>
+  <div class="note">Screens from the running app on Arc Mainnet, no wallet connected. Prices were live when the screens were taken.</div>
   ${wins}
 </div></body></html>`
 }

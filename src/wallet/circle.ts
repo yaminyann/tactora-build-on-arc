@@ -12,7 +12,7 @@
  */
 import { createPublicClient, type Hex } from 'viem'
 import { env as runtimeEnv } from '../runtimeEnv'
-import { arc, arcTestnet } from 'viem/chains'
+import { arc } from 'viem/chains'
 import type { P256Credential } from 'viem/account-abstraction'
 import { CirclePasskeyProvider, type CircleAccountHandle, type CircleProviderDeps } from './circleProvider'
 
@@ -20,7 +20,6 @@ const DEFAULT_CLIENT_URL = 'https://modular-sdk.circle.com/v1/rpc/w3s/buidl'
 
 /** Chain id to the path segment the Circle transport expects, and the viem chain. */
 const CIRCLE_CHAINS = {
-  5042002: { path: 'arcTestnet', chain: arcTestnet },
   5042: { path: 'arc', chain: arc },
 } as const
 
@@ -42,23 +41,19 @@ export function circleConfig(env: Record<string, string | undefined> = runtimeEn
 
 export const circleEnabled = circleConfig() !== null
 
-/** Circle refuses a test Client Key on a mainnet (and a live one on a testnet), so the wallet cannot be created there. */
-export function circleKeyMatchesChain(chainId: number, env: Record<string, string | undefined> = runtimeEnv): boolean {
+/** Circle refuses a test Client Key on a mainnet, so the wallet cannot be created with one. */
+export function circleKeyMatchesChain(env: Record<string, string | undefined> = runtimeEnv): boolean {
   const key = circleConfig(env)?.clientKey ?? ''
-  if (chainId === arcTestnet.id) return !/^LIVE_(CLIENT|API)_KEY:/i.test(key)
   return !/^TEST_(CLIENT|API)_KEY:/i.test(key)
 }
 
 /**
- * Whether Circle's Gas Station pays the network fee. Testnet: yes by default. Mainnet: no by default, because a
- * paymaster policy must exist in the Circle Console first (error 155509 otherwise). Set VITE_CIRCLE_SPONSOR_GAS to
- * true or false to override. Without sponsoring, the smart account pays gas in its own USDC balance.
+ * Whether Circle's Gas Station pays the network fee. No by default, because a paymaster policy must exist in the Circle Console
+ * first (error 155509 otherwise). Set VITE_CIRCLE_SPONSOR_GAS=true to turn it on. Without sponsoring, the smart account pays gas
+ * from its own USDC balance.
  */
-export function sponsorGas(chainId: number, env: Record<string, string | undefined> = runtimeEnv): boolean {
-  const v = env.VITE_CIRCLE_SPONSOR_GAS?.trim().toLowerCase()
-  if (v === 'true') return true
-  if (v === 'false') return false
-  return chainId === arcTestnet.id
+export function sponsorGas(env: Record<string, string | undefined> = runtimeEnv): boolean {
+  return env.VITE_CIRCLE_SPONSOR_GAS?.trim().toLowerCase() === 'true'
 }
 
 const SESSION_KEY = 'lumarc-passkey-credential-v1'
@@ -146,7 +141,7 @@ export function createCircleProvider(initialChainId: number, rpcUrls: Record<num
   const accounts = new Map<number, Promise<CircleAccountHandle>>()
   const deps: CircleProviderDeps = {
     supportedChains: CIRCLE_CHAIN_IDS,
-    sponsor: (chainId) => sponsorGas(chainId),
+    sponsor: () => sponsorGas(),
     account: (chainId) => {
       const credential = getSessionCredential()
       if (!credential) return Promise.reject(new Error('Sign in with your passkey first.'))

@@ -5,8 +5,8 @@
 #   report   a second, report-only policy that lists the hosts the app connects to. The browser still allows everything; a host that is
 #            not listed shows up as a violation in the browser console. Use this first, on the real site, with the real wallets.
 #   enforce  the same list as a second enforced policy. A browser applies every policy it is sent, so the narrower one wins.
-# The list is the hosts known at build time (/etc/nginx/csp-hosts.txt, from scripts/csp-hosts.ts), the origins of VITE_RPC_URL_ARC_TESTNET,
-# VITE_RPC_URL_ARC and VITE_CIRCLE_CLIENT_URL, and CSP_CONNECT_EXTRA (origins separated by spaces or commas). Anything that is not a plain
+# The list is the hosts known at build time (/etc/nginx/csp-hosts.txt, from scripts/csp-hosts.ts), the origins of VITE_RPC_URL_ARC
+# and VITE_CIRCLE_CLIENT_URL, and CSP_CONNECT_EXTRA (origins separated by spaces or commas). Anything that is not a plain
 # http(s) or ws(s) origin is skipped with a line in the container log; a skipped value never stops the container.
 # It also touches index.html on every start. A browser that revalidates a cached page keeps the headers of the stored copy that the
 # 304 answer does not repeat, so a Content-Security-Policy-Report-Only or enforced header that was once sent would stay on that page for
@@ -56,7 +56,7 @@ origins() {
 LIST=$(
   {
     origins csp-hosts.txt < "$HOSTS"
-    for n in VITE_RPC_URL_ARC_TESTNET VITE_RPC_URL_ARC VITE_CIRCLE_CLIENT_URL CSP_CONNECT_EXTRA; do
+    for n in VITE_RPC_URL_ARC VITE_CIRCLE_CLIENT_URL CSP_CONNECT_EXTRA; do
       v=$(printenv "$n" 2>/dev/null || true)
       [ -n "$v" ] || continue
       printf '%s\n' "$v" | origins "$n"
