@@ -10,7 +10,7 @@ estimated. A figure that is not available is shown as a dash.
 - Three equal cards: Trending pairs (Volume or New), Top movers (Gainers or Losers) and Deepest liquidity (the five markets with the
   biggest pools, from the same rows as the table). Each row opens the trade.
 - The market table: favorites star, last price, 24h high and low, 24h volume, 24h change, a sparkline, and a Trade button. Tabs Top,
-  Favorites, New, Gainers, Losers; every sortable column; `/` focuses the filter box; paged.
+  Favorites, Trending, New, Gainers; every sortable column; `/` focuses the filter box; paged.
 - A live price tape along the bottom (`MarketTicker.tsx`).
 
 ## Where the data comes from
@@ -18,13 +18,22 @@ estimated. A figure that is not available is shown as a dash.
 | Figure | Source |
 | --- | --- |
 | Price, 24h change, 24h volume, liquidity | DexScreener pools on Arc, through the backend |
-| Sparkline, 24h high and low | GeckoTerminal hourly candles (last 24 bars) |
+| Sparkline, 24h high and low | GeckoTerminal hourly candles of the last 24 hours (`src/lib/dayStats.ts`, also used by the Trade header) |
 | Volume trend | GeckoTerminal hourly volume of the top five pools |
 
-Backend routes (no key, cached): `GET /market/board?chainId=`, `GET /market/spark?chainId=&token=`, `GET /market/trend?chainId=`
-(`server/market/board.ts`, `server/index.ts`). Markets need at least $1,000 of liquidity. GeckoTerminal calls are limited by
-`GECKO_CALLS_PER_MIN`; sparklines keep part of that budget back (`reserve`) so the Trade chart is never starved, and a row that could not
-load shows a quiet "busy" state and retries.
+Backend routes (no key, cached): `GET /market/board?chainId=`, `GET /market/sparks?chainId=`, `GET /market/spark?chainId=&token=`,
+`GET /market/trend?chainId=` (`server/market/board.ts`, `sparks.ts`, `server/index.ts`). Markets need at least $1,000 of liquidity.
+
+## Day lines, highs and lows
+
+GeckoTerminal answers about 5 calls a minute without a key and one market is one call, so the page does not ask for candles when it is
+opened. `SparkStore` (`server/market/sparks.ts`) reads the markets one at a time in the background, at most two calls a minute (the rest
+stays for the Trade chart), the longest-waiting first. The first page that asks for markets starts it. A market is read again after 20
+minutes while somebody is looking and after an hour otherwise, so every market of a list of 47 is read once within about 25 minutes of a
+first start. Candles a Trade chart reads (5m, 15m, 1h) fill their market too. What was read is kept in `DATA_DIR/market-sparks.json` (and
+Redis when there are several api replicas, where only one of them reads), so a restart or a deploy does not start from nothing. Candles
+older than six hours give no numbers. A market not read yet shows a small pulse; one whose pool has no candles shows a dash. The background
+reading never uses the CoinGecko key: that is for charts people open.
 
 ## Sources, fallbacks and limits
 
@@ -32,7 +41,7 @@ Two free public APIs, no key, with the second one standing in for the first:
 
 | Need | First source | Fallback |
 | --- | --- | --- |
-| Pools of the listed tokens (price, 24h change, volume, liquidity) | DexScreener, 30 tokens per call, cached 60 s | GeckoTerminal's list of the network's busiest pools (`/networks/arc/pools`, up to 5 pages, cached 5 min), read through the same picker |
+| Pools of the listed tokens (price, 24h change, volume, liquidity) | DexScreener, 30 tokens per call, cached 60 s | GeckoTerminal's list of the network's busiest pools (`/networks/arc/pools`, up to 2 pages, cached 15 min), read through the same picker |
 | One token's pool (Trade page price) | DexScreener | the same network list; a token it does not list is an **error**, never "no market" |
 | Whole-chain volume, active pools, liquidity | GeckoTerminal network pool list | DexScreener pools of the listed tokens, labelled "listed tokens" |
 | Candles, sparklines, hourly volume | GeckoTerminal | the last good answer, marked stale |
@@ -82,4 +91,4 @@ each action is still signed once, in the wallet.
 
 ## Checks
 
-- `tests/markets-page.test.ts`, `tests/agent-markets.test.ts` (`bun test`)
+- `tests/markets-page.test.ts`, `tests/sparks.test.ts`, `tests/agent-markets.test.ts` (`bun test`)

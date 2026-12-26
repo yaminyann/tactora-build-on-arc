@@ -1,6 +1,6 @@
 /**
  * Data and rules of the Markets page. Arc mainnet tokens only, real data only: every token with a real pool (DexScreener, through the
- * backend: /api/market/board), with a sparkline, 24h high and low from pool candles (/api/market/spark).
+ * backend: /api/market/board), with a sparkline, 24h high and low from pool candles (/api/market/sparks).
  */
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -23,9 +23,13 @@ export interface MarketRow {
   /** USD traded in 24 hours. */
   volume24hUsd: number | null
   liquidityUsd: number | null
-  /** Filled by the sparkline call. */
+  /** Filled from the day lines (`withSparks`). */
   high24h: number | null
   low24h: number | null
+  /** Closes of the last day, for the small line. */
+  points?: number[]
+  /** The server has not read this market yet and will. */
+  pending?: boolean
   dex?: string
   url?: string | null
 }
@@ -87,6 +91,22 @@ export interface SparkResponse {
   high: number | null
   low: number | null
   busy?: boolean
+}
+
+/** The day lines of all listed markets; `waiting` are the ones the server has not read yet. */
+export interface SparksResponse {
+  sparks: Record<string, SparkResponse>
+  waiting: string[]
+}
+
+/** Each row with its day line, high and low, or marked as still coming. */
+export function withSparks(rows: MarketRow[], data: SparksResponse | undefined, loading: boolean): MarketRow[] {
+  const waiting = new Set(data?.waiting)
+  return rows.map((r) => {
+    const token = r.address.toLowerCase()
+    const s = data?.sparks[token]
+    return s ? { ...r, high24h: s.high, low24h: s.low, points: s.points } : { ...r, pending: loading || waiting.has(token) }
+  })
 }
 
 /** The key favorites are saved under; its prefix is kept so saved favorites survive. */
@@ -335,47 +355,21 @@ export function useVolumeTrend(enabled: boolean) {
   })
 }
 
-// Sparklines are loaded a few at a time so a page of fifty rows does not fire fifty requests at once.
-let active = 0
-const waiting: (() => void)[] = []
-function slot<T>(job: () => Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const run = () => {
-      active++
-      job()
-        .then(resolve, reject)
-        .finally(() => {
-          active--
-          waiting.shift()?.()
-        })
-    }
-    if (active < 3) run()
-    else waiting.push(run)
+/** The day line, 24h high and low of every listed market, in one request (the server keeps them ready). */
+export function useMarketSparks() {
+  return useQuery({
+    queryKey: ['markets-sparks', MARKET_DATA_CHAIN],
+    staleTime: 30_000,
+    retry: 1,
+    // The server reads a couple of markets a minute: ask again sooner while some are still coming.
+    refetchInterval: (query) => (query.state.data?.waiting.length ? 20_000 : 90_000),
+    queryFn: async (): Promise<SparksResponse> => {
+      const res = await fetch(`/api/market/sparks?chainId=${MARKET_DATA_CHAIN}`)
+      if (!res.ok) throw new Error('day lines unavailable')
+      return (await res.json()) as SparksResponse
+    },
   })
 }
-
-/** The hourly line, 24h high and low of one row, from pool candles through the backend. `null` while unknown. */
-export function useRowSpark(row: MarketRow, enabled = true) {
-  const q = useQuery({
-    queryKey: ['markets-spark', row.key],
-    enabled,
-    staleTime: 8 * 60_000,
-    gcTime: 30 * 60_000,
-    retry: 0,
-    // "busy" means the data source had no call free, not that there is no line: ask again in a while.
-    refetchInterval: (query) => ((query.state.data as { busy?: boolean } | undefined)?.busy ? 60_000 : false),
-    queryFn: (): Promise<SparkResponse> =>
-      slot(async () => {
-        const res = await fetch(`/api/market/spark?chainId=${MARKET_DATA_CHAIN}&token=${row.address}`)
-        if (!res.ok) return { points: [], high: null, low: null }
-        return (await res.json()) as SparkResponse
-      }),
-  })
-  // `null` means "still loading"; a failed call is an empty answer (dashes), so a row never shows a loading mark forever.
-  return q.isError ? NO_SPARK : (q.data ?? null)
-}
-
-const NO_SPARK: SparkResponse = { points: [], high: null, low: null }
 
 /** The "/" key focuses the search box (not while typing in another field). */
 export function useSlashFocus(focus: () => void) {

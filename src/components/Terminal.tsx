@@ -5,6 +5,7 @@ import { useSettings } from '@/trading/settings'
 import { useOracle, useOraclePrices } from '@/trading/hooks'
 import { useDexMarket, useMarket, type Timeframe } from '@/trading/market'
 import { useIndicativePrice, useTokenList } from '@/trading/tokens'
+import { dexName } from '@/trading/format'
 import { clearPickedMarket, peekPickedMarket } from '@/trading/markets'
 import { Button, Panel, Segmented, Skeleton } from './ui'
 import { MarketHeader, TokenSelector } from './PairBar'
@@ -79,7 +80,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
     market.kind === 'cex'
       ? `Reference chart from Coinbase ${base.referenceProduct}. It is not an Arc pool price.`
       : market.kind === 'dex' && market.pool
-        ? `Chart of the deepest ${market.pool.dex} pool on Arc (${market.pool.symbol}/${market.pool.quoteSymbol}), in USD. Data from DexScreener and GeckoTerminal.`
+        ? `Chart of the deepest ${dexName(market.pool.dex)} pool on Arc (${market.pool.symbol}/${market.pool.quoteSymbol}), in USD. Data from DexScreener and GeckoTerminal.`
         : null
 
   return (

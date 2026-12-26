@@ -70,7 +70,8 @@ import { isEntryPoint, recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
 import { createTokenList } from './gateway/tokens'
 import { ChartBusyError, DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
-import { activityFor, buildBoard, sparkFor, trendFor } from './market/board'
+import { activityFor, buildBoard, trendFor } from './market/board'
+import { redisSparkShared, SparkStore } from './market/sparks'
 import { parsePlatformFee } from './gateway/fee'
 import { budgetMessage, budgetShares, cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
 import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './agent-voice'
@@ -247,7 +248,12 @@ const dexData = new DexData({
   geckoPerMinute: Math.min(5, Math.max(1, Math.floor(Number(process.env.GECKO_CALLS_PER_MIN || 5)) || 5)),
   coingeckoKey: process.env.COINGECKO_API_KEY,
   coingeckoPerDay: Math.max(0, Math.floor(Number(process.env.COINGECKO_CALLS_PER_DAY || 320)) || 0),
+  onCandles: (chainId, token, tf, candles) => sparks.offer(chainId, token, tf, candles),
 })
+// The day line, high and low of every listed market, read in the background and kept across restarts (server/market/sparks.ts).
+const sparks = new SparkStore(dexData, { file: `${process.env.DATA_DIR ?? './data'}/market-sparks.json`, shared: redisSparkShared() })
+/** Starts the background reading; only the first call does anything. */
+const warmSparks = (chainId: number) => sparks.start(chainId, async () => (await buildBoard(dexData, chainId, await tokenList.get(chainId))).markets)
 const platform = parsePlatformFee()
 if (platform.problem) console.warn(`[api] ${platform.problem}`)
 if (platform.fee) console.log(`[api] platform fee ${platform.fee.bps} bps to ${platform.fee.recipient} on browser market swaps`)
@@ -1076,19 +1082,21 @@ const server = Bun.serve({
       }
     }
 
-    if (url.pathname === '/market/board' || url.pathname === '/market/spark' || url.pathname === '/market/trend' || url.pathname === '/market/activity') {
+    if (['/market/board', '/market/spark', '/market/sparks', '/market/trend', '/market/activity'].includes(url.pathname)) {
       // The Markets page: every token on Arc with a real pool (price, change, volume, liquidity), a sparkline with 24h high and low per token,
       // and an hourly volume trend of the busiest pools. Real pool data only; a token without a pool is not listed.
       const chainId = Number(url.searchParams.get('chainId'))
-      if (!Number.isInteger(chainId) || !dexData.supports(chainId) || !tokenList.supports(chainId)) return json({ markets: [], totalVolume24hUsd: 0, totalLiquidityUsd: 0, chainId })
+      if (!Number.isInteger(chainId) || !dexData.supports(chainId) || !tokenList.supports(chainId)) return json({ markets: [], totalVolume24hUsd: 0, totalLiquidityUsd: 0, chainId, sparks: {}, waiting: [] })
+      warmSparks(chainId)
       try {
         if (url.pathname === '/market/spark') {
           const token = url.searchParams.get('token') ?? ''
           if (!/^0x[0-9a-fA-F]{40}$/.test(token)) return json({ error: { code: 'INPUT_INVALID', message: 'a token address is required' } }, 400)
-          return json(await sparkFor(dexData, chainId, token), 200, { 'cache-control': 'public, max-age=60' })
+          return json(await sparks.one(chainId, token), 200, { 'cache-control': 'public, max-age=60' })
         }
         const listed = await tokenList.get(chainId)
         const board = await buildBoard(dexData, chainId, listed)
+        if (url.pathname === '/market/sparks') return json(await sparks.many(chainId, board.markets), 200, { 'cache-control': 'public, max-age=10' })
         if (url.pathname === '/market/trend') return json(await trendFor(dexData, board), 200, { 'cache-control': 'public, max-age=60' })
         if (url.pathname === '/market/activity') return json(await activityFor(dexData, chainId, listed, board), 200, { 'cache-control': 'public, max-age=60' })
         return json(board, 200, { 'cache-control': 'public, max-age=30' })
@@ -1112,7 +1120,11 @@ const server = Bun.serve({
         if (!TIMEFRAME_IDS.includes(tf as Timeframe)) return json({ error: { code: 'INPUT_INVALID', message: `tf must be one of ${TIMEFRAME_IDS.join(', ')}` } }, 400)
         const out = await dexData.candles(chainId, token, tf as Timeframe)
         if (!out) return json({ market: null, candles: [], reason: 'no_pool' })
-        return json({ market: out.pool, candles: out.candles, stale: out.stale, source: 'geckoterminal' }, 200, { 'cache-control': 'public, max-age=10' })
+        // The 24h range from hourly candles, the same one the Markets page shows: daily and weekly bars cannot tell it.
+        // A 5m, 15m or 1h chart read has just fed the store; the other timeframes ask for the hourly bars if they are not kept.
+        const stats = tf === '5m' || tf === '15m' || tf === '1h' ? await sparks.read(chainId, token, out.pool.priceUsd) : await sparks.one(chainId, token)
+        const day = stats && stats.high !== null && stats.low !== null ? { high: stats.high, low: stats.low } : null
+        return json({ market: out.pool, candles: out.candles, stale: out.stale, source: 'geckoterminal', day }, 200, { 'cache-control': 'public, max-age=10' })
       } catch (e) {
         if (e instanceof ChartBusyError) return json({ error: { code: 'CHART_BUSY', message: e.message } }, 503, { 'retry-after': '15' })
         metrics.http.upstreamErrors += 1
@@ -1377,6 +1389,7 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const) {
   process.on(sig, () => {
     console.log(`[api] ${sig}: shutting down`)
     void server.stop()
+    sparks.stop()
     setTimeout(() => process.exit(0), 3_000).unref()
   })
 }

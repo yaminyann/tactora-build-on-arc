@@ -61,9 +61,13 @@ Providers: `openrouter`, `openai`, `gemini` (keys `OPENROUTER_API_KEY`, `OPENAI_
 Free market data for any token the picker lists, from DexScreener (price, 24h change, volume, liquidity, best pool) and GeckoTerminal (candles). Neither needs a key. Query: `chainId`, `token` (address), and for candles `tf` (`1m`, `5m`, `15m`, `1h`, `4h`, `1D`, `1W`).
 
 - `/market/token` returns `{ "market": {...} | null }`. `null` means no liquid pool, or `"reason": "unsupported_chain"` (a chain other than Arc).
-- `/market/candles` returns `{ market, candles, stale, source }`. `stale: true` means cached candles were served because the upstream budget or the upstream itself was unavailable. `{ market: null, candles: [], reason: "no_pool" }` means there is nothing to chart.
-- Responses are cached and coalesced per pair, not per visitor. GeckoTerminal calls are limited to `GECKO_CALLS_PER_MIN` (default 24, the upstream allows about 30). Upstream failure returns `502 MARKET_DATA_UNAVAILABLE`.
+- `/market/candles` returns `{ market, candles, stale, source, day }`. `day` is the 24 hour high and low from hourly candles (`null` while unknown). `stale: true` means cached candles were served because the upstream budget or the upstream itself was unavailable. `{ market: null, candles: [], reason: "no_pool" }` means there is nothing to chart.
+- Responses are cached and coalesced per pair, not per visitor. GeckoTerminal calls are limited to `GECKO_CALLS_PER_MIN` (default 5, about what the upstream allows without a key). Upstream failure returns `502 MARKET_DATA_UNAVAILABLE`.
 - Pool ids are validated as a 20-byte address or a 32-byte id (newer DexScreener pools) before they are put in an upstream URL.
+
+### `GET /market/sparks` and `GET /market/spark`
+
+The day line, 24 hour high and low of the listed markets (`?chainId=5042`; `spark` also takes `token`). `sparks` answers `{ "sparks": { "0x...": { "points": [...], "high": 1.2, "low": 1.1 } }, "waiting": ["0x..."] }`; `waiting` are markets the server has not read yet. `spark` answers one market, with `"busy": true` when it could not be read just now. The server reads the markets in the background, one at a time (`server/market/sparks.ts`), and keeps them in `DATA_DIR/market-sparks.json` (and Redis).
 
 ### `GET /tokens?chainId=5042`
 

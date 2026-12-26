@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { dayStats } from '@/lib/dayStats'
 
 export type Timeframe = '1m' | '5m' | '15m' | '1h' | '4h' | '1D' | '1W'
 
@@ -85,8 +86,9 @@ export async function fetchCandles(product: string, tf: Timeframe, pages = 3): P
 
 export interface Stats {
   open: number
-  high: number
-  low: number
+  /** Null when nothing can tell the last day's range. */
+  high: number | null
+  low: number | null
   last: number
   volume: number
   changePct: number
@@ -224,6 +226,8 @@ interface DexCandlesResponse {
   stale?: boolean
   reason?: string
   error?: { code?: string; message?: string }
+  /** The 24h range from the server's hourly candles, the same one the Markets page shows. */
+  day?: { high: number; low: number } | null
 }
 
 /** Chart decimals that keep small prices readable: 0.0001462 must not render as 0.00. */
@@ -266,13 +270,15 @@ export function useDexMarket(chainId: number, token: string | undefined, tf: Tim
   const candles = d.candles ?? []
   const last = d.market.priceUsd
   // The time of the last fetch stands in for "now", which keeps this render pure.
-  const dayAgo = q.dataUpdatedAt / 1000 - 86_400
-  const recent = candles.filter((c) => c.time >= dayAgo)
-  const window = recent.length ? recent : candles
+  const now = q.dataUpdatedAt / 1000
+  // The server's hourly range first. The chart's own bars stand in only when they are fine enough and reach back a whole
+  // day (a short list is the pool's whole history); daily or weekly bars would give weeks of range as "24h".
+  const coversDay = tf !== '1D' && tf !== '1W' && (candles.length < 300 || candles[0].time <= now - 86_400)
+  const range = d.day ?? (coversDay ? dayStats(candles, now, last) : null)
   const stats: Stats = {
     open: last / (1 + (d.market.change24hPct ?? 0) / 100),
-    high: window.length ? Math.max(...window.map((c) => c.high), last) : last,
-    low: window.length ? Math.min(...window.map((c) => c.low), last) : last,
+    high: range?.high ?? null,
+    low: range?.low ?? null,
     last,
     volume: d.market.volume24hUsd,
     changePct: (d.market.change24hPct ?? 0) / 100,

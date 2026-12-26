@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ExternalLink, RefreshCw } from 'lucide-react'
-import { fmtNum, fmtUsd, priceFmt } from '@/trading/format'
+import { dexName, fmtNum, fmtUsd, priceFmt } from '@/trading/format'
 import { changeText } from '@/trading/markets'
 import { adminCall } from '@/trading/platform'
 import { Badge, Button, Notice, Skeleton } from '../ui'
@@ -69,10 +69,10 @@ const COLUMNS: Column<Market>[] = [
     cell: (m) =>
       m.url ? (
         <a href={m.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
-          {m.dex} <ExternalLink className="h-3 w-3" aria-hidden="true" />
+          {dexName(m.dex)} <ExternalLink className="h-3 w-3" aria-hidden="true" />
         </a>
       ) : (
-        m.dex
+        dexName(m.dex)
       ),
   },
 ]

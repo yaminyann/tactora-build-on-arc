@@ -17,8 +17,9 @@ import {
   useFavorites,
   useChainActivity,
   useMainnetBoard,
-  useRowSpark,
+  useMarketSparks,
   useSlashFocus,
+  withSparks,
   type MarketRow,
   type MarketTab,
   type SortKey,
@@ -131,15 +132,13 @@ function Pending({ loading }: { loading: boolean }) {
 }
 
 function MarketTr({ row, fav, onFav, onTrade }: { row: MarketRow; fav: boolean; onFav: () => void; onTrade: (r: MarketRow) => void }) {
-  const spark = useRowSpark(row)
-  const high = row.high24h ?? spark?.high ?? null
-  const low = row.low24h ?? spark?.low ?? null
   const up = (row.change24hPct ?? 0) >= 0
+  const coming = row.pending === true
   const cells: Record<SortKey, React.ReactNode> = {
     symbol: null,
     price: <span className="font-medium">${priceText(row.price)}</span>,
-    high: high === null ? <Pending loading={spark === null} /> : `$${priceText(high)}`,
-    low: low === null ? <Pending loading={spark === null} /> : `$${priceText(low)}`,
+    high: row.high24h === null ? <Pending loading={coming} /> : `$${priceText(row.high24h)}`,
+    low: row.low24h === null ? <Pending loading={coming} /> : `$${priceText(row.low24h)}`,
     volume: row.volume24hUsd === null ? <span className="text-mute">-</span> : compactUsd(row.volume24hUsd),
     liquidity: row.liquidityUsd === null ? <span className="text-mute">-</span> : compactUsd(row.liquidityUsd),
     change: <span className={clsx('font-semibold', tone(row.change24hPct))}>{changeText(row.change24hPct)}</span>,
@@ -158,7 +157,7 @@ function MarketTr({ row, fav, onFav, onTrade }: { row: MarketRow; fav: boolean; 
         </td>
       ))}
       <td className="hidden px-3 py-2 text-right md:table-cell">
-        <Spark points={spark?.points ?? []} up={up} loading={spark === null} />
+        <Spark points={row.points ?? []} up={up} loading={coming} />
       </td>
       <td className="py-2 pl-1 pr-2 text-right sm:pl-2 sm:pr-3">
         <button type="button" onClick={() => onTrade(row)} className="press inline-flex min-h-[36px] items-center gap-1 rounded-full bg-accent px-2 text-xs sm:px-4 font-semibold text-accent-ink hover:opacity-90" aria-label={`Trade ${row.symbol}`}>
@@ -198,7 +197,8 @@ export function MarketsPage() {
   const activity = useChainActivity()
   const { favorites, toggle } = useFavorites()
 
-  const rows = useMemo(() => rowsFromBoard(board.data), [board.data])
+  const sparks = useMarketSparks()
+  const rows = useMemo(() => withSparks(rowsFromBoard(board.data), sparks.data, sparks.isLoading), [board.data, sparks.data, sparks.isLoading])
 
   const [tab, setTab] = useState<MarketTab>('top')
   const [sort, setSort] = useState<SortState | null>(null)

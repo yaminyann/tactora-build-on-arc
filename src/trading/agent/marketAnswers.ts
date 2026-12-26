@@ -5,6 +5,7 @@
  * Nothing here sends anything.
  */
 import type { NetworkConfig } from '../networks'
+import { dexName } from '../format'
 import { changeText, compactUsd, movers, priceText, tabRows, trending, type MarketRow } from '../markets'
 import type { MarketsView } from './parser'
 
@@ -61,7 +62,7 @@ export function marketAnswer(row: MarketRow, hl: { high: number | null; low: num
     ['24h low', usd(hl.low)],
     ['24h volume', vol(row.volume24hUsd)],
     ['Pool liquidity', vol(row.liquidityUsd)],
-    ['Data', 'Arc pool' + (row.dex ? ` (${row.dex})` : '')],
+    ['Data', 'Arc pool' + (row.dex ? ` (${dexName(row.dex)})` : '')],
     ['Can I trade it here?', tradeLine(row, network)],
   ]
   return {

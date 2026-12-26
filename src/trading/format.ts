@@ -40,3 +40,12 @@ export function priceFmt(n: number): string {
   // Below one, keep four significant digits so 0.0001462 does not collapse to 0.000146 or 0.
   return new Intl.NumberFormat('en-US', { maximumSignificantDigits: 4, maximumFractionDigits: 10 }).format(n)
 }
+
+/** A DEX id from the data sources ("uniswap", "uniswap-v4") written the way people write it. */
+export function dexName(id: string): string {
+  const known: Record<string, string> = { pancakeswap: 'PancakeSwap', sushiswap: 'SushiSwap' }
+  return id
+    .split(/[-_]/)
+    .map((w) => known[w.toLowerCase()] ?? (/^v\d+$/i.test(w) ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(' ')
+}
