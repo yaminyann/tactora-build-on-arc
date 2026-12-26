@@ -59,7 +59,6 @@ server/                        Bun backend: API, keeper and indexer workers, gat
 server/testnet/                Harness deploy and end-to-end scripts (Arc Testnet only)
 src/                           React app: trading/ (config, hooks, agent/), components/, wallet/
 scripts/                       Checks, mainnet deploy kit (mainnet/), Coolify env tools (coolify/), social kit (social/)
-tests/                         bun test suites
-deploy/                        nginx config, env templates, mainnet config example
+deploy/                        nginx config, mainnet config example
 docs/                          this folder
 ```

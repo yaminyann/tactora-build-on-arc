@@ -14,7 +14,7 @@ import { askModel } from '../server/agent-chat'
 import { slotToConfig } from '../server/agent-llm'
 import { parseCommand } from '../src/trading/agent/parser'
 import { canonicalizeIntent } from '../src/trading/agent/chat'
-import { HELD_OUT, PHRASES, TOKENS } from '../tests/fixtures/agent-phrases'
+import { HELD_OUT, PHRASES, TOKENS } from './fixtures/agent-phrases'
 
 const args = process.argv.slice(2)
 const flag = (name: string) => {

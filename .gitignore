@@ -11,10 +11,14 @@ console.jsonl
 
 # Local indexer database
 data/
-!.env.example
 
 # Coolify env files (contain secrets)
 deploy/coolify/*.env
+
+# Kept on the operator's machine, not in the repository: env templates and the bun unit tests
+.env.example
+deploy/coolify/production.env.example
+/tests/
 powershell.cmd
 .scratch
 

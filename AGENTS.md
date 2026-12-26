@@ -93,6 +93,7 @@ Non-custodial trading terminal on Arc: market swaps through a quote gateway (0x,
 - `slither.config.json` - `slither .` covers the mainnet contracts (0 High, 0 Medium); High/Medium false positives are suppressed in the source with a reason. `.sol` files must stay LF or Slither ignores those comments
 - `.env.example` lists every setting; `docs/indexer.md` describes the history API
 - `tests/*.test.ts` - `bun test` (trading, gateway, indexer, backend integration)
+- Since 2026-12-26 `.env.example`, `deploy/coolify/production.env.example` and `tests/` are local only (git-ignored, on request): CI no longer runs `bun test`, so run it before a push. A clone without them can restore them from commit `0839def` (`git restore --source=0839def -- tests .env.example deploy/coolify/production.env.example`). Script-shared fixtures live in `scripts/fixtures/`
 - `ordersAbi.ts` is generated from the Foundry artifact; regenerate after contract changes
 
 ## Share links
