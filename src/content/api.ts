@@ -124,11 +124,12 @@ export const ENDPOINTS: Endpoint[] = [
     request: `curl "${API_BASE}/market/token?chainId=5042&token=0x..."`,
     response: `{
   "market": {
+    "pair": "0x...",
+    "dex": "uniswap",
     "priceUsd": 1.0003,
-    "change24h": 0.12,
+    "change24hPct": 0.12,
     "volume24hUsd": 184200,
-    "liquidityUsd": 920400,
-    "pool": "0x..."
+    "liquidityUsd": 920400
   }
 }`,
     notes: ['`market` is `null` when there is no liquid pool, or with `"reason": "unsupported_chain"` for any chain but Arc.', 'Free sources, no key: DexScreener for the pool and price, GeckoTerminal for candles.'],
@@ -146,12 +147,13 @@ export const ENDPOINTS: Endpoint[] = [
     ],
     request: `curl "${API_BASE}/market/candles?chainId=5042&token=0x...&tf=1h"`,
     response: `{
-  "market": { "pool": "0x..." },
-  "candles": [{ "t": 1766188800, "o": 1.0, "h": 1.002, "l": 0.999, "c": 1.001, "v": 5120 }],
+  "market": { "pair": "0x...", "priceUsd": 1.001 },
+  "candles": [{ "time": 1766188800, "open": 1.0, "high": 1.002, "low": 0.999, "close": 1.001, "volume": 5120 }],
   "stale": false,
-  "source": "geckoterminal"
+  "source": "geckoterminal",
+  "day": { "high": 1.004, "low": 0.996 }
 }`,
-    notes: ['`stale: true` means cached candles were served because the upstream budget or the upstream itself was unavailable.', '`{ "market": null, "candles": [], "reason": "no_pool" }` means there is nothing to chart.', 'The endpoint answers `503 CHART_BUSY` with `retry-after` when the data source limit is used up and nothing is cached yet.'],
+    notes: ['`day` is the 24 hour range from hourly candles, or `null` while it is not known.', '`stale: true` means cached candles were served because the upstream budget or the upstream itself was unavailable.', '`{ "market": null, "candles": [], "reason": "no_pool" }` means there is nothing to chart.', 'The endpoint answers `503 CHART_BUSY` with `retry-after` when the data source limit is used up and nothing is cached yet.'],
   },
   {
     id: 'agent-chat',
@@ -182,6 +184,7 @@ export const ENDPOINTS: Endpoint[] = [
 export const OTHER_ROUTES: { method: string; path: string; note: string }[] = [
   { method: 'GET', path: '/market/top', note: 'Busiest Arc markets with at least $1,000 of liquidity, stablecoins left out.' },
   { method: 'GET', path: '/market/board', note: 'The Markets page board: pools with price, change, volume and liquidity.' },
+  { method: 'GET', path: '/market/sparks', note: 'The 24 hour line, high and low of every listed market, and the ones still being read.' },
   { method: 'GET', path: '/market/activity', note: 'Whole-chain 24 hour spot volume, with its source and coverage.' },
   { method: 'GET', path: '/history', note: 'Contract events for an address, from the indexer. See the indexer notes in the repository.' },
   { method: 'GET', path: '/activity', note: 'Paged trade and fee log for a signed-in wallet.' },

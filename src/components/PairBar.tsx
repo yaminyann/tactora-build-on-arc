@@ -6,7 +6,7 @@ import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import type { MarketState } from '@/trading/market'
 import { useNowSeconds, type OracleState } from '@/trading/hooks'
 import { formatPrice18 } from '@/trading/math'
-import { fmtNum, fmtPct, priceFmt } from '@/trading/format'
+import { dexName, fmtNum, fmtPct, priceFmt } from '@/trading/format'
 import { Skeleton } from './ui'
 
 /** Whether a token can be used for orders and DCA: the order contract needs a price feed for it. */
@@ -143,7 +143,7 @@ export function MarketHeader({
         <div className="flex flex-wrap items-center gap-2">
           {market.pool?.url && (
             <a href={market.pool.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-panel/70 px-3.5 text-xs font-semibold hover:bg-panel">
-              {market.pool.dex} pool <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              {dexName(market.pool.dex)} pool <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </a>
           )}
           {actions}
@@ -166,8 +166,8 @@ export function MarketHeader({
 
       {hasMarket && s ? (
         <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
-          <Stat label="24h high">{priceFmt(s.high)}</Stat>
-          <Stat label="24h low">{priceFmt(s.low)}</Stat>
+          <Stat label="24h high">{s.high === null ? '-' : priceFmt(s.high)}</Stat>
+          <Stat label="24h low">{s.low === null ? '-' : priceFmt(s.low)}</Stat>
           <Stat label={market.kind === 'dex' ? '24h volume (USD)' : '24h volume'}>{market.kind === 'dex' ? compactUsd(s.volume) : fmtNum(s.volume, 0)}</Stat>
           {market.kind === 'dex' && market.pool ? (
             <Stat label="Pool liquidity">{compactUsd(market.pool.liquidityUsd)}</Stat>

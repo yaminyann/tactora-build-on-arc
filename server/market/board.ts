@@ -1,11 +1,12 @@
 /**
  * The data behind the Markets page: every token on Arc that has a real pool, with its price, 24h change, volume and liquidity
- * (DexScreener, through DexData), plus a small sparkline with 24h high and low and an hourly volume trend (GeckoTerminal candles).
+ * (DexScreener, through DexData), plus an hourly volume trend (GeckoTerminal candles). The day line, high and low of each market
+ * are kept by SparkStore (sparks.ts).
  *
- * Nothing is invented. A token with no pool is not listed. A row whose candles cannot be had right now simply has no line and no
- * high or low (null), and the page shows a dash. Candle calls use a reserve so the Trade chart always keeps part of the budget.
+ * Nothing is invented. A token with no pool is not listed. A figure that cannot be had is missing and the page shows a dash.
+ * Candle calls use a reserve so the Trade chart always keeps part of the budget.
  */
-import { sparkFromCandles, sumHourlyVolume, type DexCandle, type DexData, type DexPool, type PoolActivity, type Spark, type VolumeTrend } from './dex'
+import { sumHourlyVolume, type DexCandle, type DexData, type DexPool, type PoolActivity, type VolumeTrend } from './dex'
 
 export interface ListedToken {
   address: string
@@ -40,8 +41,9 @@ export interface Board {
 /** Pools with at least this much liquidity are listed; below it a "price" is one trade away from meaning nothing. */
 const MIN_LIQUIDITY_USD = 1_000
 /** Sparklines and trend calls leave this many Gecko calls per minute for the chart. */
-const CHART_RESERVE = 3
-const SPARK_TTL_MS = 30 * 60_000
+export const CHART_RESERVE = 3
+/** The trend's candles may be this old: the background reads them often enough that they are usually cached. */
+const TREND_TTL_MS = 30 * 60_000
 
 export function boardRow(pool: DexPool, listed: Map<string, ListedToken>): BoardMarket {
   const t = listed.get(pool.token)
@@ -94,23 +96,13 @@ export async function activityFor(dex: DexData, chainId: number, listed: ListedT
   return { ...a, trackedMarkets: board.markets.length, trackedVolume24hUsd: board.totalVolume24hUsd, shares }
 }
 
-/** The hourly line, 24h high and low of one token. Empty (not an error) when it has no pool or the chart budget is used up. */
-export async function sparkFor(dex: DexData, chainId: number, token: string): Promise<Spark & { busy?: boolean }> {
-  try {
-    const out = await dex.candles(chainId, token, '1h', { minTtlMs: SPARK_TTL_MS, reserve: CHART_RESERVE })
-    return out ? sparkFromCandles(out.candles) : { points: [], high: null, low: null }
-  } catch {
-    return { points: [], high: null, low: null, busy: true }
-  }
-}
-
 /** Hourly volume of the five busiest pools. Their candles are the same ones the sparklines use, so this is mostly served from cache. */
 export async function trendFor(dex: DexData, board: Board): Promise<VolumeTrend & { sharePct: number | null }> {
   const top = board.markets.slice(0, 5)
   const series: { symbol: string; candles: DexCandle[] }[] = []
   for (const m of top) {
     try {
-      const out = await dex.candles(board.chainId, m.token, '1h', { minTtlMs: SPARK_TTL_MS, reserve: CHART_RESERVE })
+      const out = await dex.candles(board.chainId, m.token, '1h', { minTtlMs: TREND_TTL_MS, reserve: CHART_RESERVE })
       if (out) series.push({ symbol: m.symbol, candles: out.candles })
     } catch {
       // A pool whose candles are unavailable is left out, and the page says how many pools it counted.

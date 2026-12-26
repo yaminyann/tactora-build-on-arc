@@ -133,7 +133,8 @@ export function PriceChart({ candles, loading, error, timeframe, sourceLabel, li
   // Small prices (0.0001462) need more decimals than the library's default two.
   const decimals = priceDecimals(lastPrice ?? candles[candles.length - 1]?.close ?? null)
   useEffect(() => {
-    const priceFormat = { type: 'price' as const, precision: decimals, minMove: 1 / 10 ** decimals }
+    // The scale's margin can reach below zero, where no price is: leave those labels out instead of showing "-0.0000000".
+    const priceFormat = { type: 'custom' as const, minMove: 1 / 10 ** decimals, formatter: (p: number) => (p < -1e-12 ? '' : Math.max(0, p).toFixed(decimals)) }
     candleRef.current?.applyOptions({ priceFormat })
     closeRef.current?.applyOptions({ priceFormat })
     smaRef.current?.applyOptions({ priceFormat })

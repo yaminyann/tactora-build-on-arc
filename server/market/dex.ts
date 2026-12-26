@@ -335,6 +335,8 @@ export interface DexDataOptions {
   /** How many calls a day may use that key (the Demo plan has 10,000 a month). */
   coingeckoPerDay?: number
   poolTtlMs?: number
+  /** Told about every candle list read from upstream (not one served from the cache). */
+  onCandles?: (chainId: number, token: string, tf: Timeframe, candles: DexCandle[]) => void
 }
 
 interface NetworkPoolsResult {
@@ -370,6 +372,7 @@ export class DexData {
   private readonly now: () => number
   private readonly geckoPerMinute: number
   private readonly poolTtl: number
+  private readonly onCandles: DexDataOptions['onCandles']
 
   constructor(opts: DexDataOptions = {}) {
     const raw: Fetch = opts.fetchFn ?? ((input, init) => fetch(input, init))
@@ -409,6 +412,7 @@ export class DexData {
     this.coingeckoKey = (opts.coingeckoKey ?? '').trim()
     this.coingeckoPerDay = Math.max(0, opts.coingeckoPerDay ?? 320)
     this.poolTtl = opts.poolTtlMs ?? 60_000
+    this.onCandles = opts.onCandles
   }
 
   supports(chainId: number): boolean {
@@ -443,6 +447,12 @@ export class DexData {
     if (this.geckoCalls.length >= Math.max(1, this.geckoPerMinute - reserve)) return false
     this.geckoCalls.push(t)
     return true
+  }
+
+  /** Whether a keyless call is free right now for work that leaves `reserve` calls to the chart. Takes nothing from the budget. */
+  hasFreeCall(reserve: number): boolean {
+    const t = this.now()
+    return t >= this.cooldownUntil && this.geckoCalls.filter((x) => t - x < 60_000).length < Math.max(1, this.geckoPerMinute - reserve)
   }
 
   /** Whether the keyed source may take one more call today. Background work (a reserve) stops at half, so charts keep the rest. */
@@ -579,7 +589,7 @@ export class DexData {
   }
 
   /**
-   * GeckoTerminal's list of the network's pools, busiest (24h volume) first, up to five pages of 20 (five calls, cached five minutes).
+   * GeckoTerminal's list of the network's pools, busiest (24h volume) first, up to two pages of 20 (two calls, cached fifteen minutes).
    * `reserve` keeps that many calls per minute free for the chart. If the budget or the service runs out part way, what was read is
    * returned and asked for again sooner; with nothing read it throws, and a stale list is served when there is one.
    */
@@ -661,7 +671,13 @@ export class DexData {
         if (!res.ok) throw new Error(`geckoterminal answered ${res.status}`)
         const json = (await res.json()) as { data?: { attributes?: { ohlcv_list?: unknown } } }
         const raw = parseOhlcv(json.data?.attributes?.ohlcv_list)
-        return spec.bucket ? bucketCandles(raw, spec.bucket, 345_600) : raw
+        const out = spec.bucket ? bucketCandles(raw, spec.bucket, 345_600) : raw
+        try {
+          this.onCandles?.(chainId, token, tf, out)
+        } catch {
+          // A listener never breaks the chart.
+        }
+        return out
       })
       this.candleCache.set(key, { at: this.now(), value: candles })
       if (this.candleCache.size > 4000) this.candleCache.delete(this.candleCache.keys().next().value as string)
@@ -671,20 +687,6 @@ export class DexData {
       throw e
     }
   }
-}
-
-/** What a market row shows besides the pool numbers: the last 24 hourly closes, the 24h high and low, all from real pool candles. */
-export interface Spark {
-  points: number[]
-  high: number | null
-  low: number | null
-}
-
-/** Reduces hourly candles (ascending) to the last 24 bars. Pure, for tests. No candles gives no numbers, never a guess. */
-export function sparkFromCandles(candles: DexCandle[]): Spark {
-  const last = candles.slice(-24)
-  if (last.length === 0) return { points: [], high: null, low: null }
-  return { points: last.map((c) => c.close), high: Math.max(...last.map((c) => c.high)), low: Math.min(...last.map((c) => c.low)) }
 }
 
 export interface VolumeTrend {
