@@ -1,12 +1,218 @@
-# Tactora mainnet: আর্কিটেকচার ও হ্যান্ড-ওভার
+# Tactora mainnet: কে কী করবে, কার access কী, কীভাবে setup হবে
 
-তারিখ: 2026-12-24। Branch: `audit/mainnet-readiness`।
+তারিখ: 2026-12-26। Branch: `audit/mainnet-readiness`।
 
-**অবস্থা: mainnet broadcast No-Go।** নিচের ধাপ 2-এর কাজগুলো বাকি। mainnet-এ কিছুই পাঠানো হয়নি, contract-এর কোনো কোড বদলায়নি।
+**অবস্থা: mainnet broadcast No-Go।** mainnet-এ কিছুই পাঠানো হয়নি, contract-এর কোনো কোড বদলায়নি।
+
+সব command চালাবেন এই folder-এ (মূল `F:\tactora.xyz` অন্য branch-এ আছে):
+
+```powershell
+cd F:\tactora.xyz\.claude\worktrees\mainnet-audit
+```
 
 পূর্ণ বিবরণ (ইংরেজি): [readiness report](../DEPLOYMENT_READINESS_REPORT.md), [runbook](mainnet-runbook.md)।
 
-## 1. আর্কিটেকচার
+## 1. কে deploy করবে
+
+**আপনি।** mainnet-এর কোনো transaction আমি (Claude) পাঠাব না, কোনো private key হাতে নেব না।
+
+| ধাপ | কাজ | কে |
+| --- | --- | --- |
+| A | branch push ও PR | আমি, আপনি "হ্যাঁ" বললে |
+| B | `main`-এ merge, "Images" workflow সবুজ হওয়া | আপনি |
+| C | database backup, `TACTORA_TAG` বসিয়ে redeploy, testnet-এ নতুন কোড পরীক্ষা | আপনি (বাইরে থেকে health দেখব আমি) |
+| D | External audit | আপনি ও auditor |
+| E | Safe বানানো ও test transaction | আপনি |
+| F | config-এর বাকি ঘর: ঠিকানা ও cap দেওয়া | আপনি দেবেন; আমি বসিয়ে dry run চালাব |
+| G | Deployer-এ 2 USDC, **broadcast** | **শুধু আপনি** |
+| H | Safe থেকে owner call | আপনি |
+| I | Coolify-তে mainnet env ও redeploy | আপনি |
+| J | 48 ঘণ্টা পরে apply-এর calldata বের করা | আমি বা আপনি; Safe থেকে পাঠাবেন আপনি |
+| K | `verify.ts` ও health যাচাই | আমি বা আপনি |
+| L | explorer-এ source verify, অল্প টাকার smoke test, ঘোষণা | আপনি |
+
+## 2. কার কাছে কোন credential থাকবে
+
+| Credential | কোথা থেকে | কোথায় রাখবেন | আমাকে দেবেন? |
+| --- | --- | --- | --- |
+| Deployer private key | নতুন wallet (একবার ব্যবহার) | password manager; broadcast-এর সময় আলাদা PowerShell window | **না** |
+| Safe signer-দের key ও seed (2 বা 3টি) | hardware বা আলাদা device-এর wallet | offline | **না** |
+| Keeper private key | নতুন wallet | শুধু Coolify env | **না** |
+| Relayer private key (ঐচ্ছিক) | নতুন wallet | শুধু Coolify env | **না** |
+| `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, database ও Redis password | চলমান server-এ আছেই | Coolify env; **বদলাবেন না** | **না** |
+| Alchemy URL (key সহ) | Alchemy dashboard | Coolify env | **না** |
+| 0x, OpenRouter, Gemini, Groq key (ঐচ্ছিক) | যার যার dashboard | Coolify env বা Admin > API keys | **না** |
+| GitHub, Coolify, server, domain, Circle Console, Alchemy login | আপনার account | password manager, 2FA সহ | **না** |
+| Safe ঠিকানা, treasury ঠিকানা | public | config | হ্যাঁ |
+| Platform admin wallet-এর ঠিকানা | public | Coolify env | দরকার হলে |
+| Escrow cap ও কোন coin list হবে | আপনার সিদ্ধান্ত | config | হ্যাঁ |
+
+## 3. কার access কী
+
+| কে | কী করতে পারে | কী পারে না |
+| --- | --- | --- |
+| Safe (contract owner) | fee, feed, router, cap, pause; fee বাড়ানো ও feed/router যোগ 48 ঘণ্টা পরে | user-এর জমা টাকা তুলতে পারে না |
+| Deployer | শুধু deploy করে | deploy-এর পরে কোনো অধিকার নেই |
+| Keeper wallet | trigger হওয়া order execute করে | কারও টাকায় অধিকার নেই |
+| Relayer wallet | gasless ও bridge mint-এর gas দেয় | কারও টাকায় অধিকার নেই |
+| Platform admin | `/admin`: monitoring, worker restart, API key, chat model | contract বদলাতে পারে না |
+| Coolify বা server admin | সব server secret দেখতে পারে, keeper ও relayer key সহ | Safe বা deployer key পায় না |
+| GitHub-এ লিখতে পারে যে | server-এ কোন কোড যাবে, অর্থাৎ user কী সই করবে | |
+| আমি (Claude, আপনার PC-তে) | project folder পড়া-লেখা, command চালানো, public তথ্য পড়া, `gh` login দিয়ে আপনার GitHub-এ (repo admin) | mainnet transaction পাঠাব না; Coolify বা server-এর login আমাকে দেওয়া হয়নি |
+
+দুটি বিষয় জেনে রাখুন:
+
+- repo **public**, আর `main` branch-এ কোনো protection নেই। GitHub-এ 2FA রাখুন এবং `main`-এ branch protection চালু করুন।
+- branch push করলে audit report ও তাতে লেখা findings সবাই দেখতে পাবে। চলমান site-এ fix পৌঁছায় merge ও redeploy-এর পরে, তাই push-এর পর দেরি না করাই ভালো।
+
+## 4. ধাপে ধাপে setup
+
+### 4.1 নতুন কোড server-এ (ধাপ A থেকে C)
+
+tactora.xyz এখন চলছে testnet-এ (order contract v3), mainnet contract বসানো নেই। Server-এর image শুধু `main` থেকে build হয়, তাই merge-এর আগে redeploy করলে পুরোনো কোডই থাকবে।
+
+1. push ও PR, তারপর `main`-এ merge।
+2. "Images" workflow সবুজ হওয়া পর্যন্ত অপেক্ষা।
+3. Server-এ Postgres backup (`<postgres-container>` পাবেন `docker ps` থেকে):
+
+```bash
+docker exec <postgres-container> pg_dump -U tactora tactora > tactora-backup.sql
+```
+
+4. Coolify-তে `TACTORA_TAG=<merge commit-এর পুরো sha>`, তারপর Redeploy। database-এর দুটি schema ধাপ নিজে থেকে চলবে।
+5. mainnet ঠিকানা বসানোর **আগেই** testnet-এ পরীক্ষা করুন: market buy, একটি limit order, cancel, Admin > System।
+
+### 4.2 Safe ও config (ধাপ E, F)
+
+- app.safe.global-এ network **Arc**, 2-of-3 বা বেশি; browser extension wallet দিয়ে সই। একটি নিরীহ transaction execute করে দেখুন। Arc-এ app simulation দেখায় না।
+- signer wallet-এ কিছু USDC রাখুন (gas)।
+
+`deploy/mainnet-config.json`-এ **4টি ঘর বাকি**:
+
+| ঘর | কী দেবেন |
+| --- | --- |
+| `owner` | Safe-এর ঠিকানা (ভুল দিলে পরে সংশোধন অসম্ভব) |
+| `treasury` | fee পাওয়ার ঠিকানা (Safe-ও হতে পারে) |
+| `usdcEscrowCap` | যেমন `"10000"`; `"0"` মানে সীমা নেই |
+| `tokens[0].escrowCap` | coin-টির cap; `"0"` মানে সীমা নেই |
+
+বসানো হয়ে গেছে (2026-12-26-এ chain-এ যাচাই, Chainlink directory-র সাথে মেলে):
+
+- `usdcFeed` = `0x84EA90AC252Dc437031461836DB5164219147905` (USDC / USD)
+- `tokens[0].feed` = `0xa109B535C70C8Be9995be64Bb6751AcDB27e03De` (BTC / USD, cirBTC-র জন্য)
+
+**Coin-এর সিদ্ধান্ত।** cirBTC-র নিজের feed নেই; BTC-র চেয়ে সস্তায় চললে buy order যে পূরণ করে সে পার্থক্য রেখে দিতে পারে (report O6)। আমার পরামর্শ: launch-এ cirBTC-র বদলে EURC (token `0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1`, feed `0x361b95c10b76Ca3f35C686d423e43A951755Bf23`), cap ছোট রাখা। cap যেকোনো সময় সাথে সাথে বদলানো যায়; নতুন coin যোগ করতে 48 ঘণ্টা লাগে। কোনো coin না রাখলে কোনো order বা DCA বানানো যাবে না।
+
+**Router।** `swapTargets`-এর দ্বিতীয়টি 0x-এর। 0x key না নিলে ওই line মুছে দিতে পারেন (পরে যোগ করতে 48 ঘণ্টা)।
+
+### 4.3 Wallet বানানো ও fund করা
+
+আলাদা Windows PowerShell window-এ চালান। **Claude app-এর Terminal panel-এ নয়**, কারণ সেখানকার লেখা আমি পড়তে পারি।
+
+```powershell
+& "$HOME\.foundry-v1.7.1\cast.exe" wallet new
+```
+
+প্রতিবার একটি নতুন ঠিকানা ও private key দেখায়। দরকার: deployer, keeper, আর gasless চাইলে relayer। key সাথে সাথে password manager-এ রাখুন, তারপর window বন্ধ করুন।
+
+| Wallet | Arc mainnet-এ কত USDC |
+| --- | --- |
+| Deployer | 2 |
+| Keeper | কয়েক USDC |
+| Relayer | কয়েক USDC |
+| Safe-এর যে signer execute করবে | অল্প |
+
+### 4.4 Dry run (কিছু পাঠায় না, key লাগে না)
+
+```powershell
+cmd /c mklink /J node_modules F:\tactora.xyz\node_modules
+```
+```powershell
+& "$HOME\.foundry-v1.7.1\forge.exe" build
+```
+```powershell
+& "$HOME\.bun\bin\bun.exe" run scripts/mainnet/deploy.ts
+```
+
+fingerprint মিলতে হবে:
+
+| Contract | Fingerprint |
+| --- | --- |
+| `ArcForwarder` | `0x3a21088a6e8c6bbd07b354bbd23aa3fff5004ca5d76118924bb4ed95382268ed` |
+| `ArcTradeOrders` | `0x652f5117dfe1830b40adbdae9d3333516911c4d9fe187ab31d7f628d583e8615` |
+| `ArcBridgeReceiver` | `0xb4703ba1503f3617c6f63590d37117dc200897583f8774494314e3feedf62468` |
+
+2026-12-26-এ অস্থায়ী owner, treasury ও cap দিয়ে dry run পাস করেছে: তিনটিই মিলেছে, খরচ আনুমানিক 0.23 USDC (সর্বোচ্চ 0.27)। **একটিও না মিললে broadcast করবেন না।**
+
+### 4.5 Broadcast (শুধু আপনি, audit ও বাকি সব শেষ হলে)
+
+আলাদা Windows PowerShell window-এ, উপরের folder-এ। line-গুলো ইচ্ছা করে comment করা।
+
+**key command-এর ভেতরে টাইপ করবেন না।** আপনার PowerShell প্রতিটি command history file-এ রাখে। নিচের প্রথম line key আলাদা করে চায়, তাই key history-তে যায় না। MetaMask থেকে key নিলে সামনে `0x` যোগ করুন; paste করতে right-click ব্যবহার করুন।
+
+```powershell
+# $env:MAINNET_DEPLOYER_PRIVATE_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Deployer key' -AsSecureString)).Password
+```
+```powershell
+# $env:MAINNET_CONFIRM = "DEPLOY_TO_MAINNET"
+```
+```powershell
+# & "$HOME\.bun\bin\bun.exe" run scripts/mainnet/deploy.ts --broadcast
+```
+```powershell
+# Remove-Item Env:MAINNET_DEPLOYER_PRIVATE_KEY, Env:MAINNET_CONFIRM
+```
+
+তারপর window বন্ধ করুন, clipboard খালি করুন, আর এই দুটি file অন্য নিরাপদ জায়গায় copy করুন: `deploy/mainnet-config.json` ও `deploy/mainnet-deployment.json`। দুটোই git-এ যায় না।
+
+### 4.6 Safe থেকে owner call (ধাপ H)
+
+script যে calldata ছাপায় (cirBTC বা অন্য একটি coin, আলাদা treasury ও দুটি cap থাকলে 11টি; 0x router মুছলে 10টি) সেগুলো Transaction Builder-এ: `to` = ছাপানো ঠিকানা, value 0, "Custom data"-য় calldata। web app কাজ না করলে runbook section 3-এর raw call।
+
+### 4.7 Coolify env (ধাপ I)
+
+**চলমান env মুছবেন না, পুরো নতুন file-ও বসাবেন না।** শুধু নিচের line-গুলো যোগ করুন:
+
+```text
+VITE_ORDERS_ADDRESS_ARC_MAINNET=<deploy output>
+VITE_ORDERS_DEPLOY_TX_ARC_MAINNET=<deploy output>
+VITE_FORWARDER_ADDRESS_ARC_MAINNET=<deploy output>
+VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET=<deploy output>
+VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET=<deploy output>
+KEEPER_PRIVATE_KEY_ARC=<keeper key, 0x সহ>
+RELAYER_PRIVATE_KEY_ARC=<relayer key, gasless চাইলে>
+KEEPER_REQUIRE_PROFIT=false
+KEEPER_WS_URL_ARC=wss://rpc.mainnet.arc.io
+RPC_URL_Arc=https://rpc.mainnet.arc.io,https://rpc.blockdaemon.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io,https://rpc.quicknode.mainnet.arc.io
+VITE_RPC_URL_ARC=https://rpc.mainnet.arc.io,https://rpc.blockdaemon.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io,https://rpc.quicknode.mainnet.arc.io
+RPC_PRIMARY_URL_Arc=<Alchemy URL, ঐচ্ছিক>
+```
+
+সাথে দেখে নিন: `ALLOWED_ORIGINS` = `https://tactora.xyz`, `PLATFORM_ADMIN_ADDRESSES`-এ আপনার admin wallet। `KEEPER_REQUIRE_PROFIT` খালি থাকলে mainnet-এ `true` ধরা হয়, তখন gas বাড়লে order আটকে থাকে। `VITE_DEFAULT_NETWORK` এখন `arc-testnet`-ই রাখুন।
+
+তারপর **Redeploy**। Coolify ছাড়া সাধারণ Compose হলে server-এ:
+
+```bash
+docker compose --env-file deploy/coolify/production.env up -d --no-deps api keeper-mainnet indexer-mainnet web
+```
+
+`docker compose restart` পুরোনো মানই রেখে দেয়।
+
+### 4.8 48 ঘণ্টা পরে (ধাপ J থেকে L)
+
+```powershell
+& "$HOME\.bun\bin\bun.exe" run scripts/mainnet/apply-config.ts
+```
+
+ছাপানো 6টি call (0x router মুছলে 5টি) Safe থেকে পাঠান, ready হওয়ার 14 দিনের মধ্যে। তারপর:
+
+```powershell
+& "$HOME\.bun\bin\bun.exe" run scripts/mainnet/verify.ts
+```
+
+`verify.ts` পাস করলে explorer.arc.io-তে source verify, ছোট order দিয়ে pause ও cancel-এর মহড়া, অল্প টাকার smoke test, তারপর ঘোষণা ও `VITE_DEFAULT_NETWORK=arc`। প্রথম 48 ঘণ্টা order বা DCA চলবে না; market swap ও bridge চলবে।
+
+## 5. আর্কিটেকচার ও service
 
 ```text
 Browser (wallet সই করে)
@@ -21,252 +227,46 @@ Browser (wallet সই করে)
       (owner নেই)       (owner = Safe)                 (owner = Safe)
 ```
 
-### On-chain
+কোনো contract proxy নয়, তাই upgrade নেই। বিপদে: pause, user-দের cancel, তারপর নতুন contract।
 
-| Contract | কাজ | নিয়ন্ত্রণ |
+"Worker" নামে আলাদা service নেই: `server/worker.ts` keeper ও indexer container-গুলো চালায় (`ROLE=keeper` বা `ROLE=indexer`)।
+
+| Service | কাজ | mainnet env |
 | --- | --- | --- |
-| `ArcTradeOrders` | limit, stop-loss, take-profit, stop-limit, trailing, OCO ও DCA-র টাকা ধরে রাখে; Chainlink দাম যাচাই করে; অনুমোদিত router দিয়ে swap করে | owner = Safe। fee বাড়ানো, feed বা router যোগ 48 ঘণ্টা পরে কার্যকর। user-এর জমা টাকা তুলে নেওয়ার কোনো function নেই |
-| `ArcForwarder` | gasless: user-এর সই করা request পৌঁছায় | owner নেই |
-| `ArcBridgeReceiver` | CCTP deposit শেষ করে; bridge fee এখন 0 | owner = Safe |
+| `api` | quote, admin, history, relayer, RPC proxy, chat, alert | contract-এর 5টি লাইন, `RELAYER_PRIVATE_KEY_ARC`, `ALLOWED_ORIGINS`, `PLATFORM_ADMIN_ADDRESSES`, RPC |
+| `keeper-mainnet` | order ও DCA execute | order contract, `KEEPER_PRIVATE_KEY_ARC`, `KEEPER_WS_URL_ARC`, `KEEPER_REQUIRE_PROFIT`, RPC |
+| `indexer-mainnet` | event database-এ লেখা | order contract ও deploy tx, RPC |
+| `web` | app | order contract ও deploy tx, `VITE_RPC_URL_ARC`, `VITE_DEFAULT_NETWORK` |
+| `keeper-testnet`, `indexer-testnet`, `postgres`, `redis` | আগের মতোই | নতুন কিছু লাগে না |
 
-কোনোটা proxy নয়, তাই upgrade নেই। বিপদে পথ: pause, user-দের cancel, তারপর নতুন contract।
+### পরে কিছু বদলালে কোনটি recreate
 
-বাইরের নির্ভরতা: Arc RPC, KyberSwap (key লাগে না), 0x (key থাকলে), Chainlink, Circle CCTP, Circle passkey (Client Key থাকলে), DexScreener, GeckoTerminal, Coinbase।
-
-### টাকা কোথায় যায়
-
-| লেনদেন | fee |
-| --- | --- |
-| Order ও DCA fill | protocol 0.10% যায় treasury-তে; flat 0.02 USDC পায় যে execute করে (সাধারণত আপনার keeper) |
-| Market swap | contract-এর বাইরে, KyberSwap বা 0x দিয়ে। fee চাইলে `PLATFORM_FEE_BPS` ও `PLATFORM_FEE_RECIPIENT` (default 0) |
-| Bridge | 0 |
-
-### Wallet ও দায়িত্ব
-
-| Wallet | কাজ | কত টাকা | key কোথায় |
-| --- | --- | --- | --- |
-| Deployer | একবার deploy করে | 2 USDC | আপনার terminal-এ, কোনো file-এ নয় |
-| Safe (owner) | contract নিয়ন্ত্রণ | যে signer execute করে তার wallet-এ gas-এর USDC | signer-দের কাছে |
-| Treasury | fee পায় | লাগে না | আপনার |
-| Keeper | execution transaction পাঠায় | কয়েক USDC | `KEEPER_PRIVATE_KEY_ARC`, শুধু `keeper-mainnet` |
-| Relayer | gasless ও bridge mint-এর gas দেয় | কয়েক USDC | `RELAYER_PRIVATE_KEY_ARC`, শুধু `api` |
-| Platform admin | `/admin`-এ ঢোকে | লাগে না | `PLATFORM_ADMIN_ADDRESSES` (সাধারণ wallet; Safe পারে না) |
-
-## 2. Broadcast-এর আগে: শুধু আপনার কাজ
-
-### 2.0 নতুন কোড server-এ পৌঁছানো (আপনার তালিকার বাইরের, কিন্তু জরুরি)
-
-Server-এর image শুধু `main` থেকে build হয় (`.github/workflows/images.yml`)। এই branch-এর কোনো commit GitHub-এ নেই। এখন redeploy করলে audit-এর fix ছাড়া পুরোনো কোডই চলবে (0x calldata যাচাই, relayer-এর সীমা, paid RPC, passkey indexing, fee notice কিছুই থাকবে না)।
-
-1. Branch push করুন, PR খুলুন, `main`-এ merge করুন।
-2. "Images" workflow সবুজ হওয়া পর্যন্ত অপেক্ষা করুন।
-3. Server env-এ `TACTORA_TAG=<merge commit-এর পুরো sha>` দিন।
-
-Merge করলে `latest` image-ও বদলে যায়। নতুন কোড প্রথমবার চালু হলে database-এর দুটি schema ধাপ নিজে থেকে চলে। তার আগে Postgres-এর backup নিন: trade history chain থেকে আবার বানানো যায়, কিন্তু chat আর strategy যায় না।
-
-### 2.1 External audit
-
-- Auditor-কে দিন: `contracts/`, `foundry.toml` (`via_ir = true`), branch-এর HEAD (contract সর্বশেষ বদলেছে `d7d9080`-এ), ধাপ 2.5-এর তিন fingerprint।
-- কোনো fix এলে bytecode বদলাবে, তাই fingerprint, test ও report আবার করতে হবে।
-
-### 2.2 Safe (chain 5042) ও test transaction
-
-- app.safe.global-এ network **Arc** বেছে 2-of-3 বা তার বেশি Safe বানান। signer-রা browser extension wallet দিয়ে সই করবেন (hardware wallet তার ভেতরে রাখা যায়)।
-- একটি নিরীহ transaction পাঠিয়ে execute করুন, যেমন 0 value নিজের ঠিকানায়।
-- Arc-এ Safe web app simulation দেখায় না: calldata script-এর output-এর সাথে মিলিয়ে নিন। app কাজ না করলে runbook section 3-এর raw call পদ্ধতি।
-- owner ভুল দিলে constructor-এ আর সংশোধন করা যায় না।
-
-### 2.3 `deploy/mainnet-config.json`-এর 6টি ঘর
-
-আজ 6টিই `FILL_IN`।
-
-| ঘর | কী দেবেন |
-| --- | --- |
-| `owner` | Safe-এর ঠিকানা |
-| `treasury` | fee পাওয়ার ঠিকানা (Safe-ও হতে পারে) |
-| `usdcFeed` | Chainlink USDC/USD। প্রার্থী: `0x84EA90AC252Dc437031461836DB5164219147905` |
-| `usdcEscrowCap` | যেমন `"50000"`; `"0"` মানে সীমা নেই |
-| `tokens[0].feed` | cirBTC-র জন্য BTC/USD। প্রার্থী: `0xa109B535C70C8Be9995be64Bb6751AcDB27e03De` |
-| `tokens[0].escrowCap` | যেমন `"1"`; `"0"` মানে সীমা নেই |
-
-প্রার্থী ঠিকানা 2026-12-23-এ Chainlink directory থেকে পড়া। বসানোর আগে নিজে মিলিয়ে নিন।
-
-**cirBTC সিদ্ধান্ত:** এর নিজের feed নেই, BTC/USD দিয়ে দাম ধরা হয়। cirBTC যদি BTC-র চেয়ে সস্তায় চলে, buy order যে পূরণ করে সে পার্থক্যটা রেখে দিতে পারে (report O6)।
-
-**সতর্কতা:** cirBTC মুছে অন্য কোনো token যোগ না করলে mainnet-এ **কোনো order বা DCA বানানো যাবে না** (market swap ও bridge চলবে)। EURC নিতে চাইলে: token `0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1`, feed `0x361b95c10b76Ca3f35C686d423e43A951755Bf23`, সাথে `maxStalenessSeconds` ও `escrowCap`।
-
-আগে থেকেই বসানো (মিলিয়ে নিন): flat fee `20000` (0.02 USDC), ন্যূনতম order 5 USDC, protocol fee 10 bps, bridge fee 0, delay 172800 সেকেন্ড।
-
-### 2.4 Deployer-এ 2 USDC
-
-আনুমানিক খরচ 0.24 USDC, সর্বোচ্চ 0.27 (25 gwei ধরে)। dry run চলার সময়ের হিসাব দেখায়।
-
-### 2.5 Fingerprint মিলানো (report section 7)
-
-| Contract | Fingerprint |
-| --- | --- |
-| `ArcForwarder` | `0x3a21088a6e8c6bbd07b354bbd23aa3fff5004ca5d76118924bb4ed95382268ed` |
-| `ArcTradeOrders` | `0x652f5117dfe1830b40adbdae9d3333516911c4d9fe187ab31d7f628d583e8615` |
-| `ArcBridgeReceiver` | `0xb4703ba1503f3617c6f63590d37117dc200897583f8774494314e3feedf62468` |
-
-আজকের build তিনটির সাথেই মিলেছে। config-এ কোনো `FILL_IN` বাকি থাকলে dry run fingerprint দেখানোর আগেই থামে। **একটিও না মিললে broadcast করবেন না।**
-
-### Dry run (কিছু পাঠায় না)
-
-```powershell
-cd F:\tactora.xyz\.claude\worktrees\mainnet-audit
-```
-```powershell
-cmd /c mklink /J node_modules F:\tactora.xyz\node_modules
-```
-```powershell
-& "$HOME\.foundry-v1.7.1\forge.exe" build
-```
-```powershell
-& "$HOME\.bun\bin\bun.exe" run scripts/mainnet/deploy.ts
-```
-
-কাজ শেষে অস্থায়ী link সরাতে:
-
-```powershell
-cmd /c rmdir node_modules
-```
-
-## 3. Broadcast ও তার পরের ক্রম
-
-Broadcast (ইচ্ছা করে comment করা, আপনার সিদ্ধান্তের পরে):
-
-```powershell
-# $env:MAINNET_DEPLOYER_PRIVATE_KEY = "<এখানে type করুন, কোনো file-এ রাখবেন না>"; $env:MAINNET_CONFIRM = "DEPLOY_TO_MAINNET"
-```
-```powershell
-# & "$HOME\.bun\bin\bun.exe" run scripts/mainnet/deploy.ts --broadcast
-```
-
-তারপর:
-
-1. ওই terminal বন্ধ করুন।
-2. `deploy/mainnet-config.json` ও `deploy/mainnet-deployment.json` অন্য নিরাপদ জায়গায় copy করুন। দুটোই git-ignored এবং শুধু এই worktree folder-এ থাকে। folder মুছে গেলে `apply-config.ts` ও `verify.ts` চলবে না।
-3. Safe থেকে script-এর ছাপানো owner call পাঠান: cirBTC থাকলে, treasury আলাদা হলে আর দুটি cap থাকলে মোট 11টি (6টি অপেক্ষায় যায়, 5টি সাথে সাথে)।
-4. Server env বসিয়ে service recreate করুন (ধাপ 4), তারপর preflight।
-5. প্রতিটি queue call execute হওয়ার 48 ঘণ্টা পরে `apply-config.ts` চালান, ছাপানো 6টি call Safe থেকে পাঠান। ready হওয়ার 14 দিনের মধ্যে না করলে আবার queue করতে হবে।
-6. `verify.ts` pass করাতে হবে।
-7. Explorer-এ source verify, ছোট order দিয়ে pause ও cancel-এর মহড়া, তারপর অল্প টাকার smoke test।
-8. সব ঠিক থাকলে ঘোষণা দিন এবং চাইলে `VITE_DEFAULT_NETWORK=arc` করুন।
-
-প্রথম 48 ঘণ্টা feed আর router চালু না থাকায় order বা DCA বানানো যাবে না। market swap ও bridge তখনও চলবে।
-
-```powershell
-& "$HOME\.bun\bin\bun.exe" run scripts/mainnet/apply-config.ts
-```
-```powershell
-& "$HOME\.bun\bin\bun.exe" run scripts/mainnet/verify.ts
-```
-
-## 4. Service, দায়িত্ব, env ও recreate
-
-**"Worker" নামে আলাদা কোনো service নেই।** `server/worker.ts` হলো সেই program যা keeper আর indexer container-গুলো চালায়; `ROLE=keeper` বা `ROLE=indexer` দিয়ে কাজ ঠিক হয়। মোট service 8টি: `web`, `api`, `keeper-testnet`, `keeper-mainnet`, `indexer-testnet`, `indexer-mainnet`, `postgres`, `redis`।
-
-| Service | কাজ | mainnet-এর জন্য দরকারি env |
-| --- | --- | --- |
-| `api` (`ROLE=api`) | quote gateway, admin, history, gasless ও bridge relayer, RPC proxy, chat, alert | contract-এর 5টি লাইন, `RELAYER_PRIVATE_KEY_ARC`, `ALLOWED_ORIGINS`, `PLATFORM_ADMIN_ADDRESSES`, `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, RPC; ঐচ্ছিক: `PLATFORM_FEE_*`, `ZEROEX_API_KEY`, `ALERT_WEBHOOK_URL` |
-| `keeper-mainnet` (`ROLE=keeper`, `KEEPER_NETWORK=arc`) | trigger হওয়া order ও DCA execute করে, `activateStop`, `pokeTrailing` | `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `KEEPER_PRIVATE_KEY_ARC`, `KEEPER_WS_URL_ARC`, `KEEPER_REQUIRE_PROFIT=false`, RPC |
-| `indexer-mainnet` (`ROLE=indexer`, `INDEXER_NETWORK=arc`) | contract event Postgres-এ লেখে, প্রতিবার শেষ 120 block আবার পড়ে | `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET` (শুরুর block), RPC |
-| `web` | app পরিবেশন; চালুর সময় `VITE_*` মান `/env.js`-এ লেখে | `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET`, `VITE_RPC_URL_ARC` (public URL, কখনো key সহ নয়), `VITE_DEFAULT_NETWORK` |
-| `keeper-testnet`, `indexer-testnet` | testnet-এর একই কাজ | নিজস্ব `_ARC_TESTNET` মান; mainnet বদলে এদের কিছু হয় না |
-| `postgres`, `redis` | data, leader lock, session, rate limit | `POSTGRES_PASSWORD`, `REDIS_PASSWORD` |
-
-- Keeper ও indexer 1টি করে চলে; 2টি দিলে একটি hot standby। কাজ করে কেবল Redis lock ধরা leader।
-- contract ঠিকানা বা key না থাকলে worker বসে থাকে, বারবার চেষ্টা করে এবং Admin-এর System tab-এ কারণ দেখায়।
-- forwarder আর bridge receiver-এর ঠিকানা `web`-এর লাগে না; browser সেগুলো `api` থেকে পায়।
-
-### চলমান server থাকলে সতর্কতা
-
-`gen-env.ts` নতুন `ADMIN_TOKEN`, `SECRETS_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD` বানায়। **পুরো file চলমান Coolify env-এর ওপর বসাবেন না**: Postgres পুরোনো password-ই রাখে, তাই সংযোগ ভেঙে যাবে, আর admin থেকে রাখা API key আর পড়া যাবে না।
-
-শুধু এগুলো যোগ করুন:
-
-- deploy-এর ছাপানো 5টি লাইন
-- `KEEPER_PRIVATE_KEY_ARC`, `RELAYER_PRIVATE_KEY_ARC`
-- `KEEPER_REQUIRE_PROFIT=false` (খালি থাকলে mainnet-এ `true` ধরা হয়; gas বাড়লে order আটকে থাকবে)
-- `ALLOWED_ORIGINS`, `PLATFORM_ADMIN_ADDRESSES` (আগে থেকে না থাকলে)
-
-নতুন wallet বানাতে আলাদা file-এ লিখুন, শুধু `_ARC` দিয়ে শেষ হওয়া দুটি key কপি করুন, তারপর file মুছুন:
-
-```powershell
-& "$HOME\.bun\bin\bun.exe" run scripts/coolify/gen-env.ts --mainnet --new-keeper-key --out deploy/coolify/production.new.env
-```
-
-একদম নতুন server হলে পুরো file ব্যবহার করুন, আর testnet order ঠিকানা v2 নয় সেটা দেখে নিন।
-
-### কোন পরিবর্তনে কোনটি recreate করবেন
-
-| বদলালেন | recreate করুন |
+| বদলালেন | recreate |
 | --- | --- |
 | contract-এর 5টি লাইন | `api`, `keeper-mainnet`, `indexer-mainnet`, `web` |
 | `KEEPER_PRIVATE_KEY_ARC`, `KEEPER_WS_URL_ARC` | `keeper-mainnet` |
 | `KEEPER_REQUIRE_PROFIT` | `keeper-mainnet`, `keeper-testnet` |
 | `RELAYER_PRIVATE_KEY_ARC`, `PLATFORM_ADMIN_ADDRESSES`, `ALLOWED_ORIGINS`, `PLATFORM_FEE_*` | `api` |
-| `VITE_DEFAULT_NETWORK` | `api`, `web` |
 | `RPC_PRIMARY_URL_Arc` | `api`, `keeper-mainnet`, `indexer-mainnet` |
-| `TACTORA_TAG` (নতুন কোড) | আগে `pull`, তারপর সব app service |
+| `VITE_DEFAULT_NETWORK` | `api`, `web` |
 
-Coolify-তে: variable save করে **Redeploy**। সাধারণ Compose হলে server-এ (আপনার PC-তে নয়):
+### Alchemy পরে যোগ করা
 
-```bash
-docker compose --env-file deploy/coolify/production.env up -d --no-deps api keeper-mainnet indexer-mainnet web
-```
+Pay As You Go app (Arc Mainnet) বানিয়ে `RPC_PRIMARY_URL_Arc=https://arc-mainnet.g.alchemy.com/v2/<KEY>` যোগ করুন (কখনো `VITE_` setting-এ নয়), `api`, `keeper-mainnet`, `indexer-mainnet` recreate করুন। contract redeploy বা image rebuild লাগে না। ফেরত যেতে variable মুছে একই তিনটি recreate করুন।
 
-`docker compose restart` পুরোনো মানই রেখে দেয়, তাই এটি ব্যবহার করবেন না।
+### যাচাই
 
-যাচাই:
+`https://tactora.xyz/api/health`-এ `networks.arc.contract` আপনার ঠিকানা, `networks.arc.keeper.running` ও `leader` true, `networks.arc.indexer.lagBlocks` 0-এর কাছে।
 
-- `bun run scripts/coolify/preflight.ts deploy/coolify/production.env` (server-এর পুরো env ওই file-এ থাকতে হবে)
-- `https://<domain>/api/health`: `"ok": true`; `networks.arc.contract` আপনার ঠিকানা; `networks.arc.keeper.running` ও `leader` true; `networks.arc.indexer.lagBlocks` 0-এর কাছে
-- Admin > System: Redis, database, keeper, indexer ঠিক; keeper-এর gas যথেষ্ট
+## 6. Deploy-এর পরে যা হাতে পাবেন
 
-### Alchemy Pay As You Go-তে যাওয়া (contract redeploy ছাড়া)
+- 3টি contract ঠিকানা, deploy tx ও block (terminal ও `deploy/mainnet-deployment.json`)
+- 5টি env লাইন
+- Safe-এর owner call-গুলো (নাম, `to`, `data`)
+- 48 ঘণ্টা পরে 6টি `applyConfig` call
+- `verify.ts`-এর output: "The deployment matches the configuration and this checkout."
 
-শর্ত: চলমান image-এ এই branch-এর কোড থাকতে হবে (ধাপ 2.0)।
-
-1. Alchemy-তে Arc Mainnet-এর জন্য Pay As You Go app বানান; URL: `https://arc-mainnet.g.alchemy.com/v2/<KEY>`। free tier মাত্র 10 block-এর log খোঁজে, তাই history-তে কাজে আসে না।
-2. Server env-এ যোগ করুন `RPC_PRIMARY_URL_Arc=<ওই URL>`। কখনো কোনো `VITE_` setting-এ নয়। `RPC_URL_Arc` ও `VITE_RPC_URL_ARC` যেমন আছে থাকবে (fallback)। ঐচ্ছিক: `KEEPER_WS_URL_ARC=wss://...`।
-3. `TACTORA_TAG` আগের মতোই রাখুন, যাতে redeploy অন্য কোড না টানে। তারপর তিনটি service recreate করুন:
-
-```bash
-docker compose --env-file deploy/coolify/production.env up -d --no-deps api keeper-mainnet indexer-mainnet
-```
-
-4. `preflight.ts` চালান (শুধু host দেখায়, key নয়), `/api/health` ও Admin > System দেখুন।
-5. ফেরত যেতে: variable মুছে একই তিনটি recreate করুন।
-
-কোনো contract redeploy বা image rebuild লাগে না।
-
-## 5. Deploy-এর পরে যা হাতে পাবেন
-
-| কী | কোথায় |
-| --- | --- |
-| 3টি contract ঠিকানা, deploy tx, block | terminal ও `deploy/mainnet-deployment.json` |
-| 5টি env লাইন: `VITE_ORDERS_ADDRESS_ARC_MAINNET`, `VITE_ORDERS_DEPLOY_TX_ARC_MAINNET`, `VITE_FORWARDER_ADDRESS_ARC_MAINNET`, `VITE_BRIDGE_RECEIVER_ADDRESS_ARC_MAINNET`, `VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET` | terminal |
-| Safe-এর জন্য owner call (নাম, `to`, `data`) | terminal ও `mainnet-deployment.json`-এর `ownerCalls` |
-| `chainId`, `deployedAt`, `deployer`, `owner`, `treasury`, `configDelaySeconds` | `mainnet-deployment.json` |
-| 48 ঘণ্টা পরে: 6টি `applyConfig` call ও contract-এর চলতি setting | `apply-config.ts`-এর output |
-| "The deployment matches the configuration and this checkout." | `verify.ts`-এর output |
-
-নিজে থেকে হয় **না**: explorer-এ source verification, server env file, keeper ও relayer wallet, audit report।
-
-```bash
-forge verify-contract --chain 5042 --show-standard-json-input <address> contracts/ArcTradeOrders.sol:ArcTradeOrders > orders.json
-```
-
-বাকি দুটি contract-এর জন্যও একই; তারপর explorer.arc.io-তে browser থেকে জমা দিন।
-
-## 6. পরিষ্কার অবস্থা (2026-12-24, সন্ধ্যা)
-
-- কোনো test server, anvil, forge বা bun process চলছে না; পরীক্ষার port-গুলোতে (3001, 5173, 8545 ইত্যাদি) কেউ শুনছে না।
-- `node_modules` link দুপুর 14:23-এ আবার বানানো হয়েছিল; সরানো হয়েছে। মূল folder-এর `node_modules` অক্ষত।
-- একটি headless Edge process (PID 21128, সকাল 11:36 থেকে) চলছে। এই repo-র script যে flag দিয়ে browser চালায় তার সাথে মেলে না, তাই এটি বন্ধ করা হয়নি।
-- `.scratch/` folder আছে (git-ignored): log, মহড়ার file, Slither install। এতে `PRIVATE_KEY=0x...` ধরনের কোনো লাইন পাওয়া যায়নি।
+নিজে থেকে হয় না: explorer-এ source verification, keeper ও relayer wallet, server env, audit report।
 
 ## 7. জানা ছোট সমস্যা
 

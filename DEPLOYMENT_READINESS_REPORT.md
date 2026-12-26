@@ -18,9 +18,9 @@ Before the broadcast:
 - [ ] 0. **This branch is on `main` and the images are built.** Servers run prebuilt images, and `.github/workflows/images.yml` builds them from `main` only. None of this branch is on GitHub yet, so a redeploy today would run the old code. Push, merge, wait for the Images workflow, then pin `TACTORA_TAG` to the merge commit.
 - [ ] 1. **External audit** of the three contracts at the exact commit; fixes re-tested; fingerprints compared again. None has been done.
 - [ ] 2. **Owner is a Safe on chain 5042** (2 of 3 or better), created at app.safe.global, and it has sent one harmless transaction. Safe's hosted app serves Arc (section 2).
-- [ ] 3. **`deploy/mainnet-config.json`** filled. The file now exists (git-ignored, a copy of the example, in the checkout of this branch at `.claude/worktrees/mainnet-audit`) with six values left to you: `owner`, `treasury`, `usdcFeed` (check it against Chainlink's directory), `usdcEscrowCap`, and cirBTC's `feed` and `escrowCap`, or delete the cirBTC entry and do not list it (O6). The dry run names each one left and stops.
+- [ ] 3. **`deploy/mainnet-config.json`** filled. The file now exists (git-ignored, a copy of the example, in the checkout of this branch at `.claude/worktrees/mainnet-audit`) with four values left to you: `owner`, `treasury`, `usdcEscrowCap` and cirBTC's `escrowCap`, or replace the cirBTC entry with another coin (O6). The USDC/USD and BTC/USD feeds are filled in (checked on chain and against Chainlink's directory on 2026-12-26). The dry run names each one left and stops.
 - [ ] 4. **Keeper fee 0.02 USDC and minimum order 5 USDC** confirmed in that file (`keeperFlatFeeUnits: 20000`, `minOrderUsdc: "5"`). They are now the defaults of the example file and of the config reader.
-- [ ] 5. **Dry run** with your config passes and its three fingerprints match section 7. Run on 2026-12-24 from this checkout with these defaults and a throwaway owner: they matched.
+- [ ] 5. **Dry run** with your config passes and its three fingerprints match section 7. Run on 2026-12-24 and again on 2026-12-26 from this checkout with these defaults and a throwaway owner: they matched (about 0.23 USDC of gas, at most 0.27).
 - [ ] 6. You have read the gas estimate, the bytecode diff and the test results, you run the broadcast yourself, and the **deployer holds 2 USDC**.
 
 After the broadcast, before users: section 11.
@@ -411,10 +411,13 @@ bun run scripts/mainnet/deploy.ts
 
 Broadcast, for your sign-off only. It is commented out on purpose:
 
+**Never type the key inside a command.** PowerShell saves every command line to its history file (checked on this machine, PSReadLine 2.0.0, which filters nothing). The first line below asks for the key instead. Run it in a plain PowerShell window, not in a terminal that another tool can read.
+
 ```powershell
-# $env:MAINNET_DEPLOYER_PRIVATE_KEY = "<type it here, never save it in a file>"
+# $env:MAINNET_DEPLOYER_PRIVATE_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Deployer key' -AsSecureString)).Password
 # $env:MAINNET_CONFIRM = "DEPLOY_TO_MAINNET"
 # bun run scripts/mainnet/deploy.ts --broadcast
+# Remove-Item Env:MAINNET_DEPLOYER_PRIVATE_KEY, Env:MAINNET_CONFIRM
 ```
 
 With a Safe as owner this needs no override. For a single-key owner the script also asks for `MAINNET_ALLOW_NON_SAFE_OWNER=yes`.
@@ -430,8 +433,10 @@ bun run scripts/mainnet/apply-config.ts
 ```
 
 ```powershell
-# $env:MAINNET_DEPLOYER_PRIVATE_KEY = "<owner key>"; $env:MAINNET_CONFIRM = "APPLY_ON_MAINNET"
+# $env:MAINNET_DEPLOYER_PRIVATE_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Owner key' -AsSecureString)).Password
+# $env:MAINNET_CONFIRM = "APPLY_ON_MAINNET"
 # bun run scripts/mainnet/apply-config.ts --broadcast
+# Remove-Item Env:MAINNET_DEPLOYER_PRIVATE_KEY, Env:MAINNET_CONFIRM
 ```
 
 Then check the chain against the config and this checkout (read-only; run `forge build` first so the fingerprints come from this code):
