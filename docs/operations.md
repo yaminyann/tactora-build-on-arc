@@ -126,7 +126,8 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `SECRETS_ENCRYPTION_KEY` | none | 16+ characters. Turns on saving API keys from the admin page, AES-256-GCM in `DATA_DIR/secrets.json`. Losing it means entering the keys again |
 | `DATA_DIR` | `./data` | Folder for `secrets.json`, `agent-llm.json`, `admin-settings.json`, `user-sessions.json`. Compose mounts `api-data` at `/app/data` |
 | `ALLOWED_ORIGINS` | empty | Browser origins allowed to call `/price`, `/quote`, `/wallet/event` and the sign-in routes, and the sites a sign-in message may name. Empty turns the origin gate off and limits the admin wallet sign-in to a local host ([admin-panel.md](admin-panel.md), The sign-in message). Set it on any public host |
-| `TRUSTED_PROXY_HOPS` | `0` (Compose: `2`) | Proxies in front of the API. `0` ignores `x-forwarded-for`. Coolify proxy plus nginx is 2; add 1 behind Cloudflare |
+| `TRUSTED_PROXY_HOPS` | `0` (Compose: `2`) | Proxies in front of the API. `0` ignores `x-forwarded-for`. Coolify proxy plus nginx is 2. Behind Cloudflare keep 2: a Cloudflare address at that position makes the server use `CF-Connecting-IP` |
+| `MARKET_TAPE` | on | `off` stops the api reading the chain for market data; the free APIs answer alone, a few calls a minute ([markets.md](markets.md)) |
 | `RATE_LIMIT_SCALE` | `1` | Multiplier for per-client rate limits ([backend-api.md](backend-api.md)) |
 | `HTTP_IDLE_TIMEOUT_S` | `90` | Idle connection timeout. Bun defaults to 10, which cuts off streamed model answers. nginx waits 75 s on `/api` |
 | `MAX_REQUEST_BODY_BYTES` | `4194304` | Largest request body (between 64 KB and 32 MB). A voice clip is the largest real one |

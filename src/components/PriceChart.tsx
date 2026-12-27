@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   CandlestickSeries,
   ColorType,
@@ -14,6 +14,7 @@ import {
 import { clsx } from 'clsx'
 import { TIMEFRAMES, priceDecimals, sma, type Candle, type Timeframe } from '@/trading/market'
 import { useSettings } from '@/trading/settings'
+import { compactAmount, compactUsd, fmtPct, priceFmt } from '@/trading/format'
 import { Notice, Skeleton } from './ui'
 
 function cssRgb(name: string, alpha = 1): string {
@@ -32,6 +33,8 @@ interface Props {
   liveLabel?: string
   /** Last price, used to pick how many decimals the price axis shows. */
   lastPrice?: number | null
+  /** The candle volumes are dollars (a DEX pool), not units of the coin (Coinbase). */
+  volumeInUsd?: boolean
 }
 
 /** Timeframe pills and the two chart toggles. They sit in the header of the chart card. */
@@ -72,7 +75,36 @@ export function ChartToolbar({ timeframe, onTimeframe }: { timeframe: Timeframe;
   )
 }
 
-export function PriceChart({ candles, loading, error, timeframe, sourceLabel, live, liveLabel = 'Live', lastPrice = null }: Props) {
+/** Open, high, low, close and volume of the candle under the pointer, or of the newest one. */
+function CandleLegend({ candle, volumeInUsd }: { candle: Candle; volumeInUsd: boolean }) {
+  const moved = candle.open > 0 ? candle.close / candle.open - 1 : 0
+  // Too small to show at two decimals: 0.00%, not -0.00%.
+  const change = Math.abs(moved) < 0.00005 ? 0 : moved
+  const tone = change >= 0 ? 'text-up' : 'text-down'
+  const figures: [string, number][] = [
+    ['O', candle.open],
+    ['H', candle.high],
+    ['L', candle.low],
+    ['C', candle.close],
+  ]
+  return (
+    <div className="num pointer-events-none absolute left-2 right-16 top-1 z-10 flex flex-wrap items-center gap-x-2.5 text-[11px] leading-5 text-mute">
+      {figures.map(([label, value]) => (
+        <span key={label}>
+          {label} <span className={tone}>{priceFmt(value)}</span>
+        </span>
+      ))}
+      <span className={tone}>{fmtPct(change)}</span>
+      {candle.volume > 0 && (
+        <span>
+          Vol <span className="text-ink">{volumeInUsd ? compactUsd(candle.volume) : compactAmount(candle.volume)}</span>
+        </span>
+      )}
+    </div>
+  )
+}
+
+export function PriceChart({ candles, loading, error, timeframe, sourceLabel, live, liveLabel = 'Live', lastPrice = null, volumeInUsd = false }: Props) {
   const { theme, accent, chartVolume: showVol, chartMa: showSma, chartType } = useSettings()
   const host = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -81,6 +113,9 @@ export function PriceChart({ candles, loading, error, timeframe, sourceLabel, li
   const smaRef = useRef<ISeriesApi<'Line'> | null>(null)
   const closeRef = useRef<ISeriesApi<'Line'> | null>(null)
   const fitted = useRef('')
+  // The time of the candle under the pointer, or null to show the newest one.
+  const [hovered, setHovered] = useState<number | null>(null)
+  const shown = (hovered === null ? undefined : candles.find((c) => c.time === hovered)) ?? candles[candles.length - 1]
 
   useEffect(() => {
     if (!host.current) return
@@ -108,6 +143,7 @@ export function PriceChart({ candles, loading, error, timeframe, sourceLabel, li
     chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
     closeRef.current = chart.addSeries(LineSeries, { color: cssRgb('fg'), lineWidth: 2, priceLineVisible: true, lastValueVisible: true, visible: false })
     smaRef.current = chart.addSeries(LineSeries, { color: cssRgb('fg', 0.55), lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
+    chart.subscribeCrosshairMove((param) => setHovered(typeof param.time === 'number' ? param.time : null))
     return () => {
       chart.remove()
       chartRef.current = null
@@ -161,6 +197,7 @@ export function PriceChart({ candles, loading, error, timeframe, sourceLabel, li
     <div className="flex flex-col">
       <div className="relative -mx-1 mt-2 h-[300px] sm:h-[380px] lg:h-[420px]">
         <div ref={host} className="absolute inset-0" />
+        {shown && <CandleLegend candle={shown} volumeInUsd={volumeInUsd} />}
         {loading && candles.length === 0 && <Skeleton className="absolute inset-2 rounded-2xl" />}
         {error && (
           <div className="absolute inset-x-3 top-3">

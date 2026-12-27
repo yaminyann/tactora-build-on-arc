@@ -17,12 +17,32 @@ estimated. A figure that is not available is shown as a dash.
 
 | Figure | Source |
 | --- | --- |
-| Price, 24h change, 24h volume, liquidity | DexScreener pools on Arc, through the backend |
-| Sparkline, 24h high and low | GeckoTerminal hourly candles of the last 24 hours (`src/lib/dayStats.ts`, also used by the Trade header) |
+| Which pools exist, liquidity | DexScreener pools on Arc, through the backend |
+| Price, 24h change, 24h volume, trade counts | The chain itself (every swap, `server/market/tape.ts`), else DexScreener |
+| Sparkline, 24h high and low | The chain once it holds the whole day, else GeckoTerminal hourly candles (`src/lib/dayStats.ts`, also used by the Trade header) |
 | Volume trend | GeckoTerminal hourly volume of the top five pools |
 
 Backend routes (no key, cached): `GET /market/board?chainId=`, `GET /market/sparks?chainId=`, `GET /market/spark?chainId=&token=`,
 `GET /market/trend?chainId=` (`server/market/board.ts`, `sparks.ts`, `server/index.ts`). Markets need at least $1,000 of liquidity.
+
+## The chain tape
+
+The free APIs answer only a few calls a minute, so many visitors at once were left waiting. The api process reads the chain
+itself, once whatever the number of visitors: the `Swap` events of Uniswap v3 style pools (Uniswap v3, Aero Slipstream), Uniswap v4
+(from its PoolManager) and v2 style pairs (with their `Sync`, for the price after the trade). It reads backwards from the newest
+block (the last day is in within seconds, the week in about three minutes over the public RPCs), then new blocks every 3 seconds, and
+keeps one minute bars for 4 days, hourly bars for 7 days and the newest 60 trades per pool, in memory (about 150 MB for the process).
+Arc is final at once, so there are no reorgs to undo.
+
+- Prices are pool mid prices in USD: the raw ratio is turned by the token order and decimals that agree with the price DexScreener
+  lists, and a pool quoted in another token uses that token's own USDC pool. On 1% fee pools this differs from GeckoTerminal by about
+  the fee (they chart what a trade paid).
+- Candles 1m to 1h come from the chain alone when it reaches far enough back; longer ones are GeckoTerminal history with the chain's
+  recent candles over it (`source` in the answer says which).
+- A pool with no swap in the window, or of another kind, has nothing here and the APIs answer as before. `MARKET_TAPE=off` turns the
+  tape off. It uses `RPC_URL_Arc` (or the public list) and spreads its reads over the endpoints.
+- Every `/market/*` answer is worked out once every few seconds and served from memory (stale while it refreshes), and nginx keeps a
+  copy too (`deploy/market-proxy.conf`), so the cost does not grow with the number of visitors.
 
 ## Day lines, highs and lows
 
@@ -37,7 +57,7 @@ reading never uses the CoinGecko key: that is for charts people open.
 
 ## Sources, fallbacks and limits
 
-Two free public APIs, no key, with the second one standing in for the first:
+Behind the tape, two free public APIs, no key, with the second one standing in for the first:
 
 | Need | First source | Fallback |
 | --- | --- | --- |
@@ -52,9 +72,11 @@ are held under `GECKO_CALLS_PER_MIN` (5, about what the service allows without a
 (budget or a 429 part way) returns what it read, says so (`coverage: top`) and asks again after 60 s instead of 5 minutes, and a failed call
 serves the last good answer. If both sources fail the endpoint answers 502 and the page says "unavailable": no number is ever filled in.
 
-To grow past one process: put Redis-backed caching in front of `/market/*` (the response cache and `TtlCache` already support it), run
-more than one api replica (they share the cache), or use a paid GeckoTerminal/CoinGecko key for a higher limit. The listed-token list
-is the other limit: markets of tokens outside the KyberSwap registry count toward the chain volume but have no row (they cannot be traded here).
+To grow past one process: run more than one api replica (each reads the chain itself, and nginx shares one cached answer between
+visitors), set a paid RPC as `RPC_PRIMARY_URL_Arc`, or use a paid GeckoTerminal/CoinGecko key for longer chart history. Load test:
+`bun scripts/load-test-markets.ts --url http://localhost:3001 --users 1000 --metrics http://localhost:3001/metrics` (the API needs
+`TRUSTED_PROXY_HOPS=2`, as behind Coolify). The listed-token list is the other limit: markets of tokens outside the KyberSwap registry
+count toward the chain volume but have no row (they cannot be traded here).
 
 ## Spot volume (route only)
 

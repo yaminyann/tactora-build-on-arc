@@ -24,6 +24,58 @@ export function resolveClientIp(forwardedFor: string | null, socketIp: string | 
   return socketIp || 'local'
 }
 
+/** Cloudflare's published ranges (cloudflare.com/ips-v4 and /ips-v6, read 2026-12-28). */
+const CLOUDFLARE_RANGES = [
+  '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20',
+  '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13', '104.24.0.0/14', '172.64.0.0/13',
+  '131.0.72.0/22', '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32',
+]
+
+/** An IP address as a number (an IPv4-mapped IPv6 address counts as IPv4), or null for anything else. */
+function parseIp(ip: string): { bits: 32 | 128; value: bigint } | null {
+  const s = ip.trim().toLowerCase().split('%')[0]
+  const v4 = /^(?:::ffff:)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s)
+  if (v4) {
+    const parts = v4.slice(1).map(Number)
+    if (parts.some((p) => p > 255)) return null
+    return { bits: 32, value: parts.reduce((a, p) => (a << 8n) | BigInt(p), 0n) }
+  }
+  if (!s.includes(':')) return null
+  const halves = s.split('::')
+  if (halves.length > 2) return null
+  const head = halves[0] ? halves[0].split(':') : []
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : []
+  const groups = halves.length === 2 ? [...head, ...Array<string>(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head
+  if (groups.length !== 8 || !groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null
+  return { bits: 128, value: groups.reduce((a, g) => (a << 16n) | BigInt(`0x${g}`), 0n) }
+}
+
+const CLOUDFLARE = CLOUDFLARE_RANGES.map((range) => {
+  const [address, prefix] = range.split('/')
+  const ip = parseIp(address)!
+  return { bits: ip.bits, shift: BigInt(ip.bits - Number(prefix)), value: ip.value }
+})
+
+export function isCloudflareAddress(address: string): boolean {
+  const ip = parseIp(address)
+  return ip !== null && CLOUDFLARE.some((r) => r.bits === ip.bits && ip.value >> r.shift === r.value >> r.shift)
+}
+
+/**
+ * The visitor's address for rate limits. Behind Cloudflare the address our own proxy recorded is Cloudflare's, shared by
+ * thousands of visitors, so their limits would be one. Only then (the recorded address is Cloudflare's, so the request
+ * really came through it) is the visitor Cloudflare names in CF-Connecting-IP used; a caller that reaches the server
+ * directly cannot forge it.
+ */
+export function clientAddress(headers: Headers, socketIp: string | undefined, trustedHops: number): string {
+  const seen = resolveClientIp(headers.get('x-forwarded-for'), socketIp, trustedHops)
+  if (isCloudflareAddress(seen)) {
+    const visitor = headers.get('cf-connecting-ip')?.trim()
+    if (visitor && parseIp(visitor)) return visitor
+  }
+  return seen
+}
+
 /**
  * The part of a client address that one network operator controls, for a limit that must not be dodged by changing address:
  * an IPv4 address as it is (an IPv4-mapped IPv6 address becomes its IPv4 form), an IPv6 address as its /64, because one subscriber

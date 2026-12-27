@@ -47,6 +47,8 @@ export interface BoardResponse {
     liquidityUsd: number
     dex: string
     url: string | null
+    /** Price and 24h figures were read from the chain itself. */
+    live?: boolean
   }[]
   totalVolume24hUsd: number
   totalLiquidityUsd: number

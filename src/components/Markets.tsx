@@ -225,6 +225,9 @@ export function MarketsPage() {
   }
   const onTrade = (row: MarketRow) => goTrade(row.address)
 
+  // What the hero badge names: the chain when the rows were read from it, else the service behind the pool list.
+  const onchain = board.data?.markets.some((m) => m.live) ?? false
+  const badge = onchain ? { name: 'Read from the chain', at: board.dataUpdatedAt } : activity.data ? { name: SOURCE_NAMES[activity.data.source], at: activity.data.at } : null
   const volumeRows = trending(rows, leaders === 'volume' ? 'volume' : 'new', 5)
   const moversRows = movers(rows, side)
   const liquidRows = sortRows(rows.filter((r) => r.liquidityUsd !== null), { key: 'liquidity', dir: 'desc' }).slice(0, 5)
@@ -239,7 +242,7 @@ export function MarketsPage() {
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-xs font-medium backdrop-blur-md">
               <span className="h-1.5 w-1.5 rounded-full bg-[rgb(var(--candle-up))] motion-safe:animate-pulse" aria-hidden="true" />
               Live on Arc
-              <span className="font-normal text-white/70">{activity.data ? `${SOURCE_NAMES[activity.data.source]} · ${new Date(activity.data.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : 'pool data'}</span>
+              <span className="font-normal text-white/70">{badge ? `${badge.name} · ${new Date(badge.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : 'pool data'}</span>
             </span>
             <h1 id="markets-title" className="mt-3 text-3xl text-white sm:text-4xl">Markets</h1>
             <p className="mt-2 text-sm leading-relaxed text-white/75">

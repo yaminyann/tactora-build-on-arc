@@ -32,6 +32,9 @@ export interface DexPool {
   token: string
   symbol: string
   quoteSymbol: string
+  /** The pool's other token (lower case) and its USD price, when the source says it. */
+  quoteToken: string
+  quoteUsd: number | null
   /** USD price of `token`. */
   priceUsd: number
   change24hPct: number | null
@@ -108,10 +111,15 @@ export function pickBestPool(chain: string, token: string, pairs: RawPair[]): De
     let priceUsd: number
     let symbol: string
     let quoteSymbol: string
+    let quoteToken: string
+    let quoteUsd: number
     if (base === t) {
       priceUsd = Number(p.priceUsd)
       symbol = p.baseToken?.symbol ?? ''
       quoteSymbol = p.quoteToken?.symbol ?? ''
+      quoteToken = quote ?? ''
+      const native = Number(p.priceNative)
+      quoteUsd = native > 0 ? priceUsd / native : NaN
     } else if (quote === t) {
       // The token is the quote side: its price is the base's USD price divided by the base's price in this token.
       const usd = Number(p.priceUsd)
@@ -119,6 +127,8 @@ export function pickBestPool(chain: string, token: string, pairs: RawPair[]): De
       priceUsd = native > 0 ? usd / native : NaN
       symbol = p.quoteToken?.symbol ?? ''
       quoteSymbol = p.baseToken?.symbol ?? ''
+      quoteToken = base ?? ''
+      quoteUsd = usd
     } else continue
     if (!Number.isFinite(priceUsd) || priceUsd <= 0) continue
     if (best && best.liquidityUsd >= liquidity) continue
@@ -129,6 +139,8 @@ export function pickBestPool(chain: string, token: string, pairs: RawPair[]): De
       token: t,
       symbol: symbol.slice(0, 16),
       quoteSymbol: quoteSymbol.slice(0, 16),
+      quoteToken,
+      quoteUsd: Number.isFinite(quoteUsd) && quoteUsd > 0 ? quoteUsd : null,
       priceUsd,
       change24hPct: typeof p.priceChange?.h24 === 'number' ? p.priceChange.h24 : null,
       volume24hUsd: Number(p.volume?.h24 ?? 0) || 0,

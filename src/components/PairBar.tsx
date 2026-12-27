@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ExternalLink, Search } from 'lucide-react'
 import { clsx } from 'clsx'
 import { TokenBase } from './TokenIcon'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
-import type { MarketState } from '@/trading/market'
+import type { MarketState, TokenView } from '@/trading/market'
+import { changeText, priceText, useMainnetBoard } from '@/trading/markets'
 import { useNowSeconds, type OracleState } from '@/trading/hooks'
 import { formatPrice18 } from '@/trading/math'
-import { dexName, fmtNum, fmtPct, priceFmt } from '@/trading/format'
+import { compactAmount, compactUsd, dexName, fmtAgo, fmtNum, fmtPct, priceFmt } from '@/trading/format'
 import { Skeleton } from './ui'
 
 /** Whether a token can be used for orders and DCA: the order contract needs a price feed for it. */
@@ -17,7 +18,12 @@ export function TokenSelector({ network, bases, value, onChange, feeds }: { netw
   const [query, setQuery] = useState('')
   const searchable = bases.length > 8
   const needle = query.trim().toLowerCase()
-  const shown = needle ? bases.filter((t) => t.symbol.toLowerCase().includes(needle) || t.name.toLowerCase().includes(needle) || t.address.toLowerCase() === needle) : bases
+  // Prices and the order of the list come from the same market board as the Markets page and the tape.
+  const board = useMainnetBoard()
+  const quoted = useMemo(() => new Map((board.data?.markets ?? []).map((m) => [m.token.toLowerCase(), m])), [board.data])
+  // Busiest first; tokens with no market keep the registry's order, after them.
+  const ordered = useMemo(() => [...bases].sort((a, b) => (quoted.get(b.address.toLowerCase())?.volume24hUsd ?? -1) - (quoted.get(a.address.toLowerCase())?.volume24hUsd ?? -1)), [bases, quoted])
+  const shown = needle ? ordered.filter((t) => t.symbol.toLowerCase().includes(needle) || t.name.toLowerCase().includes(needle) || t.address.toLowerCase() === needle) : ordered
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
@@ -63,30 +69,44 @@ export function TokenSelector({ network, bases, value, onChange, feeds }: { netw
           )}
           <ul role="listbox" className="thin-scroll max-h-80 overflow-y-auto">
             {shown.length === 0 && <li className="px-3 py-4 text-center text-xs text-mute">No token matches "{query}".</li>}
-            {shown.map((t) => (
-              <li key={t.address}>
-                <button
-                  role="option"
-                  aria-selected={value?.address === t.address}
-                  onClick={() => {
-                    onChange(t)
-                    setOpen(false)
-                    setQuery('')
-                  }}
-                  className={clsx('flex min-h-[46px] w-full items-center gap-2.5 rounded-2xl px-2.5 text-left text-sm hover:bg-raised', value?.address === t.address && 'bg-raised')}
-                >
-                  <TokenBase token={t} />
-                  <span className="font-semibold">{t.symbol}</span>
-                  <span className="min-w-0 truncate text-xs text-mute">{t.name}</span>
-                  <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                    {supportsOrders(t) && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-ink">Orders</span>}
-                    <span className="num text-[10px] text-mute" title={t.address}>
-                        {t.address.slice(0, 6)}…{t.address.slice(-4)}
+            {shown.map((t) => {
+              const q = quoted.get(t.address.toLowerCase())
+              const pct = q?.change24hPct ?? null
+              return (
+                <li key={t.address}>
+                  <button
+                    role="option"
+                    aria-selected={value?.address === t.address}
+                    onClick={() => {
+                      onChange(t)
+                      setOpen(false)
+                      setQuery('')
+                    }}
+                    className={clsx('flex min-h-[50px] w-full items-center gap-2.5 rounded-2xl px-2.5 text-left text-sm hover:bg-raised', value?.address === t.address && 'bg-raised')}
+                  >
+                    <TokenBase token={t} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate font-semibold">{t.symbol}</span>
+                        {supportsOrders(t) && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-ink">Orders</span>}
                       </span>
-                  </span>
-                </button>
-              </li>
-            ))}
+                      <span className="flex gap-1.5 text-xs text-mute">
+                        <span className="min-w-0 truncate">{t.name}</span>
+                        <span className="num shrink-0 text-[10px] leading-4" title={t.address}>
+                          {t.address.slice(0, 6)}…{t.address.slice(-4)}
+                        </span>
+                      </span>
+                    </span>
+                    {q && (
+                      <span className="shrink-0 text-right">
+                        <span className="num block text-[13px] font-medium">{priceText(q.priceUsd)}</span>
+                        <span className={clsx('num block text-[11px]', pct === null ? 'text-mute' : pct >= 0 ? 'text-up' : 'text-down')}>{changeText(pct)}</span>
+                      </span>
+                    )}
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         </div>
       )}
@@ -103,12 +123,6 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/** Compact USD amount: 9,697,663 becomes 9.70M. */
-function compactUsd(n: number): string {
-  if (!(n > 0)) return '-'
-  return '$' + new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(n)
-}
-
 /**
  * The top of the chart card: the token picker, the big price with its change, the chart controls on the right, and
  * the few numbers that matter underneath. It carries no frame of its own; the card around it does.
@@ -117,6 +131,7 @@ export function MarketHeader({
   selector,
   actions,
   market,
+  view,
   oracle,
   oracleLoading,
   indicative,
@@ -124,6 +139,8 @@ export function MarketHeader({
   selector: ReactNode
   actions?: ReactNode
   market: MarketState
+  /** The token's Arc pool as the server reads it: trade counts, and for a reference-priced coin also its Arc pool. */
+  view?: TokenView
   oracle: OracleState | undefined
   oracleLoading: boolean
   indicative?: { price18: bigint | null; loading: boolean }
@@ -135,6 +152,7 @@ export function MarketHeader({
   const hasMarket = market.kind !== null && !market.noPool && !market.error
   const priceLabel = market.kind === 'dex' ? 'Pool price (USD)' : market.kind === 'cex' ? 'Reference price' : 'Swap price (10 USDC)'
   const showOracle = oracle?.status === 'ok' || oracleLoading
+  const arc = view?.stats
 
   return (
     <div>
@@ -165,24 +183,23 @@ export function MarketHeader({
       </div>
 
       {hasMarket && s ? (
-        <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+        <div className="mt-3 grid grid-cols-3 gap-x-3 gap-y-3 sm:grid-cols-6">
           <Stat label="24h high">{s.high === null ? '-' : priceFmt(s.high)}</Stat>
           <Stat label="24h low">{s.low === null ? '-' : priceFmt(s.low)}</Stat>
-          <Stat label={market.kind === 'dex' ? '24h volume (USD)' : '24h volume'}>{market.kind === 'dex' ? compactUsd(s.volume) : fmtNum(s.volume, 0)}</Stat>
+          <Stat label="24h volume">{market.kind === 'dex' ? compactUsd(s.volume) : fmtNum(s.volume, 0)}</Stat>
           {market.kind === 'dex' && market.pool ? (
-            <Stat label="Pool liquidity">{compactUsd(market.pool.liquidityUsd)}</Stat>
+            <>
+              <Stat label="Liquidity">{compactUsd(market.pool.liquidityUsd)}</Stat>
+              <Stat label="24h trades">{arc?.trades != null ? compactAmount(arc.trades) : '-'}</Stat>
+              <Stat label="FDV">{compactUsd(arc?.fdvUsd)}</Stat>
+            </>
           ) : (
-            <Stat label="Onchain oracle">
-              {oracleLoading ? (
-                <Skeleton className="h-4 w-20" />
-              ) : oracle?.status === 'ok' ? (
-                <>
-                  {formatPrice18(oracle.price18)} <span className="text-xs font-normal text-mute">{age !== null ? (age < 90 ? `${age}s` : `${Math.round(age / 60)}m`) : ''}</span>
-                </>
-              ) : (
-                <span className="font-normal text-mute">{oracle?.status === 'no-feed' ? 'No feed' : oracle?.status === 'no-contract' ? 'Not configured' : '-'}</span>
-              )}
-            </Stat>
+            // The figures above are the Coinbase reference; these three are the token's own pool on Arc.
+            <>
+              <Stat label="Arc pool price">{view?.market ? priceFmt(view.market.priceUsd) : '-'}</Stat>
+              <Stat label="Arc liquidity">{compactUsd(view?.market?.liquidityUsd)}</Stat>
+              <Stat label="Arc 24h trades">{arc?.trades != null ? compactAmount(arc.trades) : '-'}</Stat>
+            </>
           )}
         </div>
       ) : (
@@ -197,9 +214,10 @@ export function MarketHeader({
         </p>
       )}
 
-      {showOracle && market.kind === 'dex' && (
+      {showOracle && (
         <p className="mt-2 text-xs text-mute">
-          Onchain oracle: <span className="num font-semibold text-ink">{oracle?.status === 'ok' ? formatPrice18(oracle.price18) : oracleLoading ? '...' : '-'}</span> (the price orders use)
+          Onchain oracle: <span className="num font-semibold text-ink">{oracle?.status === 'ok' ? formatPrice18(oracle.price18) : oracleLoading ? '...' : '-'}</span> (the price orders use
+          {age !== null ? `, updated ${fmtAgo(age)} ago` : ''})
         </p>
       )}
     </div>

@@ -3,7 +3,8 @@
  *  - GET /health   provider status. Public view is redacted; operators (see ADMIN_TOKEN) get full detail
  *  - GET /metrics  counters for operators only
  *  - GET /tokens   tradable token list for a chain (KyberSwap registry, filtered and cached)
- *  - GET /market/token, /market/candles   price, pool and chart data for any listed token (DexScreener and GeckoTerminal, free, cached)
+ *  - GET /market/token, /market/candles, /market/trades   price, pool, chart and trades for any listed token: the chain first (tape.ts),
+ *    then DexScreener and GeckoTerminal, all free and cached so any number of visitors costs the same (MARKET_TAPE=off: APIs only)
  *  - GET /price    indicative 0x price (no transaction data), cached briefly and coalesced
  *  - GET /quote    firm 0x quote including the transaction to sign (never cached)
  *  - POST /agent-chat  optional language-model help for the Agent chat (off until an admin chooses a provider)
@@ -38,8 +39,8 @@ import { renderPrometheus } from './prometheus'
 import { alerter } from './alerts'
 import { keeperStatus, startKeeper, type KeeperHandle } from './keeper'
 import { listProviders } from './automation/providers'
-import { metrics, RateLimiter, TtlCache } from './scale'
-import { isOperator, originAllowed, parseList, redactSecrets, resolveClientIp } from './security'
+import { metrics, RateLimiter, SwrCache, TtlCache } from './scale'
+import { clientAddress, isOperator, originAllowed, parseList, redactSecrets } from './security'
 import { Relayer, bridgeReceiverFor } from './relay'
 import { BridgeWatcher } from './bridge-watch'
 import { checkBurn } from './bridge-source'
@@ -48,7 +49,8 @@ import { CCTP_ROUTES, IRIS_HOST, parseIris, ARC_DOMAIN, type CctpEnv } from '../
 import { AdminSessions, bearerToken, parseAdminAddresses } from './admin-auth'
 import { SecretStore, isSecretName, validSecretValue } from './secrets'
 import { computeUserStats, pageUserList } from './platform-stats'
-import { erc20Abi, type Address, type Hex } from 'viem'
+import { createPublicClient, custom, erc20Abi, type Address, type Hex } from 'viem'
+import { arc } from 'viem/chains'
 import { getChain, getUsdc } from '../src/onchain-facts'
 import { publicClientFor } from './rpc'
 import { indexedChainIds, indexerDb, indexerProblem, indexerStatus, initIndexerReadonly, startIndexer, type IndexerHandle } from './indexer/runtime'
@@ -70,8 +72,10 @@ import { isEntryPoint, recordSwap } from './indexer/swaps'
 import { swapTargetsFor } from './gateway/targets'
 import { createTokenList } from './gateway/tokens'
 import { ChartBusyError, DexData, TIMEFRAME_IDS, type Timeframe } from './market/dex'
-import { activityFor, buildBoard, trendFor } from './market/board'
+import { activityFor, buildBoard, trendFor, type BoardMarket } from './market/board'
 import { redisSparkShared, SparkStore } from './market/sparks'
+import { chainReads, LiveMarkets } from './market/live'
+import { PUBLIC_ARC_RPCS, SwapTape } from './market/tape'
 import { parsePlatformFee } from './gateway/fee'
 import { budgetMessage, budgetShares, cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
 import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './agent-voice'
@@ -120,6 +124,8 @@ const limitSpec = {
   // Reading and saving the agent conversation: a few calls per message sent.
   userChat: Math.round(300 * scale),
   login: Math.max(5, Math.round(15 * scale)),
+  // Public market data, answered from memory: many visitors can share one address (mobile networks, offices).
+  market: Math.max(60, Math.round(600 * scale)),
   // Gasless submissions: a few per minute is a trader using the app, more is a script. A per-wallet hourly limit sits inside the relayer.
   relay: Math.max(4, Math.round(12 * scale)),
   // The app tells the backend which kind of wallet connected (a few per visit).
@@ -252,8 +258,29 @@ const dexData = new DexData({
 })
 // The day line, high and low of every listed market, read in the background and kept across restarts (server/market/sparks.ts).
 const sparks = new SparkStore(dexData, { file: `${process.env.DATA_DIR ?? './data'}/market-sparks.json`, shared: redisSparkShared() })
-/** Starts the background reading; only the first call does anything. */
-const warmSparks = (chainId: number) => sparks.start(chainId, async () => (await buildBoard(dexData, chainId, await tokenList.get(chainId))).markets)
+// The chain first: every swap is read once per process (server/market/tape.ts), so visitors cost nothing upstream.
+// Rotating: reading a week of swaps through one public endpoint gets it rate limited.
+const marketRpc = makePool(resolveRpcUrls('Arc', PUBLIC_ARC_RPCS), 'market:Arc', { rotate: true })
+const tape = process.env.MARKET_TAPE === 'off' ? null : new SwapTape({ request: marketRpc.request })
+const tokenReads = createPublicClient({ chain: arc, transport: custom({ request: marketRpc.request as never }, { retryCount: 0 }), batch: { multicall: true } })
+const live = new LiveMarkets(dexData, tape, chainReads(tokenReads))
+// What visitors ask is worked out once every few seconds and served from memory, however many ask (nginx caches it too).
+const marketCache = new SwrCache()
+const boardOf = (chainId: number) => marketCache.get(`board:${chainId}`, { freshMs: 5_000, staleMs: 300_000 }, async () => buildBoard(live, chainId, await tokenList.get(chainId)))
+/** The day lines of the listed markets: from the chain where the tape reaches back a day, else from the store above. */
+async function dayLines(chainId: number, markets: BoardMarket[]) {
+  const own = await Promise.all(markets.map(async (m) => ({ market: m, line: await live.dayLine(chainId, m.token) })))
+  const out = await sparks.many(chainId, own.filter((x) => !x.line).map((x) => x.market))
+  for (const { market, line } of own) if (line) out.sparks[market.token.toLowerCase()] = line
+  return out
+}
+/** Starts the background reading; only the first call does anything. It only reads what the chain cannot say. */
+const warmSparks = (chainId: number) =>
+  sparks.start(chainId, async () => {
+    const markets = (await boardOf(chainId)).markets
+    const lines = await Promise.all(markets.map((m) => live.dayLine(chainId, m.token)))
+    return markets.filter((_, i) => !lines[i])
+  })
 const platform = parsePlatformFee()
 if (platform.problem) console.warn(`[api] ${platform.problem}`)
 if (platform.fee) console.log(`[api] platform fee ${platform.fee.bps} bps to ${platform.fee.recipient} on browser market swaps`)
@@ -269,6 +296,12 @@ function json(body: unknown, status = 200, extra: Record<string, string> = {}): 
     status,
     headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...extra },
   })
+}
+
+/** A public market answer: one load per key however many ask, kept `freshS` seconds and then refreshed behind the next request. */
+async function cachedJson(key: string, freshS: number, staleS: number, load: () => Promise<unknown>): Promise<Response> {
+  const body = await marketCache.get(key, { freshMs: freshS * 1000, staleMs: staleS * 1000 }, load)
+  return json(body, 200, { 'cache-control': `public, max-age=${freshS}` })
 }
 
 // ---------- keeper and indexer: in this process (ROLE=all) or in their own containers (ROLE=api) ----------
@@ -570,8 +603,9 @@ const server = Bun.serve({
     }
 
     const socketIp = srv.requestIP(req)?.address
-    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isTranscribe ? 'voice' : isRpc ? 'rpc' : isRelaySubmit ? 'relay' : isWalletEvent ? 'walletEvent' : isUserAuth ? 'login' : isChatStore || isStrategyStore ? 'userChat' : url.pathname.startsWith('/admin/auth/') ? 'login' : 'other'
-    const key = resolveClientIp(req.headers.get('x-forwarded-for'), socketIp, trustedHops)
+    const isMarketRead = url.pathname.startsWith('/market/') || url.pathname === '/tokens'
+    const bucket = url.pathname === '/price' ? 'price' : url.pathname === '/quote' ? 'quote' : isSwapReport ? 'swaps' : isChat ? 'chat' : isTranscribe ? 'voice' : isRpc ? 'rpc' : isRelaySubmit ? 'relay' : isWalletEvent ? 'walletEvent' : isUserAuth ? 'login' : isChatStore || isStrategyStore ? 'userChat' : url.pathname.startsWith('/admin/auth/') ? 'login' : isMarketRead ? 'market' : 'other'
+    const key = clientAddress(req.headers, socketIp, trustedHops)
     const verdict = await allowRequest(bucket, key)
     if (!verdict.allowed) {
       metrics.http.rateLimited += 1
@@ -652,6 +686,9 @@ const server = Bun.serve({
         gateway: gateway.status(),
         // Per endpoint: requests sent and times it refused (rate limit, 5xx, timeout). A rising number means add endpoints.
         rpc: rpcPoolStats(),
+        marketTape: tape?.status() ?? null,
+        // Calls to the free market APIs since the start: flat while visitors grow means the caches are doing their work.
+        marketSources: dexData.health().sources.map((s) => ({ id: s.id, calls: s.calls, failures: s.failures, rateLimited: s.rateLimited })),
       })
     }
 
@@ -1071,11 +1108,14 @@ const server = Bun.serve({
       // The busiest markets among the tradable tokens that have a pool on Arc: what the Trade page's cards show. A token without a pool is not in it.
       const chainId = Number(url.searchParams.get('chainId'))
       if (!Number.isInteger(chainId) || !dexData.supports(chainId) || !tokenList.supports(chainId)) return json({ markets: [] })
+      tape?.start()
       try {
-        const listed = await tokenList.get(chainId)
-        const names = new Map(listed.map((t) => [t.address.toLowerCase(), t.name]))
-        const pools = await dexData.topMarkets(chainId, listed, { limit: 8 })
-        return json({ markets: pools.map((p) => ({ ...p, name: names.get(p.token) ?? p.symbol })) }, 200, { 'cache-control': 'public, max-age=30' })
+        return await cachedJson(`top:${chainId}`, 15, 300, async () => {
+          const listed = await tokenList.get(chainId)
+          const names = new Map(listed.map((t) => [t.address.toLowerCase(), t.name]))
+          const pools = await live.topMarkets(chainId, listed, { limit: 8 })
+          return { markets: pools.map((p) => ({ ...p, name: names.get(p.token) ?? p.symbol })) }
+        })
       } catch {
         metrics.http.upstreamErrors += 1
         return json({ error: { code: 'MARKET_DATA_UNAVAILABLE', message: 'Market data is temporarily unavailable.' } }, 502)
@@ -1087,44 +1127,49 @@ const server = Bun.serve({
       // and an hourly volume trend of the busiest pools. Real pool data only; a token without a pool is not listed.
       const chainId = Number(url.searchParams.get('chainId'))
       if (!Number.isInteger(chainId) || !dexData.supports(chainId) || !tokenList.supports(chainId)) return json({ markets: [], totalVolume24hUsd: 0, totalLiquidityUsd: 0, chainId, sparks: {}, waiting: [] })
+      tape?.start()
       warmSparks(chainId)
       try {
         if (url.pathname === '/market/spark') {
           const token = url.searchParams.get('token') ?? ''
           if (!/^0x[0-9a-fA-F]{40}$/.test(token)) return json({ error: { code: 'INPUT_INVALID', message: 'a token address is required' } }, 400)
-          return json(await sparks.one(chainId, token), 200, { 'cache-control': 'public, max-age=60' })
+          return await cachedJson(`spark:${chainId}:${token.toLowerCase()}`, 10, 300, async () => (await live.dayLine(chainId, token)) ?? sparks.one(chainId, token))
         }
-        const listed = await tokenList.get(chainId)
-        const board = await buildBoard(dexData, chainId, listed)
-        if (url.pathname === '/market/sparks') return json(await sparks.many(chainId, board.markets), 200, { 'cache-control': 'public, max-age=10' })
-        if (url.pathname === '/market/trend') return json(await trendFor(dexData, board), 200, { 'cache-control': 'public, max-age=60' })
-        if (url.pathname === '/market/activity') return json(await activityFor(dexData, chainId, listed, board), 200, { 'cache-control': 'public, max-age=60' })
-        return json(board, 200, { 'cache-control': 'public, max-age=30' })
+        if (url.pathname === '/market/sparks') return await cachedJson(`sparks:${chainId}`, 10, 300, async () => dayLines(chainId, (await boardOf(chainId)).markets))
+        if (url.pathname === '/market/trend') return await cachedJson(`trend:${chainId}`, 30, 600, async () => trendFor(live, await boardOf(chainId)))
+        if (url.pathname === '/market/activity') return await cachedJson(`activity:${chainId}`, 60, 1800, async () => activityFor(live, chainId, await tokenList.get(chainId), await boardOf(chainId)))
+        return json(await boardOf(chainId), 200, { 'cache-control': 'public, max-age=5' })
       } catch {
         metrics.http.upstreamErrors += 1
         return json({ error: { code: 'MARKET_DATA_UNAVAILABLE', message: 'Market data is temporarily unavailable.' } }, 502)
       }
     }
 
-    if (url.pathname === '/market/token' || url.pathname === '/market/candles') {
+    if (url.pathname === '/market/token' || url.pathname === '/market/candles' || url.pathname === '/market/trades') {
       const chainId = Number(url.searchParams.get('chainId'))
-      const token = url.searchParams.get('token') ?? ''
-      if (!Number.isInteger(chainId) || !/^0x[0-9a-fA-F]{40}$/.test(token)) return json({ error: { code: 'INPUT_INVALID', message: 'chainId and a token address are required' } }, 400)
+      const token = (url.searchParams.get('token') ?? '').toLowerCase()
+      if (!Number.isInteger(chainId) || !/^0x[0-9a-f]{40}$/.test(token)) return json({ error: { code: 'INPUT_INVALID', message: 'chainId and a token address are required' } }, 400)
       if (!dexData.supports(chainId)) return json({ market: null, reason: 'unsupported_chain' })
+      tape?.start()
       try {
-        if (url.pathname === '/market/token') {
-          const pool = await dexData.pool(chainId, token)
-          return json({ market: pool }, 200, { 'cache-control': 'public, max-age=15' })
+        if (url.pathname === '/market/token') return await cachedJson(`token:${chainId}:${token}`, 3, 120, () => live.tokenView(chainId, token))
+        if (url.pathname === '/market/trades') {
+          return await cachedJson(`trades:${chainId}:${token}`, 2, 60, async () => {
+            const out = await live.trades(chainId, token)
+            return { trades: out.trades, indexed: out.indexed, symbol: out.pool?.symbol ?? null, quoteSymbol: out.pool?.quoteSymbol ?? null, reason: out.pool ? undefined : 'no_pool' }
+          })
         }
         const tf = url.searchParams.get('tf') ?? '1h'
         if (!TIMEFRAME_IDS.includes(tf as Timeframe)) return json({ error: { code: 'INPUT_INVALID', message: `tf must be one of ${TIMEFRAME_IDS.join(', ')}` } }, 400)
-        const out = await dexData.candles(chainId, token, tf as Timeframe)
-        if (!out) return json({ market: null, candles: [], reason: 'no_pool' })
-        // The 24h range from hourly candles, the same one the Markets page shows: daily and weekly bars cannot tell it.
-        // A 5m, 15m or 1h chart read has just fed the store; the other timeframes ask for the hourly bars if they are not kept.
-        const stats = tf === '5m' || tf === '15m' || tf === '1h' ? await sparks.read(chainId, token, out.pool.priceUsd) : await sparks.one(chainId, token)
-        const day = stats && stats.high !== null && stats.low !== null ? { high: stats.high, low: stats.low } : null
-        return json({ market: out.pool, candles: out.candles, stale: out.stale, source: 'geckoterminal', day }, 200, { 'cache-control': 'public, max-age=10' })
+        return await cachedJson(`candles:${chainId}:${token}:${tf}`, tf === '1m' || tf === '5m' ? 3 : 10, 300, async () => {
+          const out = await live.candles(chainId, token, tf as Timeframe)
+          if (!out) return { market: null, candles: [], reason: 'no_pool' }
+          // The 24h range from hourly candles, the same one the Markets page shows: daily and weekly bars cannot tell it. From the
+          // chain when it can say; else a 5m, 15m or 1h read has just fed the store, and the others ask it for the hourly bars.
+          const stats = (await live.dayLine(chainId, token)) ?? (tf === '5m' || tf === '15m' || tf === '1h' ? await sparks.read(chainId, token, out.pool.priceUsd) : await sparks.one(chainId, token))
+          const day = stats && stats.high !== null && stats.low !== null ? { high: stats.high, low: stats.low } : null
+          return { market: out.pool, candles: out.candles, stale: out.stale, source: out.source, day }
+        })
       } catch (e) {
         if (e instanceof ChartBusyError) return json({ error: { code: 'CHART_BUSY', message: e.message } }, 503, { 'retry-after': '15' })
         metrics.http.upstreamErrors += 1
@@ -1136,7 +1181,7 @@ const server = Bun.serve({
       const chainId = Number(url.searchParams.get('chainId'))
       if (!Number.isInteger(chainId) || !tokenList.supports(chainId)) return json({ tokens: [] })
       try {
-        return json({ tokens: await tokenList.get(chainId) }, 200, { 'cache-control': 'public, max-age=300' })
+        return await cachedJson(`tokens:${chainId}`, 300, 86_400, async () => ({ tokens: await tokenList.get(chainId) }))
       } catch {
         metrics.http.upstreamErrors += 1
         return json({ error: { code: 'TOKEN_LIST_UNAVAILABLE', message: 'The token list is temporarily unavailable.' } }, 502)
@@ -1390,6 +1435,7 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     console.log(`[api] ${sig}: shutting down`)
     void server.stop()
     sparks.stop()
+    tape?.stop()
     setTimeout(() => process.exit(0), 3_000).unref()
   })
 }

@@ -3,13 +3,14 @@ import { clsx } from 'clsx'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
 import { useOracle, useOraclePrices } from '@/trading/hooks'
-import { useDexMarket, useMarket, type Timeframe } from '@/trading/market'
+import { useDexMarket, useMarket, useTokenView, type Timeframe } from '@/trading/market'
 import { useIndicativePrice, useTokenList } from '@/trading/tokens'
 import { dexName } from '@/trading/format'
 import { clearPickedMarket, peekPickedMarket } from '@/trading/markets'
 import { Button, Panel, Segmented, Skeleton } from './ui'
 import { MarketHeader, TokenSelector } from './PairBar'
 import { ChartToolbar, PriceChart } from './PriceChart'
+import { MarketActivity } from './MarketActivity'
 import { MarketTradeTicker } from './MarketTradeTicker'
 import { TradePanel } from './TradePanel'
 import { OrderTabs } from './OrderTabs'
@@ -41,6 +42,8 @@ export function Terminal({ network }: { network: NetworkConfig }) {
   const cex = useMarket(base?.referenceProduct, tf)
   const dex = useDexMarket(network.chainId, base?.address, tf, !hasCex && Boolean(base))
   const market = hasCex ? cex : dex
+  // The token's pool on Arc, whatever prices the chart: trade counts, liquidity, and the pool facts under the chart.
+  const view = useTokenView(network.chainId, base?.address)
   const hasChart = market.kind !== null && !market.noPool
   const oracle = useOracle(network, base)
   const feeds = useOraclePrices(network, network.ordersAddress ? bases : [])
@@ -76,11 +79,12 @@ export function Terminal({ network }: { network: NetworkConfig }) {
     )
   }
 
+  const poolData = market.source === 'onchain' ? 'Read straight from Arc.' : market.source === 'onchain+geckoterminal' ? 'Recent candles from Arc, older ones from GeckoTerminal.' : 'Data from DexScreener and GeckoTerminal.'
   const sourceLabel =
     market.kind === 'cex'
       ? `Reference chart from Coinbase ${base.referenceProduct}. It is not an Arc pool price.`
       : market.kind === 'dex' && market.pool
-        ? `Chart of the deepest ${dexName(market.pool.dex)} pool on Arc (${market.pool.symbol}/${market.pool.quoteSymbol}), in USD. Data from DexScreener and GeckoTerminal.`
+        ? `Chart of the deepest ${dexName(market.pool.dex)} pool on Arc (${market.pool.symbol}/${market.pool.quoteSymbol}), in USD. ${poolData}`
         : null
 
   return (
@@ -93,12 +97,13 @@ export function Terminal({ network }: { network: NetworkConfig }) {
       {/* Two independent columns, so neither leaves a hole under the shorter one. On phones both dissolve into one list that shows a pane at a time. */}
       <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_clamp(390px,31vw,620px)] lg:items-start">
         <div className="contents lg:block lg:min-w-0 lg:space-y-4">
-          <div className={clsx('order-2 min-w-0', only('chart'))}>
+          <div className={clsx('order-2 min-w-0 space-y-4', only('chart'))}>
             <Panel glass className="p-4 sm:p-6">
               <MarketHeader
                 selector={<TokenSelector network={network} bases={bases} value={base} onChange={pickBase} feeds={feeds} />}
                 actions={hasChart ? <ChartToolbar timeframe={tf} onTimeframe={setTf} /> : undefined}
                 market={market}
+                view={view.data}
                 oracle={oracle.data}
                 oracleLoading={oracle.isLoading}
                 indicative={{ price18: indicative.data ?? null, loading: indicative.isLoading }}
@@ -111,8 +116,9 @@ export function Terminal({ network }: { network: NetworkConfig }) {
                   timeframe={tf}
                   sourceLabel={sourceLabel}
                   live={market.live}
-                  liveLabel={market.kind === 'dex' ? 'Auto-refresh' : 'Live'}
+                  liveLabel={market.kind === 'dex' ? (market.source === 'onchain' ? 'Live from Arc' : 'Auto-refresh') : 'Live'}
                   lastPrice={market.last}
+                  volumeInUsd={market.kind === 'dex'}
                 />
               ) : (
                 <div className="mt-5 rounded-2xl bg-panel/60 p-5 text-sm">
@@ -127,8 +133,8 @@ export function Terminal({ network }: { network: NetworkConfig }) {
                 </div>
               )}
             </Panel>
+            <MarketActivity network={network} token={base} view={view.data} />
           </div>
-
         </div>
 
         <div className="contents lg:block lg:space-y-4 lg:self-start lg:[@media(min-height:860px)]:sticky lg:[@media(min-height:860px)]:top-24">

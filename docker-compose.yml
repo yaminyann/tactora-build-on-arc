@@ -187,7 +187,7 @@ services:
       API_PORT: "3001"
       # Operator break-glass key for /metrics and detailed /health. Required.
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN (long random string)}
-      # nginx + Coolify's proxy sit in front: 2 hops. Add 1 if you also use Cloudflare.
+      # nginx + Coolify's proxy sit in front: 2 hops. Behind Cloudflare keep 2: the visitor is read from CF-Connecting-IP.
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-2}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       # Wallets allowed into /admin (signature sign-in). Put the contract owner here too.
@@ -225,8 +225,10 @@ services:
       # How the daily model and voice caps are shared: one signed-in wallet, and all callers with no sign-in together (percent of the day).
       AGENT_BUDGET_WALLET_PERCENT: ${AGENT_BUDGET_WALLET_PERCENT:-10}
       AGENT_BUDGET_ANON_PERCENT: ${AGENT_BUDGET_ANON_PERCENT:-25}
-      # Free market data (DexScreener, GeckoTerminal) needs no key. GeckoTerminal allows about 5 calls a minute without one; the
-      # Markets page, the sparklines and the Trade chart share that budget, and the chart keeps part of it for itself.
+      # Market data needs no key: the chain is read first (every swap, over the RPC above; MARKET_TAPE=off turns it off), then
+      # DexScreener and GeckoTerminal. GeckoTerminal allows about 5 calls a minute without a key; the longer chart history, the
+      # Markets page lines the chain cannot say and the Trade chart share that budget, and the chart keeps part of it for itself.
+      MARKET_TAPE: ${MARKET_TAPE:-}
       GECKO_CALLS_PER_MIN: ${GECKO_CALLS_PER_MIN:-5}
       # Optional free CoinGecko Demo key: more chart requests (about 10,000 a month), capped per day below.
       COINGECKO_API_KEY: ${COINGECKO_API_KEY:-}

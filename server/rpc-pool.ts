@@ -31,6 +31,8 @@ export interface PoolOptions {
   pinFirst?: boolean
   /** Where in the list this process starts (reduced modulo the list length). */
   start?: number
+  /** Each request starts at the next endpoint instead of staying with one: spreads heavy reads that need no single node's view. */
+  rotate?: boolean
   timeoutMs?: number
   cooldownMs?: number
   maxCooldownMs?: number
@@ -44,6 +46,8 @@ interface Endpoint {
   failures: number
   /** Methods this endpoint's plan refuses, and until when (ms). */
   skip: Map<string, number>
+  /** The oldest block it still has for log queries, learned from its refusals (a node that prunes history). */
+  earliest: number
   requests: number
   limited: number
   /** When this endpoint last failed and when it last answered (ms since the epoch, 0 = never). */
@@ -73,6 +77,7 @@ const PLAN_LIMIT_TEXT = /free (tier )?plan|upgrade (your )?plan|upgrade to payg|
 // A node that keeps only recent blocks answers an old log or state read with an error of its own ("pruned history unavailable:
 // requested 72070054, earliest available 78500000"). Another endpoint has the history, so this one is skipped for that method too.
 const PRUNED_TEXT = /pruned history|history (has been |was )?pruned|missing trie node/i
+const EARLIEST_TEXT = /earliest available:? (\d+)/i
 const SKIP_METHOD_MS = 10 * 60_000
 const RATE_LIMIT_TEXT = /rate limit|exceeds defined limit|too many requests|limit exceeded|compute units/i
 
@@ -86,6 +91,13 @@ interface RpcErr {
 export function isPlanLimit(err: RpcErr | null): boolean {
   if (!err) return false
   return err.code === 35 || PLAN_LIMIT_TEXT.test(err.message ?? '') || PRUNED_TEXT.test(err.message ?? '')
+}
+
+/** The first block a log query asks for, or null. */
+function logsFrom(method: string, params: unknown): number | null {
+  if (method !== 'eth_getLogs') return null
+  const from = Number((params as [{ fromBlock?: string }] | undefined)?.[0]?.fromBlock)
+  return Number.isSafeInteger(from) ? from : null
 }
 
 /** True for a refusal that another endpoint, or the same one a little later, may answer. */
@@ -111,10 +123,11 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
   const base = opts.cooldownMs ?? 5_000
   const max = opts.maxCooldownMs ?? 120_000
   const timeoutMs = opts.timeoutMs ?? 10_000
-  const endpoints: Endpoint[] = urls.map((url) => ({ url, restUntil: 0, failures: 0, skip: new Map<string, number>(), requests: 0, limited: 0, lastFailAt: 0, lastOkAt: 0 }))
+  const endpoints: Endpoint[] = urls.map((url) => ({ url, restUntil: 0, failures: 0, skip: new Map<string, number>(), earliest: 0, requests: 0, limited: 0, lastFailAt: 0, lastOkAt: 0 }))
   if (endpoints.length === 0) throw new Error('an RPC pool needs at least one URL')
   let current = (opts.start ?? 0) % endpoints.length
   let failovers = 0
+  let turn = current
   const inflight = new Map<string, Promise<unknown>>()
   const recent = new Map<string, { at: number; value: unknown }>()
 
@@ -169,9 +182,10 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
     let attempts = 0
     // Endpoints in the order to try: the current one first (a pinned primary is always the first), then the others that are not
     // resting, then resting ones soonest first.
-    const from = opts.pinFirst ? 0 : current
+    const from = opts.pinFirst ? 0 : opts.rotate ? turn++ % endpoints.length : current
     const order = endpoints.map((_, i) => (from + i) % endpoints.length).map((i) => endpoints[i])
-    const usable = (e: Endpoint) => (e.skip.get(method) ?? 0) <= now()
+    const oldest = logsFrom(method, params)
+    const usable = (e: Endpoint) => (e.skip.get(method) ?? 0) <= now() && (oldest === null || oldest >= e.earliest)
     const ready = order.filter((e) => e.restUntil <= now() && usable(e))
     const resting = order.filter((e) => e.restUntil > now() && usable(e)).sort((a, b) => a.restUntil - b.restUntil)
     // Endpoints whose plan refuses this method come last, as a last resort when nothing else answers.
@@ -183,7 +197,10 @@ export function createRpcPool(urls: readonly string[], opts: PoolOptions = {}): 
         const out = await once(e, method, params)
         if (out.error) {
           if (isPlanLimit(out.error) && method !== 'eth_sendRawTransaction') {
-            e.skip.set(method, now() + SKIP_METHOD_MS)
+            // A node that prunes history still serves recent blocks: only log queries that old are kept from it.
+            const text = out.error.message ?? ''
+            if (oldest !== null && PRUNED_TEXT.test(text)) e.earliest = Math.max(oldest + 1, Number(EARLIEST_TEXT.exec(text)?.[1]) || 0)
+            else e.skip.set(method, now() + SKIP_METHOD_MS)
             failovers += 1
             last = Object.assign(new Error(out.error.message ?? 'RPC error'), { code: out.error.code, data: out.error.data })
             continue

@@ -68,6 +68,69 @@ export class TtlCache<T> {
   }
 }
 
+/**
+ * Answers at once from memory while one refresh runs behind it, so a thousand visitors asking for the same thing cost one
+ * load. Younger than `freshMs`: served as it is. Older, up to `staleMs`: served at once and refreshed in the background.
+ * Older still, or never loaded: the callers wait for one shared load, and the old answer stands in if that load fails.
+ * A failed load is not repeated for two seconds, so a source that is down is not asked once per visitor.
+ */
+export class SwrCache {
+  private readonly entries = new Map<string, { value: unknown; at: number }>()
+  private readonly inflight = new Map<string, Promise<unknown>>()
+  private readonly failed = new Map<string, { at: number; error: unknown }>()
+
+  constructor(
+    private readonly maxEntries = 2_000,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async get<T>(key: string, ttl: { freshMs: number; staleMs: number }, load: () => Promise<T>): Promise<T> {
+    const hit = this.entries.get(key) as { value: T; at: number } | undefined
+    const age = hit ? this.now() - hit.at : Number.POSITIVE_INFINITY
+    if (hit && age < ttl.freshMs) return hit.value
+    const failure = this.failed.get(key)
+    if (failure && this.now() - failure.at < 2_000) {
+      if (hit) return hit.value
+      throw failure.error
+    }
+    if (hit && age < ttl.staleMs) {
+      this.refresh(key, load).catch(() => undefined)
+      return hit.value
+    }
+    try {
+      return await this.refresh(key, load)
+    } catch (e) {
+      if (hit) return hit.value
+      throw e
+    }
+  }
+
+  get size(): number {
+    return this.entries.size
+  }
+
+  private refresh<T>(key: string, load: () => Promise<T>): Promise<T> {
+    const running = this.inflight.get(key) as Promise<T> | undefined
+    if (running) return running
+    const p = load()
+      .then((value) => {
+        this.failed.delete(key)
+        this.entries.delete(key)
+        this.entries.set(key, { value, at: this.now() })
+        while (this.entries.size > this.maxEntries) this.entries.delete(this.entries.keys().next().value as string)
+        return value
+      })
+      .catch((error: unknown) => {
+        if (this.failed.size > this.maxEntries) this.failed.clear()
+        this.failed.set(key, { at: this.now(), error })
+        throw error
+      })
+      .finally(() => this.inflight.delete(key))
+    this.inflight.set(key, p)
+    return p
+  }
+}
+
 /** Fixed-window limiter: at most `limit` requests per `windowMs` per key. */
 export class RateLimiter {
   private windows = new Map<string, { start: number; count: number }>()
