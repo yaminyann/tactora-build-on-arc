@@ -8,6 +8,9 @@
  */
 import { sumHourlyVolume, type DexCandle, type DexData, type DexPool, type PoolActivity, type VolumeTrend } from './dex'
 
+/** What builds the page's data: the chain-first view (live.ts) on the site, or the APIs alone (the admin panel). */
+type Markets = Pick<DexData, 'topMarkets' | 'sourceOf' | 'activity'>
+
 export interface ListedToken {
   address: string
   symbol: string
@@ -26,6 +29,7 @@ export interface BoardMarket {
   liquidityUsd: number
   dex: string
   url: string | null
+  live?: boolean
 }
 
 export interface Board {
@@ -58,10 +62,12 @@ export function boardRow(pool: DexPool, listed: Map<string, ListedToken>): Board
     liquidityUsd: pool.liquidityUsd,
     dex: pool.dex,
     url: pool.url,
+    // Set by the chain-first view (live.ts): the price and 24h figures were read from the chain.
+    ...('live' in pool ? { live: Boolean(pool.live) } : {}),
   }
 }
 
-export async function buildBoard(dex: DexData, chainId: number, listed: ListedToken[]): Promise<Board> {
+export async function buildBoard(dex: Markets, chainId: number, listed: ListedToken[]): Promise<Board> {
   const byAddress = new Map(listed.map((t) => [t.address.toLowerCase(), t]))
   const pools = await dex.topMarkets(chainId, listed, { limit: 120, minLiquidityUsd: MIN_LIQUIDITY_USD })
   const markets = pools.map((p) => boardRow(p, byAddress))
@@ -86,7 +92,7 @@ export interface ChainActivity extends PoolActivity {
  * Trading on the whole chain in the last 24 hours: every pool the network list knows (not only the listed tokens), the number of pools
  * with trading, their liquidity, and how the busiest pools split the volume. `source` and `coverage` say what the figure is made of.
  */
-export async function activityFor(dex: DexData, chainId: number, listed: ListedToken[], board: Board): Promise<ChainActivity> {
+export async function activityFor(dex: Markets, chainId: number, listed: ListedToken[], board: Board): Promise<ChainActivity> {
   const a = await dex.activity(chainId, listed)
   const total = a.totalVolume24hUsd
   const top = a.top.slice(0, 5)
@@ -97,7 +103,7 @@ export async function activityFor(dex: DexData, chainId: number, listed: ListedT
 }
 
 /** Hourly volume of the five busiest pools. Their candles are the same ones the sparklines use, so this is mostly served from cache. */
-export async function trendFor(dex: DexData, board: Board): Promise<VolumeTrend & { sharePct: number | null }> {
+export async function trendFor(dex: Pick<DexData, 'candles'>, board: Board): Promise<VolumeTrend & { sharePct: number | null }> {
   const top = board.markets.slice(0, 5)
   const series: { symbol: string; candles: DexCandle[] }[] = []
   for (const m of top) {

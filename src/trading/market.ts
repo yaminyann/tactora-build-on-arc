@@ -143,6 +143,8 @@ export interface PoolInfo {
   volume24hUsd: number
   liquidityUsd: number
   url: string | null
+  /** True when the price and 24h figures were read from the chain itself. */
+  live?: boolean
 }
 
 export interface MarketState {
@@ -157,7 +159,11 @@ export interface MarketState {
   pool: PoolInfo | null
   /** The pool answered that the token has no pool with liquidity. */
   noPool: boolean
+  /** Where the pool candles came from. */
+  source?: CandleSource
 }
+
+export type CandleSource = 'onchain' | 'onchain+geckoterminal' | 'geckoterminal'
 
 const EMPTY: MarketState = { candles: [], last: null, stats: null, loading: false, error: null, live: false, kind: null, pool: null, noPool: false }
 
@@ -228,6 +234,7 @@ interface DexCandlesResponse {
   error?: { code?: string; message?: string }
   /** The 24h range from the server's hourly candles, the same one the Markets page shows. */
   day?: { high: number; low: number } | null
+  source?: CandleSource
 }
 
 /** Chart decimals that keep small prices readable: 0.0001462 must not render as 0.00. */
@@ -249,9 +256,9 @@ export function useDexMarket(chainId: number, token: string | undefined, tf: Tim
   const q = useQuery({
     queryKey: ['dex-market', chainId, token?.toLowerCase(), tf],
     enabled: enabled && Boolean(token),
-    // A chart still waiting for its first candles asks again soon; one that has them polls at the normal pace.
-    refetchInterval: (query) => (query.state.status === 'error' && !query.state.data ? 15_000 : tf === '1m' || tf === '5m' ? 20_000 : 45_000),
-    staleTime: 10_000,
+    // A chart still waiting for its first candles asks again soon. The server answers from memory, so a chart can poll often.
+    refetchInterval: (query) => (query.state.status === 'error' && !query.state.data ? 10_000 : tf === '1m' || tf === '5m' ? 8_000 : 20_000),
+    staleTime: 5_000,
     retry: 1,
     queryFn: async (): Promise<DexCandlesResponse> => {
       const res = await fetch(`/api/market/candles?chainId=${chainId}&token=${token}&tf=${tf}`)
@@ -283,5 +290,58 @@ export function useDexMarket(chainId: number, token: string | undefined, tf: Tim
     volume: d.market.volume24hUsd,
     changePct: (d.market.change24hPct ?? 0) / 100,
   }
-  return { candles, last, stats, loading: false, error: null, live: !d.stale, kind: 'dex', pool: d.market, noPool: false }
+  return { candles, last, stats, loading: false, error: null, live: !d.stale, kind: 'dex', pool: d.market, noPool: false, source: d.source }
+}
+
+/** A token's Arc pool and its 24h figures, for the Trade page: also for coins whose chart is a Coinbase reference. */
+export interface TokenView {
+  market: (PoolInfo & { token: string }) | null
+  stats: { high: number | null; low: number | null; trades: number | null; buys: number | null; sells: number | null; fdvUsd: number | null } | null
+}
+
+export function useTokenView(chainId: number, token: string | undefined) {
+  return useQuery({
+    queryKey: ['token-view', chainId, token?.toLowerCase()],
+    enabled: Boolean(token),
+    refetchInterval: 10_000,
+    staleTime: 5_000,
+    retry: 1,
+    queryFn: async (): Promise<TokenView> => {
+      const res = await fetch(`/api/market/token?chainId=${chainId}&token=${token}`)
+      if (!res.ok) throw new Error('Market data is temporarily unavailable.')
+      return (await res.json()) as TokenView
+    },
+  })
+}
+
+export interface RecentTrade {
+  time: number
+  side: 'buy' | 'sell'
+  priceUsd: number
+  amount: number
+  valueUsd: number
+  tx: string
+}
+
+export interface RecentTrades {
+  trades: RecentTrade[]
+  /** False for a pool the server cannot read from the chain. */
+  indexed: boolean
+  reason?: string
+}
+
+/** The newest trades of the token's Arc pool, read from the chain by the server. */
+export function useRecentTrades(chainId: number, token: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['recent-trades', chainId, token?.toLowerCase()],
+    enabled: enabled && Boolean(token),
+    refetchInterval: 5_000,
+    staleTime: 2_000,
+    retry: 1,
+    queryFn: async (): Promise<RecentTrades> => {
+      const res = await fetch(`/api/market/trades?chainId=${chainId}&token=${token}`)
+      if (!res.ok) throw new Error('Trades are temporarily unavailable.')
+      return (await res.json()) as RecentTrades
+    },
+  })
 }

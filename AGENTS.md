@@ -7,7 +7,7 @@ Project memory for future agents.
 
 The app runs on **Arc Mainnet (5042) only**. The testnet network, test tokens and routers, testnet contracts, harness, deploy scripts, `TestnetTools`, the `keeper-testnet` / `indexer-testnet` services and every `*_ARC_TESTNET` setting were removed (`NetKey` is just `'arc'`). Dated notes below that mention testnet are history, not how the code works now. There is no free place to try changes: verify with unit and Foundry tests, a dry run, and small real amounts. The browser checks `scripts/verify-*.ts` (all but `verify-cctp-addresses.ts`) and `scripts/set-bridge-fee.ts` named in older notes were removed with it.
 
-Chart data: keyless GeckoTerminal allows about 5 calls a minute (measured), so `server/market/dex.ts` caps at 5, waits out a 429 and can fall back to a free CoinGecko Demo key (`COINGECKO_API_KEY`). A token with no liquid pool has no chart on purpose.
+Market data (2026-12-28, `docs/market-scale.md`): the api reads every swap on Arc from the RPC itself first (`server/market/tape.ts`, `live.ts`; `MARKET_TAPE=off` stops it) and DexScreener and GeckoTerminal back it up, so upstream calls do not grow with visitors (check with `scripts/load-test-markets.ts`). Keyless GeckoTerminal allows about 5 calls a minute (measured), so `server/market/dex.ts` caps at 5, waits out a 429 and can fall back to a free CoinGecko Demo key (`COINGECKO_API_KEY`). A token with no liquid pool has no chart on purpose.
 
 ## What This App Does
 

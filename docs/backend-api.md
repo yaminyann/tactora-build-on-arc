@@ -56,13 +56,14 @@ Need an admin credential (see above), otherwise `403 FORBIDDEN`. They configure 
 
 Providers: `openrouter`, `openai`, `gemini` (keys `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) and `custom` (`AGENT_LLM_URL`, `AGENT_LLM_MODEL`, `AGENT_LLM_API_KEY`). With a fallback set, `/agent-chat` tries the primary and uses the fallback only when the primary errors, times out or is out of quota; the reply carries `"via": "primary" | "fallback"`. The strict command parser still validates whatever either model returns.
 
-### `GET /market/token` and `GET /market/candles`
+### `GET /market/token`, `GET /market/candles` and `GET /market/trades`
 
-Free market data for any token the picker lists, from DexScreener (price, 24h change, volume, liquidity, best pool) and GeckoTerminal (candles). Neither needs a key. Query: `chainId`, `token` (address), and for candles `tf` (`1m`, `5m`, `15m`, `1h`, `4h`, `1D`, `1W`).
+Free market data for any token the picker lists. The chain itself is read first (every swap, `server/market/tape.ts`, see [markets.md](markets.md)), then DexScreener (which pool, liquidity) and GeckoTerminal (longer candle history). No keys. Query: `chainId`, `token` (address), and for candles `tf` (`1m`, `5m`, `15m`, `1h`, `4h`, `1D`, `1W`).
 
-- `/market/token` returns `{ "market": {...} | null }`. `null` means no liquid pool, or `"reason": "unsupported_chain"` (a chain other than Arc).
-- `/market/candles` returns `{ market, candles, stale, source, day }`. `day` is the 24 hour high and low from hourly candles (`null` while unknown). `stale: true` means cached candles were served because the upstream budget or the upstream itself was unavailable. `{ market: null, candles: [], reason: "no_pool" }` means there is nothing to chart.
-- Responses are cached and coalesced per pair, not per visitor. GeckoTerminal calls are limited to `GECKO_CALLS_PER_MIN` (default 5, about what the upstream allows without a key). Upstream failure returns `502 MARKET_DATA_UNAVAILABLE`.
+- `/market/token` returns `{ "market": {...} | null, "stats": {...} | null }`. `market.live` is true when price and 24h figures came from the chain; `stats` has `high`, `low`, `trades`, `buys`, `sells` (chain only, else `null`) and `fdvUsd`. `null` market means no liquid pool, or `"reason": "unsupported_chain"` (a chain other than Arc).
+- `/market/candles` returns `{ market, candles, stale, source, day }`. `source` is `onchain`, `onchain+geckoterminal` or `geckoterminal`. `day` is the 24 hour high and low (`null` while unknown). `stale: true` means cached candles were served because the upstream budget or the upstream itself was unavailable. `{ market: null, candles: [], reason: "no_pool" }` means there is nothing to chart.
+- `/market/trades` returns `{ trades, indexed, symbol, quoteSymbol, reason? }`: the newest trades of the token's pool (time, side, priceUsd, amount, valueUsd, tx). `indexed: false` means the pool cannot be read from the chain (`reason: "no_pool"` when there is none).
+- Responses are cached per pair, not per visitor: a fresh answer for a few seconds, a stale one while it refreshes (`SwrCache`, plus an nginx micro-cache), so upstream calls do not grow with visitors. GeckoTerminal calls are limited to `GECKO_CALLS_PER_MIN` (default 5, about what the upstream allows without a key). `503 CHART_BUSY` (with `retry-after`) only for a chart neither the chain nor the cache has; other upstream failure returns `502 MARKET_DATA_UNAVAILABLE`.
 - Pool ids are validated as a 20-byte address or a 32-byte id (newer DexScreener pools) before they are put in an upstream URL.
 
 ### `GET /market/sparks` and `GET /market/spark`
@@ -167,6 +168,7 @@ Fixed one-minute windows per client (the socket address, or the trusted-proxy ad
 | `/price` | 90 |
 | `/quote` | 20 |
 | `/agent-chat` | 12 |
+| `/market/*` and `/tokens` | 600 (public reads served from memory) |
 | everything else | 240 |
 
 Limits scale with `RATE_LIMIT_SCALE`. Over the limit the server returns `429` with `retry-after` seconds.
@@ -188,7 +190,7 @@ All errors use `{ "error": { "code": "...", "message": "..." } }`.
 
 ## Abuse and trust controls
 
-- **Client identity**: by default the rate-limit key is the socket address and `x-forwarded-for` is ignored, because clients can set it to anything. Behind your own reverse proxy set `TRUSTED_PROXY_HOPS` to the number of proxies; the address that many entries from the right is used.
+- **Client identity**: by default the rate-limit key is the socket address and `x-forwarded-for` is ignored, because clients can set it to anything. Behind your own reverse proxy set `TRUSTED_PROXY_HOPS` to the number of proxies; the address that many entries from the right is used. If that address is a Cloudflare one (the site is proxied by Cloudflare), the visitor is the one in `CF-Connecting-IP`; the header is ignored for any other source.
 - **Global upstream budget**: `UPSTREAM_BUDGET_PER_MIN` (default 600) caps all calls to 0x from this process. When exceeded, `/price` and `/quote` return `503 UPSTREAM_BUDGET_EXCEEDED`.
 - **Origin gate**: with `ALLOWED_ORIGINS` set, `/price` and `/quote` require a matching `Origin` or `Referer`, otherwise `403 ORIGIN_NOT_ALLOWED`. This stops casual use from other sites; it is not authentication.
 - **Operator endpoints**: `/metrics` returns `403` unless the request carries `Authorization: Bearer $ADMIN_TOKEN`. Without `ADMIN_TOKEN` only a direct loopback connection without `x-forwarded-for` qualifies. The public `/health` omits the keeper address and replaces raw keeper errors (which can embed RPC URLs) with a generic message.

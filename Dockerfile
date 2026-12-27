@@ -40,6 +40,7 @@ RUN bun scripts/csp-hosts.ts /app/csp-hosts.txt
 # ---------- web (nginx) ----------
 FROM nginx:1.27-alpine AS web
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY deploy/market-proxy.conf /etc/nginx/market-proxy.conf
 COPY deploy/security-headers.conf /etc/nginx/security-headers.conf
 COPY deploy/40-runtime-env.sh /docker-entrypoint.d/40-runtime-env.sh
 COPY deploy/41-csp-connect.sh /docker-entrypoint.d/41-csp-connect.sh
