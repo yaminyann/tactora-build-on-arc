@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { formatUnits } from 'viem'
+import { fmtUsd } from '@/trading/format'
 import { useContractState, useProtocolConfig } from '@/trading/admin'
 import { afterSpendFees, contractMinimum, feeShareBps, fillGapBps, sellPriceNeeded } from '@/trading/fill'
 import { useBalances } from '@/trading/hooks'
@@ -14,7 +16,7 @@ import {
   toInputString,
 } from '@/trading/math'
 import { Button, Field, Notice, Row } from './ui'
-import { BalanceHint, ConfirmModal, useEscrowFlow, type TradeCtx } from './TradeShared'
+import { AmountBox, balanceText, ConfirmModal, ConnectFirst, PercentRow, quickAmount, TokenChip, useEscrowFlow, type TradeCtx } from './TradeShared'
 
 export type ConditionalKind = 'limit' | 'stop_loss' | 'take_profit' | 'stop_limit' | 'trailing' | 'oco'
 
@@ -31,7 +33,7 @@ const KIND_TYPE: Record<ConditionalKind, number> = {
 const expiresAt = (days: number) => Math.floor(Date.now() / 1000) + days * 86400
 
 export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: ConditionalKind }) {
-  const { network, base, side, oracle, address, slippageBps, expiryDays } = ctx
+  const { network, base, side, oracle, address, slippageBps, expiryDays, priceUsd, picker } = ctx
   const buy = side === Side.BUY
   const escrowToken = buy ? network.quote : base
   const balances = useBalances(network, address)
@@ -178,40 +180,27 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
   if (kind === 'trailing') warnings.push('A keeper must record new price highs for the trailing stop to follow the market. Without one running, the stop can sit lower than expected.')
   warnings.push('Funds are escrowed in the order contract until it fills, you cancel, or it expires. You can cancel at any time.')
 
+  const baseToken = picker ?? <TokenChip token={base} />
+  const quoteToken = <TokenChip token={network.quote} />
+  const inUnits = amountIn !== null ? Number(formatUnits(amountIn, escrowToken.decimals)) : null
+  const inUsd = inUnits === null ? 0 : buy ? inUnits : inUnits * (priceUsd ?? 0)
+
   return (
-    <div className="space-y-3">
-      <Field
-        label={buy ? `Spend (${network.quote.symbol})` : `Sell (${base.symbol})`}
-        placeholder="0.00"
+    <div className="space-y-2">
+      <AmountBox
+        label={buy ? 'Spend' : 'Sell'}
         value={amount}
-        onChange={(e) => setAmount(e.target.value)}
+        onChange={setAmount}
+        token={buy ? quoteToken : baseToken}
+        usd={`≈ ${fmtUsd(inUsd)}`}
+        balance={`Balance: ${balanceText(balance, escrowToken.decimals)}`}
         error={problems.amount}
-        right={escrowToken.symbol}
-        hint={
-          <BalanceHint
-            balance={balance}
-            decimals={escrowToken.decimals}
-            symbol=""
-            onMax={() => balance !== undefined && setAmount(toInputString(balance, escrowToken.decimals))}
-          />
-        }
       />
-      <div className="flex gap-2">
-        {[25, 50, 75, 100].map((pct) => (
-          <button
-            key={pct}
-            type="button"
-            disabled={balance === undefined}
-            onClick={() => balance !== undefined && setAmount(toInputString((balance * BigInt(pct)) / 100n, escrowToken.decimals))}
-            className="num min-h-[34px] flex-1 rounded-full bg-panel/70 text-xs font-medium text-mute hover:text-ink disabled:opacity-40"
-          >
-            {pct}%
-          </button>
-        ))}
-      </div>
+      <PercentRow disabled={balance === undefined} onPick={(p) => balance !== undefined && setAmount(toInputString(quickAmount(balance, p, escrowToken, buy), escrowToken.decimals))} />
 
       {needA && (
         <Field
+          compact
           label={labels.a ?? ''}
           placeholder={price > 0n ? formatPrice18(price) : '0.00'}
           value={p1}
@@ -221,18 +210,20 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
           hint={price > 0n ? `Now ${formatPrice18(price)}` : undefined}
         />
       )}
-      {needB && (
-        <Field label={labels.b ?? ''} placeholder="0.00" value={p2} onChange={(e) => setP2(e.target.value)} error={problems.b} right={network.quote.symbol} />
-      )}
-      {kind === 'trailing' && (
-        <Field label="Trailing distance" type="number" step="0.1" value={trail} onChange={(e) => setTrail(e.target.value)} error={problems.trail} right="%" />
-      )}
+      {needB && <Field compact label={labels.b ?? ''} placeholder="0.00" value={p2} onChange={(e) => setP2(e.target.value)} error={problems.b} right={network.quote.symbol} />}
+      {kind === 'trailing' && <Field compact label="Trailing distance" type="number" step="0.1" value={trail} onChange={(e) => setTrail(e.target.value)} error={problems.trail} right="%" />}
 
-      <div className="px-1 py-1">
-        <Row label="Estimated receive" value={expected !== null ? `${formatToken(expected, outToken.decimals, 6)} ${outToken.symbol}` : '-'} />
-        <Row label="Contract minimum" value={floor !== null ? `${formatToken(floor, outToken.decimals, 6)} ${outToken.symbol}` : '-'} />
-        <Row label="Slippage" value={`${(slippageBps / 100).toFixed(2)}%`} />
-        <Row label="Execution" value={feeText} tone="mute" />
+      <AmountBox
+        label="Receive (estimate)"
+        value={expected !== null ? formatToken(expected, outToken.decimals, 6) : ''}
+        readOnly
+        token={buy ? baseToken : quoteToken}
+      />
+
+      <div className="rounded-2xl bg-panel/60 px-3 py-1.5">
+        <Row dense label="Contract minimum" value={floor !== null ? `${formatToken(floor, outToken.decimals, 6)} ${outToken.symbol}` : '-'} />
+        <Row dense label="Slippage" value={`${(slippageBps / 100).toFixed(2)}%`} />
+        <Row dense label="Execution" value={feeText} tone="mute" />
       </div>
 
       {hasTarget && hasFees && (
@@ -259,9 +250,13 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
       )}
       {kind === 'oco' && <Notice>One escrow, two exits: whichever price is hit first executes, and the other can never run.</Notice>}
 
-      <Button variant={buy ? 'buy' : 'sell'} className="w-full" disabled={!ready || !address} onClick={() => setConfirm(true)}>
-        {!address ? 'Connect wallet' : `Review ${ORDER_TYPE_LABEL[KIND_TYPE[kind]]} order`}
-      </Button>
+      {!address ? (
+        <ConnectFirst />
+      ) : (
+        <Button variant={buy ? 'buy' : 'sell'} className="min-h-[46px] w-full" disabled={!ready} onClick={() => setConfirm(true)}>
+          {`Review ${ORDER_TYPE_LABEL[KIND_TYPE[kind]]} order`}
+        </Button>
+      )}
 
       <ConfirmModal
         open={confirm}

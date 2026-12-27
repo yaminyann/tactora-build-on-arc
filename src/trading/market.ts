@@ -299,8 +299,9 @@ export interface TokenView {
   stats: { high: number | null; low: number | null; trades: number | null; buys: number | null; sells: number | null; fdvUsd: number | null } | null
 }
 
-export function useTokenView(chainId: number, token: string | undefined) {
-  return useQuery({
+/** One token's Arc pool, as a query: shared by the hook below and the market list. */
+export function tokenViewQuery(chainId: number, token: string | undefined) {
+  return {
     queryKey: ['token-view', chainId, token?.toLowerCase()],
     enabled: Boolean(token),
     refetchInterval: 10_000,
@@ -311,7 +312,11 @@ export function useTokenView(chainId: number, token: string | undefined) {
       if (!res.ok) throw new Error('Market data is temporarily unavailable.')
       return (await res.json()) as TokenView
     },
-  })
+  }
+}
+
+export function useTokenView(chainId: number, token: string | undefined) {
+  return useQuery(tokenViewQuery(chainId, token))
 }
 
 export interface RecentTrade {

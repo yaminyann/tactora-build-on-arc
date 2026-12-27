@@ -32,13 +32,16 @@
 3. **Cache ও de-dup**: route প্রতি stale-while-revalidate cache (একই জিনিসের জন্য একটাই upstream কল), `Cache-Control` হেডার, nginx micro-cache (`/api/market/`, `/api/tokens`)।
 4. **Rate limit**: Cloudflare-এর পেছনে আসল IP, পাবলিক মার্কেট রিডের আলাদা বড় সীমা।
 
-## Trade পেজের বদল
+## Trade পেজের বদল (নতুন লেআউট, 2026-12-28)
 
-- উপরে এক সারিতে জরুরি সংখ্যা: দাম, 24h বদল, high, low, volume, liquidity, trades, FDV।
-- চার্টে মাউস রাখলে O H L C ও volume।
-- চার্টের নিচে কার্ড: "Recent trades" (চেইন থেকে সরাসরি) ও "Pool info" (contract কপি, explorer, DEX, buy/sell অনুপাত)।
-- কয়েন বাছাই তালিকায় দাম ও 24h বদল।
-- ব্র্যান্ড নিয়ম: `DESIGN.md` (glass panel, pill, ink accent, emoji বা em dash নয়)।
+রেফারেন্স: titan.exchange/pro (spot)। নিজেদের ডিজাইন নিয়ম (`DESIGN.md`: glass panel, pill, ink accent, emoji বা em dash নয়) রেখে।
+
+- বাঁয়ে মার্কেট তালিকা (১২৮০px থেকে): All / Your tokens / Watchlist, সার্চ (`/`), Top/Trending/Gainers/Losers, প্রতিটা কয়েনে দাম, 24h বদল, FDV ও ভলিউম।
+- মাঝে এক কার্ডে টোকেন হেডার (দাম, 24h বদল, Arc price, ভলিউম, liquidity, FDV, trades, 24h range) আর Chart/Info (O H L C, MA, ভলিউম, line/candle, ছবি সেভ, full screen, %/Log/Auto, UTC ঘড়ি, খোলা অর্ডারের দাম-রেখা)।
+- চার্টের নিচে ট্যাব: Trades, Holdings, Open orders, DCA, Order history, My trades, Fees, Positions। ১৮০০px থেকে trades আলাদা কলামে।
+- ডানে অর্ডার প্যানেল: Market/Limit/Stops/DCA, Buy/Sell, Pay with, 10% থেকে Max, Receive, দামের লাইন, বড় বোতাম, Exit orders (আলাদা অর্ডারের শর্টকাট, swap-এর সাথে জোড়া নয়)।
+- ১২৮০px-এর নিচে তালিকার বদলে নিচের price tape। ফোনে Order / Chart / Orders / Account।
+- যা নেই, কারণ ফ্রি নির্ভরযোগ্য উৎস নেই: holders, market cap (FDV দেখাই), order book। কোনো সংখ্যা অনুমান করে দেখানো হয় না।
 
 ## টেস্ট চেকলিস্ট (2026-12-28)
 

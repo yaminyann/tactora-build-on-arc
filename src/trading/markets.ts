@@ -32,6 +32,7 @@ export interface MarketRow {
   pending?: boolean
   dex?: string
   url?: string | null
+  fdvUsd?: number | null
 }
 
 export interface BoardResponse {
@@ -49,6 +50,7 @@ export interface BoardResponse {
     url: string | null
     /** Price and 24h figures were read from the chain itself. */
     live?: boolean
+    fdvUsd?: number | null
   }[]
   totalVolume24hUsd: number
   totalLiquidityUsd: number
@@ -129,6 +131,7 @@ export function rowsFromBoard(board: BoardResponse | undefined): MarketRow[] {
     low24h: null,
     dex: m.dex,
     url: m.url,
+    fdvUsd: m.fdvUsd ?? null,
   }))
 }
 

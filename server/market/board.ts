@@ -30,6 +30,8 @@ export interface BoardMarket {
   dex: string
   url: string | null
   live?: boolean
+  /** Fully diluted value, when the pool source says it. */
+  fdvUsd?: number | null
 }
 
 export interface Board {
@@ -62,6 +64,7 @@ export function boardRow(pool: DexPool, listed: Map<string, ListedToken>): Board
     liquidityUsd: pool.liquidityUsd,
     dex: pool.dex,
     url: pool.url,
+    fdvUsd: pool.fdvUsd ?? null,
     // Set by the chain-first view (live.ts): the price and 24h figures were read from the chain.
     ...('live' in pool ? { live: Boolean(pool.live) } : {}),
   }

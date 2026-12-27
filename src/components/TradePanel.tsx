@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { ChevronRight, Spline, TrendingDown, TrendingUp, type LucideIcon } from 'lucide-react'
+import { clsx } from 'clsx'
 import { useAccount } from 'wagmi'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import type { OracleState } from '@/trading/hooks'
 import { useBackendHealth } from '@/trading/hooks'
 import { useSettings } from '@/trading/settings'
 import { Side } from '@/trading/types'
-import { Chip, Notice, Panel, Segmented } from './ui'
+import { Chip, Notice } from './ui'
 import { ConditionalForm, type ConditionalKind } from './ConditionalForm'
 import { DcaForm } from './DcaForm'
 import { MarketForm } from './MarketForm'
@@ -19,7 +21,7 @@ const KINDS: { id: Kind; label: string; sellOnly?: boolean; buyOnly?: boolean }[
   { id: 'stop_loss', label: 'Stop-loss', sellOnly: true },
   { id: 'take_profit', label: 'Take-profit', sellOnly: true },
   { id: 'stop_limit', label: 'Stop-limit', sellOnly: true },
-  { id: 'trailing', label: 'Trailing stop', sellOnly: true },
+  { id: 'trailing', label: 'Trailing', sellOnly: true },
   { id: 'oco', label: 'OCO', sellOnly: true },
   { id: 'dca', label: 'DCA', buyOnly: true },
 ]
@@ -38,7 +40,14 @@ const GROUPS: { id: Group; label: string; first: Kind }[] = [
   { id: 'dca', label: 'DCA', first: 'dca' },
 ]
 
-export function TradePanel({ network, base, oracle }: { network: NetworkConfig; base: TokenInfo | undefined; oracle: OracleState | undefined }) {
+/** Shortcuts to the exit orders, as their own list: they are separate orders, not attached to a market swap. */
+const EXITS: { id: ConditionalKind; label: string; hint: string; icon: LucideIcon }[] = [
+  { id: 'take_profit', label: 'Take profit', hint: 'Sell when the price reaches your target', icon: TrendingUp },
+  { id: 'stop_loss', label: 'Stop loss', hint: 'Sell if the price falls to your stop', icon: TrendingDown },
+  { id: 'trailing', label: 'Trailing stop', hint: 'Follow the price up, sell when it turns', icon: Spline },
+]
+
+export function TradePanel({ network, base, oracle, priceUsd, picker }: { network: NetworkConfig; base: TokenInfo | undefined; oracle: OracleState | undefined; priceUsd: number | null; picker: ReactNode }) {
   const { address } = useAccount()
   const { slippageBps, expiryDays, defaultOrderType } = useSettings()
   const health = useBackendHealth()
@@ -50,7 +59,10 @@ export function TradePanel({ network, base, oracle }: { network: NetworkConfig; 
   const side = current.sellOnly ? Side.SELL : current.buyOnly ? Side.BUY : pickedSide
 
   const ctxOracle: OkOracle | undefined = oracle?.status === 'ok' ? oracle : undefined
-  const ctx: TradeCtx | null = base ? { network, base, side, oracle: ctxOracle, address, slippageBps, expiryDays } : null
+  const ctx: TradeCtx | null = base ? { network, base, side, oracle: ctxOracle, address, slippageBps, expiryDays, priceUsd, picker } : null
+
+  // Why the exit shortcuts cannot lead anywhere for this token.
+  const exitsOff = !network.ordersAddress ? 'Exit orders need the order contract, which is not set up here.' : oracle?.status === 'no-feed' ? `Exit orders need an on-chain price feed, and ${base?.symbol ?? 'this token'} has none yet.` : null
 
   // Why conditional orders can't be placed right now, if anything.
   let blocker: { title: string; body: string } | null = null
@@ -67,31 +79,51 @@ export function TradePanel({ network, base, oracle }: { network: NetworkConfig; 
     }
   }
 
-  return (
-    <Panel glass className="space-y-3 p-3 sm:p-4">
-      {/* Buy and Sell lead: they decide everything below. Stops and DCA force a side, so the other button is disabled. */}
-      <Segmented
-        className="w-full"
-        value={side}
-        onChange={setSide}
-        options={[
-          { id: Side.BUY, label: 'Buy', disabled: current.sellOnly },
-          { id: Side.SELL, label: 'Sell', disabled: current.buyOnly },
-        ]}
-      />
+  const sideButton = (id: number, label: string, off: boolean, tone: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={side === id}
+      disabled={off}
+      onClick={() => setSide(id)}
+      className={clsx('min-h-[40px] rounded-full text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40', side === id ? tone : 'bg-panel/60 text-mute hover:text-ink')}
+    >
+      {label}
+    </button>
+  )
 
-      <div className="space-y-2">
-        <Segmented className="w-full" value={group} onChange={(g) => setKind(GROUPS.find((x) => x.id === g)!.first)} options={GROUPS.map((g) => ({ id: g.id, label: g.label }))} />
-        {group === 'stop' && (
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Stop order type">
-            {KINDS.filter((k) => kindGroup(k.id) === 'stop').map((k) => (
-              <Chip key={k.id} role="tab" aria-selected={k.id === kind} active={k.id === kind} onClick={() => setKind(k.id)} className="min-h-[36px] px-3.5 text-[13px]">
-                {k.label}
-              </Chip>
-            ))}
-          </div>
-        )}
+  return (
+    <div className="glass space-y-2 rounded-[22px] p-2.5">
+      <div className="grid grid-cols-4 gap-1 rounded-full bg-panel/60 p-1" role="tablist" aria-label="Order type">
+        {GROUPS.map((g) => (
+          <button
+            key={g.id}
+            type="button"
+            role="tab"
+            aria-selected={group === g.id}
+            onClick={() => setKind(g.first)}
+            className={clsx('min-h-[30px] rounded-full text-[13px] font-semibold', group === g.id ? 'bg-accent text-accent-ink' : 'text-mute hover:text-ink')}
+          >
+            {g.label}
+          </button>
+        ))}
       </div>
+
+      {/* Stops and DCA force a side, so the other button is disabled. */}
+      <div className="grid grid-cols-2 gap-1.5" role="tablist" aria-label="Side">
+        {sideButton(Side.BUY, 'Buy', Boolean(current.sellOnly), 'bg-pill-up text-up ring-1 ring-inset ring-up/30')}
+        {sideButton(Side.SELL, 'Sell', Boolean(current.buyOnly), 'bg-pill-down text-down ring-1 ring-inset ring-down/30')}
+      </div>
+
+      {group === 'stop' && (
+        <div className="flex flex-wrap gap-0.5" role="tablist" aria-label="Stop order type">
+          {KINDS.filter((k) => kindGroup(k.id) === 'stop').map((k) => (
+            <Chip key={k.id} role="tab" aria-selected={k.id === kind} active={k.id === kind} onClick={() => setKind(k.id)} className="!min-h-[28px] !px-1.5 !text-[11px]">
+              {k.label}
+            </Chip>
+          ))}
+        </div>
+      )}
 
       {!ctx ? (
         <Notice tone="warn" title="No tradable tokens on this network">Select a token.</Notice>
@@ -107,11 +139,34 @@ export function TradePanel({ network, base, oracle }: { network: NetworkConfig; 
         <ConditionalForm key={`${kind}-${side}-${base?.address}`} ctx={ctx} kind={kind} />
       )}
 
-      {kind !== 'market' && !blocker && (
-        <Notice>
-          Orders fill when a keeper submits them, even with your browser closed. {health.data?.keeper.running ? 'The built-in keeper is running.' : 'The built-in keeper is not running, so orders wait until a keeper runs.'}
-        </Notice>
+      {kind === 'market' && base && (
+        <div className="px-1.5 pt-1">
+          <div className="pb-0.5 text-[13px] font-semibold">Exit orders</div>
+          {EXITS.map((x) => (
+            <button
+              key={x.id}
+              type="button"
+              title={x.hint}
+              disabled={Boolean(exitsOff)}
+              onClick={() => setKind(x.id)}
+              className="-mx-1.5 flex min-h-[32px] w-[calc(100%+0.75rem)] items-center gap-2.5 rounded-xl px-1.5 text-left text-[13px] font-medium hover:bg-panel/70 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+            >
+              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-panel/70 text-mute">
+                <x.icon className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1 truncate">{x.label}</span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-mute" aria-hidden="true" />
+            </button>
+          ))}
+          {exitsOff && <p className="pt-1 text-[11px] text-mute">{exitsOff}</p>}
+        </div>
       )}
-    </Panel>
+
+      {kind !== 'market' && !blocker && (
+        <p className="px-1 text-[11px] text-mute">
+          Orders fill when a keeper submits them, even with your browser closed. {health.data?.keeper.running ? 'The built-in keeper is running.' : 'The built-in keeper is not running, so orders wait until a keeper runs.'}
+        </p>
+      )}
+    </div>
   )
 }

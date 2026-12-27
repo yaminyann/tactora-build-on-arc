@@ -6,7 +6,7 @@ React 18, Vite, TypeScript, Tailwind, wagmi v2 (injected and WalletConnect conne
 
 | Page | Component | Contents |
 | --- | --- | --- |
-| Trade | `Terminal` | Network banner, then two columns: on the left the market header (token selector, price, 24h change, volume, liquidity), chart and order tabs; on the right the trade panel (order types grouped as Market, Entry, Exit, Recurring) and the account box. |
+| Trade | `Terminal` | A slim mainnet warning, then three columns: the market list (from xl), the chart card (token figures over the Chart and Info tabs) with the order and history tabs under it, and the order panel (Market, Limit, Stops, DCA) with the account box. From 1800px the pool's trades have their own column. |
 | Dashboard | `Dashboard` | Account value, available and escrowed USDC, realized and unrealized PnL, balances (zero balances of untradable tokens hidden), every order, plan, fill and position, DCA performance |
 | Home | `Landing` | The landing page, written to answer a visitor's questions in order: a hero where the real command parser reads a prompt at a live price beside a real chart, who it is for, trust (contract links, networks, token count read live, "no audit yet"), the problems in the trader's words, what you get (AI agent trading, advanced trading, dashboard), six steps from wallet to fill, what it costs (fee read live from the backend), an FAQ, and a closing call. Nothing on it is invented. A connected wallet skips this page and lands on Trade |
 | Agent | `AgentStation` | Command-driven trading with readback and one-time permission. See [agent-station.md](agent-station.md) |
@@ -114,7 +114,7 @@ Keeper fees per fill come from execution logs. Wallet swaps made elsewhere are n
 
 ## Design system
 
-A soft glass trading terminal, written up in [DESIGN.md](../DESIGN.md): a lavender and peach wash behind one rounded frame, frosted panels with white cards, pill controls, a near-black primary action, DM Sans with tabular numbers, mint and butter candles. Light is the default; a dark theme ships too. The Trade page is a chart card (token, big price, timeframe chips, chart), the Markets price tape along the bottom (`MarketTradeTicker.tsx`, every coin pressable) and the order tabs on the left, and the order form and account on the right.
+A soft glass trading terminal, written up in [DESIGN.md](../DESIGN.md): a lavender and peach wash behind one rounded frame, frosted panels with white cards, pill controls, a near-black primary action, DM Sans with tabular numbers, mint and butter candles. Light is the default; a dark theme ships too. The Trade page is a market list, a chart card (token, big price and figures, timeframes, chart) over the order tabs, and the order panel on the right; between lg and xl the Markets price tape (`MarketTradeTicker.tsx`) stands in for the list.
 
 ## Accessibility and responsiveness
 

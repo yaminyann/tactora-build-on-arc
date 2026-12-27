@@ -85,7 +85,7 @@ function Shell() {
         className={
           fitWindow
             ? 'h-[calc(100dvh-3.5rem-env(safe-area-inset-top))] w-full overflow-hidden px-3 pb-[5.5rem] sm:px-6 md:pb-3 lg:px-8'
-            : `w-full overflow-x-clip px-3 pt-2 sm:px-6 lg:px-8 ${showFooter ? 'pb-6' : 'pb-28 md:pb-6'}`
+            : `w-full overflow-x-clip px-3 pt-2 sm:px-6 ${page === 'trade' ? 'lg:px-3' : 'lg:px-8'} ${showFooter ? 'pb-6' : 'pb-28 md:pb-6'}`
         }
       >
         <PageFade key={page} pageKey={page} className={fitWindow ? 'h-full' : undefined}>

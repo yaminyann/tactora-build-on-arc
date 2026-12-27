@@ -93,7 +93,7 @@ the deepest pool of each listed token only, which understates the chain whenever
 ## The price tape on the Trade page
 
 The small coin cards under the Trade chart were replaced by the same marquee the Markets page uses (`MarketTicker.tsx`), fixed along
-the bottom edge. `MarketTradeTicker.tsx` feeds it the same rows as the Markets page (same hooks) and every coin is
+the bottom edge. Since 2026-12-28 it shows on Trade only between lg and xl: from xl the market list (`MarketList.tsx`) does its job. `MarketTradeTicker.tsx` feeds it the same rows as the Markets page (same hooks) and every coin is
 a button. Pressing a coin loads it into the chart and the order form.
 
 ## Agent: markets and answer formats

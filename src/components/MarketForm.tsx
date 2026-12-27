@@ -1,6 +1,7 @@
 import { useDeferredValue, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { Address } from 'viem'
+import { ArrowUpDown } from 'lucide-react'
+import { formatUnits, type Address } from 'viem'
 import { Amount, gasTokenToUsdc } from '@/onchain-money'
 import { AggregatorError, assertNotWorseThanShown, getAggregator } from '@/trading/aggregator'
 import { useBackendHealth, useBalances } from '@/trading/hooks'
@@ -8,11 +9,12 @@ import { addLocalTrade } from '@/trading/localTrades'
 import { reportSwap } from '@/trading/history'
 import { formatPrice18, formatToken, pctDiff, parseTokenAmount, toInputString, WAD } from '@/trading/math'
 import { Side } from '@/trading/types'
-import { Button, Field, Notice, Row, Skeleton } from './ui'
-import { BalanceHint, ConfirmModal, useEscrowFlow, type TradeCtx } from './TradeShared'
+import { fmtUsd, priceFmt } from '@/trading/format'
+import { Button, Notice, Row } from './ui'
+import { AmountBox, balanceText, ConfirmModal, ConnectFirst, PercentRow, quickAmount, TokenChip, useEscrowFlow, type TradeCtx } from './TradeShared'
 
 export function MarketForm({ ctx }: { ctx: TradeCtx }) {
-  const { network, base, side, address, slippageBps, oracle } = ctx
+  const { network, base, side, address, slippageBps, oracle, priceUsd, picker } = ctx
   const buy = side === Side.BUY
   const sellToken = buy ? network.quote : base
   const buyToken = buy ? base : network.quote
@@ -22,6 +24,8 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
 
   const [amount, setAmount] = useState('')
   const [confirm, setConfirm] = useState(false)
+  // Which way round the price line reads: one base in USDC, or one USDC in base.
+  const [flipped, setFlipped] = useState(false)
   const sellAmount = parseTokenAmount(useDeferredValue(amount), sellToken.decimals)
   const aggregator = getAggregator(network)
   const unavailable = aggregator.unavailableReason()
@@ -92,9 +96,25 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
   }
 
   const errMsg = price.error instanceof Error ? price.error.message : null
+  const overBalance = sellAmount !== null && balance !== undefined && sellAmount > balance
+  const share = (percent: number) => balance !== undefined && setAmount(toInputString(quickAmount(balance, percent, sellToken, buy), sellToken.decimals))
+
+  // Dollar values beside the two amounts: USDC is taken at one dollar, the token at the market's price.
+  const usdOf = (units: number | null, isQuote: boolean) => (units === null ? null : isQuote ? units : priceUsd ? units * priceUsd : null)
+  const approx = (v: number | null) => `≈ ${fmtUsd(v ?? 0)}`
+  const sellUnits = sellAmount !== null ? Number(formatUnits(sellAmount, sellToken.decimals)) : null
+  const buyUnits = q ? Number(formatUnits(q.buyAmount, buyToken.decimals)) : null
+  const quoteUnits = buy ? sellUnits : buyUnits
+  const baseUnits = buy ? buyUnits : sellUnits
+  const rate = q && quoteUnits && baseUnits ? quoteUnits / baseUnits : (priceUsd ?? null)
+
+  const baseToken = picker ?? <TokenChip token={base} />
+  const quoteToken = <TokenChip token={network.quote} />
+
+  const label = !sellAmount ? 'Enter an amount' : overBalance ? `Not enough ${sellToken.symbol}` : price.isFetching && !q ? 'Getting a quote...' : `${buy ? 'Buy' : 'Sell'} ${base.symbol}`
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       {keyMissing && (
         <Notice tone="warn" title="0x API key missing">
           Add ZEROEX_API_KEY to .env and restart the backend (`bun run server`).
@@ -105,57 +125,65 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
           Start the backend with `bun run server`.
         </Notice>
       )}
-      <Field
-        label={`Sell (${sellToken.symbol})`}
-        placeholder="0.00"
+
+      <AmountBox
+        label="Pay with"
         value={amount}
-        onChange={(e) => setAmount(e.target.value)}
-        right={sellToken.symbol}
-        error={amount && sellAmount === null ? 'Enter a valid amount' : sellAmount !== null && balance !== undefined && sellAmount > balance ? 'Exceeds your balance' : null}
-        hint={<BalanceHint balance={balance} decimals={sellToken.decimals} symbol="" onMax={() => balance !== undefined && setAmount(toInputString(balance, sellToken.decimals))} />}
+        onChange={setAmount}
+        token={buy ? quoteToken : baseToken}
+        usd={approx(usdOf(sellUnits, buy))}
+        balance={`Balance: ${balanceText(balance, sellToken.decimals)}`}
+        error={amount && sellAmount === null ? 'Enter a valid amount' : overBalance ? 'Exceeds your balance' : null}
+      />
+      <PercentRow disabled={balance === undefined} onPick={share} />
+      <AmountBox
+        label="Receive (estimate)"
+        value={q ? formatToken(q.buyAmount, buyToken.decimals, 6) : price.isFetching ? '...' : ''}
+        readOnly
+        token={buy ? baseToken : quoteToken}
+        usd={approx(usdOf(buyUnits, !buy))}
       />
 
-      <div className="px-1 py-1">
-        {price.isFetching && !q ? (
-          <Skeleton className="my-2 h-16" />
-        ) : q ? (
-          <>
-            <Row label="You receive (est.)" value={`${formatToken(q.buyAmount, buyToken.decimals, 6)} ${buyToken.symbol}`} />
-            {q.provider && (
-              <Row label="Best route via" value={q.alternatives && q.alternatives.length > 1 ? `${q.provider} (best of ${q.alternatives.length})` : q.provider} />
-            )}
-            <Row label="Minimum received" value={`${formatToken(q.minBuyAmount, buyToken.decimals, 6)} ${buyToken.symbol}`} />
-            <Row label="Slippage" value={`${(slippageBps / 100).toFixed(2)}%`} />
-            <Row
-              label="Vs oracle price"
-              value={impliedVsOracle === null ? '-' : `${impliedVsOracle > 0 ? '+' : ''}${(impliedVsOracle * 100).toFixed(2)}%`}
-              tone={impliedVsOracle !== null && Math.abs(impliedVsOracle) > 0.01 ? 'down' : undefined}
-            />
-            {q.platformFee && (
-              <Row
-                label={`Platform fee (${(q.platformFee.bps / 100).toFixed(2)}%)`}
-                value={`${formatToken(q.platformFee.amount, network.quote.decimals, 6)} ${network.quote.symbol}`}
-              />
-            )}
-            <Row label="Network fee" value={fee === null ? '-' : fee === 0n ? '< 0.000001 USDC' : `${formatToken(fee, 6, 6)} USDC`} />
-            <Row
-              label="Route"
-              value={q.route.length ? q.route.map((r) => `${r.source} ${Number(r.proportionBps) / 100}%`).join(', ') : '-'}
-            />
-            {oracle && <Row label="Oracle price" value={formatPrice18(oracle.price18)} tone="mute" />}
-          </>
-        ) : errMsg ? (
-          <div className="py-2 text-xs text-down">{errMsg}</div>
-        ) : price.isSuccess ? (
-          <div className="py-2 text-xs text-mute">No route has liquidity for this size. Try a smaller amount.</div>
-        ) : (
-          <div className="py-2 text-xs text-mute">{address ? 'Enter an amount to get a live quote.' : 'Connect a wallet to get a quote.'}</div>
-        )}
-      </div>
+      <button type="button" onClick={() => setFlipped((v) => !v)} className="num flex min-h-[24px] items-center gap-1.5 px-1 text-xs text-mute hover:text-ink">
+        {rate ? (flipped ? `1 ${network.quote.symbol} ≈ ${priceFmt(1 / rate)} ${base.symbol}` : `1 ${base.symbol} ≈ ${priceFmt(rate)} ${network.quote.symbol}`) : `1 ${base.symbol} ≈ ... ${network.quote.symbol}`}
+        <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
+        <span className="sr-only">Swap the price direction</span>
+      </button>
 
-      <Button variant={buy ? 'buy' : 'sell'} className="w-full" disabled={!q || !address || (sellAmount !== null && balance !== undefined && sellAmount > balance)} onClick={() => setConfirm(true)}>
-        {!address ? 'Connect wallet' : `${buy ? 'Buy' : 'Sell'} ${base.symbol}`}
-      </Button>
+      {errMsg ? (
+        <p className="px-1 text-xs text-down">{errMsg}</p>
+      ) : price.isSuccess && !q ? (
+        <p className="px-1 text-xs text-mute">No route has liquidity for this size. Try a smaller amount.</p>
+      ) : null}
+
+      {!address ? (
+        <ConnectFirst />
+      ) : (
+        <Button variant={buy ? 'buy' : 'sell'} className="min-h-[46px] w-full" disabled={!q || overBalance} onClick={() => setConfirm(true)}>
+          {label}
+        </Button>
+      )}
+
+      {/* The quote's details, once there is an amount to describe. */}
+      {sellAmount !== null && sellAmount > 0n && (
+      <div className="rounded-2xl bg-panel/60 px-3 py-1.5">
+        <Row dense label="Minimum received" value={q ? `${formatToken(q.minBuyAmount, buyToken.decimals, 6)} ${buyToken.symbol}` : '-'} />
+        <Row dense label="Slippage" value={`${(slippageBps / 100).toFixed(2)}%`} />
+        <Row
+          dense
+          label="Vs oracle price"
+          value={impliedVsOracle === null ? '-' : `${impliedVsOracle > 0 ? '+' : ''}${(impliedVsOracle * 100).toFixed(2)}%`}
+          tone={impliedVsOracle !== null && Math.abs(impliedVsOracle) > 0.01 ? 'down' : undefined}
+        />
+        {q?.platformFee && (
+          <Row dense label={`Platform fee (${(q.platformFee.bps / 100).toFixed(2)}%)`} value={`${formatToken(q.platformFee.amount, network.quote.decimals, 6)} ${network.quote.symbol}`} />
+        )}
+        <Row dense label="Network fee" value={fee === null ? '-' : fee === 0n ? '< 0.000001 USDC' : `${formatToken(fee, 6, 6)} USDC`} />
+        {q?.provider && <Row dense label="Best route via" value={q.alternatives && q.alternatives.length > 1 ? `${q.provider} (best of ${q.alternatives.length})` : q.provider} />}
+        <Row dense label="Route" value={q?.route.length ? q.route.map((r) => `${r.source} ${Number(r.proportionBps) / 100}%`).join(', ') : '-'} />
+        {oracle && <Row dense label="Oracle price" value={formatPrice18(oracle.price18)} tone="mute" />}
+      </div>
+      )}
 
       <ConfirmModal
         open={confirm}

@@ -13,8 +13,11 @@ import { averagePrice18, formatPrice18, formatToken } from '@/trading/math'
 import { computePositions, unrealizedQuote, type Position } from '@/trading/portfolio'
 import { fmtDateTime } from '@/trading/format'
 import { ORDER_TYPE_LABEL, Side, Status, type DcaView, type OrderView } from '@/trading/types'
-import type { NetworkConfig } from '@/trading/networks'
+import { useAccountSummary } from '@/trading/account'
+import { useSettings } from '@/trading/settings'
+import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import { Empty, Notice, Panel, Skeleton } from './ui'
+import { HoldingsTable } from './HoldingsTable'
 import { DcaTable, OpenOrdersTable, OrderHistoryTable, ServerTable, Table, TxLink, lookupToken } from './OrderTables'
 
 const TABS = [
@@ -25,11 +28,31 @@ const TABS = [
   { id: 'fees', label: 'Fees and gas' },
   { id: 'positions', label: 'Positions' },
 ] as const
-type TabId = (typeof TABS)[number]['id']
+type TabId = (typeof TABS)[number]['id'] | 'market' | 'holdings'
+/** Shorter names for the Trade page's narrow row. */
+const TRADE_LABELS: Partial<Record<TabId, string>> = { dca: 'DCA', trades: 'My trades', fees: 'Fees' }
 
-export function OrderTabs({ network }: { network: NetworkConfig }) {
+/** The Trade page's extras over the Dashboard's tabs. */
+export interface TradeTabs {
+  /** The token on the chart: orders can be narrowed to it. */
+  token: TokenInfo
+  /** The pool's recent trades, when they have no column of their own. */
+  market?: React.ReactNode
+  /** A row in Holdings was pressed. */
+  onPickToken: (address: string) => void
+}
+
+export function OrderTabs({ network, trade }: { network: NetworkConfig; trade?: TradeTabs }) {
   const { address } = useAccount()
-  const [tab, setTab] = useState<TabId>('open')
+  const [picked, setTab] = useState<TabId | null>(null)
+  const [thisToken, setThisToken] = useState(false)
+  const tabs: { id: TabId; label: string }[] = trade
+    ? [...(trade.market ? [{ id: 'market' as const, label: 'Trades' }] : []), { id: 'holdings', label: 'Holdings' }, ...TABS.map((t) => ({ id: t.id, label: TRADE_LABELS[t.id] ?? t.label }))]
+    : [...TABS]
+  // The market tab comes and goes with the window's width: a choice that is gone falls back to the first tab.
+  const tab: TabId = picked && tabs.some((t) => t.id === picked) ? picked : trade ? tabs[0].id : 'open'
+  const narrowed = Boolean(trade && thisToken && ['open', 'dca', 'history'].includes(tab))
+  const mine = (base: string) => !narrowed || base.toLowerCase() === trade!.token.address.toLowerCase()
   // The Trades and Fees tabs read one page at a time from the backend history (20 rows a page), not the whole log.
   const [pageNo, setPageNo] = useState(1)
   const orders = useOrders(network, address)
@@ -79,7 +102,9 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
   }
 
   let body: React.ReactNode
-  if (!address) body = <Empty title="Connect a wallet">Your orders, history and positions are read from the order contract for your address.</Empty>
+  if (tab === 'market') body = trade?.market
+  else if (!address) body = <Empty title="Connect a wallet">{tab === 'holdings' ? 'Your balances appear here.' : 'Your orders, history and positions are read from the order contract for your address.'}</Empty>
+  else if (tab === 'holdings') body = <HoldingsTable network={network} onPick={(a) => trade?.onPickToken(a)} />
   else if (!network.ordersAddress) body = <Empty title="Order contract not configured on this network">Set the contract address in .env to see orders.</Empty>
   else if (loading) body = <div className="space-y-2 p-4"><Skeleton className="h-8" /><Skeleton className="h-8" /><Skeleton className="h-8" /></div>
   else if (orders.isError || dcas.isError) body = <div className="p-4"><Notice tone="error" title="Could not read orders">The RPC request failed. It will retry automatically.</Notice></div>
@@ -87,7 +112,7 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
     switch (tab) {
       case 'open': {
         // Ready to execute but not yet filled: no keeper has picked them up, or the market is worse than the limit.
-        const stuck = all.filter((o) => o.status === Status.OPEN && now < o.expiry && o.reasonCode === 0)
+        const stuck = all.filter((o) => mine(o.base) && o.status === Status.OPEN && now < o.expiry && o.reasonCode === 0)
         body = (
           <>
             {stuck.length > 0 && (
@@ -99,7 +124,7 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
             )}
             <OpenOrdersTable
               network={network}
-              orders={all.filter((o) => o.status === Status.OPEN)}
+              orders={all.filter((o) => mine(o.base) && o.status === Status.OPEN)}
               busy={tx.busy || gaslessBusy}
               onCancel={(id) => void act('Cancel order', 'cancelOrder', id)}
               onExpire={(id) => void act('Refund expired order', 'expireOrder', id)}
@@ -109,7 +134,7 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
         break
       }
       case 'history':
-        body = <OrderHistoryTable network={network} orders={all.filter((o) => o.status !== Status.OPEN)} logs={logList} />
+        body = <OrderHistoryTable network={network} orders={all.filter((o) => mine(o.base) && o.status !== Status.OPEN)} logs={logList} />
         break
       case 'trades': {
         // With the backend history running, the server cuts the list into pages. Without it the browser builds the list itself, below.
@@ -228,31 +253,60 @@ export function OrderTabs({ network }: { network: NetworkConfig }) {
         body = <PositionsTable network={network} orders={all} dcas={dcaList} fees={logList} />
         break
       case 'dca':
-        body = <DcaTable network={network} dcas={dcaList} busy={tx.busy || gaslessBusy} onAction={(fn, id) => void act(fn === 'pauseDca' ? 'Pause plan' : fn === 'resumeDca' ? 'Resume plan' : 'Cancel plan', fn, id)} />
+        body = <DcaTable network={network} dcas={dcaList.filter((d) => mine(d.base))} busy={tx.busy || gaslessBusy} onAction={(fn, id) => void act(fn === 'pauseDca' ? 'Pause plan' : fn === 'resumeDca' ? 'Resume plan' : 'Cancel plan', fn, id)} />
         break
     }
   }
 
   return (
-    <Panel glass className="p-3 sm:p-5">
-      <div className="thin-scroll -mx-1 flex gap-1 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Orders">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
-            className={clsx('flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-sm font-semibold', tab === t.id ? 'bg-accent text-accent-ink' : 'bg-panel/60 text-mute hover:text-ink')}
-          >
-            {t.label}
-            {counts[t.id] ? <span className={clsx('num rounded-full px-1.5 text-[10px]', tab === t.id ? 'bg-white/20' : 'bg-raised text-ink')}>{counts[t.id]}</span> : null}
-          </button>
-        ))}
+    <Panel glass className={trade ? 'rounded-[22px] p-2' : 'p-3 sm:p-5'}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div className="thin-scroll -mx-1 flex min-w-0 max-w-full gap-1 overflow-x-auto px-1 pb-0.5 max-lg:[&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Orders">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => setTab(t.id)}
+              className={clsx(
+                'flex items-center gap-1.5 whitespace-nowrap rounded-full font-semibold',
+                trade ? 'min-h-[32px] px-2.5 text-xs' : 'min-h-[40px] px-4 text-sm',
+                tab === t.id ? 'bg-accent text-accent-ink' : 'bg-panel/60 text-mute hover:text-ink',
+              )}
+            >
+              {t.label}
+              {counts[t.id] ? <span className={clsx('num rounded-full px-1.5 text-[10px]', tab === t.id ? 'bg-white/20' : 'bg-raised text-ink')}>{counts[t.id]}</span> : null}
+            </button>
+          ))}
+        </div>
+        {trade && <TradeExtras network={network} symbol={trade.token.symbol} filterable={['open', 'dca', 'history'].includes(tab)} thisToken={thisToken} onThisToken={setThisToken} />}
       </div>
-      <div className="mt-3 overflow-hidden rounded-[18px] bg-panel">
-        {body}
-      </div>
+      <div className={clsx('overflow-hidden rounded-[18px] bg-panel', trade ? 'mt-2' : 'mt-3')}>{body}</div>
     </Panel>
+  )
+}
+
+/** Beside the Trade page's tabs: narrow orders to the chart's token, free USDC, and the way to the Dashboard. */
+function TradeExtras({ network, symbol, filterable, thisToken, onThisToken }: { network: NetworkConfig; symbol: string; filterable: boolean; thisToken: boolean; onThisToken: (v: boolean) => void }) {
+  const account = useAccountSummary(network)
+  const { setPage } = useSettings()
+  const chip = 'min-h-[32px] rounded-full bg-panel/70 px-3 text-xs font-semibold'
+  return (
+    <div className="ml-auto flex items-center gap-1.5">
+      {filterable && (
+        <button type="button" onClick={() => onThisToken(!thisToken)} aria-pressed={thisToken} className={clsx(chip, thisToken ? 'bg-panel text-ink shadow-card' : 'text-mute hover:text-ink')}>
+          {thisToken ? `Only ${symbol}` : 'All tokens'}
+        </button>
+      )}
+      {account.connected && !account.loading && (
+        <span className={clsx(chip, 'hidden items-center gap-1 text-mute 2xl:inline-flex')}>
+          USDC <span className="num sensitive text-ink">{formatToken(account.available, network.quote.decimals, 2)}</span>
+        </span>
+      )}
+      <button type="button" onClick={() => setPage('dashboard')} className={clsx(chip, 'hidden text-mute hover:text-ink 2xl:inline-block')}>
+        Dashboard
+      </button>
+    </div>
   )
 }
 
