@@ -210,7 +210,7 @@ export function ModelsTab({ token, goKeys }: { token: string; goKeys: () => void
     <div className="space-y-4">
       <Card
         title="Chat model"
-        hint="The Agent reads plain wording with free built-in rules first. Only what the rules cannot read goes to a model. The model suggests at most one command from the fixed grammar; the trader still reads it back, says yes and signs."
+        hint="Typed commands and plain trade requests are read by free built-in rules. Questions go to a model with live page and market data. The model suggests at most one command from the fixed grammar; the trader still reads it back, confirms and signs."
         actions={<Switch checked={draft.enabled} onChange={(on) => setEdit({ ...draft, enabled: on, primary: draft.primary ?? { provider: 'openrouter', model: cat?.suggested[0]?.model.id ?? '' } })} label="Chat model" compact />}
       >
         <div className="grid gap-3 lg:grid-cols-2">

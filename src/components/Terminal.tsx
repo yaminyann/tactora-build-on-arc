@@ -3,6 +3,8 @@ import { clsx } from 'clsx'
 import { useAccount } from 'wagmi'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import { useSettings } from '@/trading/settings'
+import { publishScreenCoin } from '@/trading/agent/screen'
+import { onTradePrefill } from '@/trading/tradePrefill'
 import { useOracle, useOraclePrices, useOrders } from '@/trading/hooks'
 import { useDexMarket, useMarket, useTokenView, type Timeframe } from '@/trading/market'
 import { useIndicativePrice, useTokenList } from '@/trading/tokens'
@@ -42,6 +44,15 @@ export function Terminal({ network }: { network: NetworkConfig }) {
     setPane(p)
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
   }
+  // A suggestion from the assistant fills the order form, so phones show that section.
+  useEffect(
+    () =>
+      onTradePrefill(() => {
+        setPane('order')
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+      }),
+    [],
+  )
   const desktop = useMediaQuery('(min-width: 1024px)')
   const hasList = useMediaQuery('(min-width: 1280px)')
   const hasTradesColumn = useMediaQuery('(min-width: 1800px)')
@@ -49,6 +60,12 @@ export function Terminal({ network }: { network: NetworkConfig }) {
   const bases = list.tokens
   // Derived: an address picked on another network falls back to this network's first token.
   const base: TokenInfo | undefined = bases.find((t) => t.address.toLowerCase() === baseAddr?.toLowerCase()) ?? bases[0]
+  // The Agent is told which coin and chart window are on screen.
+  const onScreen = base?.symbol
+  useEffect(() => {
+    publishScreenCoin(onScreen ? { symbol: onScreen, timeframe: tf } : null)
+    return () => publishScreenCoin(null)
+  }, [onScreen, tf])
 
   // Market data: Coinbase for the few assets it lists, otherwise the token's deepest real pool on the chain.
   const hasCex = Boolean(base?.referenceProduct)

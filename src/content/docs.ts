@@ -169,7 +169,7 @@ The Agent understands English, Bangla, Banglish, Hindi and Hinglish. The rest of
 
 - It never writes a price, balance or fee from memory: those come from live data and the indexer.
 - It never skips the readback. Anything a model suggests must pass the same strict command parser first.
-- An optional chat model, if the operator turns one on, never sees your address or prices. It sees your message, token symbols and, unless you opt out, a rounded snapshot of symbols and counts.
+- An optional AI model, if the operator turns one on, never sees your address or keys. It gets your question, your last few messages, the page and coin on screen, live market figures and, unless you switch sharing off, a rounded summary of your portfolio.
 
 ## Voice
 

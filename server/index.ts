@@ -7,7 +7,8 @@
  *    then DexScreener and GeckoTerminal, all free and cached so any number of visitors costs the same (MARKET_TAPE=off: APIs only)
  *  - GET /price    indicative 0x price (no transaction data), cached briefly and coalesced
  *  - GET /quote    firm 0x quote including the transaction to sign (never cached)
- *  - POST /agent-chat  optional language-model help for the Agent chat (off until an admin chooses a provider)
+ *  - POST /agent-chat  the Agent's AI (off until an admin chooses a provider): a question with its live context, answered by the
+ *                      chosen model with a fallback, streamed, cached for a few seconds (agent-chat.ts, agent-context.ts)
  *  - GET/PUT /admin/agent-llm, POST /admin/agent-llm/test, GET /admin/agent-llm/models   admin choice of chat model and fallback (operator only)
  *  - /admin/auth/*   wallet sign-in for platform admins (PLATFORM_ADMIN_ADDRESSES); /admin/session, /admin/platform/stats, /admin/secrets  platform dashboard (admin only)
  * Run with `bun run server`. The Vite dev server proxies /api to this process.
@@ -77,7 +78,9 @@ import { redisSparkShared, SparkStore } from './market/sparks'
 import { chainReads, LiveMarkets } from './market/live'
 import { PUBLIC_ARC_RPCS, SwapTape } from './market/tape'
 import { parsePlatformFee } from './gateway/fee'
-import { budgetMessage, budgetShares, cleanHistory, DailyBudget, parseAgentChatInput } from './agent-chat'
+import { budgetMessage, budgetShares, cleanHistory, DailyBudget, parseAgentChatInput, type AgentChatInput } from './agent-chat'
+import { AnswerCache, answerKey, type CachedAnswer } from './agent-cache'
+import { addContext, coinsAsked, type MarketRowLike, type UsedFact } from './agent-context'
 import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './agent-voice'
 import { captureConsole } from './admin-log'
 import { createAdminApi, type VoiceState } from './admin-api'
@@ -89,7 +92,7 @@ import { SharedBudget, type Budget } from './shared-budget'
 import { parseCatalog, type CatalogModel } from './openrouter-catalog'
 import { pruneEvents, recordEvent, walletEventStats, type NewAgentEvent } from './agent-events'
 import { candidateTokens, feeWalletTokens, type FeeToken } from './fee-wallet'
-import { LlmConfigStore, PROVIDERS, UsageTracker, llmGate, pickCheapModels, providerOverview, runChain, sanitizeLlmConfig, type ProviderId } from './agent-llm'
+import { LlmConfigStore, PROVIDERS, ProviderHealth, UsageTracker, llmGate, pickCheapModels, providerOverview, runChain, sanitizeLlmConfig, type ChainResult, type ProviderId } from './agent-llm'
 
 // Everything this process prints is also kept (the last 2,000 lines, secrets scrubbed) for the admin panel's log view.
 captureConsole()
@@ -175,6 +178,14 @@ function rpcProxyFor(net: NetKey): RpcProxy {
 // Which chat model is used is the admin's choice, kept in the data directory. Keys come from the environment.
 const llmStore = new LlmConfigStore(`${process.env.DATA_DIR ?? './data'}/agent-llm.json`)
 const llmUsage = new UsageTracker()
+const llmHealth = new ProviderHealth()
+/** The same question with the same live data is answered from here for a short while (AGENT_CACHE_TTL_S). */
+const answers = new AnswerCache()
+/** A question does not wait longer than this for the market figures; without them the model says it has none. */
+const MARKET_WAIT_MS = 1_500
+const SSE_HEADERS = { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no' }
+const sseEvent = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+const viaOf = (chain: ChainResult) => (chain.attempts[chain.attempts.length - 1]?.role === 'fallback' ? ('fallback' as const) : ('primary' as const))
 const shares = budgetShares()
 // With Redis the day's counts are shared by every API replica (server/shared-budget.ts, M2-5); without it each process counts its own.
 const dailyBudget = (kind: string, limit: number): Budget => (redisConfigured() ? new SharedBudget(kind, limit, shares) : new DailyBudget(limit, Date.now, shares))
@@ -286,6 +297,43 @@ if (platform.problem) console.warn(`[api] ${platform.problem}`)
 if (platform.fee) console.log(`[api] platform fee ${platform.fee.bps} bps to ${platform.fee.recipient} on browser market swaps`)
 /** Adds the platform fee to a browser swap request. Keepers call the gateway directly and never get it. */
 const withFee = <T extends object>(req: T) => (platform.fee ? { ...req, fee: platform.fee } : req)
+
+/** Null when the promise is not done in time (or fails). */
+function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([p, new Promise<null>((done) => (timer = setTimeout(() => done(null), ms)))])
+    .catch(() => null)
+    .finally(() => clearTimeout(timer))
+}
+
+/** Coins asked about that the list of markets leaves out (a reference coin such as EURC, or a thin pool), read on their own. */
+async function offBoardRows(input: AgentChatInput, chainId: number, onBoard: BoardMarket[]): Promise<MarketRowLike[]> {
+  const listed = await tokenList.get(chainId)
+  const known = new Set(onBoard.map((m) => m.symbol.toLowerCase()))
+  const wanted = coinsAsked(input, listed).all.filter((s) => !known.has(s.toLowerCase())).slice(0, 2)
+  const rows = await Promise.all(
+    wanted.map(async (symbol): Promise<MarketRowLike | null> => {
+      const t = listed.find((x) => x.symbol.toLowerCase() === symbol.toLowerCase())
+      if (!t) return null
+      const address = t.address.toLowerCase()
+      const m = (await marketCache.get(`chat-token:${chainId}:${address}`, { freshMs: 10_000, staleMs: 300_000 }, () => live.tokenView(chainId, address))).market
+      return m ? { symbol: t.symbol, name: t.name, priceUsd: m.priceUsd, change24hPct: m.change24hPct, volume24hUsd: m.volume24hUsd, liquidityUsd: m.liquidityUsd, dex: m.dex } : null
+    }),
+  )
+  return rows.filter((r): r is MarketRowLike => r !== null)
+}
+
+/**
+ * The live figures a chat question may quote, from this server's own market data (never from the browser). AGENT_CHAT_MARKET=off
+ * leaves them out. Returns the figures shown under the answer.
+ */
+async function chatContext(input: AgentChatInput): Promise<UsedFact[]> {
+  const chainId = NETS[defaultNet].chainId
+  const board = process.env.AGENT_CHAT_MARKET === 'off' ? null : await within(boardOf(chainId), MARKET_WAIT_MS)
+  if (!board) return addContext(input, null, platform.fee?.bps)
+  const extra = await within(offBoardRows(input, chainId, board.markets), MARKET_WAIT_MS)
+  return addContext(input, [...board.markets, ...(extra ?? [])], platform.fee?.bps)
+}
 
 const priceCache = new TtlCache<{ status: number; body: unknown }>(PRICE_TTL_MS, 1000, 'price')
 // Per-wallet allowance view of a shared price, cached just as briefly.
@@ -514,7 +562,7 @@ const adminApi = createAdminApi({
   systemView,
   activeStreams: () => activeStreams,
   clearCaches: () => {
-    const n = priceCache.clear() + allowanceCache.clear() + activityCache.clear() + pnlCache.clear() + statsCache.size + statsFeeds.size
+    const n = priceCache.clear() + allowanceCache.clear() + activityCache.clear() + pnlCache.clear() + answers.clear() + statsCache.size + statsFeeds.size
     statsCache.clear()
     // The next dashboard request reads the whole history again, which repairs the running totals if rows were ever changed behind them.
     statsFeeds.clear()
@@ -799,11 +847,12 @@ const server = Bun.serve({
         return json({ error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not use the chat service.' } }, 403)
       }
       if (!llmStore.get().enabled) return json({ error: { code: 'AGENT_CHAT_DISABLED', message: 'The optional chat model is not switched on for this backend.' } }, 503)
-      if (Number(req.headers.get('content-length') ?? 0) > 12_000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
+      // A message with its page, account snapshot and recent lines; Bangla takes three bytes a letter.
+      if (Number(req.headers.get('content-length') ?? 0) > 24_000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
       let body: unknown
       try {
         const raw = await req.text()
-        if (raw.length > 12_000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
+        if (raw.length > 24_000) return json({ error: { code: 'INPUT_INVALID', message: 'Message too large.' } }, 413)
         body = JSON.parse(raw)
       } catch {
         return json({ error: { code: 'INPUT_INVALID', message: 'Body must be JSON: { "text": string, "tokens": string[], "quote": string }' } }, 400)
@@ -837,20 +886,37 @@ const server = Bun.serve({
         const w = await allowRequest('chatWallet', who.address)
         if (!w.allowed) return json({ error: { code: 'RATE_LIMITED', message: 'Too many questions from this wallet. Try again in a moment.' } }, 429, { 'retry-after': String(w.retryAfter) })
       }
+      // What the model is told about the market, and which figures the answer shows.
+      const used = await chatContext(input)
+      const streaming = (req.headers.get('accept') ?? '').includes('text/event-stream')
+      const payload = (a: CachedAnswer) => ({ reply: a.out.reply, command: a.out.command, suggestions: a.out.suggestions ?? [], risk: a.out.risk ?? null, prefill: a.out.prefill ?? null, used, via: a.via })
+      const asked = Date.now()
+      const logChat = (chain: ChainResult & { busy?: boolean }) =>
+        logEvent({ kind: 'chat', ok: Boolean(chain.out), ms: Date.now() - asked, provider: chain.used?.provider, model: chain.used?.model ?? llmStore.get().primary?.model, stream: streaming, lang: input.language, wallet: who?.address, tokensIn: chain.usage?.tokensIn, tokensOut: chain.usage?.tokensOut, detail: chain.busy ? 'model queue full' : chain.out ? (viaOf(chain) === 'fallback' ? 'answered by the fallback' : null) : (chain.attempts[chain.attempts.length - 1]?.error ?? 'no answer') })
+      const busy = { code: 'AGENT_CHAT_BUSY', message: 'The chat model is busy. Try again in a moment; the built-in rules still work.' }
+      const unavailable = { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' }
+
+      // The same question with the same live data a moment ago (or being answered right now) costs no new model call.
+      const key = answerKey(llmStore.get(), input)
+      const cached = await answers.find(key)
+      if (cached) {
+        logEvent({ kind: 'chat', ok: true, ms: Date.now() - asked, stream: streaming, lang: input.language, wallet: who?.address, detail: 'answered from the cache' })
+        return streaming ? new Response(sseEvent('delta', { text: cached.out.reply }) + sseEvent('done', payload(cached)), { headers: SSE_HEADERS }) : json(payload(cached))
+      }
       const slot = await chatBudget.reserve(who?.address)
       if (slot !== 'ok') return json({ error: { code: 'AGENT_CHAT_BUDGET', message: budgetMessage('chat', slot) } }, 429)
+      const settle = answers.claim(key)
 
-      const asked = Date.now()
       // Streaming (Accept: text/event-stream): the reply text is sent word by word as the model writes it, then one "done" event with
       // the checked answer. Everything is async, so any number of streams run side by side without one holding up another.
-      if ((req.headers.get('accept') ?? '').includes('text/event-stream')) {
+      if (streaming) {
         const enc = new TextEncoder()
         const stream = new ReadableStream<Uint8Array>({
           async start(controller) {
             activeStreams += 1
             const send = (event: string, data: unknown) => {
               try {
-                controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+                controller.enqueue(enc.encode(sseEvent(event, data)))
               } catch {
                 /* the visitor went away */
               }
@@ -864,17 +930,22 @@ const server = Bun.serve({
                 /* the visitor went away */
               }
             }, 8_000)
+            let answer: CachedAnswer | null = null
             try {
-              const chain = await runChain(llmStore.get(), input, { usage: llmUsage, onDelta: (text) => send('delta', { text }), signal: req.signal })
-              logEvent({ kind: 'chat', ok: Boolean(chain.out), ms: Date.now() - asked, provider: chain.used?.provider, model: chain.used?.model ?? llmStore.get().primary?.model, stream: true, lang: input.language, wallet: who?.address, tokensIn: chain.usage?.tokensIn, tokensOut: chain.usage?.tokensOut, detail: chain.busy ? 'model queue full' : chain.out ? (chain.attempts.length > 1 ? 'answered by the fallback' : null) : (chain.attempts[chain.attempts.length - 1]?.error ?? 'no answer') })
-              if (chain.busy) send('error', { code: 'AGENT_CHAT_BUSY', message: 'The chat model is busy. Try again in a moment; the built-in rules still work.' })
+              const chain = await runChain(llmStore.get(), input, { usage: llmUsage, health: llmHealth, onDelta: (text) => send('delta', { text }), signal: req.signal })
+              logChat(chain)
+              if (chain.busy) send('error', busy)
               else if (!chain.out) {
                 metrics.http.upstreamErrors += 1
-                send('error', { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' })
-              } else send('done', { reply: chain.out.reply, command: chain.out.command, suggestions: chain.out.suggestions ?? [], via: chain.attempts.length > 1 ? 'fallback' : 'primary' })
+                send('error', unavailable)
+              } else {
+                answer = { out: chain.out, via: viaOf(chain) }
+                send('done', payload(answer))
+              }
             } catch {
-              send('error', { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' })
+              send('error', unavailable)
             } finally {
+              settle(answer)
               activeStreams -= 1
               clearInterval(beat)
               try {
@@ -885,17 +956,23 @@ const server = Bun.serve({
             }
           },
         })
-        return new Response(stream, { headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no' } })
+        return new Response(stream, { headers: SSE_HEADERS })
       }
 
-      const chain = await runChain(llmStore.get(), input, { usage: llmUsage })
-      logEvent({ kind: 'chat', ok: Boolean(chain.out), ms: Date.now() - asked, provider: chain.used?.provider, model: chain.used?.model ?? llmStore.get().primary?.model, stream: false, lang: input.language, wallet: who?.address, tokensIn: chain.usage?.tokensIn, tokensOut: chain.usage?.tokensOut, detail: chain.busy ? 'model queue full' : chain.out ? (chain.attempts.length > 1 ? 'answered by the fallback' : null) : (chain.attempts[chain.attempts.length - 1]?.error ?? 'no answer') })
-      if (chain.busy) return json({ error: { code: 'AGENT_CHAT_BUSY', message: 'The chat model is busy. Try again in a moment; the built-in rules still work.' } }, 503, { 'retry-after': '3' })
-      if (!chain.out) {
-        metrics.http.upstreamErrors += 1
-        return json({ error: { code: 'AGENT_CHAT_UNAVAILABLE', message: 'The chat model did not answer. The built-in rules still work.' } }, 502)
+      let answer: CachedAnswer | null = null
+      try {
+        const chain = await runChain(llmStore.get(), input, { usage: llmUsage, health: llmHealth })
+        logChat(chain)
+        if (chain.busy) return json({ error: busy }, 503, { 'retry-after': '3' })
+        if (!chain.out) {
+          metrics.http.upstreamErrors += 1
+          return json({ error: unavailable }, 502)
+        }
+        answer = { out: chain.out, via: viaOf(chain) }
+        return json(payload(answer))
+      } finally {
+        settle(answer)
       }
-      return json({ reply: chain.out.reply, command: chain.out.command, suggestions: chain.out.suggestions ?? [], via: chain.attempts.length > 1 ? 'fallback' : 'primary' })
     }
 
     if (url.pathname === '/admin/auth/status') {
@@ -1088,7 +1165,7 @@ const server = Bun.serve({
         }
         const one = sanitizeLlmConfig({ enabled: true, primary: { provider: body.provider, model: body.model } })
         if (!one.primary) return json({ error: { code: 'INPUT_INVALID', message: 'Unknown provider or invalid model name.' } }, 400)
-        const probe = await runChain(one, { text: 'buy 5 dollars of bitcoin', tokens: ['tBTC', 'tETH'], quote: 'USDC' }, { timeoutMs: 15_000 })
+        const probe = await runChain(one, { text: 'buy 5 dollars of bitcoin', tokens: ['tBTC', 'tETH'], quote: 'USDC' }, { timeoutMs: 15_000, retries: 0 })
         const a = probe.attempts[0]
         return json({ ok: Boolean(probe.out), ms: a?.ms ?? 0, error: probe.out ? null : (a?.error ?? 'no answer'), command: probe.out?.command ?? null })
       }

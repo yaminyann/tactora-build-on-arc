@@ -8,7 +8,6 @@ import { formatUnits } from 'viem'
 import type { NetworkConfig } from '@/trading/networks'
 import { useTokenList } from '@/trading/tokens'
 import { useBackendHealth } from '@/trading/hooks'
-import { useAccountSummary } from '@/trading/account'
 import { DcaStatus, OrderType, Side, Status } from '@/trading/types'
 import { useSettings } from '@/trading/settings'
 import { navigate, pagePath } from '@/lib/route'
@@ -16,9 +15,11 @@ import { parseOnchainError } from '@/trading/tx'
 import { isReadOnly, parseCommand, type Intent } from '@/trading/agent/parser'
 import { describeIntent } from '@/trading/agent/summary'
 import { takeAgentPrefill } from '@/trading/agent/prefill'
-import { canonicalizeIntent, didYouMean, interpretChat, mergeFollowUp, refineStrict, startsWithCommandWord, type ChatContext, type Suggestion } from '@/trading/agent/chat'
+import { canonicalizeIntent, didYouMean, interpretChat, mergeFollowUp, refineStrict, startsWithCommandWord, type ChatContext, type ChatResult, type Suggestion } from '@/trading/agent/chat'
 import { askAgentModelStream } from '@/trading/agent/llm'
-import { buildAccountSnapshot, useShareAccount } from '@/trading/agent/shareAccount'
+import type { AiMeta, AiPrefill } from '@/trading/agent/context'
+import { asksForExplanation, isExactCommand } from '@/trading/agent/routing'
+import { useShareAccount } from '@/trading/agent/shareAccount'
 import { useAgentEngine, type Plan } from '@/trading/agent/engine'
 import { detectLanguage, readLookup, tr, type Lang } from '@/trading/agent/lang'
 import { applyFormat, executionSteps, extractFormat, type FormattableAnswer, type OutputFormat } from '@/trading/agent/formats'
@@ -40,6 +41,7 @@ import type { Check } from '@/trading/agent/strategyChecks'
 import type { ReportData } from '@/trading/report'
 import { safeText } from '@/lib/safeText'
 import { useBridgeDrawer } from '../BridgeDrawer'
+import { useModelContext } from './useModelContext'
 
 export type ConfirmMsg = Extract<Msg, { kind: 'confirm' }>
 export type AgentView = 'chat' | 'builder' | 'history'
@@ -49,7 +51,7 @@ export type AgentSession = ReturnType<typeof useAgentSession>
 const YES = /^(y|yes|yep|yeah|confirm|confirmed|ok|okay|do it|go|go ahead|haan|ha|hya|hyan|haa|theek hai|हाँ|हां|जी|ठीक है|হ্যাঁ|হ্যা|হাঁ|ঠিক আছে)$/i
 const NO = /^(n|no|nope|cancel|stop|abort|na|nah|nahin|nahi|না|नहीं|नही|रद्द)$/i
 const STALE_MS = 60_000
-const MODEL_TIMEOUT_MS = 40_000
+const MODEL_TIMEOUT_MS = 45_000
 
 const VIEW_KEY = 'tactora-agent-view'
 const DRAFT_KEY = 'tactora-strategy-draft'
@@ -118,7 +120,8 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
   const { setPage } = s
   const engine = useAgentEngine(network)
   const tokens = useTokenList(network).tokens
-  const account = useAccountSummary(network)
+  const context = useModelContext(network)
+  const { account, accountForModel, pageForModel } = context
   const health = useBackendHealth()
   const chat = useChat()
   const drawer = useBridgeDrawer()
@@ -158,7 +161,6 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
   const stopped = useRef(false)
   const [shareAccount, setShareAccount] = useShareAccount()
   const lastCommand = useRef<string | null>(null)
-  const openOrderCount = useMemo(() => account.orders.filter((o) => o.status === Status.OPEN).length, [account.orders])
   const [muted, setMuted] = useVoiceMute()
   const mutedRef = useRef(muted)
   const langRef = useRef<Lang>('en')
@@ -211,9 +213,8 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
     setView('chat')
   }, [onPage, setView])
 
-  // What the chat layer may look at: symbols, oracle prices and what the wallet holds. It stays in the browser unless the
-  // operator's optional model is on; then the message, the symbols, recent lines and (unless switched off) a rounded holdings
-  // snapshot are sent, never the address or prices.
+  // What the built-in rules may look at: symbols, oracle prices and what the wallet holds. What the AI is told is built
+  // separately (useModelContext), and only when a question goes to it.
   const chatCtx = useMemo<ChatContext>(() => {
     const q = network.quote
     const symbolOf = new Map(account.rows.map((r) => [r.token.address.toLowerCase(), r.token.symbol]))
@@ -306,7 +307,7 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
 
   const push = chat.push
   const say = useCallback(
-    (text: string, extra: { lines?: [string, string][]; linesTitle?: string; tone?: 'error'; suggestions?: Suggestion[]; table?: TableData; report?: ReportData; note?: string; chips?: Chip[]; spoken?: string } = {}) => {
+    (text: string, extra: { lines?: [string, string][]; linesTitle?: string; tone?: 'error'; suggestions?: Suggestion[]; table?: TableData; report?: ReportData; note?: string; chips?: Chip[]; spoken?: string; ai?: AiMeta } = {}) => {
       const { spoken, ...rest } = extra
       const id = push({ role: 'agent', kind: 'text', text, ...rest })
       // Unmuted, the agent reads its reply aloud; a table is summed up in one sentence (`spoken`), never read row by row.
@@ -535,24 +536,24 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
 
   /** Draws an answer in the format asked for (or its own default). The data is the engine's; a format only rearranges it. */
   const showAnswer = useCallback(
-    (intent: Intent, answer: FormattableAnswer, lang: Lang, lead?: string, format: OutputFormat | null = null) => {
+    (intent: Intent, answer: FormattableAnswer, lang: Lang, lead?: string, format: OutputFormat | null = null, ai?: AiMeta) => {
       const a = applyFormat(answer, format)
       const after: After = afterFor(intent)
       const table = a.table ? { head: a.table.head, rows: a.table.rows, page: a.table.page, pages: a.table.pages, total: a.table.total, kind: a.table.kind } : undefined
       const chips = chipsAfter(after, lang, { symbol: 'token' in intent ? intent.token : undefined, page: table?.page, pages: table?.pages })
       const spoken = a.spoken && !table ? a.spoken : table ? [tr(lang, 'spokenTable', { count: table.rows.length, total: table.total, page: table.page, pages: table.pages }), a.spoken].filter(Boolean).join(' ') : a.lines.length ? [a.text, ...a.lines.slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('. ') : (format ? a.spoken : undefined)
-      say([lead, a.text].filter(Boolean).join('\n'), { lines: a.lines.length ? a.lines : undefined, table, report: a.report, note: a.note, chips, spoken })
+      say([lead, a.text].filter(Boolean).join('\n'), { lines: a.lines.length ? a.lines : undefined, table, report: a.report, note: a.note, chips, spoken, ai })
     },
     [say],
   )
 
   const answerReadOnly = useCallback(
-    async (intent: Intent, lang: Lang, lead?: string, format: OutputFormat | null = null) => {
+    async (intent: Intent, lang: Lang, lead?: string, format: OutputFormat | null = null, ai?: AiMeta) => {
       setThinking(true)
       try {
         const a = await engine.answer(intent, lang)
         lastAnswer.current = { a, intent }
-        showAnswer(intent, a, lang, lead, format)
+        showAnswer(intent, a, lang, lead, format, ai)
       } finally {
         setThinking(false)
       }
@@ -574,9 +575,15 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
       setLastLang(lang)
       langRef.current = lang
       push(opts.voice ? { role: 'user', text: shown, voice: true } : { role: 'user', text: shown })
-      // Only the button signs. A "yes" that came from the microphone is explained, not obeyed.
-      if (YES.test(text)) return void (opts.voice ? say(tr(lang, 'voiceConfirm')) : await confirmLatest(lang))
-      if (NO.test(text)) return cancelLatest(lang)
+      // With the AI on, questions and anything the rules could only answer in words go to it; typed commands, buttons and plain
+      // trade or look-up sentences stay with the rules, which are exact and free. The rules also stand in when the AI fails.
+      const explaining = modelOn && !isExactCommand(text) && asksForExplanation(text)
+
+      // Only the button signs. A "yes" that came from the microphone is explained, not obeyed. With nothing waiting, the AI reads
+      // it as part of the conversation.
+      const yes = YES.test(text)
+      if (yes && (waitingProposal() || !modelOn)) return void (opts.voice ? say(tr(lang, 'voiceConfirm')) : await confirmLatest(lang))
+      if (NO.test(text) && (waitingProposal() || !modelOn)) return cancelLatest(lang)
       if (fx.reformatLast) {
         const last = lastAnswer.current
         if (!last) return void say('There is no earlier answer to show another way yet. Ask for something first, for example "markets" or "balance", then say "as a table" or "as json".', { chips: chipsAfter('idle', lang) })
@@ -587,19 +594,22 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
       const control = strategyControl(text)
       if (control) return void (await controlStrategy(control, lang))
 
-      // 1. The strict grammar. 2. A look-up in any supported language. 3. Plain wording, read by fixed rules (free).
-      // 4. The operator's optional model. Every action ends in the same place: one command of the grammar, a readback, a wallet signature.
+      // 1. The strict grammar. 2. A look-up in any supported language. 3. Plain wording, read by fixed rules (free). 4. The AI.
+      // Every action ends in the same place: one command of the grammar, a readback, a wallet signature.
       let intent: Intent | null = null
       let source = text
       let lead: string | undefined
-      let modelNote = ''
+      let aiNote = ''
+      let ai: AiMeta | undefined
+      // What the rules would answer in words: shown when the AI is off, kept in case it does not answer.
+      let fallback: Extract<ChatResult, { kind: 'reply' }> | null = null
       const strict = parseCommand(text)
       const asked = askedAbout.current
       askedAbout.current = null
-      if (asked) {
+      if (asked && !explaining) {
         const joined = mergeFollowUp(asked, text)
         const more = joined ? interpretChat(joined, chatCtx) : null
-        if (joined && more?.kind === 'reply' && more.asks) {
+        if (joined && more?.kind === 'reply' && more.asks && !modelOn) {
           askedAbout.current = joined
           return void say(more.text, { suggestions: more.suggestions?.length ? more.suggestions : undefined, chips: chipsAfter('idle', lang) })
         }
@@ -613,34 +623,43 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
       // A sentence with several rules ("buy if it dips 5%, take profit 12%, stop 4%", "every day for 30 days, only below 3000") is a strategy.
       // The strict grammar would read part of it as one plain order, so a strategy is tried first. Commands that are already multi-rule
       // (dca, bracket, twap, ladder, protective orders) stay with their own parsers.
-      if ((!strict.ok || strict.intent.kind === 'swap' || strict.intent.kind === 'limit') && looksLikeStrategy(text)) {
+      if (!explaining && (!strict.ok || strict.intent.kind === 'swap' || strict.intent.kind === 'limit') && looksLikeStrategy(text)) {
         const prop = proposeStrategy(text, nlCtx)
         if (prop?.kind === 'proposal') return void offerStrategy(prop)
         if (prop?.kind === 'error' && !strict.ok) return void say(prop.message, { tone: 'error', chips: chipsAfter('error', lang) })
       }
-      if (strict.ok) {
+      if (strict.ok && !explaining) {
         // "sell all eth at 3500" or "buy 5 usdc of btc every day for 10 days" is a plain swap to the strict grammar, which drops the rest.
         // The fixed rules read the whole sentence: they give the limit, stop or DCA command, or ask for what is missing.
         const fuller = refineStrict(text, strict.intent, chatCtx)
-        if (fuller?.kind === 'reply') askedAbout.current = fuller.asks ? text : null
-        if (fuller?.kind === 'reply') return void say(fuller.text, { suggestions: fuller.suggestions?.length ? fuller.suggestions : undefined, chips: chipsAfter('idle', lang) })
-        const fuller2 = fuller?.kind === 'command' ? parseCommand(fuller.command) : null
-        if (fuller?.kind === 'command' && fuller2?.ok) {
-          intent = fuller2.intent
-          source = fuller.command
-          say(fuller.note, understood(fuller.command, lang))
-        } else intent = canonicalizeIntent(strict.intent, chatCtx.tokens)
+        if (fuller?.kind === 'reply') {
+          if (!modelOn) {
+            askedAbout.current = fuller.asks ? text : null
+            return void say(fuller.text, { suggestions: fuller.suggestions?.length ? fuller.suggestions : undefined, chips: chipsAfter('idle', lang) })
+          }
+          fallback = fuller
+        } else {
+          const fuller2 = fuller?.kind === 'command' ? parseCommand(fuller.command) : null
+          if (fuller?.kind === 'command' && fuller2?.ok) {
+            intent = fuller2.intent
+            source = fuller.command
+            say(fuller.note, understood(fuller.command, lang))
+          } else intent = canonicalizeIntent(strict.intent, chatCtx.tokens)
+        }
       } else {
-        const look = readMarketLookup(text, marketTokens) ?? readLookup(text, symbols)
+        const look = explaining ? null : (readMarketLookup(text, marketTokens) ?? readLookup(text, symbols))
         if (look) intent = look
         else {
           const rules = interpretChat(text, chatCtx)
           if (rules.kind === 'reply') {
-            askedAbout.current = rules.asks ? text : null
-            const body = lang !== 'en' && !modelOn ? `${rules.text}\n\n${tr(lang, 'modelOff')}` : rules.text
-            return void say(body, { suggestions: rules.suggestions?.length ? rules.suggestions : undefined, chips: chipsAfter('idle', lang) })
+            if (!modelOn) {
+              askedAbout.current = rules.asks ? text : null
+              const body = lang !== 'en' ? `${rules.text}\n\n${tr(lang, 'modelOff')}` : rules.text
+              return void say(body, { suggestions: rules.suggestions?.length ? rules.suggestions : undefined, chips: chipsAfter('idle', lang) })
+            }
+            fallback = rules
           }
-          if (rules.kind === 'command') {
+          if (rules.kind === 'command' && !explaining) {
             const p = parseCommand(rules.command)
             if (p.ok) {
               intent = p.intent
@@ -649,58 +668,68 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
             }
           }
         }
-        if (!intent) {
-          // One known command word a letter or two off ("balnce") is answered at once, without the model.
+        if (!intent && !modelOn) {
+          // One known command word a letter or two off ("balnce") is answered at once.
           const guess = didYouMean(text)
           if (guess) return void say(tr(lang, 'missDidYouMean', { command: guess }), { chips: [{ label: guess, command: guess }, ...chipsAfter('error', lang)].slice(0, 4) })
         }
-        if (!intent && modelOn) {
-          setThinking(true)
-          const controller = new AbortController()
-          abort.current = controller
-          stopped.current = false
-          setStoppable(true)
-          const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS)
-          try {
-            const history = contextOf(sinceMark(chat.snapshot(), mark), 10).slice(0, -1)
-            const out = await askAgentModelStream(shown, marketTokens.map((t) => t.symbol), chatCtx.quote, 'arc', { language: lang, history, token: chat.token(), after: mark, account: buildAccountSnapshot(shareAccount, chatCtx.connected && !chatCtx.unread, chatCtx, openOrderCount, lastCommand.current) }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)), controller.signal)
-            const p = out.command ? parseCommand(out.command) : null
-            const chips: Chip[] = out.suggestions.length ? out.suggestions : chipsAfter('idle', lang)
-            if (p?.ok && out.command) {
-              intent = p.intent
-              source = out.command
-              const readOnly = isReadOnly(p.intent)
-              if (readOnly) lead = out.reply || undefined
-              else say(`${out.reply ? out.reply + '\n' : ''}I read that as: ${out.command} (from the chat model, check the numbers below).`, understood(out.command, lang))
-            } else {
-              if (out.reply) {
-                say(out.reply, { chips })
-                return
-              }
-            }
-          } catch (e) {
-            void e
-            if (stopped.current) return void say('Stopped. Nothing was prepared or sent.', { chips: chipsAfter('idle', lang) })
-            modelNote = 'The language model did not answer just now, so I can only read the fixed commands and plain trading wording.'
-          } finally {
-            clearTimeout(timer)
-            abort.current = null
-            setStoppable(false)
-            setStreamText('')
-            setThinking(false)
-          }
-        }
-        if (!intent) {
-          if (startsWithCommandWord(text)) {
-            // The user tried a command: its own error says exactly what is missing.
-            say([modelNote, strict.error + (strict.example ? `\nExample: ${strict.example}` : '') + '\nYou can also write it in your own words, or ask "what should I do?".'].filter(Boolean).join('\n'), { tone: 'error', chips: chipsAfter('error', lang) })
+      }
+      if (!intent && modelOn) {
+        setThinking(true)
+        const controller = new AbortController()
+        abort.current = controller
+        stopped.current = false
+        setStoppable(true)
+        const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS)
+        try {
+          const history = contextOf(sinceMark(chat.snapshot(), mark), 10).slice(0, -1)
+          const sent = await accountForModel(shareAccount, lastCommand.current)
+          const out = await askAgentModelStream(shown, marketTokens.map((t) => t.symbol), chatCtx.quote, 'arc', { language: lang, history, token: chat.token(), after: mark, page: pageForModel(), account: sent }, (piece) => setStreamText((t) => (t + piece).slice(0, 900)), controller.signal)
+          const p = out.command ? parseCommand(out.command) : null
+          // A suggested order next to a card for the same trade would be said twice.
+          ai = { risk: out.risk, used: out.used, prefill: p?.ok && !isReadOnly(p.intent) ? undefined : out.prefill }
+          const chips: Chip[] = out.suggestions.length ? out.suggestions : chipsAfter('idle', lang)
+          if (p?.ok && out.command) {
+            intent = p.intent
+            source = out.command
+            if (isReadOnly(p.intent)) lead = out.reply || undefined
+            else say(`${out.reply ? out.reply + '\n' : ''}I read that as: ${out.command} (from the AI, check the numbers below).`, { ...understood(out.command, lang), ai })
+          } else if (out.reply) {
+            say(out.reply, { chips, ai })
             return
           }
-          const guess = didYouMean(text)
-          const miss = [modelNote, tr(lang, 'missLead'), guess ? tr(lang, 'missDidYouMean', { command: guess }) : ''].filter(Boolean).join('\n')
-          say(miss, { chips: [...(guess ? [{ label: guess, command: guess }] : []), ...chipsAfter('error', lang)].slice(0, 4) })
+        } catch (e) {
+          if (stopped.current) return void say('Stopped. Nothing was prepared or sent.', { chips: chipsAfter('idle', lang) })
+          // The server's own reason (a used-up budget, a busy model) is said as it is; a dropped connection in plain words.
+          const why = e instanceof Error && !(e instanceof TypeError) && e.name !== 'AbortError' ? e.message : 'The AI is not reachable just now.'
+          aiNote = `${why.replace(/ The built-in rules still work\.$/, '')} This answer comes from the built-in rules.`
+          // The rules' own reading of the message stands in for the AI.
+          const look = readMarketLookup(text, marketTokens) ?? readLookup(text, symbols)
+          if (look) {
+            intent = look
+            lead = aiNote
+          } else if (fallback) {
+            askedAbout.current = fallback.asks ? text : null
+            return void say(`${aiNote}\n\n${fallback.text}`, { suggestions: fallback.suggestions?.length ? fallback.suggestions : undefined, chips: chipsAfter('idle', lang) })
+          }
+        } finally {
+          clearTimeout(timer)
+          abort.current = null
+          setStoppable(false)
+          setStreamText('')
+          setThinking(false)
+        }
+      }
+      if (!intent) {
+        if (startsWithCommandWord(text) && !strict.ok) {
+          // The user tried a command: its own error says exactly what is missing.
+          say([aiNote, strict.error + (strict.example ? `\nExample: ${strict.example}` : '') + '\nYou can also write it in your own words, or ask "what should I do?".'].filter(Boolean).join('\n'), { tone: 'error', chips: chipsAfter('error', lang) })
           return
         }
+        const guess = didYouMean(text)
+        const miss = [aiNote, tr(lang, 'missLead'), guess ? tr(lang, 'missDidYouMean', { command: guess }) : ''].filter(Boolean).join('\n')
+        say(miss, { chips: [...(guess ? [{ label: guess, command: guess }] : []), ...chipsAfter('error', lang)].slice(0, 4) })
+        return
       }
 
       // Bringing USDC in only opens the deposit panel; the burn is signed there, in the wallet, on the other chain.
@@ -709,7 +738,7 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
         return void say(`${lead ? lead + '\n' : ''}I opened the deposit panel${intent.amount ? ` with ${intent.amount} USDC` : ''}${intent.source ? ` from ${intent.source}` : ''}. Check the amount and the amount that arrives, then confirm in your wallet. I never send it myself.`, { chips: chipsAfter('idle', lang) })
       }
       lastCommand.current = source.slice(0, 100)
-      if (isReadOnly(intent)) return void (await answerReadOnly(intent, lang, lead, fx.format))
+      if (isReadOnly(intent)) return void (await answerReadOnly(intent, lang, lead, fx.format, ai))
 
       // A new action replaces any readback still waiting, so a stray "yes" can only confirm the latest command.
       for (const m of chat.snapshot()) {
@@ -720,7 +749,9 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
       }
       await startAction(source, intent, lang, false, fx.format)
     },
-    [thinking, push, confirmLatest, cancelLatest, say, chat, mark, chatCtx, symbols, marketTokens, modelOn, shareAccount, openOrderCount, answerReadOnly, showAnswer, startAction, drawer, controlStrategy, nlCtx, offerStrategy],
+    // waitingProposal only reads the live snapshot, so it is not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [thinking, push, confirmLatest, cancelLatest, say, chat, mark, chatCtx, symbols, marketTokens, modelOn, shareAccount, accountForModel, pageForModel, answerReadOnly, showAnswer, startAction, drawer, controlStrategy, nlCtx, offerStrategy],
   )
 
   /** Stops the model mid-answer. Nothing it was writing is used. */
@@ -728,6 +759,26 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
     stopped.current = true
     abort.current?.abort()
   }, [])
+
+  /** The AI's suggested order as an ordinary command here: the plan, the figures and the confirm button, like a typed order. */
+  const reviewPrefill = useCallback(
+    (p: AiPrefill) => {
+      if (p.side === 'buy') {
+        if (p.usdc !== undefined) void submit(`buy ${p.usdc} ${network.quote.symbol} of ${p.symbol}`)
+      } else if (p.percent !== undefined) void submit(`sell ${p.percent}% of ${p.symbol}`)
+    },
+    [submit, network.quote.symbol],
+  )
+
+  /** A slippage suggestion changes the setting only when the trader taps it. */
+  const { setSlippageBps } = s
+  const applySlippage = useCallback(
+    (pct: number) => {
+      setSlippageBps(Math.round(pct * 100))
+      say(`Slippage is now ${pct}% for your trades. You can change it any time in Settings.`, { chips: chipsAfter('idle', langRef.current) })
+    },
+    [setSlippageBps, say],
+  )
 
   // The microphone. The clip becomes text, and the text goes through submit() exactly like typing: same parser, same card, same buttons.
   const voiceFail = (e: RecorderError) => say(tr(langRef.current, e === 'denied' ? 'voiceDenied' : e === 'unsupported' ? 'voiceUnsupported' : 'voiceFailed'), { tone: 'error' })
@@ -841,6 +892,11 @@ export function useAgentSession(network: NetworkConfig, onPage: boolean) {
     submit,
     stop,
     stoppable,
+    fillTrade: context.fillTrade,
+    listed: context.listed,
+    reviewPrefill,
+    applySlippage,
+    slippagePct: s.slippageBps / 100,
     thinking,
     streamText,
     chips,

@@ -119,6 +119,7 @@ export function Composer({ a, variant }: { a: AgentSession; variant: AgentVarian
           </div>
         </div>
       </form>
+      {a.modelOn && <p className="mt-1.5 text-center text-[11px] text-mute">AI answers can be wrong and are not financial advice.</p>}
     </div>
   )
 }

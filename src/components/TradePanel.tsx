@@ -6,6 +6,7 @@ import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import type { OracleState } from '@/trading/hooks'
 import { useBackendHealth } from '@/trading/hooks'
 import { useSettings } from '@/trading/settings'
+import { useTradePrefill } from '@/trading/tradePrefill'
 import { Side } from '@/trading/types'
 import { Chip, Notice } from './ui'
 import { ConditionalForm, type ConditionalKind } from './ConditionalForm'
@@ -53,6 +54,14 @@ export function TradePanel({ network, base, oracle, priceUsd, picker }: { networ
   const health = useBackendHealth()
   const [pickedSide, setSide] = useState<number>(Side.BUY)
   const [kind, setKind] = useState<Kind>(defaultOrderType)
+  // A suggestion from the assistant opens the market form on its side; the form takes the amount (MarketForm).
+  const suggested = useTradePrefill(base?.address)
+  const [seen, setSeen] = useState(0)
+  if (suggested && suggested.nonce !== seen) {
+    setSeen(suggested.nonce)
+    setKind('market')
+    setSide(suggested.side === 'buy' ? Side.BUY : Side.SELL)
+  }
   const current = KINDS.find((k) => k.id === kind)!
   const group = kindGroup(kind)
   // The order type can force a side (stops are sell-only, DCA is buy-only).

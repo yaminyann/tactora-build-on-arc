@@ -14,6 +14,7 @@ import { TokenBase } from '../TokenIcon'
 import { BarChart, LineChart, SignedBars } from '../charts'
 import { amountText, lookupToken, triggerText } from '../OrderTables'
 import { Button, Row, Skeleton } from '../ui'
+import { AiInsight } from './AiInsight'
 import { Allocation } from './Allocation'
 import { Heatmap } from './Heatmap'
 import { Profile } from './Profile'
@@ -274,26 +275,29 @@ export function Overview({ network, holdings: h, owner, tokens, range, onRange }
 
   // Two columns from 1160px (with the Agent panel beside, that is 1520px); each row's two cards stretch to the same height, so no holes are left between them.
   return (
-    <div className="grid gap-3 min-[1160px]:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_320px]">
-      <Profile network={network} address={owner} className="min-[1160px]:col-start-1 min-[1160px]:row-start-1" />
-      <Value h={h} stats={stats} range={range} onRange={onRange} q={q} className="min-[1160px]:col-start-1 min-[1160px]:row-start-2" />
-      <ProfitAndLoss stats={stats} unrealized={open ? open.unrealized : null} range={range} q={q} className="min-[1160px]:col-start-2 min-[1160px]:row-span-2 min-[1160px]:row-start-1" />
+    <>
+      <AiInsight network={network} holdings={h} owner={owner} tokens={tokens} />
+      <div className="grid gap-3 min-[1160px]:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_320px]">
+        <Profile network={network} address={owner} className="min-[1160px]:col-start-1 min-[1160px]:row-start-1" />
+        <Value h={h} stats={stats} range={range} onRange={onRange} q={q} className="min-[1160px]:col-start-1 min-[1160px]:row-start-2" />
+        <ProfitAndLoss stats={stats} unrealized={open ? open.unrealized : null} range={range} q={q} className="min-[1160px]:col-start-2 min-[1160px]:row-span-2 min-[1160px]:row-start-1" />
 
-      <div className="grid gap-3 md:grid-cols-2 min-[1160px]:col-start-1 min-[1160px]:row-start-3">
-        <InWallet h={h} />
-        <InOrders network={network} h={h} />
-      </div>
-      <Card title="Allocation" action={<CardLink href={pagePath('dashboard', 'assets')}>Details</CardLink>} className="min-[1160px]:col-start-2 min-[1160px]:row-start-3">
-        {(h.loading || h.pricing) && h.holdings.length === 0 ? <Skeleton className="h-32" /> : <Allocation h={h} />}
-      </Card>
-
-      <RecentTrades network={network} owner={owner} tokens={tokens} className="min-[1160px]:col-start-1 min-[1160px]:row-start-4" />
-      <div className="flex min-w-0 flex-col gap-3 min-[1160px]:col-start-2 min-[1160px]:row-start-4">
-        <Card title="Trading calendar" note="Each square is a day">
-          {all.data ? <Heatmap daily={all.data.daily} /> : all.isError ? <Nothing>Your trade history could not be read just now.</Nothing> : <Skeleton className="h-32" />}
+        <div className="grid gap-3 md:grid-cols-2 min-[1160px]:col-start-1 min-[1160px]:row-start-3">
+          <InWallet h={h} />
+          <InOrders network={network} h={h} />
+        </div>
+        <Card title="Allocation" action={<CardLink href={pagePath('dashboard', 'assets')}>Details</CardLink>} className="min-[1160px]:col-start-2 min-[1160px]:row-start-3">
+          {(h.loading || h.pricing) && h.holdings.length === 0 ? <Skeleton className="h-32" /> : <Allocation h={h} />}
         </Card>
-        <MostTraded network={network} stats={stats} tokens={tokens} range={range} q={q} className="flex-1" />
+
+        <RecentTrades network={network} owner={owner} tokens={tokens} className="min-[1160px]:col-start-1 min-[1160px]:row-start-4" />
+        <div className="flex min-w-0 flex-col gap-3 min-[1160px]:col-start-2 min-[1160px]:row-start-4">
+          <Card title="Trading calendar" note="Each square is a day">
+            {all.data ? <Heatmap daily={all.data.daily} /> : all.isError ? <Nothing>Your trade history could not be read just now.</Nothing> : <Skeleton className="h-32" />}
+          </Card>
+          <MostTraded network={network} stats={stats} tokens={tokens} range={range} q={q} className="flex-1" />
+        </div>
       </div>
-    </div>
+    </>
   )
 }

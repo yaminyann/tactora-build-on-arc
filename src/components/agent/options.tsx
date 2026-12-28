@@ -35,12 +35,12 @@ export function PermissionRow({ a }: { a: AgentSession }) {
   )
 }
 
-/** Voice replies, and what the optional chat model may see. */
+/** Voice replies, and whether the AI may see the portfolio. */
 export function Toggles({ a }: { a: AgentSession }) {
   return (
     <>
       {a.canSpeak && <Switch checked={!a.muted} onChange={(on) => a.setMuted(!on)} label="Voice replies" />}
-      {a.modelOn && <Switch checked={a.shareAccount} onChange={a.setShareAccount} label="Share holdings" hint="With the chat model: rounded amounts and order counts, never your address or prices." />}
+      {a.modelOn && <Switch checked={a.shareAccount} onChange={a.setShareAccount} label="Share portfolio" hint="The AI sees rounded figures, never your address or keys." />}
     </>
   )
 }

@@ -198,7 +198,7 @@ const TOPICS: Topic[] = [
   {
     match: /deposit|withdraw|top up|add funds|fund my|move (my )?(funds|money)/,
     title: 'Deposit and withdraw',
-    text: 'There is no deposit. Your funds stay in your own wallet, and Tactora only holds the escrow of an open order or DCA plan, which you can cancel to get back at any time. To add funds, send USDC to your wallet address on Arc; to move funds out, send them from your wallet as usual.',
+    text: 'There is no deposit. Your funds stay in your own wallet, and Tactora only holds the escrow of an open order or DCA plan, which you can cancel to get back at any time. To add funds, send USDC to your wallet on Arc, or use Deposit to bring USDC from another chain; to move funds out, send them from your wallet as usual.',
     example: 'balance',
   },
   {
@@ -226,9 +226,15 @@ const TOPICS: Topic[] = [
     example: 'help',
   },
   {
-    match: /leverage|margin|futures|perp|bridge|bridging|lend|borrow|loan|fiat|credit card|bank transfer|buy with card/,
+    match: /bridge|bridging/,
+    title: 'Bridge',
+    text: 'The Bridge page moves USDC between Arc and other chains with Circle CCTP, to the same wallet you have connected. You sign in your own wallet, and any fee is shown before you confirm.',
+    example: 'bridge 100 usdc from arbitrum',
+  },
+  {
+    match: /leverage|margin|futures|perp|lend|borrow|loan|fiat|credit card|bank transfer|buy with card/,
     title: 'Not offered',
-    text: 'Tactora does not offer lending, bridging, leverage, futures or buying with a card. It is a swap and order terminal: market swaps, limit, stop-loss, take-profit, trailing, OCO and DCA.',
+    text: 'Tactora does not offer lending, leverage, futures or buying with a card. It is a swap and order terminal: market swaps, limit, stop-loss, take-profit, trailing, OCO and DCA.',
     example: 'help',
   },
   {
@@ -348,7 +354,7 @@ const TOPICS: Topic[] = [
   {
     match: /\bai\b|llm|chatgpt|model|bot|how do you work|are you/,
     title: 'How I work',
-    text: 'I read your message with fixed rules first, which costs nothing and always gives the same answer. If the operator has switched on a language model, wording the rules cannot read may be sent to it. Either way I can only produce a command from the fixed grammar. It is read back with exact numbers, and nothing is sent until you say yes and your wallet signs.',
+    text: 'Typed commands and plain trade requests are read by fixed rules on your device. When the operator has switched on an AI model, questions go to it with what is on your screen, never your address or keys. Either way an order is read back with exact numbers, and nothing is sent until you confirm it and your wallet signs.',
     example: 'help',
   },
 ]

@@ -562,7 +562,7 @@ export function createAdminApi(d: AdminDeps) {
       // Streamed, so the test also shows how long the first word takes: what a visitor actually waits for.
       const t0 = performance.now()
       let first: number | null = null
-      const probe = await runChain(one, { text: 'buy 5 dollars of bitcoin', tokens: ['tBTC', 'tETH'], quote: 'USDC' }, { timeoutMs: 20_000, gate: d.gate, onDelta: () => (first ??= Math.round(performance.now() - t0)) })
+      const probe = await runChain(one, { text: 'buy 5 dollars of bitcoin', tokens: ['tBTC', 'tETH'], quote: 'USDC' }, { timeoutMs: 20_000, gate: d.gate, retries: 0, onDelta: () => (first ??= Math.round(performance.now() - t0)) })
       const a = probe.attempts[0]
       const ok = Boolean(probe.out)
       await record({ kind: 'test', ok, ms: a?.ms ?? 0, provider: one.primary.provider, model: one.primary.model, stream: true, tokensIn: probe.usage?.tokensIn, tokensOut: probe.usage?.tokensOut, detail: `${actor}: model test${ok ? '' : `: ${a?.error ?? 'no answer'}`}` })
