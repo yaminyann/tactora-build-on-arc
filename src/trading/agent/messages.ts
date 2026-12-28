@@ -88,6 +88,16 @@ export type Msg =
   /** A strategy read from a sentence (phase proposal) or one just activated (phase created). The live status comes from the saved list, by id. */
   | { id: string; role: 'agent'; kind: 'strategy'; strategy: Strategy; lang: Lang; phase: 'proposal' | 'created'; quote: string }
 
+/**
+ * The messages of the current chat: everything after the message "New chat" was pressed on. The thread itself is never cut; if
+ * that message is not among the loaded ones, it is older than all of them, so they all belong to the current chat.
+ */
+export function sinceMark(messages: Msg[], mark: string | null): Msg[] {
+  if (!mark) return messages
+  const i = messages.findIndex((m) => m.id === mark)
+  return i < 0 ? messages : messages.slice(i + 1)
+}
+
 /** A message before it has an id. Distributes over the union so each variant keeps its own fields. */
 export type NewMsg = Msg extends infer M ? (M extends { id: string } ? Omit<M, 'id'> : never) : never
 

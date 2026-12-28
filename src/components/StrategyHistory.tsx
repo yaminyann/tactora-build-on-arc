@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { clsx } from 'clsx'
 import { ChevronDown, Cloud, CloudOff, History as HistoryIcon, Loader2, Pencil } from 'lucide-react'
 import type { NetworkConfig } from '@/trading/networks'
@@ -129,12 +129,11 @@ export interface HistoryProps {
   canStore: boolean
   onSignIn: () => void
   onOpen: (s: Strategy) => void
-  toggle: ReactNode
   /** Phones: leave room for the bottom bar. */
   className?: string
 }
 
-export function StrategyHistory({ network, items, chain, store, sync, signedIn, canStore, onSignIn, onOpen, toggle, className }: HistoryProps) {
+export function StrategyHistory({ network, items, chain, store, sync, signedIn, canStore, onSignIn, onOpen, className }: HistoryProps) {
   const [filter, setFilter] = useState<HistoryFilter>('all')
   const [page, setPage] = useState(1)
   const [open, setOpen] = useState<string | null>(null)
@@ -155,8 +154,6 @@ export function StrategyHistory({ network, items, chain, store, sync, signedIn, 
         </div>
         <Badge tone="mute">{counts.all} saved</Badge>
       </header>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/50 px-4 py-2 dark:border-white/10 sm:px-5">{toggle}</div>
-
       <div className="flex shrink-0 flex-col gap-2 border-b border-white/50 px-4 py-2.5 dark:border-white/10 sm:px-5">
         <SyncNote sync={sync} signedIn={signedIn} onSignIn={onSignIn} canStore={canStore} />
         <div className="thin-scroll -mx-1 flex gap-1 overflow-x-auto px-1 pb-0.5" role="tablist" aria-label="Filter by status">

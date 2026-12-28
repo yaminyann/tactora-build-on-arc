@@ -310,7 +310,6 @@ interface StudioProps {
   store: StrategyStore
   runner: Runner
   nl: NlContext
-  toggle: ReactNode
   onFix: (c: Check) => void
   onShowChat: () => void
 }
@@ -325,7 +324,7 @@ const ENTRY_OPTIONS: Record<StrategyAction, { id: Entry['type']; label: string }
   rebalance: [{ id: 'immediate', label: 'Now' }],
 }
 
-export function StrategyStudio({ network, env, items, draft, setDraft, store, runner, nl, toggle, onFix, onShowChat }: StudioProps) {
+export function StrategyStudio({ network, env, items, draft, setDraft, store, runner, nl, onFix, onShowChat }: StudioProps) {
   const quote = network.quote.symbol
   const first = env.symbols.find((x) => x.toLowerCase() !== quote.toLowerCase()) ?? 'cirBTC'
   const [texts, setTexts] = useState<Record<string, string>>({})
@@ -462,8 +461,6 @@ export function StrategyStudio({ network, env, items, draft, setDraft, store, ru
           </div>
         </div>
       </header>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/50 px-4 py-2 dark:border-white/10 sm:px-5">{toggle}</div>
-
       {/* Phones: one column at a time. */}
       <div className="flex shrink-0 gap-1 border-b border-white/50 px-3 py-2 dark:border-white/10 lg:hidden" role="tablist" aria-label="Studio sections">
         {(['build', 'list'] as const).map((t) => (

@@ -10,6 +10,7 @@ import { useSettings, type Page } from '@/trading/settings'
 import { useBalances } from '@/trading/hooks'
 import { useKnownAdminWallet } from '@/trading/platform'
 import { formatToken } from '@/trading/math'
+import { useAgentDock } from './agent/dock'
 import { useBridgeDrawer } from './BridgeDrawer'
 import { GlobalSearch } from './GlobalSearch'
 import { Logo } from './Logo'
@@ -38,6 +39,9 @@ export function Header({ network }: { network: NetworkConfig }) {
   const { switchChain, isPending } = useSwitchChain()
   const balances = useBalances(network, address)
   const bridge = useBridgeDrawer()
+  const agent = useAgentDock()
+  // The Agent page is the Agent already, and the landing page is for visitors.
+  const offerAgent = s.page !== 'agent' && !(s.page === 'home' && !isConnected)
   const usdc = balances.data?.[network.quote.address.toLowerCase()]
   const wrongChain = isConnected && chainId !== network.chainId
   // The server decides who is a platform admin and never says so for an address: the link is a convenience for a wallet that
@@ -56,6 +60,12 @@ export function Header({ network }: { network: NetworkConfig }) {
   const go = (p: Page) => {
     setMenu(false)
     s.setPage(p)
+  }
+  const askAgent = () => {
+    setMenu(false)
+    agent.toggle()
+    // Opened with a mouse, the box is ready to type in; on a touch screen the keyboard waits to be asked for.
+    if (!agent.open && window.matchMedia('(pointer: fine)').matches) requestAnimationFrame(() => document.getElementById('agent-command')?.focus())
   }
   const deposit = () => {
     setMenu(false)
@@ -95,6 +105,12 @@ export function Header({ network }: { network: NetworkConfig }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {offerAgent && (
+              <button type="button" onClick={askAgent} aria-expanded={agent.open} aria-controls="agent-dock" title="Ask the Agent" className={clsx('press inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold md:h-8 md:w-8 xl:w-auto xl:px-3', agent.open ? 'bg-accent text-accent-ink' : 'bg-panel text-ink shadow-card hover:bg-raised')}>
+                <img src="/tactora-mark.png" alt="" aria-hidden="true" className="h-4 w-auto" />
+                <span className="sr-only xl:not-sr-only">Ask AI</span>
+              </button>
+            )}
             <button type="button" onClick={deposit} className="press hidden h-8 items-center gap-1.5 rounded-full bg-panel px-3 text-xs font-semibold text-ink shadow-card hover:bg-raised lg:inline-flex">
               <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden="true" />
               Deposit

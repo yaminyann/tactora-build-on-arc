@@ -23,6 +23,8 @@ export interface ModelContext {
   history?: { role: 'user' | 'agent'; content: string }[]
   /** The wallet sign-in token, when there is one: the server then uses the saved conversation as the context. */
   token?: string | null
+  /** The message "New chat" was pressed on: the server leaves it and everything before it out of the context. */
+  after?: string | null
   /** Symbols, rounded amounts and counts only; left out when the trader switched sharing off. */
   account?: AccountSnapshot
 }
@@ -40,7 +42,7 @@ export async function askAgentModel(text: string, tokens: string[], quote: strin
   const res = await fetch('/api/agent-chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(ctx.token ? { authorization: `Bearer ${ctx.token}` } : {}) },
-    body: JSON.stringify({ text: text.slice(0, 300), tokens: tokens.slice(0, 80), quote, network, language: ctx.language, history, account: ctx.account }),
+    body: JSON.stringify({ text: text.slice(0, 300), tokens: tokens.slice(0, 80), quote, network, language: ctx.language, history, account: ctx.account, after: ctx.after ?? undefined }),
     signal: signal ?? AbortSignal.timeout(20_000),
   })
   if (!res.ok) {
@@ -99,7 +101,7 @@ export async function askAgentModelStream(text: string, tokens: string[], quote:
   const res = await fetch('/api/agent-chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...(ctx.token ? { authorization: `Bearer ${ctx.token}` } : {}) },
-    body: JSON.stringify({ text: text.slice(0, 300), tokens: tokens.slice(0, 80), quote, network, language: ctx.language, history, account: ctx.account }),
+    body: JSON.stringify({ text: text.slice(0, 300), tokens: tokens.slice(0, 80), quote, network, language: ctx.language, history, account: ctx.account, after: ctx.after ?? undefined }),
     signal: signal ?? AbortSignal.timeout(40_000),
   })
   if (!res.ok) throw await failure(res)

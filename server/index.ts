@@ -815,7 +815,10 @@ const server = Bun.serve({
         try {
           const db = await chatDb()
           if (db) {
-            const recent = await recentContext(db, who.address, 12)
+            const saved = await recentContext(db, who.address, 12)
+            // "New chat" on the page: only what came after that message is this conversation.
+            const mark = input.after ? saved.findIndex((m) => m.id === input.after) : -1
+            const recent = saved.slice(mark + 1)
             // The message being asked is usually already saved as the newest turn; the model gets it separately, so it is not repeated.
             let hist = cleanHistory(recent.map((m) => ({ role: m.role, content: m.content }))) ?? []
             const newest = hist[hist.length - 1]

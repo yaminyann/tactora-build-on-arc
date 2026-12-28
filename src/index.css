@@ -199,6 +199,28 @@ input[type='number']::-webkit-outer-spin-button {
   font-family: var(--font-sans) !important;
 }
 
+/* The Agent panel slides in from the edge. */
+.anim-dock {
+  animation: dock-in 0.18s ease-out;
+}
+@keyframes dock-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+/* The Agent panel beside the page (lib/dock.ts): the page, its fixed price tape and the toasts make room for it. */
+html[data-dock] .app-bg {
+  padding-right: var(--dock);
+}
+html[data-dock] [data-sonner-toaster][data-x-position='right'] {
+  right: calc(var(--dock) + var(--offset-right));
+}
+html[data-dock] [data-sonner-toaster][data-x-position='center'] {
+  left: calc(50% - var(--dock) / 2);
+}
+
 /* Settings > Notifications: "errors only" hides success toasts. */
 html[data-toasts='errors'] [data-sonner-toast][data-type='success'] {
   display: none;
