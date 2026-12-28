@@ -6,6 +6,7 @@ import { useDcas, useExecutionLogs, useNowSeconds, useOracle, useOrders } from '
 import { useLocalTrades } from '@/trading/localTrades'
 import { useServerSwaps } from '@/trading/history'
 import { activityTable, useActivity } from '@/trading/activity'
+import { useTokenList } from '@/trading/tokens'
 import { RelayError, useGasless } from '@/trading/gasless'
 import { useTx } from '@/trading/tx'
 import { ordersAbi } from '@/trading/ordersAbi'
@@ -40,15 +41,16 @@ export interface TradeTabs {
   onPickToken: (address: string) => void
 }
 
-export function OrderTabs({ network, trade }: { network: NetworkConfig; trade?: TradeTabs }) {
+/** `only` is the Dashboard's use: the tables one of its pages shows. With one, it is drawn bare, inside the card that names it. */
+export function OrderTabs({ network, trade, only, className }: { network: NetworkConfig; trade?: TradeTabs; only?: readonly TabId[]; className?: string }) {
   const { address } = useAccount()
   const [picked, setTab] = useState<TabId | null>(null)
   const [thisToken, setThisToken] = useState(false)
   const tabs: { id: TabId; label: string }[] = trade
     ? [...(trade.market ? [{ id: 'market' as const, label: 'Trades' }] : []), { id: 'holdings', label: 'Holdings' }, ...TABS.map((t) => ({ id: t.id, label: TRADE_LABELS[t.id] ?? t.label }))]
-    : [...TABS]
+    : TABS.filter((t) => !only || only.includes(t.id))
   // The market tab comes and goes with the window's width: a choice that is gone falls back to the first tab.
-  const tab: TabId = picked && tabs.some((t) => t.id === picked) ? picked : trade ? tabs[0].id : 'open'
+  const tab: TabId = picked && tabs.some((t) => t.id === picked) ? picked : tabs[0].id
   const narrowed = Boolean(trade && thisToken && ['open', 'dca', 'history'].includes(tab))
   const mine = (base: string) => !narrowed || base.toLowerCase() === trade!.token.address.toLowerCase()
   // The Trades and Fees tabs read one page at a time from the backend history (20 rows a page), not the whole log.
@@ -59,6 +61,8 @@ export function OrderTabs({ network, trade }: { network: NetworkConfig; trade?: 
   const local = useLocalTrades().filter((t) => t.chainId === network.chainId)
   const serverSwaps = useServerSwaps(network.chainId, address)
   const activity = useActivity(network.chainId, address, pageNo)
+  // The log names coins by address; on mainnet `network.bases` is empty, so the registry's list is what names them.
+  const tokens = useTokenList(network).tokens
   const tx = useTx(network)
   const gasless = useGasless(network)
   const [gaslessBusy, setGaslessBusy] = useState(false)
@@ -137,7 +141,7 @@ export function OrderTabs({ network, trade }: { network: NetworkConfig; trade?: 
       case 'trades': {
         // With the backend history running, the server cuts the list into pages. Without it the browser builds the list itself, below.
         if (activity.data && (activity.data.total > 0 || !activity.isError)) {
-          const t = activityTable(activity.data.rows, network.bases, network.quote, 'trades')
+          const t = activityTable(activity.data.rows, tokens, network.quote, 'trades')
           body = activity.data.total === 0 ? <Empty title="No trades yet">Filled orders, DCA buys and market swaps appear here.</Empty> : <ServerTable head={t.head} rows={t.rows} hashes={activity.data.rows.map((r) => r.txHash)} chainId={network.chainId} page={activity.data.page} pages={activity.data.pages} total={activity.data.total} busy={activity.isFetching} onPage={setPageNo} />
           break
         }
@@ -233,7 +237,7 @@ export function OrderTabs({ network, trade }: { network: NetworkConfig; trade?: 
           body = <div className="p-4"><Notice tone="warn" title="The history service is not available">Fees and gas are read from the backend history. It will retry on its own; nothing is estimated in the meantime.</Notice></div>
           break
         }
-        const t = activityTable(activity.data.rows, network.bases, network.quote, 'fees')
+        const t = activityTable(activity.data.rows, tokens, network.quote, 'fees')
         body =
           activity.data.total === 0 ? (
             <Empty title="No fees yet">Fees appear after your first filled order, DCA buy or swap.</Empty>
@@ -256,28 +260,44 @@ export function OrderTabs({ network, trade }: { network: NetworkConfig; trade?: 
     }
   }
 
+  if (only?.length === 1) return <>{body}</>
+
+  const slim = Boolean(trade || only)
+  const strip = (
+    <div className={clsx('-mx-1 flex min-w-0 flex-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', slim ? 'gap-0.5' : 'gap-1')} role="tablist" aria-label="Orders">
+      {tabs.map((t) => (
+        <button
+          key={t.id}
+          role="tab"
+          aria-selected={tab === t.id}
+          onClick={() => setTab(t.id)}
+          className={clsx(
+            'flex items-center gap-1.5 whitespace-nowrap rounded-full font-semibold',
+            slim ? 'min-h-[30px] px-2.5 text-xs' : 'min-h-[40px] px-4 text-sm',
+            tab === t.id ? 'bg-accent text-accent-ink' : clsx('text-mute hover:text-ink', slim ? 'hover:bg-panel/60' : 'bg-panel/60'),
+          )}
+        >
+          {t.label}
+          {counts[t.id] ? <span className={clsx('num rounded-full px-1.5 text-[10px]', tab === t.id ? 'bg-white/20' : 'bg-raised text-ink')}>{counts[t.id]}</span> : null}
+        </button>
+      ))}
+    </div>
+  )
+
+  if (only)
+    return (
+      <section className={clsx('flex min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-card', className)}>
+        <div className="flex min-h-[44px] items-center border-b border-line bg-raised/40 px-4 py-1.5">{strip}</div>
+        {/* A lone message or table fills what is left of the card, so a message sits in its middle. */}
+        <div className="flex flex-1 flex-col [&>*:only-child]:flex-1">{body}</div>
+      </section>
+    )
+
   return (
     <Panel glass className={trade ? 'rounded-[22px] p-2' : 'p-3 sm:p-5'}>
       {/* One line on every tab: the tabs scroll sideways before they ever push the filter onto a second row. */}
       <div className="flex items-center gap-2">
-        <div className={clsx('-mx-1 flex min-w-0 flex-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', trade ? 'gap-0.5' : 'gap-1')} role="tablist" aria-label="Orders">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={clsx(
-                'flex items-center gap-1.5 whitespace-nowrap rounded-full font-semibold',
-                trade ? 'min-h-[30px] px-2.5 text-xs' : 'min-h-[40px] px-4 text-sm',
-                tab === t.id ? 'bg-accent text-accent-ink' : clsx('text-mute hover:text-ink', trade ? 'hover:bg-panel/60' : 'bg-panel/60'),
-              )}
-            >
-              {t.label}
-              {counts[t.id] ? <span className={clsx('num rounded-full px-1.5 text-[10px]', tab === t.id ? 'bg-white/20' : 'bg-raised text-ink')}>{counts[t.id]}</span> : null}
-            </button>
-          ))}
-        </div>
+        {strip}
         {trade && ['open', 'dca', 'history'].includes(tab) && (
           <label className="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-mute hover:text-ink">
             <input type="checkbox" checked={thisToken} onChange={(e) => setThisToken(e.target.checked)} className="h-3.5 w-3.5 accent-[rgb(var(--brand))]" />
@@ -346,7 +366,7 @@ function PositionsTable({ network, orders, dcas, fees }: { network: NetworkConfi
         </table>
       </div>
       <div className="px-3 pb-3">
-        <Notice>Positions include only fills made through the order contract. Wallet swaps made elsewhere are not counted.</Notice>
+        <Notice>Only order and DCA fills are in this table. Your account&apos;s PnL also counts market swaps made here; swaps made elsewhere are not counted.</Notice>
       </div>
     </>
   )

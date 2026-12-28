@@ -7,9 +7,9 @@ React 18, Vite, TypeScript, Tailwind, wagmi v2 (injected and WalletConnect conne
 | Page | Component | Contents |
 | --- | --- | --- |
 | Trade | `Terminal` | A slim mainnet warning below xl (from xl the header's Mainnet tag carries it), then three columns: the market list (from xl), the chart card (token figures over the Chart and Info tabs) with the order and history tabs under it, and the order panel (Market, Limit, Stops, DCA) with the account box. From 1800px the pool's trades have their own column. |
-| Dashboard | `Dashboard` | Account value, available and escrowed USDC, realized and unrealized PnL, balances (zero balances of untradable tokens hidden), every order, plan, fill and position, DCA performance |
+| Dashboard | `Dashboard`, `components/dashboard/` | A side menu (pills below lg) and seven pages, each with its own address; the head has Deposit, Withdraw (the bridge, Arc out), Swap and an eye that blurs balances; live prices run along the bottom from lg. **Overview** (`/dashboard`): who is connected, the account value with its 24h price move and a chart (realized PnL, volume or fees over 7D, 30D, 90D or all time), profit and loss with daily gains and losses, what is in the wallet and in orders, allocation, recent trades, a trading calendar and the most traded coins. **Analytics** (`/dashboard/analytics`): the same window in detail (average and largest trade, profit factor, best and worst sell, volume, daily gains and losses, buys against sells, volume by weekday, order types, per token). **Assets** (`/dashboard/assets`): holdings with price, source, escrow and unrealized PnL, plus allocation and unrealized PnL by coin. **Orders** (`/dashboard/orders`), **Trade history** (`/dashboard/trades`) and **DCA plans** (`/dashboard/dca`, with performance): the tables under a few totals. **Fees and gas** (`/dashboard/fees`): totals, where the fees went, fees over time and the fee of each fill. The old `/dashboard/activity` opens Orders |
 | Home | `Landing` | The landing page, written to answer a visitor's questions in order: a hero where the real command parser reads a prompt at a live price beside a real chart, who it is for, trust (contract links, networks, token count read live, "no audit yet"), the problems in the trader's words, what you get (AI agent trading, advanced trading, dashboard), six steps from wallet to fill, what it costs (fee read live from the backend), an FAQ, and a closing call. Nothing on it is invented. A connected wallet skips this page and lands on Trade |
-| Agent | `AgentStation` | Command-driven trading with readback and one-time permission. See [agent-station.md](agent-station.md) |
+| Agent | `components/agent/` (`AgentHost`, `AgentPage`, `AgentPanel`) | Command-driven trading with readback and one-time permission, as a page and as a panel beside any page (Ask AI). See [agent-station.md](agent-station.md) |
 | Settings | `SettingsPage` | Look, display, trading, chart, notifications, shortcuts, agent, data and about. Own page (`/settings`), reached from the gear in the header or the bottom bar |
 | Admin | `Admin` | Owner only. See [admin-panel.md](admin-panel.md#contract-tab-owner-wallet) |
 | Brand kit | `BrandKitPage` | `/brand-kit`: logo, colour, type, images, motion, avatars and partner banner templates, each downloadable. See [brand-kit.md](brand-kit.md) |
@@ -18,9 +18,11 @@ React 18, Vite, TypeScript, Tailwind, wagmi v2 (injected and WalletConnect conne
 
 The layout follows the exchange-terminal pattern: a price header, chart and order form on top, then the orders table beside an account box. The look is a soft glass terminal (light by default, dark available); see [DESIGN.md](../DESIGN.md). The brand (name, tagline, social and legal links) lives in `src/brand.ts`; the logo is `Logo.tsx`.
 
-Pages have clean addresses (`/trade`, `/agent`, `/docs/orders`), so any page can be linked and the back button works. `src/lib/route.ts` holds the list of pages and their paths (`PAGE_SLUG`), `navigate()`, and `installRouter()`, which makes a plain click on one of our own links a client-side move (files such as `/brand/tactora-brand-kit.zip`, other sites and `#fragment` links load as usual) and rewrites an old `/#/markets` address once. The API reference is `/api-reference`, not `/api`, because `/api/` is the backend proxy (`deploy/nginx.conf`, the Vite proxy); nginx serves `index.html` for every other unknown path, so a refresh on any address works. Page changes fade; landing sections reveal as they scroll into view. On phones a fixed bottom tab bar (`BottomNav`) carries Home (Dashboard once a wallet is connected), Markets, Trade, Agent and More; the current page is a named pill and the More sheet holds Bridge, Settings, the information pages and the theme. The price tape on Trade and Markets shows from lg up only. Motion obeys Settings and the system "reduce motion" request (`html[data-motion]`), and "off" removes every animation and transition.
+Pages have clean addresses (`/trade`, `/agent`, `/docs/orders`), so any page can be linked and the back button works. `src/lib/route.ts` holds the list of pages and their paths (`PAGE_SLUG`), `navigate()`, and `installRouter()`, which makes a plain click on one of our own links a client-side move (files such as `/brand/tactora-brand-kit.zip`, other sites and `#fragment` links load as usual) and rewrites an old `/#/markets` address once. The API reference is `/api-reference`, not `/api`, because `/api/` is the backend proxy (`deploy/nginx.conf`, the Vite proxy); nginx serves `index.html` for every other unknown path, so a refresh on any address works. Page changes fade; landing sections reveal as they scroll into view. On phones a fixed bottom tab bar (`BottomNav`) carries Home (Dashboard once a wallet is connected), Markets, Trade, Agent and More; the current page is a named pill and the More sheet holds Bridge, Settings, the information pages and the theme. The price tape on Trade, Markets and the Dashboard shows from lg up only. Motion obeys Settings and the system "reduce motion" request (`html[data-motion]`), and "off" removes every animation and transition.
 
-Navigation, the network tag (Arc Mainnet), the token and page search (`GlobalSearch`, `/`), Deposit, wallet button, USDC balance, theme toggle and settings live in `Header` (a 48px bar, its height is the CSS variable `--header-h`); `Footer` shows live status (backend, network, keeper), links, socials and the risk notice. A page that crashes shows a recovery card with a reload button (`ErrorBoundary`) instead of a blank screen. Social links appear only when their `VITE_SOCIAL_*` variable is set (GitHub defaults to this repository); Terms and Privacy open a plain-language placeholder until `VITE_TERMS_URL` / `VITE_PRIVACY_URL` point at real documents.
+Navigation, the network tag (Arc Mainnet), the token and page search (`GlobalSearch`, `/`), Ask AI (the Agent panel), Deposit, wallet button, USDC balance, theme toggle and settings live in `Header` (a 48px bar, its height is the CSS variable `--header-h`); `Footer` shows live status (backend, network, keeper), links, socials and the risk notice. A page that crashes shows a recovery card with a reload button (`ErrorBoundary`) instead of a blank screen. Social links appear only when their `VITE_SOCIAL_*` variable is set (GitHub defaults to this repository); Terms and Privacy open a plain-language placeholder until `VITE_TERMS_URL` / `VITE_PRIVACY_URL` point at real documents.
+
+While the Agent panel sits beside the page (from 1340px wide), `html[data-dock]` and `--dock` are set, every layout above 1024px switches 360px later (`postcss.config.js` splits those media queries, `useMediaQuery` shifts the same ones) and the fixed price tape and toasts stop at the panel.
 
 ### Settings
 
@@ -82,6 +84,8 @@ Positions only count what was bought through the contract: a sell larger than th
 | `market.ts` | Coinbase candles (paged), 4h and 1W aggregation, SMA/EMA, live ticker |
 | `math.ts` | Price and amount math mirrored from the contract |
 | `portfolio.ts` | Positions and PnL from executed orders and DCA totals |
+| `holdings.ts` | What a wallet holds, priced (oracle, else market), the unrealized PnL of open positions and the 24h price move; used by the Dashboard and the Trade page's account box |
+| `stats.ts` | The statistics for a window (`GET /api/pnl?days=N`) and their chart series: a point for every day, weeks for long windows, weekday totals, the calendar |
 | `localTrades.ts` | Market swaps sent from this browser |
 | `settings.tsx` | Theme, slippage, expiry, network, page (persisted in local storage) |
 
@@ -103,14 +107,15 @@ Things to know: the passkey account has its own address; every action asks for t
 
 ## Portfolio and PnL
 
-PnL covers only fills made through the order contract:
+The Dashboard and the Trade page's account box show the same figures:
 
-- Average entry = total quote spent / total base bought.
-- Realized PnL = proceeds from sells minus average cost of the sold quantity.
-- Unrealized PnL = remaining quantity at the current oracle price minus its cost.
-- Tokens without an oracle price are listed as "No oracle price" and excluded from total value.
+- **Account value** is every held token plus what orders and DCA plans hold, priced by the contract's oracle where it has a feed, else by the token's busiest pool. A token neither can price is shown and counted, never guessed.
+- **Realized PnL, volume, fees and win rate** come from the trade log (`GET /api/pnl`, `server/pnl.ts`): order and DCA fills and the market swaps made in this app. The average cost is kept over the whole log, whatever window is shown. A swap between two coins has no USDC side, so it counts as a trade with no volume and no PnL.
+- **Unrealized PnL** is the coins the log still sees bought and the wallet or an order still holds, at the current price, minus their average cost.
+- **24h price move** (Overview) is what the last day's price changes did to the coins held now; USDC counts as unchanged, and nothing is said when no coin's change is known.
+- Swaps made elsewhere are not counted.
 
-Keeper fees per fill come from execution logs. Wallet swaps made elsewhere are not counted, and the UI says so.
+The **Positions** tab under the orders (`portfolio.ts`) counts only order and DCA fills and says so: average entry is total quote spent over total base bought, realized PnL is sell proceeds minus the average cost, unrealized PnL is the rest at the oracle price (a token without a feed reads "No oracle"). Keeper fees per fill come from execution logs.
 
 ## Design system
 

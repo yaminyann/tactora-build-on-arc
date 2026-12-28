@@ -10,6 +10,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { erc20Abi, formatUnits, type Address, type Hex } from 'viem'
 import type { NetworkConfig, TokenInfo } from '../networks'
 import { useTokenList } from '../tokens'
+import { useMainnetBoard, withMarket } from '../markets'
 import { useAccountSummary } from '../account'
 import { useTx } from '../tx'
 import { RelayError, useGasless } from '../gasless'
@@ -70,12 +71,16 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/
 const usdcNumber = (raw: bigint, decimals: number) => Number(formatUnits(raw, decimals))
 const fail = (error: string): PlanResult => ({ ok: false, error })
 
+/** How many coins the answer to "what can I trade" lists. */
+const TOKENS_SHOWN = 12
+
 export function useAgentEngine(network: NetworkConfig) {
   const { address } = useAccount()
   const client = usePublicClient({ chainId: network.chainId })
   const tx = useTx(network)
   const { slippageBps, expiryDays } = useSettings()
   const tokens = useTokenList(network).tokens
+  const board = useMainnetBoard()
   const qc = useQueryClient()
   const account = useAccountSummary(network)
   const protocol = useProtocolConfig(network)
@@ -767,11 +772,15 @@ export function useAgentEngine(network: NetworkConfig) {
         return { lines, text: tr(lang, 'whyTitle'), note: tr(lang, 'whyNote') }
       }
       if (intent.kind === 'tokens') {
-        const lines: [string, string][] = tokens.slice(0, 40).map((t): [string, string] => {
+        // The same coins as the Trade page lists (those with a market), the busiest first; the rest stay in the token picker there.
+        const volume = new Map((board.data?.markets ?? []).map((m) => [m.token.toLowerCase(), m.volume24hUsd]))
+        const rank = (t: (typeof tokens)[number]) => (t.referenceProduct ? Number.MAX_VALUE : (volume.get(t.address.toLowerCase()) ?? 0))
+        const listed = withMarket(tokens, board.data).sort((a, b) => rank(b) - rank(a))
+        const lines: [string, string][] = listed.slice(0, TOKENS_SHOWN).map((t): [string, string] => {
           const o = account.prices[t.address.toLowerCase()]
           return [t.symbol, o?.status === 'ok' ? `${t.name}, oracle ${formatPrice18(o.price18)} ${q.symbol}` : t.name]
         })
-        return lines.length ? { lines, text: tr(lang, 'tokensTitle', { n: tokens.length, network: network.label }), note: tokens.length > 40 ? tr(lang, 'tokensMore', { n: tokens.length - 40 }) : undefined } : { lines: [], text: tr(lang, 'tokensNone') }
+        return lines.length ? { lines, text: tr(lang, 'tokensTitle', { n: listed.length, network: network.label }), note: listed.length > TOKENS_SHOWN ? tr(lang, 'tokensMore', { n: listed.length - TOKENS_SHOWN }) : undefined } : { lines: [], text: tr(lang, 'tokensNone') }
       }
       if (intent.kind === 'status') {
         const h = health.data
@@ -902,7 +911,7 @@ export function useAgentEngine(network: NetworkConfig) {
       }
       return { lines: [] }
     },
-    [address, account, q, network, tokens, client, resolveToken, resolveAmount, slippageBps, health.data, qc],
+    [address, account, q, network, tokens, board.data, client, resolveToken, resolveAmount, slippageBps, health.data, qc],
   )
 
   const answer = useCallback(

@@ -55,6 +55,8 @@ export interface ReportData {
 
 /** What GET /api/pnl returns. Amounts are whole units of USDC (6 decimals) or of the coin, as decimal strings. */
 export interface PnlDto {
+  /** Start of the window the figures cover, unix seconds (0 = the whole log). */
+  since: number
   tradeCount: number
   closedCount: number
   wins: number
@@ -65,17 +67,34 @@ export interface PnlDto {
   fees: { protocol: string; flat: string; gas: string; total: string }
   feeUnknownRows: number
   gasKnownRows: number
+  /** What is held now, over the whole log whatever the window. */
   positions: { base: string; qty: string; cost: string; realized: string; wins: number; losses: number }[]
-  daily: { day: string; volume: string; realized: string; cumulative: string; trades: number }[]
+  daily: { day: string; volume: string; realized: string; cumulative: string; trades: number; fees: string }[]
+  sides: { buy: { count: number; volume: string }; sell: { count: number; volume: string } }
+  types: { type: string; count: number; volume: string }[]
+  coins: { base: string; count: number; buys: number; sells: number; volume: string; realized: string; wins: number; losses: number }[]
+  grossProfit: string
+  grossLoss: string
+  largest: string
+  best: { base: string; realized: string; time: number } | null
+  worst: { base: string; realized: string; time: number } | null
+  activeDays: number
+  firstTradeAt: number | null
+  lastTradeAt: number | null
   truncated: boolean
 }
 
-export async function fetchPnl(chainId: number, owner: string, signal?: AbortSignal): Promise<PnlDto> {
-  const res = await fetch(`/api/pnl?owner=${owner}&chainId=${chainId}`, { signal: signal ?? AbortSignal.timeout(25_000) })
+/** `days` keeps the figures to the last that many calendar days; 0 is the whole log. */
+export async function fetchPnl(chainId: number, owner: string, signal?: AbortSignal, days = 0): Promise<PnlDto> {
+  const window = days > 0 ? `&days=${days}` : ''
+  const res = await fetch(`/api/pnl?owner=${owner}&chainId=${chainId}${window}`, { signal: signal ?? AbortSignal.timeout(25_000) })
   if (!res.ok) throw new Error(`The history service answered ${res.status}.`)
   const body = (await res.json()) as Partial<PnlDto>
   if (typeof body.volume !== 'string' || !Array.isArray(body.daily) || !Array.isArray(body.positions) || typeof body.fees !== 'object' || body.fees === null) throw new Error('The history service sent something unexpected.')
-  return body as PnlDto
+  // The breakdowns are filled with nothing when an older backend does not send them, so the pages can rely on them.
+  const none = { count: 0, volume: '0' }
+  const empty = { since: 0, sides: { buy: none, sell: none }, types: [], coins: [], grossProfit: '0', grossLoss: '0', largest: '0', best: null, worst: null, activeDays: body.daily.length, firstTradeAt: null, lastTradeAt: null }
+  return { ...empty, ...body } as PnlDto
 }
 
 interface TokenLike {

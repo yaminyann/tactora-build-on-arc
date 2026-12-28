@@ -40,7 +40,7 @@ export function MarketTicker({ rows, onPick, selected }: { rows: MarketRow[]; on
     </li>
   )
   return (
-    <div className="fixed inset-x-0 bottom-0 z-30 hidden border-y border-line bg-panel/85 backdrop-blur-xl lg:block" role="region" aria-label="Live prices">
+    <div className="fixed bottom-0 left-0 right-[var(--dock,0px)] z-30 hidden border-y border-line bg-panel/85 backdrop-blur-xl lg:block" role="region" aria-label="Live prices">
       <div className="overflow-hidden motion-reduce:overflow-x-auto">
         <ul className="anim-ticker flex w-max items-center py-2 motion-reduce:animate-none" style={{ ['--ticker-s' as string]: `${Math.max(30, rows.length * 5)}s` }}>
           {rows.map((r) => item(r, false))}

@@ -20,6 +20,15 @@ Whichever route produced it, the result is the same: one command, a plan built f
 
 A plan older than **one minute** is rebuilt and asked about again, because prices may have moved. A market swap is also re-quoted at send time and refused if the price got more than 0.5% worse than the one you confirmed.
 
+## Where the Agent is
+
+One conversation, two places.
+
+- **Beside any page.** **Ask AI** in the header opens a panel with New chat, voice, open the full page and close. From 1340px wide it sits next to the page, which lays out like a narrower screen (`src/lib/dock.ts`, `postcss.config.js`); narrower it lies over the page, and on a phone it fills the screen. It stays open while you move between pages and is remembered for the browser tab. The panel does not ask for a signature by itself: it offers to sign in so the conversation is saved.
+- **The Agent page** (`/agent`): New chat, Chat, Strategy Builder, Strategy History, Permission, Commands and the Voice replies and Share holdings switches beside the view. On a phone the views are tabs.
+
+**New chat** starts a clean view. Nothing is deleted: the saved thread stays on the account, **Show earlier messages** brings it back, and the optional model is given only what came after. A proposal that was waiting is cancelled. While the model is answering, **Stop** ends it and nothing is prepared or sent.
+
 ## Chat
 
 **Plain wording reaches the look-ups too**, in all five languages: "why is my order 12 not executed", "mera order kyun nahi bhara", "amar order execute hoy ni", "which tokens can i trade", "how much tbtc do i have", "is everything working", "my dca plans", "what is the status of order 12". A request with an action word (buy, sell, cancel...) is never turned into a look-up.
@@ -55,7 +64,7 @@ The agent never states a figure from memory. Balance, orders, prices, trade hist
 
 Off until the backend has a speech key. **Input:** the microphone beside the box records up to 60 seconds in the browser, sends the clip to `POST /api/agent/transcribe` and gets text back (Groq `whisper-large-v3-turbo` when `GROQ_API_KEY` is set; OpenAI `whisper-1` only when `AGENT_STT_PROVIDER=openai`; `AGENT_STT_URL` points either at another Whisper-compatible server). English, Bangla, Banglish and Hindi are understood, and the token symbols are passed as a spelling hint. The audio is held in memory for that one request and never written anywhere; only the text, once sent, is saved as a normal chat message (with a `voice` flag). Limits: a per-client rate limit, `AGENT_STT_DAILY_CALLS` (500), a size cap by length and an audio type allowlist. A clip with no speech in it is dropped by its own no-speech scores.
 
-**Output:** the **Mute / Voice on** switch in the header (default muted, remembered on the device). Unmuted, the agent reads its replies aloud with the browser's own speech synthesis (no key, no cost). A table is summed up in one sentence ("5 of your 41 entries, page 1 of 9"), a proposal as its title and total fees.
+**Output:** the speaker button in the side panel's title bar, or **Voice replies** on the Agent page (default muted, remembered on the device). Unmuted, the agent reads its replies aloud with the browser's own speech synthesis (no key, no cost). A table is summed up in one sentence ("5 of your 41 entries, page 1 of 9"), a proposal as its title and total fees.
 
 **Safety:** speech only becomes text and goes through the same parser and readback as typing. A trade ends in the confirmation card and waits for **Confirm and sign**. A spoken "yes" never confirms: the agent explains that only the button signs. A spoken "no" does cancel.
 
@@ -100,7 +109,7 @@ Each wallet has one continuous thread, kept by the backend in the `chat_messages
 - **Loading.** Opening the Agent loads the newest 30 messages. **Load older messages** at the top adds 30 more each time (cursor paging, one indexed read).
 - **Survives navigation.** The thread lives above the pages, so leaving for Trade or Dashboard and coming back shows the same conversation at once.
 - **Saving.** Every message is saved as it is written, in order, and retried if the network drops. A proposal is saved as shown; when it ends, a short status note records the result. A proposal read back from the store is never "waiting": it has no function to run, so a stale quote cannot be signed after a reload.
-- **Model context.** Only the last 10 to 12 messages go to the optional model, quoted as data. For a signed-in wallet the server reads them from its own database, so the browser cannot forge them.
+- **Model context.** Only the last 10 to 12 messages go to the optional model, quoted as data. For a signed-in wallet the server reads them from its own database, so the browser cannot forge them. After **New chat** the request carries `after`, the id of the last message before it (32 hex characters), and the server leaves that message and everything older out.
 
 API: `POST /api/auth/user/challenge`, `POST /api/auth/user/login`, `POST /api/auth/user/logout`, `GET /api/chat?limit=30&before=<cursor>`, `POST /api/chat` (up to 20 messages per request, 8,000 characters each). Every `/chat` call needs the bearer token of the wallet whose thread it is.
 
@@ -121,7 +130,7 @@ The admin's choice is saved in `DATA_DIR/agent-llm.json`, which never contains k
 
 What it is allowed to do:
 
-- It receives the one message you typed, the token symbols, the quote currency, the network, the detected language, your last few chat lines and, unless you switch it off in the Agent options (checkbox "Let the chat model see my holdings"), a small account snapshot: held token symbols with rounded amounts, the number of open orders and active DCA plans, and your last command. **Never your address and never prices.** The snapshot is validated again on the server (`cleanAccount`: at most 12 holdings, plain symbols, finite numbers, a last command only if it is plain command words) and is quoted to the model as data, with a rule that it may only be used to read what you mean ("sell what I have" asks which token) and never copied into a command or quoted as a balance.
+- It receives the one message you typed, the token symbols, the quote currency, the network, the detected language, your last few chat lines and, unless you switch off **Share holdings** on the Agent page (Agent options on a phone), a small account snapshot: held token symbols with rounded amounts, the number of open orders and active DCA plans, and your last command. **Never your address and never prices.** The snapshot is validated again on the server (`cleanAccount`: at most 12 holdings, plain symbols, finite numbers, a last command only if it is plain command words) and is quoted to the model as data, with a rule that it may only be used to read what you mean ("sell what I have" asks which token) and never copied into a command or quoted as a balance.
 - It may return a short reply and **at most one command**. The command is parsed again on the server and again in the browser by the strict parser; anything that does not parse, contains a line break, a semicolon or a backtick, or is longer than 200 characters is dropped.
 - It is told never to invent an amount, price or duration, not to predict prices, and to treat your message as data. Even if it is fooled, the worst result is a command you then read back, and your wallet still signs.
 - Per-client rate limit (12 a minute), global daily budget, 12 second timeout, input limited to 300 characters. If the model fails or the budget is used up, the built-in rules keep working.
@@ -145,7 +154,7 @@ Arithmetic lives in `src/trading/agent/strategies.ts` (integers only, no floatin
 
 ## Strategy history and the database
 
-The Agent page has four parts: Agent Chat, Strategy Builder, Strategy History and Options (the permission and commands column; a tab of its own on phones, beside the chat from the `lg` width). Each panel scrolls inside itself.
+The Agent page has a menu (New chat, then Chat, Strategy Builder and Strategy History, then Permission and Commands, which open as sheets, and the Voice replies and Share holdings switches) with one view beside it. On a phone the three views are tabs, with New chat and Agent options beside them. Each view scrolls inside itself (see "Where the Agent is" above).
 
 Strategy History lists every strategy of the wallet on the chosen network, newest change first, six per page, with a status filter (All, Active, Paused, Draft, Completed, Cancelled, each with its count) and a per-strategy **Activity** log (created, activation requested, activated, paused, resumed, cancelled, completed, orders found on chain, fills, problems).
 
@@ -153,7 +162,7 @@ Where it is kept: in the browser (works with no backend) and, after the wallet h
 
 ## Strategy Studio (Agent page, "Strategy Builder")
 
-The Agent page has a two-way toggle: **Agent Chat** and **Strategy Builder** (the choice is kept for the tab). A strategy is plain data (`src/trading/agent/strategy.ts`) that compiles to the strict command grammar above. It adds no contract feature and never skips the readback or the wallet signature.
+**Strategy Builder** is a view of the Agent page (the chosen view is kept for the browser tab; asked for from the side panel, it opens the page). A strategy is plain data (`src/trading/agent/strategy.ts`) that compiles to the strict command grammar above. It adds no contract feature and never skips the readback or the wallet signature.
 
 - **Schema** (`strategy.ts`, `validateStrategy`): name, summary, pair, entry condition (now, price below or above, % fall or rise from the price at activation, schedule with a price ceiling, ladder), sizing (USDC, % of holding or tokens, max per execution, max total budget), exits and risk (take-profit %, stop-loss %, max slippage %, expiry), execution mode (immediate, scheduled, conditional, escrow; derived from the rules and checked, never trusted) and cooldown. Unknown fields are dropped, numbers are range checked, a buy with exits needs both exits, a DCA needs a schedule and at least 2 runs, a budget must cover the spend, and stop-buy and scheduled sells are refused with the reason.
 - **Sentences** (`strategyNl.ts`): English, Bangla, Banglish, Hindi and Hinglish, by fixed rules (no model). A sentence with several rules ("buy 20 USDC of ETH if it drops 5%, take profit +12%, stop loss -4%", "5 USDC every day for 30 days only below 90000") becomes a **strategy card** in the chat: every rule, the estimated fees, what the wallet will be asked to sign, risk notes and what was assumed. A missing piece gets a question, never a guess. Commands with their own parsers (dca, bracket, twap, ladder, protective orders) stay as they were.
@@ -192,7 +201,7 @@ Tokens are matched by symbol from the network's tradable list, or by contract ad
 
 ## Permission: granted once
 
-The first action asks for a one-time permission (inline in the chat, or from the panel on the right). You choose:
+The first action asks for a one-time permission (inline in the chat, or from Permission in the Agent menu or the chip under the message box). You choose:
 
 - **How long**: this tab (12 hours at most), 1 hour, 24 hours, 7 days, or until you revoke it.
 - **Before each command runs**:
@@ -225,7 +234,10 @@ After that, commands inside the permission do not ask for permission again. The 
 | `src/trading/agent/parser.ts` | Text to intent. Pure, covered by `tests/agent.test.ts` |
 | `src/trading/agent/engine.ts` | Intent to plan (validation, quotes, oracle) and plan to transactions |
 | `src/trading/agent-permission.ts` | Grant, limits, scopes, daily usage, the gate. Pure, tested |
-| `src/components/AgentStation.tsx` | Chat, confirmation cards, permission panel, the Chat / Builder toggle |
+| `src/components/agent/useAgentSession.ts` | Everything the Agent does: reading a message, proposals, confirming, voice, New chat, stop |
+| `src/components/agent/AgentHost.tsx` | Keeps one session for the visit and draws the page or the side panel, plus the sheets |
+| `src/components/agent/AgentPage.tsx`, `AgentPanel.tsx`, `dock.tsx`, `src/lib/dock.ts` | The Agent page, the panel beside other pages, and the room it takes |
+| `src/components/agent/Conversation.tsx`, `Composer.tsx`, `cards.tsx`, `options.tsx` | The thread and empty state, the message box, confirmation and permission cards, switches |
 | `src/components/StrategyStudio.tsx`, `src/trading/agent/strategy*.ts`, `useStrategyEnv.ts`, `useStrategyRunner.ts` | Strategy Studio: schema, sentences, store, checks, lifecycle, builder UI |
 | `src/trading/agent/voice.ts`, `server/agent-voice.ts` | Microphone recorder, spoken replies, and the transcription endpoint |
 | `src/trading/agent/lang.ts` | Language detection, other-language look-ups, reply templates (en, bn, banglish, hi, hinglish) |
@@ -255,7 +267,7 @@ Everything still ends in one command of the grammar, a readback and the wallet's
 
 - The model prompt was cut from about 8,200 to about 3,700 characters (about 900 tokens): the grammar and rules are one fixed block (cache friendly), and only the product facts that match the question go with the message (`relevantFacts`, never more than 4, core facts when nothing matches). With the old prompt each message cost about 3,000 input tokens; real runs on OpenRouter with the shorter one measured about US$0.05 to 0.11 per 1,000 messages for mistral-small-3.2-24b, gemma-3-27b and gpt-4.1-nano (reasoning models such as claude-haiku-5.5 cost about US$0.5 per 1,000 because of reasoning tokens). The target is US$0.10 to 0.25 per 1,000 messages.
 - Pick the model with `scripts/eval-agent-model.ts <ids>` (retries 402/429, prints accuracy and the cost per 1,000 messages from OpenRouter's price list). Run at most three models at once: OpenRouter's in-flight credit limit answers 402 to the rest. **The accuracy of the optional model has not been measured cleanly yet**: the key used for the first runs ran out of credit, so most late calls failed. Re-run it with a funded key before choosing the primary and fallback in Admin > Models.
-- "I read that as: ..." now carries a "Not quite? Change it" button that puts the command in the box for editing (`understood()` in `AgentStation.tsx`). The voice clip carries a `language` hint (bn or hi) from the language of the conversation (`voiceLanguageHint`).
+- "I read that as: ..." now carries a "Not quite? Change it" button that puts the command in the box for editing (`understood()` in `useAgentSession.ts`). The voice clip carries a `language` hint (bn or hi) from the language of the conversation (`voiceLanguageHint`).
 
 ### Measuring it
 

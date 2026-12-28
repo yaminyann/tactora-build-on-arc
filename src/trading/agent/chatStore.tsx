@@ -121,8 +121,11 @@ export interface ChatApi {
   reason: LocalReason
   hasOlder: boolean
   loadingOlder: boolean
-  /** Starts loading the thread for the connected wallet (signs in if needed). Safe to call often. */
-  open: () => void
+  /**
+   * Starts loading the thread for the connected wallet. With `prompt` (the Agent page) it asks for the sign-in once if there is
+   * none; without (the side panel) it never opens the wallet by itself. Safe to call often.
+   */
+  open: (prompt?: boolean) => void
   signIn: () => Promise<void>
   loadOlder: () => Promise<void>
   push: (m: NewMsg) => string
@@ -249,7 +252,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   }, [who, address, chainId, signMessageAsync, update, loadFirst])
 
-  const open = useCallback(() => {
+  const open = useCallback((prompt = true) => {
     if (!who) return
     const t = get(who)
     if (t.mode === 'loading' || t.mode === 'cloud') return
@@ -258,11 +261,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       void loadFirst(who, token)
       return
     }
+    if (!prompt) {
+      // The panel only says the chat is not saved yet; the signature is asked for when the trader taps that line.
+      if (t.mode === 'idle') update(who, (x) => ({ ...x, mode: 'needs-sign-in' }))
+      return
+    }
     // Ask for the signature once per address per visit; after a refusal the trader can use "Save this conversation".
     if (asked.current.has(who)) return
     asked.current.add(who)
     void signIn()
-  }, [who, get, loadFirst, signIn])
+  }, [who, get, loadFirst, signIn, update])
 
   const loadOlder = useCallback(async () => {
     if (!who) return

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useAccount } from 'wagmi'
 import { Toaster } from 'sonner'
 import { NETWORKS } from '@/trading/networks'
@@ -12,7 +12,9 @@ import { Terminal } from '@/components/Terminal'
 import { MarketsPage } from '@/components/Markets'
 import { Dashboard } from '@/components/Dashboard'
 import { AdminGate } from '@/components/AdminGate'
-import { AgentStation } from '@/components/AgentStation'
+import { AgentHost } from '@/components/agent/AgentHost'
+import { AgentDockProvider, useAgentDock, useRoomBeside } from '@/components/agent/dock'
+import { setDocked } from '@/lib/dock'
 import { SettingsPage } from '@/components/SettingsPage'
 import { Landing } from '@/components/Landing'
 import { BrandKitPage } from '@/components/brandkit/BrandKit'
@@ -61,6 +63,28 @@ function Shell() {
   const showFooter = showLanding || CONTENT_PAGES.includes(page)
   // The Bridge is one card that fits the window: the page itself does not scroll and there is no footer under it.
   const fitWindow = page === 'bridge'
+  // The connected Dashboard has its own side menu against the left edge, so from lg it takes the whole window and pads itself.
+  const edgeToEdge = page === 'dashboard' && isConnected
+
+  // The Agent panel can be opened beside any app page. It is not offered on the Agent page (that is the Agent already), the landing
+  // page or the admin.
+  const dock = useAgentDock()
+  const roomBeside = useRoomBeside()
+  const panelOpen = dock.open && page !== 'agent' && page !== 'admin' && !showLanding
+  const beside = panelOpen && roomBeside
+  useLayoutEffect(() => {
+    setDocked(beside)
+  }, [beside])
+  // The Agent mounts the first time it is used and then stays for the visit, so its conversation carries across pages.
+  const [agentUsed, setAgentUsed] = useState(false)
+  if (!agentUsed && (page === 'agent' || panelOpen)) setAgentUsed(true)
+  // On a phone the panel fills the screen, so going to another page (from inside it, too) closes it.
+  const lastPage = useRef(page)
+  useEffect(() => {
+    if (lastPage.current === page) return
+    lastPage.current = page
+    if (dock.open && window.matchMedia('(max-width: 639px)').matches) dock.setOpen(false)
+  }, [page, dock])
 
   // The admin is a full page of its own: no app header, footer or bottom bar, and its own scrolling.
   if (page === 'admin') {
@@ -85,7 +109,7 @@ function Shell() {
         className={
           fitWindow
             ? 'h-[calc(100dvh-var(--header-h)-env(safe-area-inset-top))] w-full overflow-hidden px-3 pb-[5.5rem] pt-2 sm:px-6 md:pb-3 lg:px-8'
-            : `w-full overflow-x-clip px-3 pt-2 sm:px-6 ${page === 'trade' ? 'lg:px-3' : 'lg:px-8'} ${showFooter ? 'pb-6' : 'pb-28 md:pb-6'}`
+            : `w-full overflow-x-clip px-3 pt-2 sm:px-6 ${edgeToEdge ? 'lg:p-0' : page === 'trade' ? 'lg:px-3' : 'lg:px-8'} ${showFooter ? 'pb-6' : 'pb-28 md:pb-6'}`
         }
       >
         <PageFade key={page} pageKey={page} className={fitWindow ? 'h-full' : undefined}>
@@ -94,7 +118,6 @@ function Shell() {
               {page === 'markets' && <MarketsPage />}
               {page === 'trade' && <Terminal network={network} />}
               {page === 'dashboard' && <Dashboard network={network} />}
-              {page === 'agent' && <AgentStation network={network} />}
               {page === 'bridge' && <BridgePage network={network} />}
               {page === 'settings' && <SettingsPage network={network} />}
               {page === 'brand-kit' && <BrandKitPage />}
@@ -105,6 +128,11 @@ function Shell() {
               {page === 'announcements' && <AnnouncementsPage />}
             </ErrorBoundary>
         </PageFade>
+        {agentUsed && (
+          <ErrorBoundary widget="The Agent" resetKey={page}>
+            <AgentHost network={network} onPage={page === 'agent'} panel={panelOpen} beside={beside} />
+          </ErrorBoundary>
+        )}
       </main>
       {/* The footer belongs to the landing page and the information pages: every app screen is a focused page with nothing under it. */}
       {showFooter && <Footer />}
@@ -120,7 +148,9 @@ export default function App() {
     <SettingsProvider>
       <ConnectDialogProvider>
         <BridgeDrawerProvider>
-          <Shell />
+          <AgentDockProvider>
+            <Shell />
+          </AgentDockProvider>
         </BridgeDrawerProvider>
       </ConnectDialogProvider>
     </SettingsProvider>

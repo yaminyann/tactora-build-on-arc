@@ -29,6 +29,14 @@ export interface TokenListState {
   retry: () => void
 }
 
+/** Every token the list has named, by chain and lowercase address, so a table can name any listed token. */
+const seenTokens = new Map<string, TokenInfo>()
+const tokenKey = (chainId: number, address: string) => `${chainId}:${address.toLowerCase()}`
+
+export const listedToken = (chainId: number, address: string): TokenInfo | undefined => seenTokens.get(tokenKey(chainId, address))
+
+const toInfo = (t: ListedToken): TokenInfo => ({ symbol: t.symbol, name: t.name, address: t.address as Address, decimals: t.decimals, logoURI: t.logoURI, referenceProduct: REFERENCE_BY_SYMBOL[t.symbol] })
+
 /**
  * Tokens the terminal can trade: everything the aggregator can route (a filtered registry served by the backend), plus any
  * token configured by hand. Market swaps work for all of them; conditional orders and DCA still need an oracle feed on the
@@ -39,7 +47,11 @@ export function useTokenList(network: NetworkConfig): TokenListState {
     queryKey: ['token-list', network.chainId],
     staleTime: 5 * 60_000,
     retry: 1,
-    queryFn: () => fetchTokenList(network.chainId),
+    queryFn: async () => {
+      const list = await fetchTokenList(network.chainId)
+      for (const t of list) seenTokens.set(tokenKey(network.chainId, t.address), toInfo(t))
+      return list
+    },
   })
 
   const quote = network.quote.address.toLowerCase()
@@ -50,7 +62,7 @@ export function useTokenList(network: NetworkConfig): TokenListState {
     const key = t.address.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    listed.push({ symbol: t.symbol, name: t.name, address: t.address as Address, decimals: t.decimals, logoURI: t.logoURI, referenceProduct: REFERENCE_BY_SYMBOL[t.symbol] })
+    listed.push(toInfo(t))
   }
   return { tokens: [...configured, ...listed], loading: q.isLoading, error: q.isError, retry: () => void q.refetch() }
 }

@@ -50,6 +50,8 @@ export interface AgentChatInput {
   language?: string
   /** A small snapshot of the trader's account, sent by the browser only when the trader allows it. Never the address. */
   account?: AccountSnapshot
+  /** The id of the message "New chat" was pressed on: the saved conversation up to and including it is left out. */
+  after?: string
 }
 
 /** What the model may know about the account: token symbols, rounded amounts and counts. Quoted as data, never as instructions. */
@@ -182,7 +184,8 @@ export function parseAgentChatInput(body: unknown): AgentChatInput | null {
   const quote = typeof b.quote === 'string' && /^[A-Za-z0-9]{1,8}$/.test(b.quote) ? b.quote : 'USDC'
   const network = b.network === 'arc' ? b.network : undefined
   const language = typeof b.language === 'string' && LANGUAGES.has(b.language) ? b.language : undefined
-  return { text, tokens, quote, network, history: cleanHistory(b.history), language, account: cleanAccount(b.account) }
+  const after = typeof b.after === 'string' && /^[0-9a-f]{32}$/.test(b.after) ? b.after : undefined
+  return { text, tokens, quote, network, history: cleanHistory(b.history), language, account: cleanAccount(b.account), after }
 }
 
 const round = (n: number) => Number(n.toPrecision(5))

@@ -470,6 +470,8 @@ const activityCache = new TtlCache<unknown>(Number(process.env.HISTORY_CACHE_MS 
 const pnlCache = new TtlCache<unknown>(Number(process.env.PNL_CACHE_MS ?? 10_000) || 10_000, 1_000, 'pnl')
 const PNL_ROW_CAP = 5_000
 const PNL_GAS_ROWS = 60
+/** The `days` window of /pnl: a whole number of days up to ten years, or 0 for the whole log. */
+const pnlDays = (v: string | null): number => (v !== null && /^\d{1,4}$/.test(v) && Number(v) <= 3650 ? Number(v) : 0)
 
 const chunks = <T,>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size))
 
@@ -815,7 +817,10 @@ const server = Bun.serve({
         try {
           const db = await chatDb()
           if (db) {
-            const recent = await recentContext(db, who.address, 12)
+            const saved = await recentContext(db, who.address, 12)
+            // "New chat" on the page: only what came after that message is this conversation.
+            const mark = input.after ? saved.findIndex((m) => m.id === input.after) : -1
+            const recent = saved.slice(mark + 1)
             // The message being asked is usually already saved as the newest turn; the model gets it separately, so it is not repeated.
             let hist = cleanHistory(recent.map((m) => ({ role: m.role, content: m.content }))) ?? []
             const newest = hist[hist.length - 1]
@@ -1227,13 +1232,16 @@ const server = Bun.serve({
       if (!validOwner(owner)) return json({ error: { code: 'INPUT_INVALID', message: 'owner must be an address' } }, 400)
       // With ?page the list is cut on the server (page 1 is the newest, default 20 rows, at most 50) and the total comes back.
       if (url.pathname === '/pnl') {
+        // ?days=N keeps the figures to the last N calendar days (UTC, today included). Anything else means the whole log.
+        const days = pnlDays(url.searchParams.get('days'))
+        const since = days > 0 ? (Math.floor(Date.now() / 86_400_000) - (days - 1)) * 86_400 : 0
         // Everything is read from the indexer in one go and worked out together; a few seconds of cache means a hundred people asking at once cost one read.
-        const body = await pnlCache.get(`${idx.chainId}:${owner.toLowerCase()}`, async () => {
+        const body = await pnlCache.get(`${idx.chainId}:${owner.toLowerCase()}:${since}`, async () => {
           const all = await activityAll(idx.db, { chainId: idx.chainId, contract: idx.contract, owner, cap: PNL_ROW_CAP })
           const rows = await decodeAll(idx, owner, all.rows)
           // Gas only for the newest rows: each is one receipt read, remembered for good once it succeeds.
           await gasLookupFor(idx.chainId).fill(rows.slice(0, PNL_GAS_ROWS))
-          return computePnl(rows, getUsdc(idx.chainId)?.address ?? '', all.truncated)
+          return computePnl(rows, getUsdc(idx.chainId)?.address ?? '', all.truncated, since)
         })
         return json(body, 200, { 'cache-control': 'private, max-age=5' })
       }
