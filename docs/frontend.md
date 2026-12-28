@@ -6,7 +6,7 @@ React 18, Vite, TypeScript, Tailwind, wagmi v2 (injected and WalletConnect conne
 
 | Page | Component | Contents |
 | --- | --- | --- |
-| Trade | `Terminal` | Network banner, then two columns: on the left the market header (token selector, price, 24h change, volume, liquidity), chart and order tabs; on the right the trade panel (order types grouped as Market, Entry, Exit, Recurring) and the account box. |
+| Trade | `Terminal` | A slim mainnet warning below xl (from xl the header's Mainnet tag carries it), then three columns: the market list (from xl), the chart card (token figures over the Chart and Info tabs) with the order and history tabs under it, and the order panel (Market, Limit, Stops, DCA) with the account box. From 1800px the pool's trades have their own column. |
 | Dashboard | `Dashboard` | Account value, available and escrowed USDC, realized and unrealized PnL, balances (zero balances of untradable tokens hidden), every order, plan, fill and position, DCA performance |
 | Home | `Landing` | The landing page, written to answer a visitor's questions in order: a hero where the real command parser reads a prompt at a live price beside a real chart, who it is for, trust (contract links, networks, token count read live, "no audit yet"), the problems in the trader's words, what you get (AI agent trading, advanced trading, dashboard), six steps from wallet to fill, what it costs (fee read live from the backend), an FAQ, and a closing call. Nothing on it is invented. A connected wallet skips this page and lands on Trade |
 | Agent | `AgentStation` | Command-driven trading with readback and one-time permission. See [agent-station.md](agent-station.md) |
@@ -20,7 +20,7 @@ The layout follows the exchange-terminal pattern: a price header, chart and orde
 
 Pages have clean addresses (`/trade`, `/agent`, `/docs/orders`), so any page can be linked and the back button works. `src/lib/route.ts` holds the list of pages and their paths (`PAGE_SLUG`), `navigate()`, and `installRouter()`, which makes a plain click on one of our own links a client-side move (files such as `/brand/tactora-brand-kit.zip`, other sites and `#fragment` links load as usual) and rewrites an old `/#/markets` address once. The API reference is `/api-reference`, not `/api`, because `/api/` is the backend proxy (`deploy/nginx.conf`, the Vite proxy); nginx serves `index.html` for every other unknown path, so a refresh on any address works. Page changes fade; landing sections reveal as they scroll into view. On phones a fixed bottom tab bar (`BottomNav`) carries Home (Dashboard once a wallet is connected), Markets, Trade, Agent and More; the current page is a named pill and the More sheet holds Bridge, Settings, the information pages and the theme. The price tape on Trade and Markets shows from lg up only. Motion obeys Settings and the system "reduce motion" request (`html[data-motion]`), and "off" removes every animation and transition.
 
-Navigation, the network mark (Arc Mainnet), wallet button, USDC balance, theme toggle and settings live in `Header`; `Footer` shows live status (backend, network, keeper), links, socials and the risk notice. A page that crashes shows a recovery card with a reload button (`ErrorBoundary`) instead of a blank screen. Social links appear only when their `VITE_SOCIAL_*` variable is set (GitHub defaults to this repository); Terms and Privacy open a plain-language placeholder until `VITE_TERMS_URL` / `VITE_PRIVACY_URL` point at real documents.
+Navigation, the network tag (Arc Mainnet), the token and page search (`GlobalSearch`, `/`), Deposit, wallet button, USDC balance, theme toggle and settings live in `Header` (a 48px bar, its height is the CSS variable `--header-h`); `Footer` shows live status (backend, network, keeper), links, socials and the risk notice. A page that crashes shows a recovery card with a reload button (`ErrorBoundary`) instead of a blank screen. Social links appear only when their `VITE_SOCIAL_*` variable is set (GitHub defaults to this repository); Terms and Privacy open a plain-language placeholder until `VITE_TERMS_URL` / `VITE_PRIVACY_URL` point at real documents.
 
 ### Settings
 
@@ -32,7 +32,7 @@ Every setting applies the moment it changes and is remembered in this browser (`
 | Look | Theme (dark, light, follow system), accent colour (soft lavender, peach, rose, sky, butter), interface size, table density, motion (full, reduced, off) |
 | Display | 12 or 24 hour time, local time or UTC, hide balances (blurs amounts) |
 | Trading | Max slippage, order expiry, which order type the form opens on |
-| Chart | Style (candles or line), default timeframe, volume bars, moving average |
+| Chart | Style (candles or line), default timeframe, volume bars, moving average (the chart itself has no buttons for these) |
 | Notifications | Which toasts show (all, errors only, off) and where they appear |
 | Shortcuts | Switch keyboard shortcuts on or off (`g` then h, t, d, a or s) |
 | Agent | Permission summary, revoke, reset today's usage |
@@ -65,7 +65,7 @@ Every create flow goes through `ConfirmModal`: summary rows, warnings, and real 
 
 ## Order tabs
 
-Open orders, DCA plans, Order history, Trades, Positions. Tabs read the same cached queries. Tables paginate at 25 rows. Actions: cancel, refund expired, pause/resume/cancel DCA.
+Open orders, DCA plans, Order history, Trades, Positions. On the Trade page the same tabs sit in one row with shorter names (Orders, History, My trades, Fees), after Trades and Holdings. Tabs read the same cached queries. Tables paginate at 25 rows. Actions: cancel, refund expired, pause/resume/cancel DCA.
 
 Order history lists every closed order with its status (executed, cancelled, expired), so stop-loss, take-profit and failed or expired orders are filtered by the Type and Status columns rather than separate tabs. Open orders shows a note when orders are ready but not yet filled (waiting on a keeper or an unfavourable market). The contract intentionally has no failure counter, so there is no "failed attempts" list.
 
@@ -114,7 +114,7 @@ Keeper fees per fill come from execution logs. Wallet swaps made elsewhere are n
 
 ## Design system
 
-A soft glass trading terminal, written up in [DESIGN.md](../DESIGN.md): a lavender and peach wash behind one rounded frame, frosted panels with white cards, pill controls, a near-black primary action, DM Sans with tabular numbers, mint and butter candles. Light is the default; a dark theme ships too. The Trade page is a chart card (token, big price, timeframe chips, chart), the Markets price tape along the bottom (`MarketTradeTicker.tsx`, every coin pressable) and the order tabs on the left, and the order form and account on the right.
+A soft glass trading terminal, written up in [DESIGN.md](../DESIGN.md): a lavender and peach wash behind one rounded frame, frosted panels with white cards, pill controls, a near-black primary action, DM Sans with tabular numbers, mint and butter candles. Light is the default; a dark theme ships too. The Trade page is a market list, a chart card (token, big price and figures, timeframes, chart) over the order tabs, and the order panel on the right; between lg and xl the Markets price tape (`MarketTradeTicker.tsx`) stands in for the list.
 
 ## Accessibility and responsiveness
 

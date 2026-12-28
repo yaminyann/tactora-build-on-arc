@@ -111,7 +111,7 @@ export function SettingsPage({ network }: { network: NetworkConfig }) {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[240px_minmax(0,1fr)]">
         {/* On phones this is the list screen; on wider screens it is a permanent side menu. */}
         <nav aria-label="Settings sections" className={clsx('min-w-0 md:block', section === null ? 'block' : 'hidden')}>
-          <ul className="overflow-hidden rounded-xl border border-line bg-panel md:sticky md:top-20">
+          <ul className="overflow-hidden rounded-xl border border-line bg-panel md:sticky md:top-16">
             {SECTIONS.map((x, i) => (
               <li key={x.id} className={clsx(i > 0 && 'border-t border-line')}>
                 <button

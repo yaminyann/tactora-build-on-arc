@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useId, useRef, useState, type ReactNode } from 'react'
+import { clsx } from 'clsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { erc20Abi, type Address } from 'viem'
 import { CheckCircle2, Circle, Loader2, Zap } from 'lucide-react'
@@ -7,7 +8,9 @@ import type { OracleState } from '@/trading/hooks'
 import { useAllowance } from '@/trading/hooks'
 import { RelayError, useGasless } from '@/trading/gasless'
 import { useTx } from '@/trading/tx'
+import { ConnectWalletButton } from '@/wallet/ConnectDialog'
 import { Button, Modal, Notice, Row } from './ui'
+import { TokenBase } from './TokenIcon'
 
 export type OkOracle = Extract<OracleState, { status: 'ok' }>
 
@@ -19,6 +22,10 @@ export interface TradeCtx {
   address: Address | undefined
   slippageBps: number
   expiryDays: number
+  /** The market's USD price of the base token, for the "≈ $" figures. Null when unknown. */
+  priceUsd?: number | null
+  /** The base token as a button that changes it. */
+  picker?: ReactNode
 }
 
 /**
@@ -188,10 +195,101 @@ export function ConfirmModal({
   )
 }
 
-export function BalanceHint({ balance, decimals, symbol, onMax }: { balance: bigint | undefined; decimals: number; symbol: string; onMax: () => void }) {
+/** A token shown, not chosen: the quote side of the order form. */
+export function TokenChip({ token }: { token: Pick<TokenInfo, 'symbol'> & { logoURI?: string } }) {
   return (
-    <button type="button" onClick={onMax} className="num inline-flex min-h-[44px] items-center hover:text-ink md:min-h-0">
-      {balance === undefined ? '-' : `Max ${Number(balance) / 10 ** decimals > 1e6 ? '>1M' : (Number(balance) / 10 ** decimals).toLocaleString(undefined, { maximumFractionDigits: 6 })}`} {symbol}
-    </button>
+    <span className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-raised py-1 pl-1.5 pr-3 text-sm font-semibold">
+      <TokenBase token={token} size={20} />
+      {token.symbol}
+    </span>
   )
+}
+
+/** The order form's amount box: a big figure, the token on the right, its dollar value and the balance below. */
+export function AmountBox({
+  label,
+  value,
+  onChange,
+  readOnly,
+  token,
+  usd,
+  balance,
+  error,
+}: {
+  label: string
+  value: string
+  onChange?: (v: string) => void
+  readOnly?: boolean
+  token: ReactNode
+  usd?: ReactNode
+  balance?: ReactNode
+  error?: string | null
+}) {
+  const id = useId()
+  return (
+    <div>
+      <div className={clsx('rounded-2xl bg-panel px-3.5 pb-2 pt-2 shadow-card focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[rgb(var(--ring))]', error && 'ring-1 ring-down')}>
+        <label htmlFor={id} className="text-[11px] text-mute">
+          {label}
+        </label>
+        <div className="flex items-center gap-2">
+          <input
+            id={id}
+            value={value}
+            readOnly={readOnly}
+            onChange={(e) => onChange?.(e.target.value)}
+            placeholder="0"
+            inputMode="decimal"
+            autoComplete="off"
+            className={clsx('num min-h-[40px] w-full min-w-0 bg-transparent text-[26px] font-medium leading-none outline-none placeholder:text-mute/50', readOnly ? 'text-mute' : 'text-ink')}
+          />
+          {token}
+        </div>
+        <div className="flex min-h-[18px] items-center justify-between gap-2 text-[11px] text-mute">
+          <span className="num truncate">{usd}</span>
+          <span className="num shrink-0">{balance}</span>
+        </div>
+      </div>
+      {error && <p className="mt-1 px-1 text-xs font-medium text-down">{error}</p>}
+    </div>
+  )
+}
+
+const SHARES = [10, 25, 50, 75, 100]
+
+/**
+ * A share of the balance, for the buttons below. Gas on Arc is paid from the same USDC, so USDC keeps a little back
+ * (0.05, several times what an approval and a swap cost): with all of it spent, the transaction could not pay for itself.
+ */
+export function quickAmount(balance: bigint, percent: number, token: { decimals: number }, paysGas: boolean): bigint {
+  const part = (balance * BigInt(percent)) / 100n
+  if (!paysGas) return part
+  const kept = 10n ** BigInt(token.decimals) / 20n
+  const room = balance > kept ? balance - kept : 0n
+  return part < room ? part : room
+}
+
+/** Parts of the balance, one tap each. */
+export function PercentRow({ disabled, onPick }: { disabled: boolean; onPick: (percent: number) => void }) {
+  return (
+    <div className="flex gap-1" role="group" aria-label="Part of your balance">
+      {SHARES.map((p) => (
+        <button key={p} type="button" disabled={disabled} onClick={() => onPick(p)} className="num min-h-[28px] flex-1 rounded-full bg-panel/70 text-[11px] font-semibold text-mute hover:bg-panel hover:text-ink disabled:opacity-40">
+          {p === 100 ? 'Max' : `${p}%`}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The form's main button: connect first, when there is no wallet. */
+export function ConnectFirst() {
+  return <ConnectWalletButton className="min-h-[46px] w-full justify-center text-sm" label="Connect wallet" />
+}
+
+/** A balance with its symbol, for the amount box. */
+export function balanceText(balance: bigint | undefined, decimals: number): string {
+  if (balance === undefined) return '-'
+  const n = Number(balance) / 10 ** decimals
+  return n > 1e6 ? '>1M' : n.toLocaleString(undefined, { maximumFractionDigits: n >= 1 ? 4 : 8 })
 }

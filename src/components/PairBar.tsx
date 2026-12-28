@@ -1,28 +1,29 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ExternalLink, Search } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, Search, Star } from 'lucide-react'
 import { clsx } from 'clsx'
 import { TokenBase } from './TokenIcon'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import type { MarketState, TokenView } from '@/trading/market'
-import { changeText, priceText, useMainnetBoard } from '@/trading/markets'
-import { useNowSeconds, type OracleState } from '@/trading/hooks'
+import { changeText, marketKey, priceText, useFavorites, useMarketRows, withMarket } from '@/trading/markets'
+import type { OracleState } from '@/trading/hooks'
 import { formatPrice18 } from '@/trading/math'
-import { compactAmount, compactUsd, dexName, fmtAgo, fmtNum, fmtPct, priceFmt } from '@/trading/format'
+import { compactUsd, fmtPct, priceFmt, shortAddr } from '@/trading/format'
 import { Skeleton } from './ui'
 
 /** Whether a token can be used for orders and DCA: the order contract needs a price feed for it. */
 export type FeedMap = Record<string, OracleState | undefined>
 
-export function TokenSelector({ network, bases, value, onChange, feeds }: { network: NetworkConfig; bases: TokenInfo[]; value: TokenInfo | undefined; onChange: (t: TokenInfo) => void; feeds?: FeedMap }) {
+/** `title` is the market header's name; `pill` is the small token button inside the order form's amount boxes. */
+export function TokenSelector({ network, bases, value, onChange, feeds, variant = 'title' }: { network: NetworkConfig; bases: TokenInfo[]; value: TokenInfo | undefined; onChange: (t: TokenInfo) => void; feeds?: FeedMap; variant?: 'title' | 'pill' }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const searchable = bases.length > 8
   const needle = query.trim().toLowerCase()
-  // Prices and the order of the list come from the same market board as the Markets page and the tape.
-  const board = useMainnetBoard()
-  const quoted = useMemo(() => new Map((board.data?.markets ?? []).map((m) => [m.token.toLowerCase(), m])), [board.data])
-  // Busiest first; tokens with no market keep the registry's order, after them.
-  const ordered = useMemo(() => [...bases].sort((a, b) => (quoted.get(b.address.toLowerCase())?.volume24hUsd ?? -1) - (quoted.get(a.address.toLowerCase())?.volume24hUsd ?? -1)), [bases, quoted])
+  // Prices and the order of the list are the same as in the market column.
+  const { board, rows } = useMarketRows(network, bases)
+  // Tokens with a market, busiest first. One with no market is offered only when its full address is typed.
+  const listed = withMarket(bases, board.data, new Set([needle]))
+  const searchable = listed.length > 8 || bases.length > 8
+  const ordered = [...listed].sort((a, b) => (rows.get(b.address.toLowerCase())?.volume24hUsd ?? -1) - (rows.get(a.address.toLowerCase())?.volume24hUsd ?? -1))
   const shown = needle ? ordered.filter((t) => t.symbol.toLowerCase().includes(needle) || t.name.toLowerCase().includes(needle) || t.address.toLowerCase() === needle) : ordered
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -38,22 +39,40 @@ export function TokenSelector({ network, bases, value, onChange, feeds }: { netw
         onClick={() => !disabled && setOpen((o) => !o)}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-label={value ? `Change token, now ${value.symbol}` : 'Choose a token'}
         disabled={disabled}
-        className="press -ml-2 flex min-h-[48px] items-center gap-2.5 rounded-full px-2 py-1 text-left enabled:hover:bg-white/50 disabled:cursor-default dark:enabled:hover:bg-white/10"
+        className={clsx(
+          'press flex items-center text-left disabled:cursor-default',
+          variant === 'pill' ? 'min-h-[36px] gap-1.5 rounded-full bg-raised py-1 pl-1.5 pr-2.5 enabled:hover:bg-raised/70' : '-ml-1 min-h-[44px] gap-2.5 rounded-full px-1 py-1 enabled:hover:bg-white/50 dark:enabled:hover:bg-white/10',
+        )}
       >
-        {value ? (
+        {!value ? (
+          <span className="text-sm text-mute">No tokens configured</span>
+        ) : variant === 'pill' ? (
           <>
-            <TokenBase token={value} />
-            <span className="text-xl font-semibold">{value.symbol}</span>
-            <span className="text-xl font-normal text-mute">/ {network.quote.symbol}</span>
+            <TokenBase token={value} size={20} />
+            <span className="text-sm font-semibold">{value.symbol}</span>
           </>
         ) : (
-          <span className="text-sm text-mute">No tokens configured</span>
+          <>
+            <TokenBase token={value} size={34} />
+            <span className="min-w-0">
+              <span className="flex items-center gap-1.5">
+                <span className="whitespace-nowrap text-lg font-semibold leading-tight">{value.symbol}</span>
+                <span className="whitespace-nowrap text-lg leading-tight text-mute">/ {network.quote.symbol}</span>
+              </span>
+              <span className="block max-w-[11rem] truncate text-[11px] leading-4 text-mute" title={value.address}>
+                {/* The name only when it says more than the symbol; the address always, to tell look-alikes apart. */}
+                {value.name.toLowerCase() !== value.symbol.toLowerCase() && <>{value.name} · </>}
+                <span className="num">{shortAddr(value.address)}</span>
+              </span>
+            </span>
+          </>
         )}
-        {!disabled && <ChevronDown className="h-4 w-4 text-mute" />}
+        {!disabled && <ChevronDown className="h-4 w-4 shrink-0 text-mute" aria-hidden="true" />}
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-2 w-[min(22rem,calc(100vw-2rem))] rounded-[22px] bg-panel p-2 shadow-hard-lg">
+        <div className={clsx('absolute top-full z-30 mt-2 w-[min(22rem,calc(100vw-2rem))] rounded-[22px] bg-panel p-2 shadow-hard-lg', variant === 'pill' ? 'right-0' : 'left-0')}>
           {searchable && (
             <label className="mb-1 flex items-center gap-2 rounded-full bg-raised px-3.5">
               <Search className="h-3.5 w-3.5 text-mute" />
@@ -61,7 +80,7 @@ export function TokenSelector({ network, bases, value, onChange, feeds }: { netw
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={`Search ${bases.length} tokens`}
+                placeholder={`Search ${listed.length} tokens or paste an address`}
                 aria-label="Search tokens"
                 className="min-h-[42px] w-full bg-transparent text-sm outline-none placeholder:text-mute/60"
               />
@@ -70,7 +89,7 @@ export function TokenSelector({ network, bases, value, onChange, feeds }: { netw
           <ul role="listbox" className="thin-scroll max-h-80 overflow-y-auto">
             {shown.length === 0 && <li className="px-3 py-4 text-center text-xs text-mute">No token matches "{query}".</li>}
             {shown.map((t) => {
-              const q = quoted.get(t.address.toLowerCase())
+              const q = rows.get(t.address.toLowerCase())
               const pct = q?.change24hPct ?? null
               return (
                 <li key={t.address}>
@@ -99,7 +118,7 @@ export function TokenSelector({ network, bases, value, onChange, feeds }: { netw
                     </span>
                     {q && (
                       <span className="shrink-0 text-right">
-                        <span className="num block text-[13px] font-medium">{priceText(q.priceUsd)}</span>
+                        <span className="num block text-[13px] font-medium">${priceText(q.price)}</span>
                         <span className={clsx('num block text-[11px]', pct === null ? 'text-mute' : pct >= 0 ? 'text-up' : 'text-down')}>{changeText(pct)}</span>
                       </span>
                     )}
@@ -114,111 +133,87 @@ export function TokenSelector({ network, bases, value, onChange, feeds }: { netw
   )
 }
 
-function Stat({ label, children }: { label: string; children: ReactNode }) {
+/** A figure: label and value side by side on a narrow card, stacked beside the price on a wide one. */
+function Stat({ label, children, title }: { label: string; children: ReactNode; title?: string }) {
   return (
-    <div className="min-w-0">
-      <div className="text-[11px] text-mute">{label}</div>
-      <div className="num mt-0.5 truncate text-sm font-semibold">{children}</div>
+    <div className="flex items-baseline gap-1 whitespace-nowrap 2xl:block" title={title}>
+      <dt className="text-[11px] leading-4 text-mute">{label}</dt>
+      <dd className="num text-xs font-semibold 2xl:text-[13px] 2xl:leading-5">{children}</dd>
     </div>
   )
 }
 
+function WatchButton({ token }: { token: TokenInfo }) {
+  const { favorites, toggle } = useFavorites()
+  const key = marketKey(token.address)
+  const starred = favorites.has(key)
+  const label = starred ? 'Remove from watchlist' : 'Add to watchlist'
+  return (
+    <button type="button" onClick={() => toggle(key)} aria-label={label} title={label} aria-pressed={starred} className={clsx('press grid h-8 w-8 place-items-center rounded-full bg-panel/70 text-mute shadow-hard-sm hover:bg-panel hover:text-ink', starred && 'text-warn')}>
+      <Star className={clsx('h-3.5 w-3.5', starred && 'fill-current')} aria-hidden="true" />
+    </button>
+  )
+}
+
 /**
- * The top of the chart card: the token picker, the big price with its change, the chart controls on the right, and
- * the few numbers that matter underneath. It carries no frame of its own; the card around it does.
+ * The top of the chart card: token, price with its 24h move, three figures and the watchlist star (one row on wide screens).
+ * The source of the price is named once, under the chart; the address, pool and explorer links are in the Info tab.
  */
 export function MarketHeader({
+  token,
   selector,
-  actions,
   market,
   view,
-  oracle,
-  oracleLoading,
   indicative,
 }: {
+  token: TokenInfo
   selector: ReactNode
-  actions?: ReactNode
   market: MarketState
-  /** The token's Arc pool as the server reads it: trade counts, and for a reference-priced coin also its Arc pool. */
+  /** The token's Arc pool as the server reads it: for a reference-priced coin, its volume and liquidity come from here. */
   view?: TokenView
-  oracle: OracleState | undefined
-  oracleLoading: boolean
   indicative?: { price18: bigint | null; loading: boolean }
 }) {
   const s = market.stats
   const up = (s?.changePct ?? 0) >= 0
-  const now = useNowSeconds()
-  const age = oracle?.status === 'ok' ? Math.max(0, now - oracle.updatedAt) : null
+  const moved = s ? s.last - s.open : 0
   const hasMarket = market.kind !== null && !market.noPool && !market.error
-  const priceLabel = market.kind === 'dex' ? 'Pool price (USD)' : market.kind === 'cex' ? 'Reference price' : 'Swap price (10 USDC)'
-  const showOracle = oracle?.status === 'ok' || oracleLoading
-  const arc = view?.stats
+  const last = hasMarket ? market.last : null
+  const priceLoading = last === null && (market.loading || Boolean(indicative?.loading))
+  const price = last !== null ? `$${priceFmt(last)}` : indicative?.price18 ? `$${formatPrice18(indicative.price18, 6)}` : '-'
+  const arcMarket = market.kind === 'dex' ? market.pool : view?.market
 
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        {selector}
-        <div className="flex flex-wrap items-center gap-2">
-          {market.pool?.url && (
-            <a href={market.pool.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-panel/70 px-3.5 text-xs font-semibold hover:bg-panel">
-              {dexName(market.pool.dex)} pool <ExternalLink className="h-3 w-3" aria-hidden="true" />
-            </a>
-          )}
-          {actions}
-        </div>
-      </div>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+      <div className="order-1 min-w-0">{selector}</div>
 
-      <div className="mt-3 min-w-0">
-        <div className="text-[11px] text-mute">{priceLabel}</div>
-        {hasMarket && market.last !== null ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="num text-[44px] font-medium leading-[1.05] tracking-tight sm:text-[56px]">{priceFmt(market.last)}</span>
-            {s && <span className={clsx('rounded-full px-3 py-1 text-sm font-semibold', up ? 'bg-pill-up text-up' : 'bg-pill-down text-down')}>{fmtPct(s.changePct)}</span>}
-          </div>
-        ) : market.loading || indicative?.loading ? (
-          <Skeleton className="mt-1 h-12 w-48" />
-        ) : (
-          <div className="num text-[44px] font-medium leading-[1.05] tracking-tight sm:text-[56px]">{indicative?.price18 ? formatPrice18(indicative.price18, 6) : '-'}</div>
-        )}
-      </div>
-
-      {hasMarket && s ? (
-        <div className="mt-3 grid grid-cols-3 gap-x-3 gap-y-3 sm:grid-cols-6">
-          <Stat label="24h high">{s.high === null ? '-' : priceFmt(s.high)}</Stat>
-          <Stat label="24h low">{s.low === null ? '-' : priceFmt(s.low)}</Stat>
-          <Stat label="24h volume">{market.kind === 'dex' ? compactUsd(s.volume) : fmtNum(s.volume, 0)}</Stat>
-          {market.kind === 'dex' && market.pool ? (
-            <>
-              <Stat label="Liquidity">{compactUsd(market.pool.liquidityUsd)}</Stat>
-              <Stat label="24h trades">{arc?.trades != null ? compactAmount(arc.trades) : '-'}</Stat>
-              <Stat label="FDV">{compactUsd(arc?.fdvUsd)}</Stat>
-            </>
-          ) : (
-            // The figures above are the Coinbase reference; these three are the token's own pool on Arc.
-            <>
-              <Stat label="Arc pool price">{view?.market ? priceFmt(view.market.priceUsd) : '-'}</Stat>
-              <Stat label="Arc liquidity">{compactUsd(view?.market?.liquidityUsd)}</Stat>
-              <Stat label="Arc 24h trades">{arc?.trades != null ? compactAmount(arc.trades) : '-'}</Stat>
-            </>
+      {/* On a phone the price has a line of its own, under the token and the star. */}
+      <div className="order-3 w-full min-w-0 sm:order-2 sm:w-auto sm:border-l sm:border-line/70 sm:pl-4">
+        <div className="flex items-baseline gap-2">
+          {priceLoading ? <Skeleton className="h-6 w-28" /> : <span className="num text-[22px] font-semibold leading-7 tracking-tight">{price}</span>}
+          {hasMarket && s && (
+            <span className={clsx('num whitespace-nowrap text-xs font-semibold', up ? 'text-up' : 'text-down')} title={`${moved >= 0 ? '+' : '-'}$${priceFmt(Math.abs(moved))} in 24 hours`}>
+              {fmtPct(s.changePct)} <span className="font-medium text-mute">24h</span>
+            </span>
           )}
         </div>
-      ) : (
-        <p className="mt-3 text-xs text-mute">
-          {market.error
-            ? 'Market data is unavailable right now. The swap form still shows a live aggregator quote for your exact size.'
-            : market.noPool
-              ? 'No DEX pool with liquidity was found for this token, so there is no chart. The price above is the live aggregator quote for 10 USDC.'
-              : market.loading
-                ? 'Loading market data...'
-                : 'No market data for this asset. The price above is the live aggregator quote for 10 USDC.'}
-        </p>
-      )}
+        {/* Without a market of its own the figure is the aggregator's quote, and says so. */}
+        {!hasMarket && !priceLoading && <div className="text-[11px] leading-4 text-mute">Swap quote for 10 USDC</div>}
+      </div>
 
-      {showOracle && (
-        <p className="mt-2 text-xs text-mute">
-          Onchain oracle: <span className="num font-semibold text-ink">{oracle?.status === 'ok' ? formatPrice18(oracle.price18) : oracleLoading ? '...' : '-'}</span> (the price orders use
-          {age !== null ? `, updated ${fmtAgo(age)} ago` : ''})
-        </p>
+      <div className="order-2 ml-auto sm:order-3 2xl:order-4">
+        <WatchButton token={token} />
+      </div>
+
+      {hasMarket && s && (
+        <dl className="order-4 flex w-full flex-wrap gap-x-5 gap-y-0.5 2xl:order-3 2xl:w-auto">
+          <Stat label="24h volume" title={market.kind === 'cex' ? "Of the token's pool on Arc" : undefined}>
+            {compactUsd(market.kind === 'dex' ? s.volume : view?.market?.volume24hUsd)}
+          </Stat>
+          <Stat label="Liquidity">{compactUsd(arcMarket?.liquidityUsd)}</Stat>
+          <Stat label="FDV" title="Fully diluted value: price times total supply">
+            {compactUsd(view?.stats?.fdvUsd)}
+          </Stat>
+        </dl>
       )}
     </div>
   )

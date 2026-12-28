@@ -50,7 +50,7 @@ export function ApiReferencePage() {
       badge={{ label: 'Sample responses', tone: 'mute' }}
     >
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[230px_minmax(0,1fr)]">
-        <aside className="min-w-0 lg:sticky lg:top-[calc(3.5rem+env(safe-area-inset-top)+1rem)] lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto">
+        <aside className="min-w-0 lg:sticky lg:top-[calc(var(--header-h)+env(safe-area-inset-top)+1rem)] lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto">
           <nav aria-label="Endpoints" className="hidden space-y-5 lg:block">
             <button type="button" onClick={() => go('overview')} className="block w-full rounded-full px-4 py-2 text-left text-sm font-semibold text-mute hover:bg-panel hover:text-ink">
               Overview

@@ -19,7 +19,7 @@ estimated. A figure that is not available is shown as a dash.
 | --- | --- |
 | Which pools exist, liquidity | DexScreener pools on Arc, through the backend |
 | Price, 24h change, 24h volume, trade counts | The chain itself (every swap, `server/market/tape.ts`), else DexScreener |
-| Sparkline, 24h high and low | The chain once it holds the whole day, else GeckoTerminal hourly candles (`src/lib/dayStats.ts`, also used by the Trade header) |
+| Sparkline, 24h high and low | The chain once it holds the whole day, else GeckoTerminal hourly candles (`src/lib/dayStats.ts`, also used by the Trade header for its 24h change) |
 | Volume trend | GeckoTerminal hourly volume of the top five pools |
 
 Backend routes (no key, cached): `GET /market/board?chainId=`, `GET /market/sparks?chainId=`, `GET /market/spark?chainId=&token=`,
@@ -93,7 +93,7 @@ the deepest pool of each listed token only, which understates the chain whenever
 ## The price tape on the Trade page
 
 The small coin cards under the Trade chart were replaced by the same marquee the Markets page uses (`MarketTicker.tsx`), fixed along
-the bottom edge. `MarketTradeTicker.tsx` feeds it the same rows as the Markets page (same hooks) and every coin is
+the bottom edge. Since 2026-12-28 it shows on Trade only between lg and xl: from xl the market list (`MarketList.tsx`) does its job. `MarketTradeTicker.tsx` feeds it the same rows as the Markets page (same hooks) and every coin is
 a button. Pressing a coin loads it into the chart and the order form.
 
 ## Agent: markets and answer formats

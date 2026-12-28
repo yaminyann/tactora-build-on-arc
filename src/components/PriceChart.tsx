@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   CandlestickSeries,
   ColorType,
@@ -8,13 +8,16 @@ import {
   LineStyle,
   createChart,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type UTCTimestamp,
 } from 'lightweight-charts'
+import { Maximize2, Minimize2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { TIMEFRAMES, priceDecimals, sma, type Candle, type Timeframe } from '@/trading/market'
 import { useSettings } from '@/trading/settings'
 import { compactAmount, compactUsd, fmtPct, priceFmt } from '@/trading/format'
+import { LogoMark } from './Logo'
 import { Notice, Skeleton } from './ui'
 
 function cssRgb(name: string, alpha = 1): string {
@@ -22,11 +25,19 @@ function cssRgb(name: string, alpha = 1): string {
   return `rgb(${v} / ${alpha})`
 }
 
+/** A price the chart marks with a line: one of the trader's open orders on this token. */
+export interface OrderLine {
+  price: number
+  title: string
+  side: 'buy' | 'sell'
+}
+
 interface Props {
   candles: Candle[]
   loading: boolean
   error: string | null
   timeframe: Timeframe
+  onTimeframe: (t: Timeframe) => void
   /** Footer text naming where the chart comes from. */
   sourceLabel: string | null
   live: boolean
@@ -35,43 +46,28 @@ interface Props {
   lastPrice?: number | null
   /** The candle volumes are dollars (a DEX pool), not units of the coin (Coinbase). */
   volumeInUsd?: boolean
+  /** Shown instead of the chart when there is nothing to draw. */
+  noChart?: ReactNode
+  /** The "Info" tab: facts about the token and its pool. */
+  info: ReactNode
+  /** The trader's open orders on this token. */
+  lines?: OrderLine[]
+  /** The token's name, price and figures, above the chart. */
+  header?: ReactNode
 }
 
-/** Timeframe pills and the two chart toggles. They sit in the header of the chart card. */
-export function ChartToolbar({ timeframe, onTimeframe }: { timeframe: Timeframe; onTimeframe: (t: Timeframe) => void }) {
-  const { chartVolume: showVol, chartMa: showSma, set } = useSettings()
-  const toggles: [string, boolean, (v: boolean) => void][] = [
-    ['Vol', showVol, (v) => set('chartVolume', v)],
-    ['MA 20', showSma, (v) => set('chartMa', v)],
-  ]
+function Tool({ label, active, onClick, children }: { label: string; active?: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="flex gap-0.5 rounded-full bg-panel/60 p-1" role="tablist" aria-label="Timeframe">
-        {TIMEFRAMES.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={t.id === timeframe}
-            onClick={() => onTimeframe(t.id)}
-            className={clsx('num min-h-[32px] rounded-full px-3 text-xs font-medium', t.id === timeframe ? 'bg-accent text-accent-ink' : 'text-mute hover:text-ink')}
-          >
-            {t.id}
-          </button>
-        ))}
-      </div>
-      <div className="flex gap-1.5">
-        {toggles.map(([label, on, toggle]) => (
-          <button
-            key={label}
-            onClick={() => toggle(!on)}
-            aria-pressed={on}
-            className={clsx('min-h-[40px] rounded-full px-3.5 text-xs font-semibold', on ? 'bg-accent text-accent-ink' : 'bg-panel/60 text-mute hover:text-ink')}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      aria-pressed={active}
+      className={clsx('num grid h-7 min-w-[28px] place-items-center rounded-full px-2 text-[11px] font-semibold', active ? 'bg-accent text-accent-ink' : 'text-mute hover:bg-panel hover:text-ink')}
+    >
+      {children}
+    </button>
   )
 }
 
@@ -104,7 +100,16 @@ function CandleLegend({ candle, volumeInUsd }: { candle: Candle; volumeInUsd: bo
   )
 }
 
-export function PriceChart({ candles, loading, error, timeframe, sourceLabel, live, liveLabel = 'Live', lastPrice = null, volumeInUsd = false }: Props) {
+interface CanvasProps {
+  candles: Candle[]
+  timeframe: Timeframe
+  lastPrice: number | null
+  lines: OrderLine[]
+  onHover: (time: number | null) => void
+}
+
+/** The drawn chart itself. It lives as long as there is something to draw, so switching tabs keeps the zoom. */
+function Canvas({ candles, timeframe, lastPrice, lines, onHover }: CanvasProps) {
   const { theme, accent, chartVolume: showVol, chartMa: showSma, chartType } = useSettings()
   const host = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -112,10 +117,8 @@ export function PriceChart({ candles, loading, error, timeframe, sourceLabel, li
   const volRef = useRef<ISeriesApi<'Histogram'> | null>(null)
   const smaRef = useRef<ISeriesApi<'Line'> | null>(null)
   const closeRef = useRef<ISeriesApi<'Line'> | null>(null)
+  const priceLines = useRef<{ series: ISeriesApi<'Candlestick'> | ISeriesApi<'Line'>; line: IPriceLine }[]>([])
   const fitted = useRef('')
-  // The time of the candle under the pointer, or null to show the newest one.
-  const [hovered, setHovered] = useState<number | null>(null)
-  const shown = (hovered === null ? undefined : candles.find((c) => c.time === hovered)) ?? candles[candles.length - 1]
 
   useEffect(() => {
     if (!host.current) return
@@ -143,25 +146,30 @@ export function PriceChart({ candles, loading, error, timeframe, sourceLabel, li
     chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
     closeRef.current = chart.addSeries(LineSeries, { color: cssRgb('fg'), lineWidth: 2, priceLineVisible: true, lastValueVisible: true, visible: false })
     smaRef.current = chart.addSeries(LineSeries, { color: cssRgb('fg', 0.55), lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
-    chart.subscribeCrosshairMove((param) => setHovered(typeof param.time === 'number' ? param.time : null))
+    chart.subscribeCrosshairMove((param) => onHover(typeof param.time === 'number' ? param.time : null))
     return () => {
+      priceLines.current = []
       chart.remove()
       chartRef.current = null
     }
-  }, [])
+  }, [onHover])
 
   useEffect(() => {
-    chartRef.current?.applyOptions({
-      layout: { textColor: cssRgb('muted') },
-      grid: { horzLines: { color: cssRgb('fg', 0.05) } },
-      crosshair: {
-        vertLine: { color: cssRgb('fg', 0.45), labelBackgroundColor: cssRgb('fg') },
-        horzLine: { color: cssRgb('fg', 0.45), labelBackgroundColor: cssRgb('fg') },
-      },
+    // A frame later: the settings provider flips the theme class in its own effect, which runs after this one.
+    const frame = requestAnimationFrame(() => {
+      chartRef.current?.applyOptions({
+        layout: { textColor: cssRgb('muted') },
+        grid: { horzLines: { color: cssRgb('fg', 0.05) } },
+        crosshair: {
+          vertLine: { color: cssRgb('fg', 0.45), labelBackgroundColor: cssRgb('fg') },
+          horzLine: { color: cssRgb('fg', 0.45), labelBackgroundColor: cssRgb('fg') },
+        },
+      })
+      candleRef.current?.applyOptions({ upColor: cssRgb('candle-up'), downColor: cssRgb('candle-down'), wickUpColor: cssRgb('candle-up'), wickDownColor: cssRgb('candle-down') })
+      smaRef.current?.applyOptions({ color: cssRgb('fg', 0.55) })
+      closeRef.current?.applyOptions({ color: cssRgb('fg') })
     })
-    candleRef.current?.applyOptions({ upColor: cssRgb('candle-up'), downColor: cssRgb('candle-down'), wickUpColor: cssRgb('candle-up'), wickDownColor: cssRgb('candle-down') })
-    smaRef.current?.applyOptions({ color: cssRgb('fg', 0.55) })
-    closeRef.current?.applyOptions({ color: cssRgb('fg') })
+    return () => cancelAnimationFrame(frame)
   }, [theme, accent])
 
   const sma20 = useMemo(() => sma(candles, 20), [candles])
@@ -193,25 +201,122 @@ export function PriceChart({ candles, loading, error, timeframe, sourceLabel, li
     }
   }, [candles, showVol, showSma, sma20, timeframe, chartType])
 
+  // Order lines sit on whichever price series is showing. Keyed by their content, so a re-render does not redraw them.
+  const linesKey = lines.map((l) => `${l.side}:${l.price}:${l.title}`).join('|')
+  useEffect(() => {
+    for (const { series, line } of priceLines.current) series.removePriceLine(line)
+    priceLines.current = []
+    const series = chartType === 'line' ? closeRef.current : candleRef.current
+    if (!series) return
+    priceLines.current = lines.map((l) => ({
+      series,
+      line: series.createPriceLine({ price: l.price, color: cssRgb(l.side === 'buy' ? 'up' : 'down'), lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: l.title }),
+    }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- linesKey stands for the lines
+  }, [linesKey, chartType, theme])
+
+  return <div ref={host} className="absolute inset-0" />
+}
+
+/**
+ * The chart card: Chart and Info tabs, timeframes, the chart with its OHLC legend, and one line naming the data source.
+ * Chart style, volume bars and the moving average are set in Settings, Chart.
+ */
+export function ChartCard({ candles, loading, error, timeframe, onTimeframe, sourceLabel, live, liveLabel = 'Live', lastPrice = null, volumeInUsd = false, noChart, info, lines = [], header }: Props) {
+  const [tab, setTab] = useState<'chart' | 'info'>('chart')
+  const [showOrders, setShowOrders] = useState(true)
+  const [hovered, setHovered] = useState<number | null>(null)
+  const [full, setFull] = useState(false)
+  const card = useRef<HTMLDivElement>(null)
+  const shown = (hovered === null ? undefined : candles.find((c) => c.time === hovered)) ?? candles[candles.length - 1]
+
+  useEffect(() => {
+    const changed = () => setFull(document.fullscreenElement === card.current)
+    document.addEventListener('fullscreenchange', changed)
+    return () => document.removeEventListener('fullscreenchange', changed)
+  }, [])
+  const toggleFull = () => void (document.fullscreenElement ? document.exitFullscreen() : card.current?.requestFullscreen?.())
+
+  // Sized so the tabs under the card, and their first rows, stay on screen.
+  const height = full ? 'min-h-0 flex-1' : 'h-[300px] sm:h-[360px] lg:h-[clamp(260px,calc(100dvh-405px),640px)]'
+  const drawing = tab === 'chart' && !noChart
+
   return (
-    <div className="flex flex-col">
-      <div className="relative -mx-1 mt-2 h-[300px] sm:h-[380px] lg:h-[420px]">
-        <div ref={host} className="absolute inset-0" />
-        {shown && <CandleLegend candle={shown} volumeInUsd={volumeInUsd} />}
-        {loading && candles.length === 0 && <Skeleton className="absolute inset-2 rounded-2xl" />}
-        {error && (
-          <div className="absolute inset-x-3 top-3">
-            <Notice tone="error" title="Market data unavailable">
-              {error.replace(/\.$/, '')}.
-            </Notice>
+    // Above the panels that follow, so the token menu in the header is not painted under them.
+    <div ref={card} className={clsx('glass relative z-20 flex flex-col px-3 pb-2 pt-2.5 sm:px-4', full ? 'bg-canvas' : 'rounded-[22px]')}>
+      {header && <div className="mb-2 border-b border-line/60 pb-2">{header}</div>}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div className="flex gap-0.5 rounded-full bg-panel/60 p-0.5" role="tablist" aria-label="Chart or token info">
+          {(['chart', 'info'] as const).map((id) => (
+            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={clsx('h-7 rounded-full px-3 text-xs font-semibold', tab === id ? 'bg-accent text-accent-ink' : 'text-mute hover:text-ink')}>
+              {id === 'chart' ? 'Chart' : 'Info'}
+            </button>
+          ))}
+        </div>
+
+        {drawing && (
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+            <div className="flex gap-0.5" role="tablist" aria-label="Timeframe">
+              {TIMEFRAMES.map((t) => (
+                <button
+                  key={t.id}
+                  role="tab"
+                  aria-selected={t.id === timeframe}
+                  onClick={() => onTimeframe(t.id)}
+                  className={clsx('num h-7 min-w-[28px] rounded-full px-2 text-xs font-medium', t.id === timeframe ? 'bg-panel text-ink shadow-card' : 'text-mute hover:text-ink')}
+                >
+                  {t.id}
+                </button>
+              ))}
+            </div>
+            {(lines.length > 0 || (typeof document !== 'undefined' && document.fullscreenEnabled)) && <span className="hidden h-4 w-px bg-line sm:block" aria-hidden="true" />}
+            <div className="flex items-center gap-0.5">
+              {lines.length > 0 && (
+                <Tool label="Show your open orders" active={showOrders} onClick={() => setShowOrders((v) => !v)}>
+                  Orders
+                </Tool>
+              )}
+              {typeof document !== 'undefined' && document.fullscreenEnabled && (
+                <Tool label={full ? 'Leave full screen' : 'Full screen'} onClick={toggleFull}>
+                  {full ? <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />}
+                </Tool>
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-mute">
-        <span>{sourceLabel ?? 'No market data for this asset.'}</span>
-        <span className={clsx('inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold', live ? 'bg-pill-up text-up' : 'bg-raised')}>{live ? liveLabel : 'Not updating'}</span>
+      <div className={clsx('relative -mx-1 mt-1.5', height, tab !== 'chart' && 'hidden')}>
+        {noChart ? (
+          <div className="absolute inset-0 grid place-items-center px-4 text-center">{noChart}</div>
+        ) : (
+          <>
+            <div className="pointer-events-none absolute inset-0 grid place-items-center opacity-[0.06]" aria-hidden="true">
+              <LogoMark size={140} decorative />
+            </div>
+            <Canvas candles={candles} timeframe={timeframe} lastPrice={lastPrice} lines={showOrders ? lines : []} onHover={setHovered} />
+            {shown && <CandleLegend candle={shown} volumeInUsd={volumeInUsd} />}
+            {loading && candles.length === 0 && <Skeleton className="absolute inset-2 rounded-2xl" />}
+            {error && (
+              <div className="absolute inset-x-3 top-3">
+                <Notice tone="error" title="Market data unavailable">
+                  {error.replace(/\.$/, '')}.
+                </Notice>
+              </div>
+            )}
+          </>
+        )}
       </div>
+      {tab === 'info' && <div className={clsx('thin-scroll mt-1.5 overflow-y-auto', height)}>{info}</div>}
+
+      {drawing && (
+        <div className="mt-1 flex items-center gap-2 text-[11px] leading-5 text-mute">
+          <span className={clsx('inline-flex shrink-0 items-center rounded-full px-2 font-semibold', live ? 'bg-pill-up text-up' : 'bg-raised')}>{live ? liveLabel : 'Not updating'}</span>
+          <span className="min-w-0 flex-1 sm:truncate" title={sourceLabel ?? undefined}>
+            {sourceLabel ?? 'No market data for this asset.'}
+          </span>
+        </div>
+      )}
     </div>
   )
 }

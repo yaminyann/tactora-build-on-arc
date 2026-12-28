@@ -41,6 +41,8 @@ export interface DexPool {
   volume24hUsd: number
   liquidityUsd: number
   url: string | null
+  /** Price times total supply of `token`, when the source says it. */
+  fdvUsd?: number | null
 }
 
 /** Dollar and euro stablecoins: a pool of one of these is the quote of every other pool, not a market worth a card. */
@@ -95,6 +97,8 @@ interface RawPair {
   volume?: { h24?: number }
   liquidity?: { usd?: number }
   priceChange?: { h24?: number }
+  /** Of the base token. */
+  fdv?: number
 }
 
 /** The pool with the most liquidity that has a usable USD price for this token. Pure, for tests. */
@@ -146,6 +150,8 @@ export function pickBestPool(chain: string, token: string, pairs: RawPair[]): De
       volume24hUsd: Number(p.volume?.h24 ?? 0) || 0,
       liquidityUsd: liquidity,
       url: typeof p.url === 'string' && p.url.startsWith('https://dexscreener.com/') ? p.url : null,
+      // The source values only the pair's base token.
+      fdvUsd: base === t && Number(p.fdv) > 0 ? Number(p.fdv) : null,
     }
   }
   return best
@@ -162,6 +168,7 @@ export interface NetworkPool {
   change24hPct: number | null
   volume24hUsd: number
   liquidityUsd: number
+  fdvUsd?: number | null
 }
 
 interface GeckoPoolItem {
@@ -173,6 +180,7 @@ interface GeckoPoolItem {
     price_change_percentage?: { h24?: string }
     volume_usd?: { h24?: string }
     reserve_in_usd?: string
+    fdv_usd?: string
   }
   relationships?: { base_token?: { data?: { id?: string } }; quote_token?: { data?: { id?: string } }; dex?: { data?: { id?: string } } }
 }
@@ -216,6 +224,7 @@ export function parseNetworkPools(body: unknown): NetworkPool[] {
       change24hPct: Number.isFinite(change) ? change : null,
       volume24hUsd: volume,
       liquidityUsd: liquidity,
+      fdvUsd: Number(a.fdv_usd) > 0 ? Number(a.fdv_usd) : null,
     })
   }
   return out
@@ -235,6 +244,7 @@ export function networkPoolToPair(chain: string, p: NetworkPool): RawPair {
     volume: { h24: p.volume24hUsd },
     liquidity: { usd: p.liquidityUsd },
     priceChange: p.change24hPct === null ? undefined : { h24: p.change24hPct },
+    fdv: p.fdvUsd ?? undefined,
   }
 }
 

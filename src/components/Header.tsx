@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAccount, useSwitchChain } from 'wagmi'
-import { Menu, Moon, Settings as SettingsIcon, ShieldCheck, Sun, X } from 'lucide-react'
+import { ArrowDownToLine, Menu, Moon, Settings as SettingsIcon, ShieldCheck, Sun, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { BRAND } from '@/brand'
 import { RESOURCES } from '@/content/nav'
@@ -10,6 +10,8 @@ import { useSettings, type Page } from '@/trading/settings'
 import { useBalances } from '@/trading/hooks'
 import { useKnownAdminWallet } from '@/trading/platform'
 import { formatToken } from '@/trading/math'
+import { useBridgeDrawer } from './BridgeDrawer'
+import { GlobalSearch } from './GlobalSearch'
 import { Logo } from './Logo'
 import { ResourcesMenu } from './ResourcesMenu'
 import { Badge, Skeleton } from './ui'
@@ -28,13 +30,14 @@ export function usePageLinks(): { id: Page; label: string }[] {
   return isConnected ? links : [{ id: 'home', label: 'Home' }, ...links]
 }
 
-const iconBtn = 'press grid h-10 w-10 place-items-center md:h-9 md:w-9 rounded-full bg-panel text-ink shadow-card hover:bg-raised'
+const iconBtn = 'press grid h-10 w-10 shrink-0 place-items-center rounded-full text-mute hover:bg-panel hover:text-ink md:h-8 md:w-8'
 
 export function Header({ network }: { network: NetworkConfig }) {
   const s = useSettings()
   const { address, chainId, isConnected } = useAccount()
   const { switchChain, isPending } = useSwitchChain()
   const balances = useBalances(network, address)
+  const bridge = useBridgeDrawer()
   const usdc = balances.data?.[network.quote.address.toLowerCase()]
   const wrongChain = isConnected && chainId !== network.chainId
   // The server decides who is a platform admin and never says so for an address: the link is a convenience for a wallet that
@@ -43,7 +46,6 @@ export function Header({ network }: { network: NetworkConfig }) {
   const nav = [...usePageLinks().filter((l) => l.id !== 'home'), ...(isPlatformAdmin ? [{ id: 'admin' as Page, label: 'Admin' }] : [])]
 
   const [menu, setMenu] = useState(false)
-  const menuRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!menu) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false)
@@ -55,74 +57,84 @@ export function Header({ network }: { network: NetworkConfig }) {
     setMenu(false)
     s.setPage(p)
   }
+  const deposit = () => {
+    setMenu(false)
+    bridge.open()
+  }
   const balanceText = balances.isLoading ? null : `${formatToken(usdc ?? 0n, network.quote.decimals, 2)} USDC`
 
   return (
-    <header className="sticky top-0 z-40 bg-white/30 pt-[env(safe-area-inset-top)] backdrop-blur-xl dark:bg-black/25">
-      <div className="relative flex h-14 w-full items-center gap-2 px-3 sm:px-6 md:gap-3 lg:px-8">
-        <button onClick={() => go(isConnected ? 'trade' : 'home')} aria-label={`${BRAND.name}, ${isConnected ? 'open Trade' : 'home'}`} className="flex min-h-[40px] shrink-0 items-center rounded-full pr-1">
-          <Logo size={28} />
-        </button>
+    <>
+      <header className="sticky top-0 z-40 bg-white/40 pt-[env(safe-area-inset-top)] shadow-[0_1px_0_rgb(255_255_255/0.65)] backdrop-blur-xl dark:bg-black/30 dark:shadow-[0_1px_0_rgb(255_255_255/0.07)]">
+        <div className="flex h-[var(--header-h)] w-full items-center gap-2 px-3 sm:px-5">
+          <button onClick={() => go(isConnected ? 'trade' : 'home')} aria-label={`${BRAND.name}, ${isConnected ? 'open Trade' : 'home'}`} className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full pr-1 md:mr-1 xl:mr-3">
+            <Logo size={23} />
+            <span title="Arc Mainnet: real funds. Transactions cannot be undone." className="hidden rounded-full bg-pill-up px-1.5 py-[3px] text-[10px] font-semibold leading-none text-up xl:inline">Mainnet</span>
+          </button>
 
-        {/* The page links sit in the middle of the bar, like tabs on a pill. */}
-        <nav className="hidden items-center gap-1 md:flex 2xl:absolute 2xl:left-1/2 2xl:-translate-x-1/2" aria-label="Pages">
-          {nav.map((p) => {
-            const active = s.page === p.id
-            return (
-              <button
-                key={p.id}
-                onClick={() => go(p.id)}
-                aria-current={active ? 'page' : undefined}
-                className={clsx('min-h-[36px] rounded-full px-3 text-sm font-semibold lg:px-4', active ? 'bg-panel text-ink shadow-card' : 'text-mute hover:bg-white/50 hover:text-ink dark:hover:bg-white/10')}
-              >
-                {p.label}
-              </button>
-            )
-          })}
-          <ResourcesMenu />
-        </nav>
+          {/* The page links sit beside the logo; the search takes the middle and the account tools the right edge. */}
+          <nav className="hidden shrink-0 items-center gap-0.5 md:flex" aria-label="Pages">
+            {nav.map((p) => {
+              const active = s.page === p.id
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => go(p.id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={clsx('h-8 whitespace-nowrap rounded-full px-2.5 text-[13px] font-semibold xl:px-3', active ? 'bg-panel text-ink shadow-card' : 'text-mute hover:bg-panel/60 hover:text-ink')}
+                >
+                  {p.label}
+                </button>
+              )
+            })}
+            <ResourcesMenu />
+          </nav>
 
-        <div className="ml-auto flex min-w-0 items-center gap-2">
-          {isConnected && (
-            <div className="num sensitive hidden h-9 items-center rounded-full bg-panel px-3.5 text-xs font-semibold shadow-card xl:flex" title="USDC balance (also your gas balance on Arc)">
-              {balanceText ?? <Skeleton className="h-3 w-14" />}
-            </div>
-          )}
+          <div className="flex min-w-0 flex-1 items-center justify-end xl:justify-center xl:px-3">
+            <GlobalSearch network={network} />
+          </div>
 
-          {wrongChain && (
-            <button onClick={() => switchChain({ chainId: network.chainId })} disabled={isPending} className="press h-9 whitespace-nowrap rounded-full bg-down px-3.5 text-xs font-semibold text-white">
-              Switch network
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button type="button" onClick={deposit} className="press hidden h-8 items-center gap-1.5 rounded-full bg-panel px-3 text-xs font-semibold text-ink shadow-card hover:bg-raised lg:inline-flex">
+              <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden="true" />
+              Deposit
             </button>
-          )}
 
-          <ConnectWalletButton className="h-10 px-4 text-xs md:h-9" />
+            {isConnected && (
+              <div className="num sensitive hidden h-8 items-center rounded-full bg-panel px-3 text-xs font-semibold shadow-card xl:flex" title="USDC balance (also your gas balance on Arc)">
+                {balanceText ?? <Skeleton className="h-3 w-14" />}
+              </div>
+            )}
 
-          <span className="hidden h-9 items-center gap-2 rounded-full bg-panel px-3.5 text-xs font-semibold text-ink shadow-card sm:inline-flex">
-            <span className="h-2.5 w-2.5 rounded-full bg-up" aria-hidden="true" />
-            Mainnet
-          </span>
+            {wrongChain && (
+              <button onClick={() => switchChain({ chainId: network.chainId })} disabled={isPending} className="press h-8 whitespace-nowrap rounded-full bg-down px-3 text-xs font-semibold text-white">
+                Switch network
+              </button>
+            )}
 
-          <button aria-label="Switch between light and dark" onClick={s.toggleTheme} className={clsx(iconBtn, 'hidden lg:grid')}>
-            {s.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-          <button
-            aria-label="Open settings"
-            aria-current={s.page === 'settings' ? 'page' : undefined}
-            onClick={() => go('settings')}
-            className={clsx(iconBtn, 'hidden lg:grid', s.page === 'settings' && 'bg-accent text-accent-ink hover:bg-accent')}
-          >
-            <SettingsIcon className="h-4 w-4" />
-          </button>
-          <button aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} aria-controls="mobile-menu" onClick={() => setMenu((v) => !v)} className={clsx(iconBtn, 'lg:hidden')}>
-            {menu ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-          </button>
+            <ConnectWalletButton className="h-10 px-4 text-xs md:h-8 md:px-3" />
+
+            <span className="mx-0.5 hidden h-5 w-px bg-line lg:block" aria-hidden="true" />
+
+            <button aria-label="Switch between light and dark" onClick={s.toggleTheme} className={clsx(iconBtn, 'hidden lg:grid')}>
+              {s.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
+              aria-label="Open settings"
+              aria-current={s.page === 'settings' ? 'page' : undefined}
+              onClick={() => go('settings')}
+              className={clsx(iconBtn, 'hidden lg:grid', s.page === 'settings' && 'bg-accent text-accent-ink hover:bg-accent hover:text-accent-ink')}
+            >
+              <SettingsIcon className="h-4 w-4" />
+            </button>
+            <button aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} aria-controls="mobile-menu" onClick={() => setMenu((v) => !v)} className={clsx(iconBtn, 'lg:hidden')}>
+              {menu ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
+          </div>
         </div>
-      </div>
 
-      {menu && (
-        <>
-          <div className="fixed inset-0 top-14 z-30 bg-black/30 lg:hidden" onClick={() => setMenu(false)} aria-hidden="true" />
-          <div id="mobile-menu" ref={menuRef} className="absolute inset-x-3 top-full z-40 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[26px] bg-panel p-3 shadow-hard-lg lg:hidden">
+        {menu && (
+          <div id="mobile-menu" className="absolute inset-x-3 top-full z-40 mt-1 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[26px] bg-panel p-3 shadow-hard-lg lg:hidden">
             <div className="mx-auto max-w-md space-y-1">
               {isConnected && (
                 <div className="flex min-h-[48px] items-center justify-between rounded-2xl bg-raised px-4 text-sm">
@@ -136,6 +148,9 @@ export function Header({ network }: { network: NetworkConfig }) {
                 </button>
               ))}
               <div className="grid grid-cols-2 gap-1">
+                <button onClick={deposit} className="flex min-h-[48px] items-center gap-3 rounded-2xl px-4 text-left text-sm font-semibold hover:bg-raised">
+                  <ArrowDownToLine className="h-4 w-4 text-brand" /> Deposit
+                </button>
                 <button onClick={() => go('settings')} className="flex min-h-[48px] items-center gap-3 rounded-2xl px-4 text-left text-sm font-semibold hover:bg-raised">
                   <SettingsIcon className="h-4 w-4 text-brand" /> Settings
                 </button>
@@ -164,8 +179,11 @@ export function Header({ network }: { network: NetworkConfig }) {
               </div>
             </div>
           </div>
-        </>
-      )}
-    </header>
+        )}
+      </header>
+
+      {/* Outside the header: inside it, its blur would hold this "fixed" layer to the header's own box. */}
+      {menu && <div className="fixed inset-0 top-[calc(var(--header-h)+env(safe-area-inset-top))] z-30 bg-black/30 lg:hidden" onClick={() => setMenu(false)} aria-hidden="true" />}
+    </>
   )
 }

@@ -22,7 +22,7 @@ export function DocsPage() {
   return (
     <ContentPage title="Docs" intro="How to trade, automate and move money with Tactora. Each page says what works today and what does not." wide>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
-        <aside className="min-w-0 lg:sticky lg:top-[calc(3.5rem+env(safe-area-inset-top)+1rem)] lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto">
+        <aside className="min-w-0 lg:sticky lg:top-[calc(var(--header-h)+env(safe-area-inset-top)+1rem)] lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto">
           <nav aria-label="Docs" className="hidden space-y-5 lg:block">
             <a href="/docs" aria-current={doc ? undefined : 'page'} className={clsx('block rounded-full px-4 py-2 text-sm font-semibold', doc ? 'text-mute hover:bg-panel hover:text-ink' : 'bg-panel text-ink shadow-card')}>
               All topics

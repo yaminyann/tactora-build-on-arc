@@ -76,7 +76,7 @@ export function BrandKitPage() {
     <div className="mx-auto w-full max-w-[1240px] pb-10">
       <Hero onLogo={() => go('logo')} animate={animate} />
 
-      <nav aria-label="Brand kit sections" className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-30 -mx-3 mt-4 bg-white/40 px-3 py-2 backdrop-blur-xl dark:bg-black/30 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
+      <nav aria-label="Brand kit sections" className="sticky top-[calc(var(--header-h)+env(safe-area-inset-top))] z-30 -mx-3 mt-4 bg-white/40 px-3 py-2 backdrop-blur-xl dark:bg-black/30 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
         <ul ref={tabsRef} className="thin-scroll flex gap-1.5 overflow-x-auto">
           {SECTIONS.map((s) => (
             <li key={s.id} className="shrink-0">

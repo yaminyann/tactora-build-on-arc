@@ -95,18 +95,19 @@ export function Field({
   hint,
   right,
   error,
+  compact,
   ...input
-}: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: ReactNode; right?: ReactNode; error?: string | null }) {
+}: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: ReactNode; right?: ReactNode; error?: string | null; compact?: boolean }) {
   return (
     <label className="block">
       {/* The wrapper draws the focus ring, so the bare input can hide its own. */}
-      <span className={clsx('block rounded-[20px] bg-panel px-4 pb-3 pt-3 shadow-card focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[rgb(var(--ring))]', error && 'ring-1 ring-down')}>
+      <span className={clsx('block bg-panel shadow-card focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[rgb(var(--ring))]', compact ? 'rounded-2xl px-3.5 pb-1.5 pt-2' : 'rounded-[20px] px-4 pb-3 pt-3', error && 'ring-1 ring-down')}>
         <span className="flex items-center justify-between gap-2 text-xs text-mute">
           <span>{label}</span>
           {hint && <span className="num">{hint}</span>}
         </span>
         <span className="mt-1 flex items-center gap-2">
-          <input {...input} inputMode="decimal" autoComplete="off" className="num min-h-[44px] w-full min-w-0 bg-transparent text-[28px] font-medium leading-none text-ink outline-none placeholder:text-mute/50" />
+          <input {...input} inputMode="decimal" autoComplete="off" className={clsx('num w-full min-w-0 bg-transparent font-medium leading-none text-ink outline-none placeholder:text-mute/50', compact ? 'min-h-[36px] text-[20px]' : 'min-h-[44px] text-[28px]')} />
           {right && <span className="shrink-0 text-sm font-semibold text-ink">{right}</span>}
         </span>
         {error && <span className="mt-1 block text-xs font-medium text-down">{error}</span>}
@@ -115,9 +116,9 @@ export function Field({
   )
 }
 
-export function Row({ label, value, tone }: { label: ReactNode; value: ReactNode; tone?: 'up' | 'down' | 'mute' }) {
+export function Row({ label, value, tone, dense }: { label: ReactNode; value: ReactNode; tone?: 'up' | 'down' | 'mute'; dense?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1.5 text-[13px]">
+    <div className={clsx('flex items-baseline justify-between gap-3', dense ? 'py-0.5 text-xs' : 'py-1.5 text-[13px]')}>
       <span className="text-mute">{label}</span>
       <span className={clsx('num text-right font-semibold', tone === 'up' && 'text-up', tone === 'down' && 'text-down', tone === 'mute' && 'font-medium text-mute')}>{value}</span>
     </div>

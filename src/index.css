@@ -9,6 +9,7 @@
  * Tokens are space-separated RGB so Tailwind can add opacity. The accent pair is set at runtime from Settings.
  */
 :root {
+  --header-h: 3rem; /* the top bar; sticky columns and full-height pages are measured from it */
   --bg: 221 224 240; /* page wash */
   --panel: 255 255 255; /* cards */
   --panel2: 242 242 247; /* chips, raised and hover */
