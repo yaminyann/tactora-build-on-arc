@@ -235,7 +235,7 @@ function ConnectChoices({ onClose }: { onClose: () => void }) {
   return (
     <div>
       {circleEnabled && (
-        <div className="px-5 pt-1 sm:hidden">
+        <div className="px-5 pt-4 sm:hidden">
           <Segmented
             className="w-full"
             value={tab}
@@ -247,15 +247,15 @@ function ConnectChoices({ onClose }: { onClose: () => void }) {
           />
         </div>
       )}
-      <div className={clsx('grid gap-4 px-5 py-4 sm:px-6 sm:py-5', circleEnabled && 'sm:grid-cols-2 sm:gap-6')}>
+      <div className={clsx('grid gap-5 px-5 py-5 sm:min-h-[340px] sm:px-8 sm:py-7', circleEnabled && 'sm:grid-cols-2 sm:gap-8')}>
         <div className={clsx(circleEnabled && tab === 'passkey' && 'hidden sm:block')}>{walletsPane}</div>
         {circleEnabled && (
-          <div className={clsx('rounded-3xl bg-raised/60 p-4 sm:p-5', tab === 'wallets' && 'hidden sm:block')}>
+          <div className={clsx('rounded-3xl bg-raised/60 p-4 sm:p-6', tab === 'wallets' && 'hidden sm:block')}>
             <PasskeyPanel onDone={onClose} />
           </div>
         )}
       </div>
-      <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3 text-xs text-mute sm:px-6">
+      <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-4 text-xs text-mute sm:px-8">
         <span>Non-custodial: your wallet signs every transaction.</span>
         <span className="flex shrink-0 items-center gap-2">
           <NetworkBadge label={network.label} />
@@ -386,7 +386,7 @@ function WalletDialog({ open, onClose }: { open: boolean; onClose: () => void })
   if (!open) return null
   const title = isConnected ? 'Wallet' : 'Connect a wallet'
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-sm sm:items-center sm:p-4" onMouseDown={onClose}>
+    <div className="anim-overlay fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-[3px] sm:items-center sm:p-4" data-state="open" onMouseDown={onClose}>
       <div
         ref={shell}
         tabIndex={-1}
@@ -394,9 +394,10 @@ function WalletDialog({ open, onClose }: { open: boolean; onClose: () => void })
         aria-modal="true"
         aria-label={title}
         onMouseDown={(e) => e.stopPropagation()}
-        className={clsx('max-h-[94dvh] w-full overflow-y-auto rounded-t-[28px] border border-line bg-panel shadow-[0_24px_80px_rgb(0_0_0/0.28)] outline-none sm:rounded-[28px]', isConnected ? 'sm:max-w-[440px]' : circleEnabled ? 'sm:max-w-[840px]' : 'sm:max-w-[480px]')}
+        className={clsx('anim-modal max-h-[94dvh] w-full overflow-y-auto rounded-t-[28px] bg-panel shadow-hard-lg outline-none sm:rounded-[28px]', isConnected ? 'sm:max-w-[520px]' : circleEnabled ? 'sm:max-w-[920px]' : 'sm:max-w-[560px]')}
+        data-state="open"
       >
-        <div className="flex items-start justify-between gap-3 px-5 pb-1 pt-5 sm:px-6">
+        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4 sm:px-8 sm:py-5">
           <div>
             <h2 className="text-xl font-semibold leading-tight">{title}</h2>
             <p className="mt-0.5 text-[13px] text-mute">{isConnected ? 'Your account on Tactora' : 'Pick a wallet, or create a passkey wallet in one tap.'}</p>
@@ -406,7 +407,7 @@ function WalletDialog({ open, onClose }: { open: boolean; onClose: () => void })
           </button>
         </div>
         {isConnected ? (
-          <div className="px-5 pb-5 pt-3 sm:px-6">
+          <div className="px-5 py-5 sm:px-8 sm:py-6">
             <AccountView onClose={onClose} />
           </div>
         ) : (
@@ -429,8 +430,8 @@ export function ConnectDialogProvider({ children }: { children: ReactNode }) {
   )
 }
 
-/** The one wallet button. Disconnected it offers the connect choices; connected it shows the address and opens the account. */
-export function ConnectWalletButton({ className, label = 'Connect wallet' }: { className?: string; label?: string }) {
+/** The one wallet button. Disconnected it offers the connect choices; connected it shows the address and opens the account. `lead` sits before the address when connected. */
+export function ConnectWalletButton({ className, label = 'Connect wallet', lead }: { className?: string; label?: string; lead?: ReactNode }) {
   const dialog = useConnectDialog()
   const { address, isConnected } = useAccount()
   const walletName = useWalletName()
@@ -440,6 +441,7 @@ export function ConnectWalletButton({ className, label = 'Connect wallet' }: { c
       aria-haspopup="dialog"
       className={clsx('press inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full font-semibold', isConnected ? 'bg-panel text-ink shadow-card hover:bg-raised' : 'bg-accent text-accent-ink hover:opacity-90', className)}
     >
+      {isConnected && lead}
       {isConnected && (walletName ? <Fingerprint className="h-4 w-4 text-mute" aria-hidden="true" /> : <Wallet className="h-4 w-4 text-mute" aria-hidden="true" />)}
       {isConnected && address ? (walletName ? <span className="max-w-[9rem] truncate" title={address} data-testid="wallet-button-name">{walletName}</span> : shortAddr(address)) : label}
     </button>

@@ -1,10 +1,14 @@
 import { useState } from 'react'
 import { useAccount } from 'wagmi'
-import { ArrowDownToLine, BookOpen, Braces, ChartCandlestick, ChartNoAxesColumn, Command, Droplets, Flag, History, House, LayoutGrid, Megaphone, Moon, Package, Palette, SlidersHorizontal, Sun, Wallet, type LucideIcon } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeftRight, ChartCandlestick, ChartNoAxesColumn, Command, House, LayoutGrid, Moon, Settings as SettingsIcon, ShieldCheck, Sun, Wallet, type LucideIcon } from 'lucide-react'
 import { clsx } from 'clsx'
-import { RESOURCES } from '@/content/nav'
+import { useKnownAdminWallet } from '@/trading/platform'
 import { useSettings, type Page } from '@/trading/settings'
-import { Badge, Modal } from './ui'
+import { useBridgeDrawer } from './BridgeDrawer'
+import { LegalDialog, type LegalKind } from './LegalDialog'
+import { MoreTiles } from './MoreMenu'
+import { useSettingsPanel } from './settings/panel'
+import { Modal } from './ui'
 
 const TAB_ICONS: Partial<Record<Page, LucideIcon>> = {
   home: House,
@@ -14,30 +18,22 @@ const TAB_ICONS: Partial<Record<Page, LucideIcon>> = {
   agent: Command,
 }
 
-const MORE_ICONS: Partial<Record<Page, LucideIcon>> = {
-  bridge: ArrowDownToLine,
-  dashboard: Wallet,
-  settings: SlidersHorizontal,
-  docs: BookOpen,
-  api: Braces,
-  sdk: Package,
-  changelog: History,
-  announcements: Megaphone,
-  'brand-kit': Palette,
-}
-
 type Tab = { id: Page; label: string }
 
 /**
  * The phone's tab bar, cut down to what people open all the time: four pages and More. The page you are on grows into a pill
  * with its name (the bar's flex-grow eases between tabs, no script involved), the rest show only their icon. Everything else
- * (Bridge, Settings, the information pages, the theme) sits in the More sheet. Every target is at least 48px, the bar reserves
- * the safe-area inset, and Settings > Motion (or the system "reduce motion" request) turns the easing off.
+ * (Bridge, Deposit, Settings, the theme, the information pages) sits in the More sheet. Every target is at least 48px, the
+ * bar reserves the safe-area inset, and Settings > Motion (or the system "reduce motion" request) turns the easing off.
  */
 export function BottomNav() {
   const { page, setPage, theme, toggleTheme } = useSettings()
-  const { isConnected } = useAccount()
+  const { address, isConnected } = useAccount()
+  const bridge = useBridgeDrawer()
+  const settings = useSettingsPanel()
+  const isPlatformAdmin = useKnownAdminWallet(address)
   const [more, setMore] = useState(false)
+  const [legal, setLegal] = useState<LegalKind | null>(null)
 
   // A visitor sees Home first; a connected wallet never sees the landing page, so it gets the Dashboard instead.
   const tabs: Tab[] = [
@@ -50,16 +46,23 @@ export function BottomNav() {
   const inBar = new Set(tabs.map((t) => t.id))
   const moreActive = !inBar.has(page)
 
-  const items: Tab[] = [
-    { id: 'bridge', label: 'Bridge' },
-    ...(inBar.has('dashboard') ? [] : [{ id: 'dashboard' as Page, label: 'Dashboard' }]),
-    { id: 'settings', label: 'Settings' },
-  ]
-
   const open = (p: Page) => {
     setMore(false)
     setPage(p)
   }
+  const run = (action: () => void) => () => {
+    setMore(false)
+    action()
+  }
+
+  const actions: { label: string; icon: LucideIcon; onClick: () => void; current?: boolean }[] = [
+    { label: 'Bridge', icon: ArrowLeftRight, onClick: run(() => setPage('bridge')), current: page === 'bridge' },
+    ...(inBar.has('dashboard') ? [] : [{ label: 'Dashboard', icon: Wallet, onClick: run(() => setPage('dashboard')), current: page === 'dashboard' }]),
+    { label: 'Deposit', icon: ArrowDownToLine, onClick: run(bridge.open) },
+    { label: 'Settings', icon: SettingsIcon, onClick: run(settings.open) },
+    { label: theme === 'dark' ? 'Light theme' : 'Dark theme', icon: theme === 'dark' ? Sun : Moon, onClick: run(toggleTheme) },
+    ...(isPlatformAdmin ? [{ label: 'Admin', icon: ShieldCheck, onClick: run(() => setPage('admin')) }] : []),
+  ]
 
   const cell = (active: boolean) =>
     clsx('min-w-0 basis-0 transition-[flex-grow] duration-300 ease-out motion-reduce:transition-none', active ? 'grow-[2.3]' : 'grow')
@@ -98,53 +101,22 @@ export function BottomNav() {
 
       <Modal open={more} onClose={() => setMore(false)} title="More">
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-2">
-            {items.map((it) => {
-              const Icon = MORE_ICONS[it.id] ?? Flag
+          {/* Four tiles make one row; five or six make two rows of three. */}
+          <div className={clsx('grid gap-2', actions.length === 4 ? 'grid-cols-4' : 'grid-cols-3')}>
+            {actions.map((a) => {
+              const Glyph = a.icon
               return (
-                <button key={it.id} onClick={() => open(it.id)} aria-current={page === it.id ? 'page' : undefined} className={clsx('press flex min-h-[52px] items-center gap-3 rounded-2xl px-4 text-left text-sm font-semibold hover:bg-raised', page === it.id ? 'bg-raised' : 'bg-raised/60')}>
-                  <Icon className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
-                  {it.label}
+                <button key={a.label} type="button" onClick={a.onClick} aria-current={a.current ? 'page' : undefined} className={clsx('press flex min-h-[64px] flex-col items-center justify-center gap-1.5 rounded-2xl px-2 text-center text-xs font-semibold hover:bg-raised', a.current ? 'bg-raised' : 'bg-raised/60')}>
+                  <Glyph className="h-[18px] w-[18px] shrink-0 text-brand" aria-hidden="true" />
+                  {a.label}
                 </button>
               )
             })}
-            <button
-              onClick={() => {
-                toggleTheme()
-                setMore(false)
-              }}
-              className="press flex min-h-[52px] items-center gap-3 rounded-2xl bg-raised/60 px-4 text-left text-sm font-semibold hover:bg-raised"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" /> : <Moon className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
-              {theme === 'dark' ? 'Light theme' : 'Dark theme'}
-            </button>
           </div>
-
-          <div>
-            <p className="px-1 text-xs font-semibold text-mute">Resources</p>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              {RESOURCES.map((r) => {
-                const Icon = MORE_ICONS[r.page] ?? Flag
-                return (
-                  <button key={r.page} onClick={() => open(r.page)} aria-current={page === r.page ? 'page' : undefined} className={clsx('press flex min-h-[52px] items-center justify-between gap-2 rounded-2xl px-3.5 text-left text-sm font-semibold hover:bg-raised', page === r.page ? 'bg-raised' : 'bg-raised/60')}>
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      <Icon className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
-                      <span className="truncate">{r.label}</span>
-                    </span>
-                  </button>
-                )
-              })}
-              <div aria-disabled="true" className="col-span-2 flex min-h-[52px] items-center justify-between gap-2 rounded-2xl border border-dashed border-line px-4 text-sm font-semibold">
-                <span className="flex items-center gap-3">
-                  <Droplets className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
-                  Liquidity Hub
-                </span>
-                <Badge tone="accent">Coming soon</Badge>
-              </div>
-            </div>
-          </div>
+          <MoreTiles onPick={open} onLegal={(kind) => run(() => setLegal(kind))()} />
         </div>
       </Modal>
+      <LegalDialog kind={legal} onClose={() => setLegal(null)} />
     </>
   )
 }

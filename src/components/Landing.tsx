@@ -17,7 +17,6 @@ import { useBackendHealth } from '@/trading/hooks'
 import { BrandVideo } from './BrandVideo'
 import { Icon } from './Icon'
 import { TokenBase } from './TokenIcon'
-import { Badge } from './ui'
 import { Reveal } from './motion'
 
 /*
@@ -373,10 +372,9 @@ function LiquidityHub() {
 
 // ---------- for builders ----------
 
-const BUILD: { page: Extract<Page, 'docs' | 'api' | 'sdk'>; title: string; body: string; badge?: string }[] = [
+const BUILD: { page: Extract<Page, 'docs' | 'api'>; title: string; body: string }[] = [
   { page: 'docs', title: 'Docs', body: 'How swaps, orders, DCA, the Agent and the bridge work, and what they cost.' },
-  { page: 'api', title: 'API reference', body: 'Quotes, tokens, market data and the Agent chat route, with sample requests.' },
-  { page: 'sdk', title: 'SDK', body: 'The plan for a typed client. Not published yet, so use the REST API for now.', badge: 'Preview' },
+  { page: 'api', title: 'API reference', body: 'Quotes, tokens, market data and the Agent chat route, with a request you can send from the page.' },
 ]
 
 function Developers() {
@@ -390,10 +388,7 @@ function Developers() {
           {BUILD.map((c) => (
             <li key={c.page} className="border-b border-ink/15">
               <a href={pagePath(c.page)} className="group grid items-center gap-2 py-7 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:gap-10 sm:py-9">
-                <span className="flex items-center gap-3 text-3xl font-medium tracking-tight transition-colors group-hover:text-brand sm:text-5xl">
-                  {c.title}
-                  {c.badge && <Badge tone="mute">{c.badge}</Badge>}
-                </span>
+                <span className="flex items-center gap-3 text-3xl font-medium tracking-tight transition-colors group-hover:text-brand sm:text-5xl">{c.title}</span>
                 <span className="leading-relaxed text-ink/75">{c.body}</span>
                 <Icon icon={faArrowRight} className="hidden text-lg transition-transform group-hover:translate-x-1 sm:block" />
               </a>

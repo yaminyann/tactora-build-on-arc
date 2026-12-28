@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react'
-import { Activity, ArrowDownToLine, BarChart3, Bot, Coins, Cpu, FileCode2, Fingerprint, KeyRound, LayoutDashboard, ListChecks, LogOut, Mic, ScrollText, Server, Users } from 'lucide-react'
+import { Activity, ArrowDownToLine, BarChart3, Bot, Coins, Cpu, FileCode2, Fingerprint, KeyRound, LayoutDashboard, ListChecks, LogOut, Megaphone, Mic, ScrollText, Server, Users } from 'lucide-react'
 import { clsx } from 'clsx'
 import { type NetworkConfig } from '@/trading/networks'
 import { useAdminGet, type OverviewDto } from '@/trading/adminApi'
@@ -11,6 +11,7 @@ import { AgentChatTab } from './AgentChat'
 import { BridgeTab } from './Bridge'
 import { LogsTab } from './Logs'
 import { MarketsTab } from './Markets'
+import { NewsTab } from './News'
 import { ModelsTab } from './Models'
 import { OverviewTab } from './Overview'
 import { navigate } from '@/lib/route'
@@ -40,6 +41,10 @@ const NAV: { group: string; items: { id: AdminTab; label: string; hint: string; 
       { id: 'wallets', label: 'Wallets', hint: 'Passkey and other wallets: connections, failures, gasless relayers', icon: Fingerprint },
       { id: 'markets', label: 'Coin data', hint: 'Listed coins, pools, data services and a live check', icon: Coins },
     ],
+  },
+  {
+    group: 'Site',
+    items: [{ id: 'news', label: 'News', hint: 'Announcements and the changelog the site shows', icon: Megaphone }],
   },
   {
     group: 'Agent',
@@ -122,6 +127,9 @@ export function AdminDashboard({ network, token, address, onSignOut }: { network
       break
     case 'agent':
       body = <AgentChatTab token={token} />
+      break
+    case 'news':
+      body = <NewsTab token={token} />
       break
     case 'models':
       body = <ModelsTab token={token} goKeys={goKeys} />

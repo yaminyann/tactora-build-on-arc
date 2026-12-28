@@ -44,11 +44,6 @@ addDir('motion/posters', join(B, 'motion'), /-poster\.png$/)
 addDir('video', join(B, 'video'), /\.(webm|mp4|webp)$/)
 addDir('images', join(B, 'images'), /\.(svg|png)$/)
 addDir('avatars', join(B, 'avatars'), /\.(svg|png)$/)
-addDir('partners', join(B, 'partners'), /\.(svg|png)$/)
-addDir('mobile', join(B, 'mobile'), /\.png$/)
-addDir('mobile/screens', join(B, 'mobile', 'screens'), /\.png$/)
-addDir('desktop', join(B, 'desktop'), /\.png$/)
-addDir('desktop/screens', join(B, 'desktop', 'screens'), /\.png$/)
 
 add(
   'colors.json',
@@ -69,13 +64,10 @@ add(
     '',
     'logo/        the symbol, the wordmark and the lockups as SVG (colour, black, white, one brand colour); logo/png has the same as PNG',
     'x/           the X (Twitter) profile picture (1000 x 1000) and cover (3000 x 1000, shown at 1500 x 500)',
-    'motion/      animated SVG clips (a reveal, a shine and two 5 second intros) and a still of each (posters/). Drop them into an <img> tag',
-    'video/       four silent looping films (a hero loop, a lockup reveal, light blades, an indigo mark) as WebM and MP4, with a still poster of each',
-    'images/      still brand images (hero dark and light, share card)',
-    'avatars/     six square avatars',
-    'partners/    partner banner templates (Arc and Circle are plain text; use their official marks only with their approval)',
-    'mobile/      two showcase images (light, dark) and, in screens/, real phone screenshots of the app on Arc Mainnet (390 x 844 at 2x)',
-    'desktop/     two showcase images (light, dark) and, in screens/, real desktop screenshots of the app on Arc Mainnet (1440 x 900 at 1.5x)',
+    'motion/      two animated SVG clips (a reveal and a 5 second intro) and a still of each (posters/). Drop them into an <img> tag',
+    'video/       three silent looping films (a hero loop, light blades, an indigo mark) as WebM and MP4, with a still poster of each',
+    'images/      the share card (1200 x 630)',
+    'avatars/     two square avatars (deep and indigo)',
     'colors.json  the palette',
     '',
     'Fonts: Geist and Geist Mono (SIL Open Font License) from Google Fonts. The wordmark is drawn as shapes and needs no font.',

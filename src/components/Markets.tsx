@@ -27,7 +27,6 @@ import {
 } from '@/trading/markets'
 import { Badge, Empty, Notice, Panel, Segmented, Skeleton } from './ui'
 import { Pager } from './Pager'
-import { BrandVideo } from './BrandVideo'
 import { TokenBase } from './TokenIcon'
 import { MarketTicker } from './MarketTicker'
 
@@ -183,6 +182,21 @@ function SortTh({ col, sort, onSort }: { col: (typeof COLUMNS)[number]; sort: So
 
 // ------------------------------------------------------------------------------------------ the page
 
+/** One figure of the header. A dash when no source gave it; never a made-up number. */
+function Figure({ label, value, hint, loading }: { label: string; value: string | null; hint?: string; loading: boolean }) {
+  return (
+    <div className="min-w-0 rounded-[20px] bg-panel px-4 py-3 shadow-card">
+      <dt className="text-xs text-mute">{label}</dt>
+      <dd className="num mt-1 truncate text-xl font-semibold leading-tight">{value ?? <Pending loading={loading} />}</dd>
+      {hint && (
+        <dd className="mt-0.5 truncate text-[11px] text-mute" title={hint}>
+          {hint}
+        </dd>
+      )}
+    </div>
+  )
+}
+
 const TABS: { id: MarketTab; label: string }[] = [
   { id: 'top', label: 'Top' },
   { id: 'favorites', label: 'Favorites' },
@@ -225,7 +239,7 @@ export function MarketsPage() {
   }
   const onTrade = (row: MarketRow) => goTrade(row.address)
 
-  // What the hero badge names: the chain when the rows were read from it, else the service behind the pool list.
+  // What the Live line names: the chain when the rows were read from it, else the service behind the pool list.
   const onchain = board.data?.markets.some((m) => m.live) ?? false
   const badge = onchain ? { name: 'Read from the chain', at: board.dataUpdatedAt } : activity.data ? { name: SOURCE_NAMES[activity.data.source], at: activity.data.at } : null
   const volumeRows = trending(rows, leaders === 'volume' ? 'volume' : 'new', 5)
@@ -234,34 +248,26 @@ export function MarketsPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1500px] space-y-4 lg:pb-14">
-      <section className="relative isolate overflow-hidden rounded-[28px] bg-tactora-deep shadow-card" aria-labelledby="markets-title">
-        <BrandVideo id="hero-loop" priority className="absolute inset-0 -z-20 h-full w-full object-cover object-[76%_center]" />
-        <div className="absolute inset-0 -z-10 bg-gradient-to-r from-tactora-deep via-tactora-deep/80 to-tactora-deep/35 sm:via-transparent sm:to-transparent" aria-hidden="true" />
-        <div className="flex min-h-[200px] flex-col justify-between gap-5 p-5 text-white sm:min-h-[232px] sm:p-7">
-          <div className="max-w-md">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-xs font-medium backdrop-blur-md">
-              <span className="h-1.5 w-1.5 rounded-full bg-[rgb(var(--candle-up))] motion-safe:animate-pulse" aria-hidden="true" />
-              Live on Arc
-              <span className="font-normal text-white/70">{badge ? `${badge.name} · ${new Date(badge.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : 'pool data'}</span>
-            </span>
-            <h1 id="markets-title" className="mt-3 text-3xl text-white sm:text-4xl">Markets</h1>
-            <p className="mt-2 text-sm leading-relaxed text-white/75">
-              Every token with a real pool on Arc. Compare, pick a coin and trade it from your own wallet. Press <kbd className="rounded-md bg-white/15 px-1.5 py-0.5 text-xs">/</kbd> to search.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-            <button type="button" onClick={() => s.setPage('trade')} className="press inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-black shadow-card hover:bg-white/90">
-              Open Trade <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button type="button" onClick={() => s.setPage('agent')} className="press inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white/15 px-5 text-sm font-semibold text-white backdrop-blur-md hover:bg-white/25">
-              Ask the Agent
-            </button>
-            <p className="text-xs text-white/70">
-              Non-custodial · Real pool data only · <span className="num">{rows.length || (loading ? '...' : 0)}</span> markets
-            </p>
-          </div>
+      {/* The page's name and what it is made of on the left, the chain's figures on the right. */}
+      <header className="flex flex-col gap-3 pt-2 lg:flex-row lg:items-end lg:justify-between lg:gap-6">
+        <div className="min-w-0 px-1">
+          <h1 id="markets-title" className="text-2xl sm:text-3xl">
+            Markets
+          </h1>
+          <p className="mt-1 text-sm text-mute">Every token with a real pool on Arc, from its own trades.</p>
+          <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-mute">
+            <span className="h-1.5 w-1.5 rounded-full bg-up motion-safe:animate-pulse" aria-hidden="true" />
+            <span className="font-semibold text-ink">Live</span>
+            {badge ? `${badge.name} at ${new Date(badge.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : 'Pool data'}
+          </p>
         </div>
-      </section>
+        <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:w-[660px] lg:shrink-0">
+          <Figure label="24h volume" value={activity.data ? compactUsd(activity.data.totalVolume24hUsd) : null} hint={activity.data ? (activity.data.coverage === 'all' ? 'all pools' : activity.data.coverage === 'top' ? `${activity.data.pools} busiest pools` : 'pools of listed tokens') : undefined} loading={activity.isLoading} />
+          <Figure label="Pool liquidity" value={activity.data ? compactUsd(activity.data.totalLiquidityUsd) : null} loading={activity.isLoading} />
+          <Figure label="Active pools" value={activity.data ? String(activity.data.activePools) : null} loading={activity.isLoading} />
+          <Figure label="Markets listed" value={loading ? null : String(rows.length)} loading={loading} />
+        </dl>
+      </header>
 
       {board.isError && (
         <Panel glass className="p-4 sm:p-5">

@@ -1,10 +1,10 @@
 /**
- * Builds the brand-kit library: motion clips (animated SVG, 1 to 5 seconds), still images, avatars and partner banners.
+ * Builds the brand-kit library: two motion clips (animated SVG), the share card and two avatars.
  *
  *   bun scripts/brand/build-assets.ts        (then: bun scripts/brand/export-png.ts)
  *
- * Output: public/brand/{motion,images,avatars,partners}/ and src/brand/assets.json (the list the Brand Kit page reads).
- * Everything is drawn from the logo geometry. The only text in any file is the partner name on the partner banners.
+ * Output: public/brand/{motion,images,avatars}/ and src/brand/assets.json (the list the Brand Kit page reads).
+ * Everything is drawn from the logo geometry, so no file holds any text.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,12 +13,12 @@ import { COLORS, GAP, GRADIENTS, MARK_H, MARK_W, SM, WM, colorPaths, r, svg, sym
 
 const ROOT = join(import.meta.dir, '..', '..')
 const OUT = join(ROOT, 'public', 'brand')
-for (const d of ['motion', 'images', 'avatars', 'partners']) mkdirSync(join(OUT, d), { recursive: true })
+for (const d of ['motion', 'images', 'avatars']) mkdirSync(join(OUT, d), { recursive: true })
 const write = (rel: string, body: string) => writeFileSync(join(OUT, rel), body)
 
 export interface Asset {
   id: string
-  kind: 'motion' | 'image' | 'avatar' | 'partner'
+  kind: 'motion' | 'image' | 'avatar'
   name: string
   note: string
   /** Path under /brand/ without extension. Motion: `.svg` is animated, `-poster.svg` and `-poster.png` are the still. Others: `.svg` and `.png`. */
@@ -27,8 +27,6 @@ export interface Asset {
   w: number
   h: number
   seconds?: number
-  /** Needs the Geist font to render the PNG (it has text). */
-  text?: boolean
 }
 const assets: Asset[] = []
 
@@ -46,19 +44,9 @@ const glow = (id: string, W: number, H: number, a = 0.34) =>
   `<defs><radialGradient id="${id}a" gradientUnits="userSpaceOnUse" cx="${r(W * 0.8)}" cy="${r(H * 0.05)}" r="${r(Math.max(W, H) * 0.55)}"><stop offset="0" stop-color="#5131FA" stop-opacity="${a}"/><stop offset="1" stop-color="#5131FA" stop-opacity="0"/></radialGradient></defs>` +
   `<rect width="${W}" height="${H}" fill="${COLORS.deep}"/><rect width="${W}" height="${H}" fill="url(#${id}a)"/>`
 
-const wash = (id: string, W: number, H: number) =>
-  `<defs><linearGradient id="${id}w" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${W}" y2="${H}"><stop offset="0" stop-color="#DDE2F6"/><stop offset=".46" stop-color="#E6E1EE"/><stop offset="1" stop-color="#DCE0F4"/></linearGradient>` +
-  `<radialGradient id="${id}p" gradientUnits="userSpaceOnUse" cx="${r(W * 0.88)}" cy="${r(H * 0.06)}" r="${r(Math.max(W, H) * 0.6)}"><stop offset="0" stop-color="#FAE2CE" stop-opacity=".85"/><stop offset="1" stop-color="#FAE2CE" stop-opacity="0"/></radialGradient>` +
-  `<radialGradient id="${id}l" gradientUnits="userSpaceOnUse" cx="${r(W * 0.06)}" cy="0" r="${r(Math.max(W, H) * 0.6)}"><stop offset="0" stop-color="#D2DCFC" stop-opacity=".95"/><stop offset="1" stop-color="#D2DCFC" stop-opacity="0"/></radialGradient></defs>` +
-  `<rect width="${W}" height="${H}" fill="url(#${id}w)"/><rect width="${W}" height="${H}" fill="url(#${id}p)"/><rect width="${W}" height="${H}" fill="url(#${id}l)"/>`
-
 /** The three blades as a faded, oversized shape (the watermark look). */
-const blades = (id: string, x: number, y: number, scale: number, opacity: number, tone: Tone = 'dark', flat?: string) =>
-  `<g transform="translate(${r(x)} ${r(y)}) scale(${scale})" opacity="${opacity}">` +
-  (flat
-    ? `<path d="${SYMBOL.all}" fill="${flat}"/>`
-    : `${GRADIENTS(id, tone)}${colorPaths(id)}`) +
-  `</g>`
+const blades = (id: string, x: number, y: number, scale: number, opacity: number) =>
+  `<g transform="translate(${r(x)} ${r(y)}) scale(${scale})" opacity="${opacity}">${GRADIENTS(id, 'dark')}${colorPaths(id)}</g>`
 
 // ================================================================ MOTION
 const PAD = 70
@@ -81,12 +69,11 @@ interface Clip {
   name: string
   note: string
   css: string
-  extra?: (id: string) => string
 }
 
 const EASE = 'cubic-bezier(.22,1,.36,1)'
 
-// Two symbol clips and the two intros: a reveal, a shine and a full opener are all a team needs from an animated SVG.
+// A reveal and a full opener are all a team needs from an animated SVG.
 const symbolClips: Clip[] = [
   {
     seconds: 2,
@@ -99,23 +86,13 @@ const symbolClips: Clip[] = [
       `@keyframes inStem{0%,8%{opacity:0;transform:translateY(160px)}40%{opacity:1;transform:none}84%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-30px)}}` +
       `@keyframes inShard{0%,16%{opacity:0;transform:translate(150px,-60px)}50%{opacity:1;transform:none}84%{opacity:1;transform:none}100%{opacity:0;transform:translate(40px,-20px)}}`,
   },
-  {
-    seconds: 3,
-    slug: 'shine',
-    name: 'Shine',
-    note: 'A soft light sweeps across the mark and rests. For a hero, a splash screen or a hover.',
-    css: `.sw{animation:sweep 3s cubic-bezier(.45,0,.2,1) infinite both}@keyframes sweep{0%{transform:translateX(0)}42%{transform:translateX(1300px)}100%{transform:translateX(1300px)}}`,
-    extra: (id) => shineDefs(id),
-  },
 ]
 
 function symbolClipSvg(c: Clip, animated: boolean) {
   // The symbol clips sit on the deep field in the library, so they use the lifted tones.
   const id = `m${c.seconds}`
   const style = animated ? `<style>${BASE}${c.css}${REDUCED}</style>` : ''
-  const extra = animated && c.extra ? c.extra(id) : ''
-  const sweep = animated && c.slug === 'shine' ? shineRect(id) : ''
-  return svg(MV.w, MV.h, `${MV.x} ${MV.y} ${MV.w} ${MV.h}`, `${style}<defs>${extra}</defs>${pieces(id, 'dark')}${sweep}`, `Tactora motion, ${c.seconds} second ${c.name.toLowerCase()}`)
+  return svg(MV.w, MV.h, `${MV.x} ${MV.y} ${MV.w} ${MV.h}`, `${style}<defs></defs>${pieces(id, 'dark')}`, `Tactora motion, ${c.seconds} second ${c.name.toLowerCase()}`)
 }
 
 /** The 5 second intro: the mark assembles, the wordmark slides in, a shine passes, it holds and fades. */
@@ -151,16 +128,15 @@ for (const c of symbolClips) {
   write(`${file}-poster.svg`, symbolClipSvg(c, false))
   assets.push({ id: `M${c.seconds}`, kind: 'motion', name: `${c.seconds}s ${c.name}`, note: c.note, file, w: 1000, h: Math.round((1000 * MV.h) / MV.w), seconds: c.seconds })
 }
-for (const [theme, word] of [['light', COLORS.ink], ['dark', COLORS.white]] as const) {
-  const file = `motion/tactora-motion-5s-intro-${theme}`
-  const tone: Tone = theme === 'dark' ? 'dark' : 'light'
-  write(`${file}.svg`, introSvg(word, true, `i5${theme[0]}`, tone))
-  write(`${file}-poster.svg`, introSvg(word, false, `i5${theme[0]}p`, tone))
+{
+  const file = 'motion/tactora-motion-5s-intro-dark'
+  write(`${file}.svg`, introSvg(COLORS.white, true, 'i5d', 'dark'))
+  write(`${file}-poster.svg`, introSvg(COLORS.white, false, 'i5dp', 'dark'))
   assets.push({
-    id: theme === 'light' ? 'M5' : 'M5D',
+    id: 'M5D',
     kind: 'motion',
-    name: `5s Intro, ${theme === 'light' ? 'for light backgrounds' : 'for dark backgrounds'}`,
-    note: 'Mark assembles, the wordmark slides in, a shine passes, then it holds and fades. The full lockup reveal for a video opener or a splash.',
+    name: '5s Intro',
+    note: 'The mark assembles, the wordmark slides in, a light passes, then it holds and fades. For a video opener or a splash, on a dark background.',
     file,
     w: 1600,
     h: 0,
@@ -194,24 +170,6 @@ const lockupGroup = (id: string, wordFill: string, cx: number, cy: number, capH:
 
 const stills: Still[] = [
   {
-    id: '001',
-    slug: 'hero-dark',
-    name: 'Hero, dark',
-    note: 'The deep field with the three blades blown up and faded. Hero banners and wallpaper.',
-    w: 1920,
-    h: 1080,
-    body: (id) => glow(id, 1920, 1080) + blades(id + 'b', 1000, 140, 1.55, 0.16),
-  },
-  {
-    id: '002',
-    slug: 'hero-light',
-    name: 'Hero, light',
-    note: 'The app background: pale wash with a faint watermark. Light heroes and slides.',
-    w: 1920,
-    h: 1080,
-    body: (id) => wash(id, 1920, 1080) + blades(id + 'b', 1060, 250, 1.4, 0.2, 'light'),
-  },
-  {
     id: '003',
     slug: 'share-card',
     name: 'Share card',
@@ -228,48 +186,15 @@ for (const s of stills) {
 }
 
 // ================================================================ AVATARS
-const AVATARS: { name: string; bg: { flat: string }; mark: SymbolFill; scale?: number }[] = [
-  { name: 'Deep', bg: { flat: COLORS.deep }, mark: 'color-dark' },
-  { name: 'Pale', bg: { flat: COLORS.pale }, mark: 'color' },
-  { name: 'Indigo', bg: { flat: COLORS.brand }, mark: '#FFFFFF' },
-  { name: 'Ink', bg: { flat: COLORS.ink }, mark: '#FFFFFF' },
-  { name: 'White', bg: { flat: '#FFFFFF' }, mark: COLORS.brand },
-  { name: 'Periwinkle', bg: { flat: '#7FA0FA' }, mark: COLORS.deep },
+const AVATARS: { id: string; name: string; bg: string; mark: SymbolFill }[] = [
+  { id: '01', name: 'Deep', bg: COLORS.deep, mark: 'color-dark' },
+  { id: '03', name: 'Indigo', bg: COLORS.brand, mark: '#FFFFFF' },
 ]
-AVATARS.forEach((a, i) => {
-  const id = String(i + 1).padStart(2, '0')
+for (const a of AVATARS) {
   const S = 1000
-  const bg = `<rect width="${S}" height="${S}" fill="${a.bg.flat}"/>`
-  const file = `avatars/tactora-avatar-${id}`
-  write(`${file}.svg`, svg(S, S, `0 0 ${S} ${S}`, bg + place(`a${id}`, a.mark, 500, 500, S * (a.scale ?? 0.56)), `Tactora avatar ${id}`))
-  assets.push({ id: `A${id}`, kind: 'avatar', name: a.name, note: 'Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.', file, w: 512, h: 512 })
-})
-
-// ================================================================ PARTNER BANNERS (1500 x 500)
-function partnerBanner(theme: 'dark' | 'light', partner: 'Arc' | 'Circle' | null, id: string) {
-  const W = 1500
-  const H = 500
-  const dark = theme === 'dark'
-  const fg = dark ? COLORS.white : COLORS.ink
-  const sub = dark ? 'rgba(255,255,255,.55)' : 'rgba(24,23,26,.5)'
-  const bg = dark ? glow(id, W, H, 0.3) : wash(id, W, H)
-  const left = lockupGroup(id + 'l', fg, 470, 250, 56, dark ? 'dark' : 'light')
-  const cross = `<path d="M730 230L770 270M770 230L730 270" stroke="${sub}" stroke-width="5" stroke-linecap="round"/>`
-  const right = partner
-    ? `<text x="1030" y="282" text-anchor="middle" font-family="Geist, Inter, system-ui, sans-serif" font-size="92" font-weight="600" letter-spacing="-2" fill="${fg}">${partner}</text>`
-    : `<rect x="880" y="190" width="300" height="120" rx="26" fill="none" stroke="${sub}" stroke-width="3" stroke-dasharray="10 9"/><text x="1030" y="259" text-anchor="middle" font-family="Geist, Inter, system-ui, sans-serif" font-size="26" font-weight="500" fill="${sub}">Partner logo</text>`
-  return svg(W, H, `0 0 ${W} ${H}`, bg + left + cross + right, `Tactora and ${partner ?? 'partner'}`)
-}
-for (const [slug, partner, label, note] of [
-  ['arc', 'Arc', 'Tactora x Arc', 'For announcements about the Arc network. Arc is set as plain text: use the official Arc mark from Arc\u2019s own brand page and only with their approval.'],
-  ['circle', 'Circle', 'Tactora x Circle', 'For announcements about USDC, CCTP and the passkey wallet. Circle is set as plain text: use the official Circle mark from Circle\u2019s own brand page and only with their approval.'],
-  ['partner', null, 'Tactora x Partner', 'A blank slot for any partner. Drop their official logo into the dashed box.'],
-] as const) {
-  for (const theme of ['dark', 'light'] as const) {
-    const file = `partners/tactora-x-${slug}-${theme}`
-    write(`${file}.svg`, partnerBanner(theme, partner, `p${slug[0]}${theme[0]}`))
-    assets.push({ id: `P-${slug}-${theme}`, kind: 'partner', name: `${label}, ${theme}`, note, file, w: 1500, h: 500, text: true })
-  }
+  const file = `avatars/tactora-avatar-${a.id}`
+  write(`${file}.svg`, svg(S, S, `0 0 ${S} ${S}`, `<rect width="${S}" height="${S}" fill="${a.bg}"/>` + place(`a${a.id}`, a.mark, 500, 500, S * 0.56), `Tactora avatar ${a.id}`))
+  assets.push({ id: `A${a.id}`, kind: 'avatar', name: a.name, note: 'Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.', file, w: 512, h: 512 })
 }
 
 // ================================================================ manifest

@@ -5,7 +5,7 @@
  * film is the same on every run. Frames go straight from the canvas into Chrome's WebCodecs encoders (VP9 for WebM, H.264 for MP4);
  * nothing is recorded in real time and nothing is downloaded. Loops start and end in the same state, so the seam cannot be seen.
  */
-import { SYMBOL, WORDMARK_METRICS, wordmarkLetters } from '../logo-geometry'
+import { SYMBOL } from '../logo-geometry'
 import { GRADIENT_DEFS, GRADIENT_DEFS_ON_DARK } from '../shared'
 
 // ---------------------------------------------------------------- colours (src/brand/palette.ts)
@@ -19,7 +19,6 @@ const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v))
 /** 0 before `a`, 1 after `b`, linear between. */
 const seg = (t: number, a: number, b: number) => clamp((t - a) / (b - a))
 const easeInOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2)
-const easeOutExpo = (x: number) => (x >= 1 ? 1 : 1 - 2 ** (-10 * x))
 const TAU = Math.PI * 2
 
 // ---------------------------------------------------------------- the mark
@@ -170,74 +169,6 @@ const heroLoop: Film = {
   },
 }
 
-/** The lockup: the blades arrive, the letters rise out of the baseline one by one, a light passes, then it fades. */
-const lockup: Film = (() => {
-  const LETTERS = wordmarkLetters()
-  const CAP = WORDMARK_METRICS.cap
-  const MARK_H = 1.7 * CAP
-  const SM = MARK_H / BOX.h
-  const MARK_W = BOX.w * SM
-  const GAP = 0.2 * MARK_H
-  const last = LETTERS[LETTERS.length - 1]
-  const WORD_W = last.x + last.w
-  const TOTAL = MARK_W + GAP + WORD_W
-  return {
-    id: 'lockup-dark',
-    name: 'Lockup reveal',
-    note: 'The blades arrive, the letters rise out of the baseline one by one, a light passes over the mark, then it fades out. An opener or a closing card, five seconds, ends on an empty frame so it can loop.',
-    w: 1280,
-    h: 720,
-    fps: 30,
-    seconds: 5,
-    poster: 3.0,
-    surface: 'dark',
-    draw(ctx, t) {
-      const { w, h } = this
-      ctx.fillStyle = DEEP
-      ctx.fillRect(0, 0, w, h)
-      hairlines(ctx, w, h, 'rgba(255,255,255,0.05)', 8)
-      const k = 700 / TOTAL // lockup units to pixels
-      const ox = (w - TOTAL * k) / 2
-      const baseline = h / 2 + (CAP * k) / 2
-      const fade = 1 - seg(t, 4.2, 4.9)
-      ctx.save()
-      ctx.globalAlpha = fade
-      // the mark
-      const a = easeOutExpo(seg(t, 0.2, 1.3))
-      const b = easeOutExpo(seg(t, 0.3, 1.4))
-      const c = easeOutExpo(seg(t, 0.4, 1.5))
-      drawMark(ctx, {
-        cx: ox + (MARK_W * k) / 2,
-        cy: baseline - ((CAP / 2) * k),
-        width: MARK_W * k,
-        fill: 'dark',
-        bar: [-170 * (1 - a), 0],
-        stem: [0, 160 * (1 - b)],
-        shard: [150 * (1 - c), -60 * (1 - c)],
-        alpha: { bar: clamp(a * 2), stem: clamp(b * 2), shard: clamp(c * 2) },
-        overlay: shine(seg(t, 2.4, 3.5)),
-      })
-      // the letters rise out of the baseline: clipped just above it, so each one slides up into view
-      ctx.save()
-      ctx.beginPath()
-      ctx.rect(0, baseline - CAP * k - 40, w, CAP * k + 40 + 2 * k)
-      ctx.clip()
-      ctx.fillStyle = WHITE
-      LETTERS.forEach((l, i) => {
-        const p = easeOutExpo(seg(t, 1.1 + 0.1 * i, 1.9 + 0.1 * i))
-        ctx.save()
-        ctx.globalAlpha = fade * clamp(p * 3)
-        ctx.translate(ox + (MARK_W + GAP) * k, baseline + (1 - p) * CAP * k * 0.9)
-        ctx.scale(k, k)
-        for (const path of l.paths) ctx.fill(new Path2D(path.d), path.evenodd ? 'evenodd' : 'nonzero')
-        ctx.restore()
-      })
-      ctx.restore()
-      ctx.restore()
-    },
-  }
-})()
-
 /** Large blades in indigo tints drift slowly over a pale field. Every motion is a whole number of cycles, so it loops. */
 const bladesLight: Film = {
   id: 'blades-light',
@@ -304,7 +235,7 @@ const markIndigo: Film = {
   },
 }
 
-const FILMS: Film[] = [heroLoop, lockup, bladesLight, markIndigo]
+const FILMS: Film[] = [heroLoop, bladesLight, markIndigo]
 
 // ---------------------------------------------------------------- encoding
 interface Encoded {

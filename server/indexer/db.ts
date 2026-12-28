@@ -12,6 +12,8 @@
 import { SQL } from 'bun'
 import fs from 'node:fs'
 import path from 'node:path'
+import { BUILTIN_NEWS } from '../../src/content/news'
+import { insertNews } from '../news-store'
 
 export type Db = SQL
 
@@ -249,6 +251,30 @@ export const MIGRATIONS: readonly Migration[] = [
         select wallet, coalesce(max(case when provider = 'passkey' then 'passkey' end), max(provider), 'other'), min(at), max(at)
         from agent_events where kind = 'wallet' and model = 'connected' and ok = 1 and wallet is not null group by wallet
         on conflict (address) do nothing`
+    },
+  },
+  {
+    version: 11,
+    name: 'announcements and the changelog, written from the admin panel',
+    up: async (db) => {
+      await db`create table if not exists news_posts (
+        id text primary key,
+        kind text not null,
+        date text not null,
+        title text not null,
+        summary text not null,
+        category text not null,
+        points_json text not null default '[]',
+        link_label text,
+        link_href text,
+        soon integer not null default 0,
+        pinned integer not null default 0,
+        published integer not null default 1,
+        updated_at bigint not null
+      )`
+      await db`create index if not exists news_posts_kind_date on news_posts (kind, date desc)`
+      // What the pages showed before there was a table. Runs once; an entry the admin removes stays removed.
+      for (const post of BUILTIN_NEWS) await insertNews(db, post)
     },
   },
 ]

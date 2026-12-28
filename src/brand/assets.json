@@ -10,52 +10,14 @@
     "seconds": 2
   },
   {
-    "id": "M3",
-    "kind": "motion",
-    "name": "3s Shine",
-    "note": "A soft light sweeps across the mark and rests. For a hero, a splash screen or a hover.",
-    "file": "motion/tactora-motion-3s-shine",
-    "w": 1000,
-    "h": 776,
-    "seconds": 3
-  },
-  {
-    "id": "M5",
-    "kind": "motion",
-    "name": "5s Intro, for light backgrounds",
-    "note": "Mark assembles, the wordmark slides in, a shine passes, then it holds and fades. The full lockup reveal for a video opener or a splash.",
-    "file": "motion/tactora-motion-5s-intro-light",
-    "w": 1600,
-    "h": 517,
-    "seconds": 5
-  },
-  {
     "id": "M5D",
     "kind": "motion",
-    "name": "5s Intro, for dark backgrounds",
-    "note": "Mark assembles, the wordmark slides in, a shine passes, then it holds and fades. The full lockup reveal for a video opener or a splash.",
+    "name": "5s Intro",
+    "note": "The mark assembles, the wordmark slides in, a light passes, then it holds and fades. For a video opener or a splash, on a dark background.",
     "file": "motion/tactora-motion-5s-intro-dark",
     "w": 1600,
     "h": 517,
     "seconds": 5
-  },
-  {
-    "id": "001",
-    "kind": "image",
-    "name": "Hero, dark",
-    "note": "The deep field with the three blades blown up and faded. Hero banners and wallpaper.",
-    "file": "images/tactora-001-hero-dark",
-    "w": 1920,
-    "h": 1080
-  },
-  {
-    "id": "002",
-    "kind": "image",
-    "name": "Hero, light",
-    "note": "The app background: pale wash with a faint watermark. Light heroes and slides.",
-    "file": "images/tactora-002-hero-light",
-    "w": 1920,
-    "h": 1080
   },
   {
     "id": "003",
@@ -76,15 +38,6 @@
     "h": 512
   },
   {
-    "id": "A02",
-    "kind": "avatar",
-    "name": "Pale",
-    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
-    "file": "avatars/tactora-avatar-02",
-    "w": 512,
-    "h": 512
-  },
-  {
     "id": "A03",
     "kind": "avatar",
     "name": "Indigo",
@@ -92,92 +45,5 @@
     "file": "avatars/tactora-avatar-03",
     "w": 512,
     "h": 512
-  },
-  {
-    "id": "A04",
-    "kind": "avatar",
-    "name": "Ink",
-    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
-    "file": "avatars/tactora-avatar-04",
-    "w": 512,
-    "h": 512
-  },
-  {
-    "id": "A05",
-    "kind": "avatar",
-    "name": "White",
-    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
-    "file": "avatars/tactora-avatar-05",
-    "w": 512,
-    "h": 512
-  },
-  {
-    "id": "A06",
-    "kind": "avatar",
-    "name": "Periwinkle",
-    "note": "Square, full bleed. Platforms crop it to a circle: the mark stays inside the safe area.",
-    "file": "avatars/tactora-avatar-06",
-    "w": 512,
-    "h": 512
-  },
-  {
-    "id": "P-arc-dark",
-    "kind": "partner",
-    "name": "Tactora x Arc, dark",
-    "note": "For announcements about the Arc network. Arc is set as plain text: use the official Arc mark from Arc’s own brand page and only with their approval.",
-    "file": "partners/tactora-x-arc-dark",
-    "w": 1500,
-    "h": 500,
-    "text": true
-  },
-  {
-    "id": "P-arc-light",
-    "kind": "partner",
-    "name": "Tactora x Arc, light",
-    "note": "For announcements about the Arc network. Arc is set as plain text: use the official Arc mark from Arc’s own brand page and only with their approval.",
-    "file": "partners/tactora-x-arc-light",
-    "w": 1500,
-    "h": 500,
-    "text": true
-  },
-  {
-    "id": "P-circle-dark",
-    "kind": "partner",
-    "name": "Tactora x Circle, dark",
-    "note": "For announcements about USDC, CCTP and the passkey wallet. Circle is set as plain text: use the official Circle mark from Circle’s own brand page and only with their approval.",
-    "file": "partners/tactora-x-circle-dark",
-    "w": 1500,
-    "h": 500,
-    "text": true
-  },
-  {
-    "id": "P-circle-light",
-    "kind": "partner",
-    "name": "Tactora x Circle, light",
-    "note": "For announcements about USDC, CCTP and the passkey wallet. Circle is set as plain text: use the official Circle mark from Circle’s own brand page and only with their approval.",
-    "file": "partners/tactora-x-circle-light",
-    "w": 1500,
-    "h": 500,
-    "text": true
-  },
-  {
-    "id": "P-partner-dark",
-    "kind": "partner",
-    "name": "Tactora x Partner, dark",
-    "note": "A blank slot for any partner. Drop their official logo into the dashed box.",
-    "file": "partners/tactora-x-partner-dark",
-    "w": 1500,
-    "h": 500,
-    "text": true
-  },
-  {
-    "id": "P-partner-light",
-    "kind": "partner",
-    "name": "Tactora x Partner, light",
-    "note": "A blank slot for any partner. Drop their official logo into the dashed box.",
-    "file": "partners/tactora-x-partner-light",
-    "w": 1500,
-    "h": 500,
-    "text": true
   }
 ]

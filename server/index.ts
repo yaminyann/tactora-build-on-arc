@@ -84,6 +84,7 @@ import { addContext, coinsAsked, type MarketRowLike, type UsedFact } from './age
 import { audioExtension, cleanLanguage, loadVoiceConfig, transcribe } from './agent-voice'
 import { captureConsole } from './admin-log'
 import { createAdminApi, type VoiceState } from './admin-api'
+import { builtinNewsFeed, publicNews } from './news-store'
 import { marketsView, probeSources } from './admin-markets'
 import { countWallets, listUsers, parseWalletReport, recordWalletReport, walletProfiles, type ListedUser, type WalletCounts } from './wallet-events'
 import { SettingsStore } from './admin-settings'
@@ -1256,6 +1257,16 @@ const server = Bun.serve({
         if (e instanceof ChartBusyError) return json({ error: { code: 'CHART_BUSY', message: e.message } }, 503, { 'retry-after': '15' })
         metrics.http.upstreamErrors += 1
         return json({ error: { code: 'MARKET_DATA_UNAVAILABLE', message: 'Chart data is temporarily unavailable.' } }, 502)
+      }
+    }
+
+    if (url.pathname === '/news') {
+      // Announcements and the changelog, published entries only. The admin writes them (/admin/news).
+      const db = await chatDb()
+      try {
+        return json(db ? await publicNews(db) : builtinNewsFeed(), 200, { 'cache-control': 'public, max-age=30' })
+      } catch {
+        return json({ error: { code: 'NEWS_UNAVAILABLE', message: 'News could not be read right now.' } }, 503)
       }
     }
 

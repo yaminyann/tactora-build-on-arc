@@ -16,22 +16,6 @@
     }
   },
   {
-    "id": "lockup-dark",
-    "name": "Lockup reveal",
-    "note": "The blades arrive, the letters rise out of the baseline one by one, a light passes over the mark, then it fades out. An opener or a closing card, five seconds, ends on an empty frame so it can loop.",
-    "w": 1280,
-    "h": 720,
-    "fps": 30,
-    "seconds": 5,
-    "surface": "dark",
-    "file": "video/tactora-lockup-dark",
-    "bytes": {
-      "webm": 300423,
-      "mp4": 310708,
-      "poster": 9400
-    }
-  },
-  {
     "id": "blades-light",
     "name": "Blades, light",
     "note": "Oversized blades in tints of indigo drift slowly across a pale field. A calm background for light sections, ten seconds, seamless.",

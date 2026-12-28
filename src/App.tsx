@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useAccount } from 'wagmi'
 import { Toaster } from 'sonner'
 import { NETWORKS } from '@/trading/networks'
-import { SettingsProvider, useSettings } from '@/trading/settings'
+import { SettingsProvider, useSettings, type Page } from '@/trading/settings'
 import { Header } from '@/components/Header'
 import { BridgePage } from '@/components/Bridge'
 import { BridgeDrawer, BridgeDrawerProvider } from '@/components/BridgeDrawer'
@@ -15,14 +15,14 @@ import { AdminGate } from '@/components/AdminGate'
 import { AgentHost } from '@/components/agent/AgentHost'
 import { AgentDockProvider, useAgentDock, useRoomBeside } from '@/components/agent/dock'
 import { setDocked } from '@/lib/dock'
-import { SettingsPage } from '@/components/SettingsPage'
+import { SettingsPanelProvider, useSettingsPanel } from '@/components/settings/panel'
+import { SettingsPanel } from '@/components/settings/SettingsPanel'
 import { Landing } from '@/components/Landing'
 import { BrandKitPage } from '@/components/brandkit/BrandKit'
 import { AnnouncementsPage } from '@/components/content/Announcements'
 import { ApiReferencePage } from '@/components/content/ApiReference'
 import { ChangelogPage } from '@/components/content/Changelog'
 import { DocsPage } from '@/components/content/Docs'
-import { SdkPage } from '@/components/content/Sdk'
 import { CONTENT_PAGES } from '@/content/nav'
 import { PageFade } from '@/components/motion'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
@@ -48,6 +48,17 @@ function Shell() {
   useShortcuts()
   useReportWalletConnected()
 
+  // `/settings` is a panel over the page you were on (Markets when the link is opened directly), not a page of its own.
+  const [under, setUnder] = useState<Page>(page === 'settings' ? 'markets' : page)
+  if (page !== 'settings' && under !== page) setUnder(page)
+  const shown = page === 'settings' ? under : page
+  const openSettings = useSettingsPanel().open
+  useEffect(() => {
+    if (page !== 'settings') return
+    openSettings()
+    setPage(under, { replace: true })
+  }, [page, under, openSettings, setPage])
+
   // A connected wallet means the visitor is a user: skip the landing page and open the Markets page.
   useEffect(() => {
     if (page === 'home' && isConnected) setPage('markets', { replace: true })
@@ -58,39 +69,39 @@ function Shell() {
     if (page === 'platform') setPage('admin', { replace: true })
   }, [page, setPage])
 
-  const showLanding = page === 'home' && !isConnected
+  const showLanding = shown === 'home' && !isConnected
   // Information pages (docs, API, changelog and the rest) read like a site, so they end with the footer too.
-  const showFooter = showLanding || CONTENT_PAGES.includes(page)
+  const showFooter = showLanding || CONTENT_PAGES.includes(shown)
   // The Bridge is one card that fits the window: the page itself does not scroll and there is no footer under it.
-  const fitWindow = page === 'bridge'
+  const fitWindow = shown === 'bridge'
   // The connected Dashboard has its own side menu against the left edge, so from lg it takes the whole window and pads itself.
-  const edgeToEdge = page === 'dashboard' && isConnected
+  const edgeToEdge = shown === 'dashboard' && isConnected
 
   // The Agent panel can be opened beside any app page. It is not offered on the Agent page (that is the Agent already), the landing
   // page or the admin.
   const dock = useAgentDock()
   const roomBeside = useRoomBeside()
-  const panelOpen = dock.open && page !== 'agent' && page !== 'admin' && !showLanding
+  const panelOpen = dock.open && shown !== 'agent' && shown !== 'admin' && !showLanding
   const beside = panelOpen && roomBeside
   useLayoutEffect(() => {
     setDocked(beside)
   }, [beside])
   // The Agent mounts the first time it is used and then stays for the visit, so its conversation carries across pages.
   const [agentUsed, setAgentUsed] = useState(false)
-  if (!agentUsed && (page === 'agent' || panelOpen)) setAgentUsed(true)
+  if (!agentUsed && (shown === 'agent' || panelOpen)) setAgentUsed(true)
   // On a phone the panel fills the screen, so going to another page (from inside it, too) closes it.
-  const lastPage = useRef(page)
+  const lastPage = useRef(shown)
   useEffect(() => {
-    if (lastPage.current === page) return
-    lastPage.current = page
+    if (lastPage.current === shown) return
+    lastPage.current = shown
     if (dock.open && window.matchMedia('(max-width: 639px)').matches) dock.setOpen(false)
-  }, [page, dock])
+  }, [shown, dock])
 
   // The admin is a full page of its own: no app header, footer or bottom bar, and its own scrolling.
-  if (page === 'admin') {
+  if (shown === 'admin') {
     return (
       <div className="app-bg text-ink">
-        <ErrorBoundary resetKey={page}>
+        <ErrorBoundary resetKey={shown}>
           <AdminGate network={network} />
         </ErrorBoundary>
         {toasts !== 'off' && <Toaster position={toastPosition} offset={16} duration={5000} theme={theme} />}
@@ -109,28 +120,26 @@ function Shell() {
         className={
           fitWindow
             ? 'h-[calc(100dvh-var(--header-h)-env(safe-area-inset-top))] w-full overflow-hidden px-3 pb-[5.5rem] pt-2 sm:px-6 md:pb-3 lg:px-8'
-            : `w-full overflow-x-clip px-3 pt-2 sm:px-6 ${edgeToEdge ? 'lg:p-0' : page === 'trade' ? 'lg:px-3' : 'lg:px-8'} ${showFooter ? 'pb-6' : 'pb-28 md:pb-6'}`
+            : `w-full overflow-x-clip px-3 pt-2 sm:px-6 ${edgeToEdge ? 'lg:p-0' : shown === 'trade' ? 'lg:px-3' : 'lg:px-8'} ${showFooter ? 'pb-6' : 'pb-28 md:pb-6'}`
         }
       >
-        <PageFade key={page} pageKey={page} className={fitWindow ? 'h-full' : undefined}>
-            <ErrorBoundary resetKey={page}>
-              {page === 'home' && (reconnecting ? <Skeleton className="h-[60vh]" /> : showLanding ? <Landing /> : null)}
-              {page === 'markets' && <MarketsPage />}
-              {page === 'trade' && <Terminal network={network} />}
-              {page === 'dashboard' && <Dashboard network={network} />}
-              {page === 'bridge' && <BridgePage network={network} />}
-              {page === 'settings' && <SettingsPage network={network} />}
-              {page === 'brand-kit' && <BrandKitPage />}
-              {page === 'docs' && <DocsPage />}
-              {page === 'api' && <ApiReferencePage />}
-              {page === 'sdk' && <SdkPage />}
-              {page === 'changelog' && <ChangelogPage />}
-              {page === 'announcements' && <AnnouncementsPage />}
+        <PageFade key={shown} pageKey={shown} className={fitWindow ? 'h-full' : undefined}>
+            <ErrorBoundary resetKey={shown}>
+              {shown === 'home' && (reconnecting ? <Skeleton className="h-[60vh]" /> : showLanding ? <Landing /> : null)}
+              {shown === 'markets' && <MarketsPage />}
+              {shown === 'trade' && <Terminal network={network} />}
+              {shown === 'dashboard' && <Dashboard network={network} />}
+              {shown === 'bridge' && <BridgePage network={network} />}
+              {shown === 'brand-kit' && <BrandKitPage />}
+              {shown === 'docs' && <DocsPage />}
+              {shown === 'api' && <ApiReferencePage />}
+              {shown === 'changelog' && <ChangelogPage />}
+              {shown === 'announcements' && <AnnouncementsPage />}
             </ErrorBoundary>
         </PageFade>
         {agentUsed && (
-          <ErrorBoundary widget="The Agent" resetKey={page}>
-            <AgentHost network={network} onPage={page === 'agent'} panel={panelOpen} beside={beside} />
+          <ErrorBoundary widget="The Agent" resetKey={shown}>
+            <AgentHost network={network} onPage={shown === 'agent'} panel={panelOpen} beside={beside} />
           </ErrorBoundary>
         )}
       </main>
@@ -138,6 +147,7 @@ function Shell() {
       {showFooter && <Footer />}
       <BottomNav />
       <BridgeDrawer network={network} />
+      <SettingsPanel network={network} />
       {toasts !== 'off' && <Toaster position={toastPosition} offset={toastPosition === 'top-center' ? 64 : 76} duration={5000} theme={theme} />}
     </div>
   )
@@ -149,7 +159,9 @@ export default function App() {
       <ConnectDialogProvider>
         <BridgeDrawerProvider>
           <AgentDockProvider>
-            <Shell />
+            <SettingsPanelProvider>
+              <Shell />
+            </SettingsPanelProvider>
           </AgentDockProvider>
         </BridgeDrawerProvider>
       </ConnectDialogProvider>
