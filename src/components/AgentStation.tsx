@@ -916,7 +916,7 @@ export function AgentStation({ network }: { network: NetworkConfig }) {
 
 
   return (
-    <div className="grid h-[calc(100dvh-11.5rem)] min-h-[480px] w-full grid-cols-[minmax(0,1fr)] gap-3 md:h-[calc(100dvh-7.25rem)] lg:grid-cols-[minmax(0,1fr)_372px]">
+    <div className="grid h-[calc(100dvh-11rem)] min-h-[480px] w-full grid-cols-[minmax(0,1fr)] gap-3 md:h-[calc(100dvh-6.75rem)] lg:grid-cols-[minmax(0,1fr)_372px]">
       {view === 'builder' ? (
         <ErrorBoundary widget="The Strategy Builder" resetKey={view}>
         <StrategyStudio

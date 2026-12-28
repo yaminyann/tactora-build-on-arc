@@ -19,7 +19,7 @@ estimated. A figure that is not available is shown as a dash.
 | --- | --- |
 | Which pools exist, liquidity | DexScreener pools on Arc, through the backend |
 | Price, 24h change, 24h volume, trade counts | The chain itself (every swap, `server/market/tape.ts`), else DexScreener |
-| Sparkline, 24h high and low | The chain once it holds the whole day, else GeckoTerminal hourly candles (`src/lib/dayStats.ts`, also used by the Trade header) |
+| Sparkline, 24h high and low | The chain once it holds the whole day, else GeckoTerminal hourly candles (`src/lib/dayStats.ts`, also used by the Trade header for its 24h change) |
 | Volume trend | GeckoTerminal hourly volume of the top five pools |
 
 Backend routes (no key, cached): `GET /market/board?chainId=`, `GET /market/sparks?chainId=`, `GET /market/spark?chainId=&token=`,

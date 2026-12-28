@@ -13,8 +13,6 @@ import { averagePrice18, formatPrice18, formatToken } from '@/trading/math'
 import { computePositions, unrealizedQuote, type Position } from '@/trading/portfolio'
 import { fmtDateTime } from '@/trading/format'
 import { ORDER_TYPE_LABEL, Side, Status, type DcaView, type OrderView } from '@/trading/types'
-import { useAccountSummary } from '@/trading/account'
-import { useSettings } from '@/trading/settings'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import { Empty, Notice, Panel, Skeleton } from './ui'
 import { HoldingsTable } from './HoldingsTable'
@@ -30,7 +28,7 @@ const TABS = [
 ] as const
 type TabId = (typeof TABS)[number]['id'] | 'market' | 'holdings'
 /** Shorter names for the Trade page's narrow row. */
-const TRADE_LABELS: Partial<Record<TabId, string>> = { dca: 'DCA', trades: 'My trades', fees: 'Fees' }
+const TRADE_LABELS: Partial<Record<TabId, string>> = { open: 'Orders', dca: 'DCA', history: 'History', trades: 'My trades', fees: 'Fees' }
 
 /** The Trade page's extras over the Dashboard's tabs. */
 export interface TradeTabs {
@@ -105,7 +103,7 @@ export function OrderTabs({ network, trade }: { network: NetworkConfig; trade?: 
   if (tab === 'market') body = trade?.market
   else if (!address) body = <Empty title="Connect a wallet">{tab === 'holdings' ? 'Your balances appear here.' : 'Your orders, history and positions are read from the order contract for your address.'}</Empty>
   else if (tab === 'holdings') body = <HoldingsTable network={network} onPick={(a) => trade?.onPickToken(a)} />
-  else if (!network.ordersAddress) body = <Empty title="Order contract not configured on this network">Set the contract address in .env to see orders.</Empty>
+  else if (!network.ordersAddress) body = <Empty title="Orders are not switched on yet">Limit, stop and DCA orders show here once the order contract is set up for this site.</Empty>
   else if (loading) body = <div className="space-y-2 p-4"><Skeleton className="h-8" /><Skeleton className="h-8" /><Skeleton className="h-8" /></div>
   else if (orders.isError || dcas.isError) body = <div className="p-4"><Notice tone="error" title="Could not read orders">The RPC request failed. It will retry automatically.</Notice></div>
   else {
@@ -260,8 +258,9 @@ export function OrderTabs({ network, trade }: { network: NetworkConfig; trade?: 
 
   return (
     <Panel glass className={trade ? 'rounded-[22px] p-2' : 'p-3 sm:p-5'}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <div className="thin-scroll -mx-1 flex min-w-0 max-w-full gap-1 overflow-x-auto px-1 pb-0.5 max-lg:[&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Orders">
+      {/* One line on every tab: the tabs scroll sideways before they ever push the filter onto a second row. */}
+      <div className="flex items-center gap-2">
+        <div className={clsx('-mx-1 flex min-w-0 flex-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', trade ? 'gap-0.5' : 'gap-1')} role="tablist" aria-label="Orders">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -270,8 +269,8 @@ export function OrderTabs({ network, trade }: { network: NetworkConfig; trade?: 
               onClick={() => setTab(t.id)}
               className={clsx(
                 'flex items-center gap-1.5 whitespace-nowrap rounded-full font-semibold',
-                trade ? 'min-h-[32px] px-2.5 text-xs' : 'min-h-[40px] px-4 text-sm',
-                tab === t.id ? 'bg-accent text-accent-ink' : 'bg-panel/60 text-mute hover:text-ink',
+                trade ? 'min-h-[30px] px-2.5 text-xs' : 'min-h-[40px] px-4 text-sm',
+                tab === t.id ? 'bg-accent text-accent-ink' : clsx('text-mute hover:text-ink', trade ? 'hover:bg-panel/60' : 'bg-panel/60'),
               )}
             >
               {t.label}
@@ -279,34 +278,15 @@ export function OrderTabs({ network, trade }: { network: NetworkConfig; trade?: 
             </button>
           ))}
         </div>
-        {trade && <TradeExtras network={network} symbol={trade.token.symbol} filterable={['open', 'dca', 'history'].includes(tab)} thisToken={thisToken} onThisToken={setThisToken} />}
+        {trade && ['open', 'dca', 'history'].includes(tab) && (
+          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-mute hover:text-ink">
+            <input type="checkbox" checked={thisToken} onChange={(e) => setThisToken(e.target.checked)} className="h-3.5 w-3.5 accent-[rgb(var(--brand))]" />
+            {trade.token.symbol} only
+          </label>
+        )}
       </div>
       <div className={clsx('overflow-hidden rounded-[18px] bg-panel', trade ? 'mt-2' : 'mt-3')}>{body}</div>
     </Panel>
-  )
-}
-
-/** Beside the Trade page's tabs: narrow orders to the chart's token, free USDC, and the way to the Dashboard. */
-function TradeExtras({ network, symbol, filterable, thisToken, onThisToken }: { network: NetworkConfig; symbol: string; filterable: boolean; thisToken: boolean; onThisToken: (v: boolean) => void }) {
-  const account = useAccountSummary(network)
-  const { setPage } = useSettings()
-  const chip = 'min-h-[32px] rounded-full bg-panel/70 px-3 text-xs font-semibold'
-  return (
-    <div className="ml-auto flex items-center gap-1.5">
-      {filterable && (
-        <button type="button" onClick={() => onThisToken(!thisToken)} aria-pressed={thisToken} className={clsx(chip, thisToken ? 'bg-panel text-ink shadow-card' : 'text-mute hover:text-ink')}>
-          {thisToken ? `Only ${symbol}` : 'All tokens'}
-        </button>
-      )}
-      {account.connected && !account.loading && (
-        <span className={clsx(chip, 'hidden items-center gap-1 text-mute 2xl:inline-flex')}>
-          USDC <span className="num sensitive text-ink">{formatToken(account.available, network.quote.decimals, 2)}</span>
-        </span>
-      )}
-      <button type="button" onClick={() => setPage('dashboard')} className={clsx(chip, 'hidden text-mute hover:text-ink 2xl:inline-block')}>
-        Dashboard
-      </button>
-    </div>
   )
 }
 

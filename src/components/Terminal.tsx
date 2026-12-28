@@ -7,7 +7,7 @@ import { useOracle, useOraclePrices, useOrders } from '@/trading/hooks'
 import { useDexMarket, useMarket, useTokenView, type Timeframe } from '@/trading/market'
 import { useIndicativePrice, useTokenList } from '@/trading/tokens'
 import { dexName } from '@/trading/format'
-import { clearPickedMarket, peekPickedMarket } from '@/trading/markets'
+import { clearPickedMarket, peekPickedMarket, useMarketPick } from '@/trading/markets'
 import { ORDER_TYPE_LABEL, OrderType, Side, Status } from '@/trading/types'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { Button, Panel, Segmented, Skeleton } from './ui'
@@ -32,6 +32,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
   const { address } = useAccount()
   const [baseAddr, setBaseAddr] = useState<string | undefined>(peekPickedMarket)
   useEffect(() => clearPickedMarket(), [])
+  useMarketPick(setBaseAddr)
   const pickBase = (t: TokenInfo) => setBaseAddr(t.address)
   const [tf, setTf] = useState<Timeframe>(defaultTimeframe)
   // Phones show one section at a time, like an app.
@@ -150,7 +151,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
       {/* On phones the columns dissolve into one list that shows a pane at a time. */}
       <div className="flex flex-col gap-2.5 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start xl:grid-cols-[264px_minmax(0,1fr)_330px] 2xl:grid-cols-[300px_minmax(0,1fr)_340px] min-[1800px]:grid-cols-[300px_minmax(0,1fr)_248px_340px]">
         {hasList && (
-          <aside className="sticky top-16 h-[calc(100dvh-4.5rem)]" aria-label="Markets">
+          <aside className="sticky top-14 h-[calc(100dvh-4rem)]" aria-label="Markets">
             <MarketList network={network} tokens={bases} selected={base.address} onSelect={pickBase} />
           </aside>
         )}
@@ -183,7 +184,6 @@ export function Terminal({ network }: { network: NetworkConfig }) {
               noChart={noChart}
               info={<PoolFacts network={network} token={base} view={view.data} />}
               lines={lines}
-              name={base.symbol}
             />
             {!desktop && (
               <div className="glass rounded-[22px] p-2">
@@ -198,7 +198,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
         </div>
 
         {hasTradesColumn && (
-          <aside className="glass sticky top-16 flex h-[calc(100dvh-4.5rem)] flex-col rounded-[22px] p-2" aria-label="Recent trades">
+          <aside className="glass sticky top-14 flex h-[calc(100dvh-4rem)] flex-col rounded-[22px] p-2" aria-label="Recent trades">
             <h2 className="px-2 pb-1 pt-0.5 text-sm font-semibold">Trades</h2>
             <div className="thin-scroll min-h-0 flex-1 overflow-y-auto rounded-2xl bg-panel px-2">
               <RecentTradeList key={base.address} network={network} token={base} narrow />
@@ -206,7 +206,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
           </aside>
         )}
 
-        <div className="contents lg:block lg:space-y-2.5 lg:self-start lg:[@media(min-height:860px)]:sticky lg:[@media(min-height:860px)]:top-16">
+        <div className="contents lg:block lg:space-y-2.5 lg:self-start lg:[@media(min-height:860px)]:sticky lg:[@media(min-height:860px)]:top-14">
           <div className={clsx('order-1 min-w-0', only('order'))}>
             <TradePanel network={network} base={base} oracle={oracle.data} priceUsd={market.last} picker={<TokenSelector network={network} bases={bases} value={base} onChange={pickBase} feeds={feeds} variant="pill" />} />
           </div>

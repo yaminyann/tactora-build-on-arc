@@ -2,7 +2,7 @@
  * The Trade page's market column (wide screens): every listed token with its Arc price, 24h change, FDV and volume.
  * Tabs for all tokens, the ones in the wallet and the watchlist (the same favourites as the Markets page).
  */
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Search, Star } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useQueries } from '@tanstack/react-query'
@@ -10,7 +10,7 @@ import { useAccount } from 'wagmi'
 import { formatUnits } from 'viem'
 import { useBalances } from '@/trading/hooks'
 import { tokenViewQuery, type TokenView } from '@/trading/market'
-import { changeText, marketKey, priceText, rowsFromBoard, sortRows, useFavorites, useMainnetBoard, useSlashFocus, type MarketRow } from '@/trading/markets'
+import { changeText, marketKey, priceText, rowsFromBoard, sortRows, useFavorites, useMainnetBoard, type MarketRow } from '@/trading/markets'
 import { compactAmount, compactUsd } from '@/trading/format'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import { Panel, Skeleton } from './ui'
@@ -92,8 +92,6 @@ export function MarketList({ network, tokens, selected, onSelect }: { network: N
   const [tab, setTab] = useState<Tab>('all')
   const [sort, setSort] = useState<Sort>('top')
   const [query, setQuery] = useState('')
-  const search = useRef<HTMLInputElement>(null)
-  useSlashFocus(() => search.current?.focus())
 
   // The market board leaves stablecoins out, EURC among them: the few with a reference price are read one by one.
   const onBoard = new Set((board.data?.markets ?? []).map((m) => m.token.toLowerCase()))
@@ -154,14 +152,12 @@ export function MarketList({ network, tokens, selected, onSelect }: { network: N
       <label className="mt-2 flex items-center gap-2 rounded-full bg-panel px-3 shadow-card focus-within:outline focus-within:outline-2 focus-within:outline-[rgb(var(--ring))]">
         <Search className="h-3.5 w-3.5 shrink-0 text-mute" aria-hidden="true" />
         <input
-          ref={search}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search token or address"
           aria-label="Search tokens"
           className="min-h-[36px] w-full min-w-0 bg-transparent text-[13px] outline-none placeholder:text-mute/70"
         />
-        <kbd className="rounded-md bg-raised px-1.5 text-[10px] text-mute">/</kbd>
       </label>
 
       {tab === 'all' && (

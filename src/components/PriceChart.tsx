@@ -13,7 +13,7 @@ import {
   type ISeriesApi,
   type UTCTimestamp,
 } from 'lightweight-charts'
-import { Camera, ChartCandlestick, ChartLine, Maximize2, Minimize2 } from 'lucide-react'
+import { ChartCandlestick, ChartLine, Maximize2, Minimize2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { TIMEFRAMES, priceDecimals, sma, type Candle, type Timeframe } from '@/trading/market'
 import { useSettings } from '@/trading/settings'
@@ -37,7 +37,6 @@ type Scale = 'linear' | 'log' | 'percent'
 
 /** What the toolbar asks of the drawn chart. */
 interface ChartApi {
-  shot: () => HTMLCanvasElement | null
   fit: () => void
 }
 
@@ -61,8 +60,6 @@ interface Props {
   info: ReactNode
   /** The trader's open orders on this token. */
   lines?: OrderLine[]
-  /** For the screenshot's file name. */
-  name: string
   /** The token's name, price and figures, above the chart. */
   header?: ReactNode
 }
@@ -80,16 +77,6 @@ function Tool({ label, active, onClick, children }: { label: string; active?: bo
       {children}
     </button>
   )
-}
-
-/** The time in UTC, as the chart's axis reads it. Its own component, so the second tick re-renders only this. */
-function UtcClock() {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000)
-    return () => clearInterval(id)
-  }, [])
-  return <span className="num hidden sm:inline">{now.toISOString().slice(11, 19)} (UTC)</span>
 }
 
 /** Open, high, low, close and volume of the candle under the pointer, or of the newest one. */
@@ -171,7 +158,6 @@ function Canvas({ api, candles, timeframe, lastPrice, scale, lines, onHover }: C
     smaRef.current = chart.addSeries(LineSeries, { color: cssRgb('fg', 0.55), lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
     chart.subscribeCrosshairMove((param) => onHover(typeof param.time === 'number' ? param.time : null))
     api.current = {
-      shot: () => chart.takeScreenshot(),
       fit: () => {
         chart.priceScale('right').applyOptions({ autoScale: true })
         chart.timeScale().fitContent()
@@ -258,7 +244,7 @@ function Canvas({ api, candles, timeframe, lastPrice, scale, lines, onHover }: C
  * The chart card: Chart and Info tabs, timeframes and chart tools, the chart with its OHLC legend, and a footer with the
  * data source and the price scale.
  */
-export function ChartCard({ candles, loading, error, timeframe, onTimeframe, sourceLabel, live, liveLabel = 'Live', lastPrice = null, volumeInUsd = false, noChart, info, lines = [], name, header }: Props) {
+export function ChartCard({ candles, loading, error, timeframe, onTimeframe, sourceLabel, live, liveLabel = 'Live', lastPrice = null, volumeInUsd = false, noChart, info, lines = [], header }: Props) {
   const { chartVolume: showVol, chartMa: showSma, chartType, set } = useSettings()
   const [tab, setTab] = useState<'chart' | 'info'>('chart')
   const [scale, setScale] = useState<Scale>('linear')
@@ -276,27 +262,8 @@ export function ChartCard({ candles, loading, error, timeframe, onTimeframe, sou
   }, [])
   const toggleFull = () => void (document.fullscreenElement ? document.exitFullscreen() : card.current?.requestFullscreen?.())
 
-  const screenshot = () => {
-    const chart = api.current?.shot()
-    if (!chart) return
-    // The chart is transparent: paint the card colour behind it first.
-    const out = document.createElement('canvas')
-    out.width = chart.width
-    out.height = chart.height
-    const g = out.getContext('2d')
-    if (!g) return
-    g.fillStyle = cssRgb('panel')
-    g.fillRect(0, 0, out.width, out.height)
-    g.drawImage(chart, 0, 0)
-    const a = document.createElement('a')
-    a.href = out.toDataURL('image/png')
-    a.download = `tactora-${name}-${timeframe}.png`
-    a.click()
-  }
-
   // Sized so the tabs under the card, and their first rows, stay on screen.
-  // (Below 2xl the figures above have a row of their own, so the chart gives that much back.)
-  const height = full ? 'min-h-0 flex-1' : 'h-[300px] sm:h-[360px] lg:h-[clamp(240px,calc(100dvh-480px),600px)] 2xl:h-[clamp(240px,calc(100dvh-440px),600px)]'
+  const height = full ? 'min-h-0 flex-1' : 'h-[300px] sm:h-[360px] lg:h-[clamp(260px,calc(100dvh-405px),640px)]'
   const drawing = tab === 'chart' && !noChart
 
   return (
@@ -343,9 +310,6 @@ export function ChartCard({ candles, loading, error, timeframe, onTimeframe, sou
                   Orders
                 </Tool>
               )}
-              <Tool label="Save the chart as an image" onClick={screenshot}>
-                <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-              </Tool>
               {typeof document !== 'undefined' && document.fullscreenEnabled && (
                 <Tool label={full ? 'Leave full screen' : 'Full screen'} onClick={toggleFull}>
                   {full ? <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -385,7 +349,6 @@ export function ChartCard({ candles, loading, error, timeframe, onTimeframe, sou
           <span className="min-w-0 flex-1 truncate" title={sourceLabel ?? undefined}>
             {sourceLabel ?? 'No market data for this asset.'}
           </span>
-          <UtcClock />
           <div className="flex gap-0.5">
             <Tool label="Percent scale" active={scale === 'percent'} onClick={() => setScale((v) => (v === 'percent' ? 'linear' : 'percent'))}>
               %

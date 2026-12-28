@@ -135,9 +135,9 @@ export function TokenSelector({ network, bases, value, onChange, feeds, variant 
 
 function Stat({ label, children, title }: { label: string; children: ReactNode; title?: string }) {
   return (
-    <div className="min-w-0" title={title}>
-      <dt className="whitespace-nowrap text-[11px] leading-4 text-mute">{label}</dt>
-      <dd className="num truncate text-[13px] font-semibold leading-5">{children}</dd>
+    <div className="flex items-baseline gap-1 whitespace-nowrap" title={title}>
+      <dt className="text-[11px] text-mute">{label}</dt>
+      <dd className="num text-xs font-semibold">{children}</dd>
     </div>
   )
 }
@@ -182,8 +182,8 @@ function TokenActions({ network, token, poolUrl, poolDex }: { network: NetworkCo
 }
 
 /**
- * The top of the chart card: the token picker and the token's links, then the price, its 24h move and the numbers that
- * matter. Every number is read from a real source; one that cannot be read shows a dash.
+ * The top of the chart card: the token picker, the price with its 24h move and the token's links on one line, then a single
+ * thin line of figures. Every number is read from a real source; one that cannot be read shows a dash.
  */
 export function MarketHeader({
   network,
@@ -213,54 +213,46 @@ export function MarketHeader({
   const hasMarket = market.kind !== null && !market.noPool && !market.error
   // Without a market of its own the figure shown is the aggregator's quote, and says so.
   const priceLabel = hasMarket && market.kind === 'dex' ? 'Pool price' : hasMarket && market.kind === 'cex' ? 'Coinbase reference' : 'Swap price (10 USDC)'
+  const last = hasMarket ? market.last : null
+  const priceLoading = last === null && (market.loading || Boolean(indicative?.loading))
+  const price = last !== null ? `$${priceFmt(last)}` : indicative?.price18 ? `$${formatPrice18(indicative.price18, 6)}` : '-'
   const showOracle = oracle?.status === 'ok' || oracleLoading
   const arcMarket = market.kind === 'dex' ? market.pool : view?.market
   const arc = view?.stats
   const trades = arc?.trades != null ? compactAmount(arc.trades) : '-'
   const buySell = arc?.buys != null && arc.sells != null ? `${fmtNum(arc.buys, 0)} buys, ${fmtNum(arc.sells, 0)} sells` : undefined
 
-  const range = s && s.low !== null && s.high !== null ? `$${priceFmt(s.low)} - $${priceFmt(s.high)}` : '-'
-
   return (
     <div>
-      <div className="flex items-center gap-2">
-        {selector}
-        <div className="ml-auto">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="order-1 min-w-0">{selector}</div>
+
+        {/* On a phone the price has a line of its own, under the token and its buttons. */}
+        <div className="order-3 w-full min-w-0 sm:order-2 sm:w-auto sm:border-l sm:border-line/70 sm:pl-4">
+          <div className="flex items-baseline gap-2">
+            {priceLoading ? <Skeleton className="h-6 w-28" /> : <span className="num text-[22px] font-semibold leading-7 tracking-tight">{price}</span>}
+            {hasMarket && s && (
+              <span className={clsx('num whitespace-nowrap text-xs font-semibold', up ? 'text-up' : 'text-down')} title={`${moved >= 0 ? '+' : '-'}$${priceFmt(Math.abs(moved))} in 24 hours`}>
+                {fmtPct(s.changePct)} <span className="font-medium text-mute">24h</span>
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] leading-4 text-mute">{priceLabel}</div>
+        </div>
+
+        <div className="order-2 ml-auto sm:order-3">
           <TokenActions network={network} token={token} poolUrl={arcMarket?.url} poolDex={arcMarket?.dex} />
         </div>
-      </div>
 
-      <div className="mt-1 flex flex-wrap items-end gap-x-5 gap-y-2">
-        <div className="min-w-0">
-          <div className="text-[11px] leading-4 text-mute">{priceLabel}</div>
-          {hasMarket && market.last !== null ? (
-            <div className="num text-[26px] font-semibold leading-8 tracking-tight">${priceFmt(market.last)}</div>
-          ) : market.loading || indicative?.loading ? (
-            <Skeleton className="mt-0.5 h-7 w-28" />
-          ) : (
-            <div className="num text-[26px] font-semibold leading-8 tracking-tight">{indicative?.price18 ? `$${formatPrice18(indicative.price18, 6)}` : '-'}</div>
-          )}
-        </div>
         {hasMarket && s && (
-          <div>
-            <div className="text-[11px] leading-4 text-mute">24h change</div>
-            <div className={clsx('num text-[13px] font-semibold leading-8', up ? 'text-up' : 'text-down')}>
-              {fmtPct(s.changePct)} <span className="font-medium">({moved >= 0 ? '+' : '-'}${priceFmt(Math.abs(moved))})</span>
-            </div>
-          </div>
-        )}
-        {hasMarket && s && (
-          <dl className="flex w-full flex-wrap gap-x-5 gap-y-1.5 2xl:w-auto 2xl:min-w-0 2xl:flex-1 2xl:justify-end">
+          <dl className="order-4 flex w-full flex-wrap gap-x-4 gap-y-0.5">
             {market.kind === 'dex' ? (
               <Stat label="24h volume">{compactUsd(s.volume)}</Stat>
             ) : (
-              // The price on the left is the Coinbase reference; these two are the token's own pool on Arc.
-              <>
-                <Stat label="Arc price">{view?.market ? `$${priceFmt(view.market.priceUsd)}` : '-'}</Stat>
-                <Stat label="Arc volume" title="24h volume of the token's pool on Arc">
-                  {compactUsd(view?.market?.volume24hUsd)}
-                </Stat>
-              </>
+              // The price is the Coinbase reference; the volume is that of the token's own pool on Arc.
+              <Stat label="Arc volume" title="24h volume of the token's pool on Arc">
+                {compactUsd(view?.market?.volume24hUsd)}
+              </Stat>
             )}
             <Stat label="Liquidity">{compactUsd(arcMarket?.liquidityUsd)}</Stat>
             <Stat label="FDV" title="Fully diluted value: price times total supply">
@@ -269,11 +261,8 @@ export function MarketHeader({
             <Stat label="24h trades" title={buySell}>
               {trades}
             </Stat>
-            <Stat label="24h range" title="Lowest and highest price of the last 24 hours">
-              {range}
-            </Stat>
             {showOracle && (
-              <Stat label="Oracle (orders use)" title={age !== null ? `Updated ${fmtAgo(age)} ago` : undefined}>
+              <Stat label="Oracle" title={age !== null ? `The price orders use. Updated ${fmtAgo(age)} ago` : 'The price orders use'}>
                 {oracle?.status === 'ok' ? `$${formatPrice18(oracle.price18)}` : '...'}
               </Stat>
             )}
@@ -282,7 +271,7 @@ export function MarketHeader({
       </div>
 
       {!(hasMarket && s) && (
-        <p className="mt-1.5 text-xs text-mute">
+        <p className="mt-1 text-xs text-mute">
           {market.error
             ? 'Market data is unavailable right now. The swap form still shows a live aggregator quote for your exact size.'
             : market.noPool

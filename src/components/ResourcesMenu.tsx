@@ -42,7 +42,7 @@ export function ResourcesMenu() {
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={clsx('inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-sm font-semibold lg:px-4', active ? 'bg-panel text-ink shadow-card' : 'text-mute hover:bg-white/50 hover:text-ink dark:hover:bg-white/10')}
+        className={clsx('inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[13px] font-semibold xl:px-3', active ? 'bg-panel text-ink shadow-card' : 'text-mute hover:bg-panel/60 hover:text-ink')}
       >
         Resources
         <ChevronDown className={clsx('h-3.5 w-3.5 transition-transform', open && 'rotate-180')} aria-hidden="true" />

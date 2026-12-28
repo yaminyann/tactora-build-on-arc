@@ -287,6 +287,7 @@ export function useFavorites(): { favorites: ReadonlySet<string>; toggle: (key: 
 // ---------------------------------------------------------------- handing a chosen market to the Trade page
 
 const PICK_KEY = 'tactora-market-pick-v1'
+const PICK_EVENT = 'tactora:pick-market'
 
 /** The Trade page opens on this token (an address on the network it is on). Used once. */
 export function pickMarketForTrade(address: string): void {
@@ -295,6 +296,20 @@ export function pickMarketForTrade(address: string): void {
   } catch {
     // Without storage the Trade page simply opens on its first token.
   }
+  // A Trade page that is already open hears it and switches at once.
+  globalThis.window?.dispatchEvent(new CustomEvent<string>(PICK_EVENT, { detail: address }))
+}
+
+/** Calls `pick` when a token is chosen for the Trade page while it is on screen. */
+export function useMarketPick(pick: (address: string) => void): void {
+  useEffect(() => {
+    const on = (e: Event) => {
+      clearPickedMarket()
+      pick((e as CustomEvent<string>).detail)
+    }
+    window.addEventListener(PICK_EVENT, on)
+    return () => window.removeEventListener(PICK_EVENT, on)
+  }, [pick])
 }
 
 /** Reads the pick without removing it (a dev double render must see it twice); the Trade page calls `clearPickedMarket` once it has used it. */
