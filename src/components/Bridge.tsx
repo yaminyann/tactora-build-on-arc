@@ -5,7 +5,7 @@ import { CIRCLE_CONNECTOR_ID } from '@/wallet/circleConnector'
 import { AlertTriangle, ArrowDownUp, ArrowRight, BadgeCheck, Check, ChevronDown, Circle, ExternalLink, Flame, ListChecks, Loader2, Sparkles, Trash2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { buildTxExplorerUrl } from '@/onchain-facts'
-import { ARC_CCTP, endsOf, isMine, quoteFor, routeById, routesFor, type CctpRoute, type Direction, type SavedTransfer, type Speed } from '@/trading/cctp'
+import { ARC_CCTP, DIRECTION_KEY, endsOf, isMine, quoteFor, routeById, routesFor, type CctpRoute, type Direction, type SavedTransfer, type Speed } from '@/trading/cctp'
 import { removeTransfer, useBridgeReceiver, useBridgeRunner, useFastFee, useRelayMint, useSelfMint, useSourceWallet, useTransferWatcher, useTransfers } from '@/trading/bridge'
 import { shortAddr } from '@/trading/format'
 import { useNowSeconds } from '@/trading/hooks'
@@ -18,7 +18,6 @@ import { TokenBase } from './TokenIcon'
 import { Button, Modal, Segmented, Skeleton } from './ui'
 
 const SOURCE_KEY = 'tactora-bridge-source'
-const DIRECTION_KEY = 'tactora-bridge-direction'
 
 const explorerTx = (route: CctpRoute, hash: string) => `${route.chain.blockExplorers?.default.url ?? ''}/tx/${hash}`
 const shortName = (r: CctpRoute) => r.label.replace(/ Mainnet$/, '')

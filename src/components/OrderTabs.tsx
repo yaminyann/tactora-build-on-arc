@@ -346,7 +346,7 @@ function PositionsTable({ network, orders, dcas, fees }: { network: NetworkConfi
         </table>
       </div>
       <div className="px-3 pb-3">
-        <Notice>Positions include only fills made through the order contract. Wallet swaps made elsewhere are not counted.</Notice>
+        <Notice>Only order and DCA fills are in this table. Your account&apos;s PnL also counts market swaps made here; swaps made elsewhere are not counted.</Notice>
       </div>
     </>
   )

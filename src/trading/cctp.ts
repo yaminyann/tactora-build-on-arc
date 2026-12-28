@@ -66,6 +66,18 @@ export const CCTP_ROUTES: readonly CctpRoute[] = [
 /** The two ways across: `in` brings USDC to Arc from another chain, `out` sends it from Arc to another chain. */
 export type Direction = 'in' | 'out'
 
+/** Where the Bridge page remembers which way it was last pointed. */
+export const DIRECTION_KEY = 'tactora-bridge-direction'
+
+/** Points the Bridge page before it opens (the Dashboard's Withdraw goes out of Arc). */
+export function preferDirection(dir: Direction): void {
+  try {
+    localStorage.setItem(DIRECTION_KEY, dir)
+  } catch {
+    // Without storage the Bridge page opens as a deposit, and the button between the chains turns it round.
+  }
+}
+
 /**
  * Arc as a route, for the side of a transfer that is Arc. It is not in CCTP_ROUTES on purpose: that list is "the other chains", used
  * for pickers and for what the server will talk to. A burn on Arc names the other chain as its destination.

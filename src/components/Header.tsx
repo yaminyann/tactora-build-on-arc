@@ -111,10 +111,13 @@ export function Header({ network }: { network: NetworkConfig }) {
                 <span className="sr-only xl:not-sr-only">Ask AI</span>
               </button>
             )}
-            <button type="button" onClick={deposit} className="press hidden h-8 items-center gap-1.5 rounded-full bg-panel px-3 text-xs font-semibold text-ink shadow-card hover:bg-raised lg:inline-flex">
-              <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden="true" />
-              Deposit
-            </button>
+            {/* The connected Dashboard has its own Deposit among its actions, so it is not offered twice there. */}
+            {!(s.page === 'dashboard' && isConnected) && (
+              <button type="button" onClick={deposit} className="press hidden h-8 items-center gap-1.5 rounded-full bg-panel px-3 text-xs font-semibold text-ink shadow-card hover:bg-raised lg:inline-flex">
+                <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden="true" />
+                Deposit
+              </button>
+            )}
 
             {isConnected && (
               <div className="num sensitive hidden h-8 items-center rounded-full bg-panel px-3 text-xs font-semibold shadow-card xl:flex" title="USDC balance (also your gas balance on Arc)">

@@ -1,121 +1,188 @@
+import { useEffect, useRef, useState } from 'react'
+import { useAccount } from 'wagmi'
+import { clsx } from 'clsx'
+import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, BarChart3, Check, Coins, Copy, ExternalLink, Eye, EyeOff, LayoutDashboard, ListChecks } from 'lucide-react'
+import type { Address } from 'viem'
 import { ConnectWalletButton } from '@/wallet/ConnectDialog'
+import { buildAddressExplorerUrl } from '@/onchain-facts'
+import { pagePath, parsePath, usePath } from '@/lib/route'
 import type { NetworkConfig } from '@/trading/networks'
-import { useAccountSummary } from '@/trading/account'
-import { averagePrice18, formatPrice18, formatToken, pctDiff } from '@/trading/math'
-import { DcaStatus } from '@/trading/types'
-import { fmtPct } from '@/trading/format'
-import { Empty, Panel, Skeleton } from './ui'
+import { useHoldings } from '@/trading/holdings'
+import { useSettings } from '@/trading/settings'
+import { usePnlStats, type Range } from '@/trading/stats'
+import { useTokenList } from '@/trading/tokens'
+import { preferDirection } from '@/trading/cctp'
 import { NetworkBanner } from './NetworkBanner'
-import { TokenBase } from './TokenIcon'
-import { lookupToken, Table } from './OrderTables'
-import { OrderTabs } from './OrderTabs'
+import { useBridgeDrawer } from './BridgeDrawer'
+import { Button, Panel } from './ui'
+import { shortAddress } from './dashboard/bits'
+import { Overview } from './dashboard/Overview'
+import { Analytics } from './dashboard/Analytics'
+import { Assets } from './dashboard/Assets'
+import { Activity } from './dashboard/Activity'
 
-/** Account overview: value, PnL, balances, escrow, plans and every order and fill. */
+/** The sections of the Dashboard; the first is `/dashboard`, the rest `/dashboard/<id>`. */
+const SECTIONS = [
+  { id: '', label: 'Overview', icon: LayoutDashboard },
+  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+  { id: 'assets', label: 'Assets', icon: Coins },
+  { id: 'activity', label: 'Activity', icon: ListChecks },
+] as const
+
+type SectionId = (typeof SECTIONS)[number]['id']
+
+/** The account's own page: value, holdings, trading statistics and every order and fill, in four sections. */
 export function Dashboard({ network }: { network: NetworkConfig }) {
-  const a = useAccountSummary(network)
-  const q = network.quote
-  const usd = (v: bigint) => `${formatToken(v, q.decimals, 2)} USDC`
-  const tone = (v: bigint) => (v > 0n ? 'text-up' : v < 0n ? 'text-down' : '')
+  const { address, isConnected } = useAccount()
 
-  if (!a.connected) {
+  if (!isConnected || !address) {
     return (
       <div className="space-y-4">
         <NetworkBanner network={network} />
         <Panel glass className="mx-auto max-w-xl p-8 text-center sm:p-12">
           <h1 className="text-3xl font-semibold">Your dashboard</h1>
-          <p className="mx-auto mt-2 max-w-sm text-sm text-mute">Connect a wallet to see your balances, escrowed funds, orders, plans and PnL on {network.label}.</p>
+          <p className="mx-auto mt-2 max-w-sm text-sm text-mute">Connect a wallet to see your balances, trading statistics, orders and history on {network.label}.</p>
           <ConnectWalletButton className="mt-5 min-h-[48px] px-6 text-sm" />
         </Panel>
       </div>
     )
   }
+  return <Account network={network} address={address} />
+}
+
+function Account({ network, address }: { network: NetworkConfig; address: Address }) {
+  const sub = parsePath(usePath()).sub[0] ?? ''
+  const section: SectionId = SECTIONS.find((s) => s.id === sub)?.id ?? ''
+  const holdings = useHoldings(network)
+  const tokens = useTokenList(network).tokens
+  const [range, setRange] = useState<Range>(30)
+  const title = SECTIONS.find((s) => s.id === section)!.label
+
+  // A section opened from the side starts at its top.
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) {
+      first.current = false
+      return
+    }
+    window.scrollTo({ top: 0 })
+  }, [section])
 
   return (
-    <div className="space-y-4">
-      <NetworkBanner network={network} />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Stat label="Account value" value={a.loading ? null : usd(a.total)} sub={a.unpriced ? `${a.unpriced} token(s) without a price are left out` : 'Balances plus escrow'} big />
-        <Stat label="Available" value={a.loading ? null : usd(a.available)} sub="Free USDC (also your gas)" />
-        <Stat label="In orders" value={a.loading ? null : usd(a.locked)} sub="Escrowed in buy orders and DCA" />
-        <Stat label="Realized PnL" value={usd(a.realized)} tone={tone(a.realized)} sub="Filled orders and plans" />
-        <Stat label="Unrealized PnL" value={usd(a.unrealized)} tone={tone(a.unrealized)} sub="Open positions at oracle price" />
-      </div>
+    <div className="mx-auto w-full max-w-[1400px] space-y-3">
+      <NetworkBanner network={network} compact />
+      <div className="lg:flex lg:items-start lg:gap-5">
+        <nav aria-label="Dashboard sections" className="mb-3 lg:sticky lg:top-[calc(var(--header-h)+env(safe-area-inset-top)+0.5rem)] lg:mb-0 lg:w-44 lg:shrink-0">
+          <ul className="flex gap-1 overflow-x-auto rounded-full bg-panel/60 p-1 lg:flex-col lg:rounded-[22px] lg:p-2">
+            {SECTIONS.map(({ id, label, icon: Icon }) => (
+              <li key={id} className="flex-1 lg:flex-none">
+                <a
+                  href={pagePath('dashboard', id)}
+                  aria-current={section === id ? 'page' : undefined}
+                  className={clsx(
+                    'flex min-h-[38px] items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 text-[13px] font-semibold lg:justify-start lg:rounded-2xl',
+                    section === id ? 'bg-accent text-accent-ink lg:bg-panel lg:text-ink lg:shadow-card dark:lg:bg-raised' : 'text-mute hover:text-ink lg:hover:bg-panel/60',
+                  )}
+                >
+                  <Icon className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
 
-      <Panel glass className="p-3 sm:p-5">
-        <div className="px-2 pb-3 text-lg font-semibold">Balances</div>
-        <div className="overflow-hidden rounded-[18px] bg-panel">
-        {a.loading ? (
-          <div className="space-y-2 p-4">
-            <Skeleton className="h-8" />
-            <Skeleton className="h-8" />
-          </div>
-        ) : (
-          <Table
-            head={['Token', 'Available', 'In orders', 'Total', 'Value']}
-            empty={{ title: 'No tokens', body: '' }}
-            rows={a.rows.map((r) => [
-              <span key="t" className="flex items-center gap-2">
-                <TokenBase token={r.token} size={18} />
-                {r.token.symbol}
-              </span>,
-              formatToken(r.available, r.token.decimals, 6),
-              formatToken(r.locked, r.token.decimals, 6),
-              formatToken(r.available + r.locked, r.token.decimals, 6),
-              r.value !== null ? usd(r.value) : <span key="v" className="text-mute">No oracle price</span>,
-            ])}
-          />
-        )}
+        <div className="min-w-0 flex-1 space-y-4">
+          <Head title={title} />
+          {section === '' && <Profile network={network} address={address} />}
+          {section === '' && <Overview network={network} holdings={holdings} account={holdings.account} owner={address} tokens={tokens} range={range} onRange={setRange} />}
+          {section === 'analytics' && <Analytics network={network} owner={address} tokens={tokens} range={range} onRange={setRange} />}
+          {section === 'assets' && <Assets network={network} holdings={holdings} owner={address} />}
+          {section === 'activity' && <Activity network={network} holdings={holdings} />}
         </div>
-      </Panel>
-
-      {network.ordersAddress ? (
-        <OrderTabs network={network} />
-      ) : (
-        <Panel glass>
-          <Empty title="No order contract on this network">Orders and DCA appear here once an order contract is configured. Market swaps do not need one.</Empty>
-        </Panel>
-      )}
-
-      {a.dcas.length > 0 && (
-        <Panel glass className="p-3 sm:p-5">
-          <div className="px-2 pb-3 text-lg font-semibold">DCA performance</div>
-          <div className="overflow-hidden rounded-[18px] bg-panel">
-          <Table
-            head={['Token', 'Status', 'Buys', 'Spent', 'Bought', 'Avg. entry', 'Oracle price', 'Vs entry']}
-            empty={{ title: 'No DCA plans', body: 'Create a recurring buy from the Trade page or the Agent Station.' }}
-            rows={a.dcas.map((d) => {
-              const t = lookupToken(network, d.base)
-              const avg = t ? averagePrice18(d.totalSpent, d.totalBought, t.decimals, q.decimals) : 0n
-              const o = a.prices[d.base.toLowerCase()]
-              const now = o?.status === 'ok' ? o.price18 : null
-              const diff = now !== null && avg > 0n ? pctDiff(now, avg) : null
-              return [
-                t?.symbol ?? '-',
-                d.status === DcaStatus.ACTIVE ? 'Active' : d.status === DcaStatus.PAUSED ? 'Paused' : d.status === DcaStatus.COMPLETED ? 'Completed' : 'Cancelled',
-                d.executions,
-                usd(d.totalSpent),
-                t ? `${formatToken(d.totalBought, t.decimals, 6)} ${t.symbol}` : '-',
-                avg > 0n ? formatPrice18(avg) : '-',
-                now !== null ? formatPrice18(now) : '-',
-                diff !== null ? <span key="d" className={diff >= 0 ? 'text-up' : 'text-down'}>{fmtPct(diff)}</span> : '-',
-              ]
-            })}
-          />
-          </div>
-        </Panel>
-      )}
-
-      <p className="text-[11px] text-mute">PnL covers fills made through the order contract. Market swaps and tokens you received elsewhere have no tracked cost basis.</p>
+      </div>
     </div>
   )
 }
 
-function Stat({ label, value, sub, tone, big }: { label: string; value: string | null; sub: string; tone?: string; big?: boolean }) {
+/** The section's name, the switch that blurs balances, and the three things people come here to do. */
+function Head({ title }: { title: string }) {
+  const s = useSettings()
+  const bridge = useBridgeDrawer()
+  const withdraw = () => {
+    preferDirection('out')
+    s.setPage('bridge')
+  }
   return (
-    <Panel glass className={`p-4 sm:p-5 ${big ? 'col-span-2 lg:col-span-1' : ''}`}>
-      <div className="text-xs font-medium text-mute">{label}</div>
-      {value === null ? <Skeleton className="mt-2 h-7 w-28" /> : <div className={`num sensitive mt-1 text-xl font-medium tracking-tight sm:text-[26px] ${tone ?? ''}`}>{value}</div>}
-      <div className="mt-1 text-[11px] text-mute">{sub}</div>
-    </Panel>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-2">
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        <button type="button" onClick={() => s.set('privacy', !s.privacy)} aria-pressed={s.privacy} aria-label={s.privacy ? 'Show balances' : 'Hide balances'} title={s.privacy ? 'Show balances' : 'Hide balances'} className="press grid h-8 w-8 place-items-center rounded-full text-mute hover:bg-panel hover:text-ink">
+          {s.privacy ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+        </button>
+      </div>
+      <div className="flex gap-2">
+        <Button variant="primary" className="min-h-[38px] px-4 text-[13px]" onClick={() => bridge.open()}>
+          <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
+          Deposit
+        </Button>
+        <Button className="min-h-[38px] px-4 text-[13px]" onClick={withdraw}>
+          <ArrowUpFromLine className="h-4 w-4" aria-hidden="true" />
+          Withdraw
+        </Button>
+        <Button className="min-h-[38px] px-4 text-[13px]" onClick={() => s.setPage('trade')}>
+          <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+          Swap
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** Who the page is about: the address, the wallet it is, and how long it has traded here. */
+function Profile({ network, address }: { network: NetworkConfig; address: Address }) {
+  const { connector } = useAccount()
+  const all = usePnlStats(network.chainId, address, 0)
+  const [copied, setCopied] = useState(false)
+  const since = all.data?.firstTradeAt
+  const copy = () => {
+    void navigator.clipboard?.writeText(address).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    })
+  }
+  const icon = 'grid h-7 w-7 place-items-center rounded-full text-mute hover:bg-raised hover:text-ink'
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[22px] bg-panel px-4 py-3 shadow-card">
+      <span className="num grid h-10 w-10 shrink-0 place-items-center rounded-full bg-raised text-xs font-semibold uppercase" aria-hidden="true">
+        {address.slice(2, 4)}
+      </span>
+      <div className="min-w-0">
+        <div className="flex items-center gap-1">
+          <span className="num text-sm font-semibold" title={address}>
+            {shortAddress(address)}
+          </span>
+          <button type="button" onClick={copy} aria-label="Copy the address" title="Copy the address" className={icon}>
+            {copied ? <Check className="h-3.5 w-3.5 text-up" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+          </button>
+          <a href={buildAddressExplorerUrl(network.chainId, address)} target="_blank" rel="noopener noreferrer" aria-label="Open on the explorer" title="Open on the explorer" className={icon}>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+        <div className="text-[11px] text-mute">
+          {connector?.name ?? 'Wallet'} on {network.label}
+        </div>
+      </div>
+      <dl className="flex w-full gap-6 border-t border-line pt-2 sm:ml-auto sm:w-auto sm:border-0 sm:pt-0 sm:text-right">
+        <div>
+          <dt className="text-[11px] text-mute">Trading since</dt>
+          <dd className="num text-sm font-semibold">{all.isLoading ? '-' : since ? new Date(since * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'No trades yet'}</dd>
+        </div>
+        <div>
+          <dt className="text-[11px] text-mute">All-time trades</dt>
+          <dd className="num text-sm font-semibold">{all.data ? all.data.tradeCount : '-'}</dd>
+        </div>
+      </dl>
+    </div>
   )
 }

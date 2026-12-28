@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { clsx } from 'clsx'
 import { money, type BarList, type Chart, type Kpi, type ReportData, type Stack } from '@/trading/report'
+import { useWidth } from '@/lib/useWidth'
 
 /**
  * Charts for the Agent's reports, drawn as live SVG from numbers, never as pictures. Each has a hover (and keyboard) readout with
@@ -8,22 +9,61 @@ import { money, type BarList, type Chart, type Kpi, type ReportData, type Stack 
  * small, take their width from the card they sit in, and use the app's colour tokens so light and dark both work.
  */
 
-function useWidth<T extends HTMLElement>(): [React.RefObject<T>, number] {
-  const ref = useRef<T>(null)
-  const [w, setW] = useState(0)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    setW(el.clientWidth)
-    const ro = new ResizeObserver(() => setW(el.clientWidth))
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-  return [ref, w]
-}
-
 const H = 150
 const PAD = { l: 8, r: 8, t: 12, b: 20 }
+
+/** Options of the larger charts on the Dashboard: taller, with hairline grid values on the left and the title given by the card. */
+export interface ChartOptions {
+  height?: number
+  grid?: boolean
+  header?: boolean
+}
+
+/** A round step (1, 2 or 5 times a power of ten) that cuts `span` into about `parts`. */
+function niceStep(span: number, parts = 3): number {
+  const raw = span / parts
+  if (!(raw > 0)) return 1
+  const unit = 10 ** Math.floor(Math.log10(raw))
+  const f = raw / unit
+  return (f > 5 ? 10 : f > 2 ? 5 : f > 1 ? 2 : 1) * unit
+}
+
+/** "1.2k", "3.4M": axis values only, the readout always gives the exact figure. */
+function compactNumber(n: number): string {
+  const abs = Math.abs(n)
+  const sign = n < 0 ? '-' : ''
+  if (abs >= 1e6) return `${sign}${+(abs / 1e6).toFixed(1)}M`
+  if (abs >= 1e3) return `${sign}${+(abs / 1e3).toFixed(1)}k`
+  return `${sign}${+abs.toFixed(abs < 1 ? 2 : abs < 10 ? 1 : 0)}`
+}
+
+function ticks(lo: number, hi: number): number[] {
+  const step = niceStep(hi - lo || Math.abs(hi) || 1)
+  const out: number[] = []
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-6; v += step) out.push(Math.abs(v) < step * 1e-6 ? 0 : v)
+  return out
+}
+
+function XLabels({ pts, height, left, width, grid }: { pts: { x: string }[]; height: number; left: number; width: number; grid: boolean }) {
+  const mid = grid && pts.length > 4 ? Math.floor((pts.length - 1) / 2) : -1
+  return (
+    <>
+      <text x={left} y={height - 5} className="fill-mute text-[10px]">
+        {pts[0].x}
+      </text>
+      {mid >= 0 && (
+        <text x={left + (width - left - PAD.r) / 2} y={height - 5} textAnchor="middle" className="fill-mute text-[10px]">
+          {pts[mid].x}
+        </text>
+      )}
+      {pts.length > 1 && (
+        <text x={width - PAD.r} y={height - 5} textAnchor="end" className="fill-mute text-[10px]">
+          {pts[pts.length - 1].x}
+        </text>
+      )}
+    </>
+  )
+}
 
 function Tip({ x, label, value, width }: { x: number; label: string; value: string; width: number }) {
   // The readout stays inside the card: it sits to the right of the pointer until the right edge, then flips to the left.
@@ -37,7 +77,7 @@ function Tip({ x, label, value, width }: { x: number; label: string; value: stri
 }
 
 /** A running total over time (the PnL curve). The zero line is always drawn so gains and losses read at a glance. */
-export function LineChart({ chart }: { chart: Chart }) {
+export function LineChart({ chart, height = H, grid = false, header = true }: { chart: Chart } & ChartOptions) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const [active, setActive] = useState<number | null>(null)
   const pts = chart.points
@@ -45,14 +85,16 @@ export function LineChart({ chart }: { chart: Chart }) {
   const lo = Math.min(0, ...ys)
   const hi = Math.max(0, ...ys)
   const span = hi - lo || 1
-  const x = (i: number) => PAD.l + (pts.length === 1 ? (width - PAD.l - PAD.r) / 2 : (i * (width - PAD.l - PAD.r)) / (pts.length - 1))
-  const y = (v: number) => PAD.t + ((hi - v) / span) * (H - PAD.t - PAD.b)
+  const left = grid ? 40 : PAD.l
+  const x = (i: number) => left + (pts.length === 1 ? (width - left - PAD.r) / 2 : (i * (width - left - PAD.r)) / (pts.length - 1))
+  const y = (v: number) => PAD.t + ((hi - v) / span) * (height - PAD.t - PAD.b)
+  const dots = !grid || pts.length <= 31
   const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.y).toFixed(1)}`).join(' ')
   const area = `${d} L${x(pts.length - 1).toFixed(1)},${y(0).toFixed(1)} L${x(0).toFixed(1)},${y(0).toFixed(1)} Z`
   const at = (e: PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
-    const rel = e.clientX - r.left - PAD.l
-    const i = pts.length === 1 ? 0 : Math.round((rel / (width - PAD.l - PAD.r)) * (pts.length - 1))
+    const rel = e.clientX - r.left - left
+    const i = pts.length === 1 ? 0 : Math.round((rel / (width - left - PAD.r)) * (pts.length - 1))
     setActive(Math.max(0, Math.min(pts.length - 1, i)))
   }
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -66,17 +108,19 @@ export function LineChart({ chart }: { chart: Chart }) {
   const last = pts[pts.length - 1]
   return (
     <figure className="m-0">
-      <figcaption className="mb-1 flex items-baseline justify-between gap-2 text-xs">
-        <span className="font-semibold">{chart.title}</span>
-        <span className="num text-mute">{money(lo, chart.unit)} to {money(hi, chart.unit)}</span>
-      </figcaption>
+      {header && (
+        <figcaption className="mb-1 flex items-baseline justify-between gap-2 text-xs">
+          <span className="font-semibold">{chart.title}</span>
+          <span className="num text-mute">{money(lo, chart.unit)} to {money(hi, chart.unit)}</span>
+        </figcaption>
+      )}
       <div
         ref={ref}
         tabIndex={0}
         role="group"
         aria-label={`${chart.title}. Latest ${money(last.y, chart.unit, true)}. Use the left and right arrow keys to read each day.`}
-        className="relative cursor-crosshair touch-none rounded-lg bg-raised/60 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--ring))]"
-        style={{ height: H }}
+        className={clsx('relative cursor-crosshair touch-none rounded-lg outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--ring))]', !grid && 'bg-raised/60')}
+        style={{ height }}
         onPointerMove={at}
         onPointerDown={at}
         onPointerLeave={() => setActive(null)}
@@ -84,16 +128,26 @@ export function LineChart({ chart }: { chart: Chart }) {
         onKeyDown={key}
       >
         {width > 0 && (
-          <svg width={width} height={H} aria-hidden="true">
-            <line x1={PAD.l} x2={width - PAD.r} y1={y(0)} y2={y(0)} className="stroke-mute/50" strokeDasharray="3 4" />
+          <svg width={width} height={height} aria-hidden="true">
+            {grid &&
+              ticks(lo, hi).map((v) => (
+                <g key={v}>
+                  <line x1={left} x2={width - PAD.r} y1={y(v)} y2={y(v)} className={v === 0 ? 'stroke-mute/50' : 'stroke-line'} />
+                  <text x={left - 6} y={y(v) + 3} textAnchor="end" className="fill-mute text-[10px]">
+                    {compactNumber(v)}
+                  </text>
+                </g>
+              ))}
+            {!grid && <line x1={left} x2={width - PAD.r} y1={y(0)} y2={y(0)} className="stroke-mute/50" strokeDasharray="3 4" />}
             {pts.length > 1 && <path d={area} className="fill-ink/10" />}
             <path d={d} fill="none" className="stroke-ink" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-            {pts.map((p, i) => (
-              <circle key={p.x} cx={x(i)} cy={y(p.y)} r={active === i ? 5 : 2.5} className={clsx(p.y >= 0 ? 'fill-up' : 'fill-down', 'stroke-panel')} strokeWidth={active === i ? 2 : 1} />
-            ))}
-            {active !== null && <line x1={x(active)} x2={x(active)} y1={PAD.t} y2={H - PAD.b} className="stroke-ink/30" />}
-            <text x={PAD.l} y={H - 5} className="fill-mute text-[10px]">{pts[0].x}</text>
-            <text x={width - PAD.r} y={H - 5} textAnchor="end" className="fill-mute text-[10px]">{last.x}</text>
+            {pts.map((p, i) =>
+              dots || active === i ? (
+                <circle key={p.x} cx={x(i)} cy={y(p.y)} r={active === i ? 5 : 2.5} className={clsx(p.y >= 0 ? 'fill-up' : 'fill-down', 'stroke-panel')} strokeWidth={active === i ? 2 : 1} />
+              ) : null,
+            )}
+            {active !== null && <line x1={x(active)} x2={x(active)} y1={PAD.t} y2={height - PAD.b} className="stroke-ink/30" />}
+            <XLabels pts={pts} height={height} left={left} width={width} grid={grid} />
           </svg>
         )}
         {a && active !== null && <Tip x={x(active)} width={width} label={a.x} value={money(a.y, chart.unit, true)} />}
@@ -102,20 +156,31 @@ export function LineChart({ chart }: { chart: Chart }) {
   )
 }
 
+/** A column with its top corners rounded and its base square on the baseline. */
+const column = (x: number, y: number, w: number, h: number, r: number) => {
+  const c = Math.min(r, w / 2, h)
+  return `M${x},${y + h} V${y + c} Q${x},${y} ${x + c},${y} H${x + w - c} Q${x + w},${y} ${x + w},${y + c} V${y + h} Z`
+}
+
 /** One bar per day. The bar under the pointer is highlighted and its figure is read out above. */
-export function BarChart({ chart }: { chart: Chart }) {
+export function BarChart({ chart, height = H, grid = false, header = true }: { chart: Chart } & ChartOptions) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const [active, setActive] = useState<number | null>(null)
   const pts = chart.points
-  const hi = Math.max(1e-9, ...pts.map((p) => p.y))
-  const inner = width - PAD.l - PAD.r
+  const max = Math.max(1e-9, ...pts.map((p) => p.y))
+  // With a grid the scale ends on a round value above the tallest bar.
+  const step = grid ? niceStep(max) : 0
+  const hi = grid ? Math.max(max, Math.ceil(max / step) * step) : max
+  const marks = grid ? ticks(0, hi) : []
+  const left = grid ? 40 : PAD.l
+  const inner = width - left - PAD.r
   const slot = inner / pts.length
-  const bw = Math.max(2, Math.min(28, slot * 0.7))
-  const bx = (i: number) => PAD.l + i * slot + (slot - bw) / 2
-  const h = (v: number) => Math.max(v > 0 ? 2 : 0, (v / hi) * (H - PAD.t - PAD.b))
+  const bw = Math.max(2, Math.min(grid ? 22 : 28, slot * 0.7))
+  const bx = (i: number) => left + i * slot + (slot - bw) / 2
+  const h = (v: number) => Math.max(v > 0 ? 2 : 0, (v / hi) * (height - PAD.t - PAD.b))
   const at = (e: PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
-    setActive(Math.max(0, Math.min(pts.length - 1, Math.floor((e.clientX - r.left - PAD.l) / slot))))
+    setActive(Math.max(0, Math.min(pts.length - 1, Math.floor((e.clientX - r.left - left) / slot))))
   }
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'ArrowLeft') setActive((a) => Math.max(0, (a ?? pts.length) - 1))
@@ -127,17 +192,19 @@ export function BarChart({ chart }: { chart: Chart }) {
   const a = active !== null ? pts[active] : null
   return (
     <figure className="m-0">
-      <figcaption className="mb-1 flex items-baseline justify-between gap-2 text-xs">
-        <span className="font-semibold">{chart.title}</span>
-        <span className="num text-mute">max {money(hi, chart.unit)}</span>
-      </figcaption>
+      {header && (
+        <figcaption className="mb-1 flex items-baseline justify-between gap-2 text-xs">
+          <span className="font-semibold">{chart.title}</span>
+          <span className="num text-mute">max {money(hi, chart.unit)}</span>
+        </figcaption>
+      )}
       <div
         ref={ref}
         tabIndex={0}
         role="group"
-        aria-label={`${chart.title}, ${pts.length} days. Use the left and right arrow keys to read each day.`}
-        className="relative cursor-crosshair touch-none rounded-lg bg-raised/60 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--ring))]"
-        style={{ height: H }}
+        aria-label={`${chart.title}, ${pts.length} bars. Use the left and right arrow keys to read each one.`}
+        className={clsx('relative cursor-crosshair touch-none rounded-lg outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--ring))]', !grid && 'bg-raised/60')}
+        style={{ height }}
         onPointerMove={at}
         onPointerDown={at}
         onPointerLeave={() => setActive(null)}
@@ -145,13 +212,18 @@ export function BarChart({ chart }: { chart: Chart }) {
         onKeyDown={key}
       >
         {width > 0 && (
-          <svg width={width} height={H} aria-hidden="true">
-            <line x1={PAD.l} x2={width - PAD.r} y1={H - PAD.b} y2={H - PAD.b} className="stroke-line" />
-            {pts.map((p, i) => (
-              <rect key={p.x} x={bx(i)} y={H - PAD.b - h(p.y)} width={bw} height={h(p.y)} rx={3} className={active === i ? 'fill-brand' : 'fill-ink/80'} />
+          <svg width={width} height={height} aria-hidden="true">
+            {marks.map((v) => (
+              <g key={v}>
+                <line x1={left} x2={width - PAD.r} y1={height - PAD.b - (v / hi) * (height - PAD.t - PAD.b)} y2={height - PAD.b - (v / hi) * (height - PAD.t - PAD.b)} className="stroke-line" />
+                <text x={left - 6} y={height - PAD.b - (v / hi) * (height - PAD.t - PAD.b) + 3} textAnchor="end" className="fill-mute text-[10px]">
+                  {compactNumber(v)}
+                </text>
+              </g>
             ))}
-            <text x={PAD.l} y={H - 5} className="fill-mute text-[10px]">{pts[0].x}</text>
-            <text x={width - PAD.r} y={H - 5} textAnchor="end" className="fill-mute text-[10px]">{pts[pts.length - 1].x}</text>
+            {!grid && <line x1={left} x2={width - PAD.r} y1={height - PAD.b} y2={height - PAD.b} className="stroke-line" />}
+            {pts.map((p, i) => (h(p.y) > 0 ? <path key={p.x} d={column(bx(i), height - PAD.b - h(p.y), bw, h(p.y), 4)} className={active === i ? 'fill-brand' : 'fill-ink/80'} /> : null))}
+            <XLabels pts={pts} height={height} left={left} width={width} grid={grid} />
           </svg>
         )}
         {a && active !== null && <Tip x={bx(active) + bw / 2} width={width} label={a.x} value={money(a.y, chart.unit)} />}

@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import type { Address } from 'viem'
 import { averagePrice18, formatPrice18, formatToken } from './math'
 import { fmtDateTime } from './format'
@@ -46,11 +46,12 @@ export async function fetchActivity(chainId: number, owner: string, page: number
 }
 
 export function useActivity(chainId: number, owner: Address | undefined, page: number) {
-  return useQuery({
+  return useQuery<ActivityPage>({
     queryKey: ['activity', chainId, owner, page],
     enabled: Boolean(owner),
     retry: false,
-    placeholderData: keepPreviousData,
+    // The last page stays on screen while another is read, but never another wallet's.
+    placeholderData: (previous, last) => (last?.queryKey[1] === chainId && last.queryKey[2] === owner ? previous : undefined),
     refetchInterval: 30_000,
     queryFn: () => fetchActivity(chainId, owner as Address, page),
   })

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { buildTxExplorerUrl } from '@/onchain-facts'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
+import { listedToken } from '@/trading/tokens'
 import { formatPrice18, formatToken, averagePrice18 } from '@/trading/math'
 import { fmtDateTime, fmtDuration } from '@/trading/format'
 import { DCA_REASON, DCA_STATUS_LABEL, DcaStatus, ORDER_REASON, ORDER_TYPE_LABEL, Side, STATUS_LABEL, Status, type DcaView, type OrderView } from '@/trading/types'
@@ -85,8 +86,9 @@ export function ServerTable({ head, rows, hashes, chainId, page, pages, total, b
   )
 }
 
+/** A token by address: USDC, one set up by hand, or any token of the aggregator's list (which the page loads). */
 export function lookupToken(network: NetworkConfig, addr: string): TokenInfo | undefined {
-  return [network.quote, ...network.bases].find((t) => t.address.toLowerCase() === addr.toLowerCase())
+  return [network.quote, ...network.bases].find((t) => t.address.toLowerCase() === addr.toLowerCase()) ?? listedToken(network.chainId, addr)
 }
 
 export function TxLink({ chainId, hash }: { chainId: number; hash?: string }) {
@@ -108,14 +110,14 @@ function pair(network: NetworkConfig, o: { base: string }) {
   return `${lookupToken(network, o.base)?.symbol ?? 'Token'}/${network.quote.symbol}`
 }
 
-function triggerText(o: OrderView): string {
+export function triggerText(o: OrderView): string {
   if (o.orderType === 4) return `Trail ${(o.trailBps / 100).toFixed(2)}% (peak ${formatPrice18(o.peakPrice)})`
   if (o.orderType === 5) return `Stop ${formatPrice18(o.triggerPrice)} / TP ${formatPrice18(o.limitPrice)}`
   if (o.orderType === 3) return `Stop ${formatPrice18(o.triggerPrice)} / Limit ${formatPrice18(o.limitPrice)}${o.stopActivated ? ' (active)' : ''}`
   return formatPrice18(o.triggerPrice)
 }
 
-function amountText(network: NetworkConfig, o: OrderView): string {
+export function amountText(network: NetworkConfig, o: OrderView): string {
   const t = o.side === Side.BUY ? network.quote : lookupToken(network, o.base)
   return t ? `${formatToken(o.amountIn, t.decimals, 6)} ${t.symbol}` : o.amountIn.toString()
 }

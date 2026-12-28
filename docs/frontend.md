@@ -7,7 +7,7 @@ React 18, Vite, TypeScript, Tailwind, wagmi v2 (injected and WalletConnect conne
 | Page | Component | Contents |
 | --- | --- | --- |
 | Trade | `Terminal` | A slim mainnet warning below xl (from xl the header's Mainnet tag carries it), then three columns: the market list (from xl), the chart card (token figures over the Chart and Info tabs) with the order and history tabs under it, and the order panel (Market, Limit, Stops, DCA) with the account box. From 1800px the pool's trades have their own column. |
-| Dashboard | `Dashboard` | Account value, available and escrowed USDC, realized and unrealized PnL, balances (zero balances of untradable tokens hidden), every order, plan, fill and position, DCA performance |
+| Dashboard | `Dashboard`, `components/dashboard/` | Four views, each with its own address, beside a side menu (pills below lg). **Overview**: who is connected, the account value and where it sits, performance for 7D, 30D, 90D or all time (realized PnL, volume, trades, win rate, fees, two charts), recent trades, open orders and plans. **Analytics** (`/dashboard/analytics`): the same window in detail (average and largest trade, profit factor, best and worst sell, buys against sells, order types, per token, fees, a trading calendar). **Assets** (`/dashboard/assets`): holdings with price, source, escrow, share and unrealized PnL. **Activity** (`/dashboard/activity`): every order, plan, fill and fee, and DCA performance. The head has Deposit, Withdraw (the bridge, Arc out) and Swap, and an eye that blurs balances |
 | Home | `Landing` | The landing page, written to answer a visitor's questions in order: a hero where the real command parser reads a prompt at a live price beside a real chart, who it is for, trust (contract links, networks, token count read live, "no audit yet"), the problems in the trader's words, what you get (AI agent trading, advanced trading, dashboard), six steps from wallet to fill, what it costs (fee read live from the backend), an FAQ, and a closing call. Nothing on it is invented. A connected wallet skips this page and lands on Trade |
 | Agent | `components/agent/` (`AgentHost`, `AgentPage`, `AgentPanel`) | Command-driven trading with readback and one-time permission, as a page and as a panel beside any page (Ask AI). See [agent-station.md](agent-station.md) |
 | Settings | `SettingsPage` | Look, display, trading, chart, notifications, shortcuts, agent, data and about. Own page (`/settings`), reached from the gear in the header or the bottom bar |
@@ -84,6 +84,8 @@ Positions only count what was bought through the contract: a sell larger than th
 | `market.ts` | Coinbase candles (paged), 4h and 1W aggregation, SMA/EMA, live ticker |
 | `math.ts` | Price and amount math mirrored from the contract |
 | `portfolio.ts` | Positions and PnL from executed orders and DCA totals |
+| `holdings.ts` | What a wallet holds, priced (oracle, else market), and the unrealized PnL of open positions; used by the Dashboard and the Trade page's account box |
+| `stats.ts` | The statistics for a window (`GET /api/pnl?days=N`) and their chart series: a point for every day, weeks for long windows, the calendar |
 | `localTrades.ts` | Market swaps sent from this browser |
 | `settings.tsx` | Theme, slippage, expiry, network, page (persisted in local storage) |
 
@@ -105,14 +107,14 @@ Things to know: the passkey account has its own address; every action asks for t
 
 ## Portfolio and PnL
 
-PnL covers only fills made through the order contract:
+The Dashboard and the Trade page's account box show the same figures:
 
-- Average entry = total quote spent / total base bought.
-- Realized PnL = proceeds from sells minus average cost of the sold quantity.
-- Unrealized PnL = remaining quantity at the current oracle price minus its cost.
-- Tokens without an oracle price are listed as "No oracle price" and excluded from total value.
+- **Account value** is every held token plus what orders and DCA plans hold, priced by the contract's oracle where it has a feed, else by the token's busiest pool. A token neither can price is shown and counted, never guessed.
+- **Realized PnL, volume, fees and win rate** come from the trade log (`GET /api/pnl`, `server/pnl.ts`): order and DCA fills and the market swaps made in this app. The average cost is kept over the whole log, whatever window is shown. A swap between two coins has no USDC side, so it counts as a trade with no volume and no PnL.
+- **Unrealized PnL** is the coins the log still sees bought and the wallet or an order still holds, at the current price, minus their average cost.
+- Swaps made elsewhere are not counted.
 
-Keeper fees per fill come from execution logs. Wallet swaps made elsewhere are not counted, and the UI says so.
+The **Positions** tab under the orders (`portfolio.ts`) counts only order and DCA fills and says so: average entry is total quote spent over total base bought, realized PnL is sell proceeds minus the average cost, unrealized PnL is the rest at the oracle price (a token without a feed reads "No oracle"). Keeper fees per fill come from execution logs.
 
 ## Design system
 
