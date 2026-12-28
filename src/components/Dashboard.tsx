@@ -1,37 +1,50 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useAccount } from 'wagmi'
 import { clsx } from 'clsx'
-import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, BarChart3, Check, Coins, Copy, ExternalLink, Eye, EyeOff, LayoutDashboard, ListChecks } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, BarChart3, Coins, Eye, EyeOff, Fuel, History, LayoutDashboard, ListChecks, Repeat } from 'lucide-react'
 import type { Address } from 'viem'
 import { ConnectWalletButton } from '@/wallet/ConnectDialog'
-import { buildAddressExplorerUrl } from '@/onchain-facts'
 import { pagePath, parsePath, usePath } from '@/lib/route'
 import type { NetworkConfig } from '@/trading/networks'
 import { useHoldings } from '@/trading/holdings'
+import { pickMarketForTrade } from '@/trading/markets'
 import { useSettings } from '@/trading/settings'
-import { usePnlStats, type Range } from '@/trading/stats'
+import type { Range } from '@/trading/stats'
 import { useTokenList } from '@/trading/tokens'
 import { preferDirection } from '@/trading/cctp'
 import { NetworkBanner } from './NetworkBanner'
+import { MarketTradeTicker } from './MarketTradeTicker'
 import { useBridgeDrawer } from './BridgeDrawer'
-import { Button, Panel } from './ui'
-import { shortAddress } from './dashboard/bits'
+import { Panel } from './ui'
+import { RangeTabs } from './dashboard/bits'
 import { Overview } from './dashboard/Overview'
 import { Analytics } from './dashboard/Analytics'
 import { Assets } from './dashboard/Assets'
 import { Activity } from './dashboard/Activity'
+import { Fees } from './dashboard/Fees'
 
-/** The sections of the Dashboard; the first is `/dashboard`, the rest `/dashboard/<id>`. */
-const SECTIONS = [
-  { id: '', label: 'Overview', icon: LayoutDashboard },
-  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-  { id: 'assets', label: 'Assets', icon: Coins },
-  { id: 'activity', label: 'Activity', icon: ListChecks },
+/** The pages of the Dashboard, in the side menu's two groups. The first is `/dashboard`, the rest `/dashboard/<id>`. */
+const GROUPS = [
+  [
+    { id: '', label: 'Overview', icon: LayoutDashboard },
+    { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+    { id: 'assets', label: 'Assets', icon: Coins },
+  ],
+  [
+    { id: 'orders', label: 'Orders', icon: ListChecks },
+    { id: 'trades', label: 'Trade history', icon: History },
+    { id: 'dca', label: 'DCA plans', icon: Repeat },
+    { id: 'fees', label: 'Fees and gas', icon: Fuel },
+  ],
 ] as const
 
+const SECTIONS = GROUPS.flat()
 type SectionId = (typeof SECTIONS)[number]['id']
 
-/** The account's own page: value, holdings, trading statistics and every order and fill, in four sections. */
+/** Addresses used before, which still open. */
+const ALIAS: Record<string, SectionId> = { activity: 'orders' }
+
+/** The account's own page: value, holdings, trading statistics and every order and fill. */
 export function Dashboard({ network }: { network: NetworkConfig }) {
   const { address, isConnected } = useAccount()
 
@@ -52,13 +65,14 @@ export function Dashboard({ network }: { network: NetworkConfig }) {
 
 function Account({ network, address }: { network: NetworkConfig; address: Address }) {
   const sub = parsePath(usePath()).sub[0] ?? ''
-  const section: SectionId = SECTIONS.find((s) => s.id === sub)?.id ?? ''
+  const section: SectionId = ALIAS[sub] ?? SECTIONS.find((s) => s.id === sub)?.id ?? ''
   const holdings = useHoldings(network)
   const tokens = useTokenList(network).tokens
+  const { setPage } = useSettings()
   const [range, setRange] = useState<Range>(30)
   const title = SECTIONS.find((s) => s.id === section)!.label
 
-  // A section opened from the side starts at its top.
+  // A page opened from the side starts at its top.
   const first = useRef(true)
   useEffect(() => {
     if (first.current) {
@@ -69,19 +83,54 @@ function Account({ network, address }: { network: NetworkConfig; address: Addres
   }, [section])
 
   return (
-    <div className="mx-auto w-full max-w-[1400px] space-y-3">
-      <NetworkBanner network={network} compact />
-      <div className="lg:flex lg:items-start lg:gap-5">
-        <nav aria-label="Dashboard sections" className="mb-3 lg:sticky lg:top-[calc(var(--header-h)+env(safe-area-inset-top)+0.5rem)] lg:mb-0 lg:w-44 lg:shrink-0">
-          <ul className="flex gap-1 overflow-x-auto rounded-full bg-panel/60 p-1 lg:flex-col lg:rounded-[22px] lg:p-2">
-            {SECTIONS.map(({ id, label, icon: Icon }) => (
+    <div className="lg:flex">
+      <SideNav section={section} />
+      {/* The bottom padding keeps the last card clear of the price strip. */}
+      <div className="flex min-w-0 flex-1 flex-col gap-3 lg:min-h-[calc(100dvh-var(--header-h)-env(safe-area-inset-top))] lg:px-4 lg:pb-14 lg:pt-3">
+        <NetworkBanner network={network} compact />
+        <Head title={title}>{(section === 'analytics' || section === 'fees') && <RangeTabs value={range} onChange={setRange} />}</Head>
+        {section === '' && <Overview network={network} holdings={holdings} owner={address} tokens={tokens} range={range} onRange={setRange} />}
+        {section === 'analytics' && <Analytics network={network} owner={address} tokens={tokens} range={range} />}
+        {section === 'assets' && <Assets network={network} holdings={holdings} owner={address} />}
+        {(section === 'orders' || section === 'trades' || section === 'dca') && <Activity network={network} holdings={holdings} owner={address} view={section} />}
+        {section === 'fees' && <Fees network={network} owner={address} range={range} />}
+      </div>
+      {/* Live prices along the bottom edge, as on Markets: pressing a coin opens it on Trade. */}
+      <MarketTradeTicker
+        selected={undefined}
+        onSelect={(token) => {
+          pickMarketForTrade(token)
+          setPage('trade')
+        }}
+      />
+    </div>
+  )
+}
+
+/** The side menu: a column against the left edge from lg, a row of pills that scrolls sideways below it. */
+function SideNav({ section }: { section: SectionId }) {
+  const active = useRef<HTMLAnchorElement>(null)
+  // On a narrow screen the chosen pill is brought into view.
+  useEffect(() => {
+    const pill = active.current
+    const row = pill?.closest('ul')
+    if (pill && row) row.scrollLeft += pill.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - pill.offsetWidth) / 2
+  }, [section])
+  return (
+    <nav aria-label="Dashboard sections" className="mb-3 lg:sticky lg:top-[calc(var(--header-h)+env(safe-area-inset-top))] lg:mb-0 lg:h-[calc(100dvh-var(--header-h)-env(safe-area-inset-top))] lg:w-52 lg:shrink-0 lg:self-start lg:overflow-y-auto lg:border-r lg:border-line lg:bg-panel/70 lg:backdrop-blur-xl">
+      <ul className="flex gap-1 overflow-x-auto rounded-full bg-panel/60 p-1 [scrollbar-width:none] lg:flex-col lg:gap-0.5 lg:rounded-none lg:bg-transparent lg:p-3 [&::-webkit-scrollbar]:hidden">
+        {GROUPS.map((group, g) => (
+          <Fragment key={g}>
+            {g > 0 && <li aria-hidden="true" className="hidden border-t border-line lg:mx-1 lg:my-2 lg:block" />}
+            {group.map(({ id, label, icon: Icon }) => (
               <li key={id} className="flex-1 lg:flex-none">
                 <a
+                  ref={section === id ? active : undefined}
                   href={pagePath('dashboard', id)}
                   aria-current={section === id ? 'page' : undefined}
                   className={clsx(
-                    'flex min-h-[38px] items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 text-[13px] font-semibold lg:justify-start lg:rounded-2xl',
-                    section === id ? 'bg-accent text-accent-ink lg:bg-panel lg:text-ink lg:shadow-card dark:lg:bg-raised' : 'text-mute hover:text-ink lg:hover:bg-panel/60',
+                    'flex min-h-[36px] items-center justify-center gap-2.5 whitespace-nowrap rounded-full px-3 text-[13px] font-semibold lg:justify-start lg:rounded-lg',
+                    section === id ? 'bg-accent text-accent-ink lg:bg-raised lg:text-ink' : 'text-mute hover:text-ink lg:hover:bg-raised/60',
                   )}
                 >
                   <Icon className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />
@@ -89,100 +138,46 @@ function Account({ network, address }: { network: NetworkConfig; address: Addres
                 </a>
               </li>
             ))}
-          </ul>
-        </nav>
-
-        <div className="min-w-0 flex-1 space-y-4">
-          <Head title={title} />
-          {section === '' && <Profile network={network} address={address} />}
-          {section === '' && <Overview network={network} holdings={holdings} account={holdings.account} owner={address} tokens={tokens} range={range} onRange={setRange} />}
-          {section === 'analytics' && <Analytics network={network} owner={address} tokens={tokens} range={range} onRange={setRange} />}
-          {section === 'assets' && <Assets network={network} holdings={holdings} owner={address} />}
-          {section === 'activity' && <Activity network={network} holdings={holdings} />}
-        </div>
-      </div>
-    </div>
+          </Fragment>
+        ))}
+      </ul>
+    </nav>
   )
 }
 
-/** The section's name, the switch that blurs balances, and the three things people come here to do. */
-function Head({ title }: { title: string }) {
+/** The page's name, the switch that blurs balances, and the three things people come here to do. */
+function Head({ title, children }: { title: string; children?: ReactNode }) {
   const s = useSettings()
   const bridge = useBridgeDrawer()
   const withdraw = () => {
     preferDirection('out')
     s.setPage('bridge')
   }
+  const action = 'press inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold'
+  const quiet = clsx(action, 'border border-line bg-panel shadow-card hover:bg-raised')
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center gap-1.5">
+        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
         <button type="button" onClick={() => s.set('privacy', !s.privacy)} aria-pressed={s.privacy} aria-label={s.privacy ? 'Show balances' : 'Hide balances'} title={s.privacy ? 'Show balances' : 'Hide balances'} className="press grid h-8 w-8 place-items-center rounded-full text-mute hover:bg-panel hover:text-ink">
           {s.privacy ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
         </button>
       </div>
-      <div className="flex gap-2">
-        <Button variant="primary" className="min-h-[38px] px-4 text-[13px]" onClick={() => bridge.open()}>
+      <div className="flex flex-wrap items-center gap-2">
+        {children}
+        <button type="button" className={clsx(action, 'bg-accent text-accent-ink hover:opacity-90')} onClick={() => bridge.open()}>
           <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
           Deposit
-        </Button>
-        <Button className="min-h-[38px] px-4 text-[13px]" onClick={withdraw}>
+        </button>
+        <button type="button" className={quiet} onClick={withdraw}>
           <ArrowUpFromLine className="h-4 w-4" aria-hidden="true" />
           Withdraw
-        </Button>
-        <Button className="min-h-[38px] px-4 text-[13px]" onClick={() => s.setPage('trade')}>
+        </button>
+        <button type="button" className={quiet} onClick={() => s.setPage('trade')}>
           <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
           Swap
-        </Button>
+        </button>
       </div>
-    </div>
-  )
-}
-
-/** Who the page is about: the address, the wallet it is, and how long it has traded here. */
-function Profile({ network, address }: { network: NetworkConfig; address: Address }) {
-  const { connector } = useAccount()
-  const all = usePnlStats(network.chainId, address, 0)
-  const [copied, setCopied] = useState(false)
-  const since = all.data?.firstTradeAt
-  const copy = () => {
-    void navigator.clipboard?.writeText(address).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    })
-  }
-  const icon = 'grid h-7 w-7 place-items-center rounded-full text-mute hover:bg-raised hover:text-ink'
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[22px] bg-panel px-4 py-3 shadow-card">
-      <span className="num grid h-10 w-10 shrink-0 place-items-center rounded-full bg-raised text-xs font-semibold uppercase" aria-hidden="true">
-        {address.slice(2, 4)}
-      </span>
-      <div className="min-w-0">
-        <div className="flex items-center gap-1">
-          <span className="num text-sm font-semibold" title={address}>
-            {shortAddress(address)}
-          </span>
-          <button type="button" onClick={copy} aria-label="Copy the address" title="Copy the address" className={icon}>
-            {copied ? <Check className="h-3.5 w-3.5 text-up" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
-          </button>
-          <a href={buildAddressExplorerUrl(network.chainId, address)} target="_blank" rel="noopener noreferrer" aria-label="Open on the explorer" title="Open on the explorer" className={icon}>
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-          </a>
-        </div>
-        <div className="text-[11px] text-mute">
-          {connector?.name ?? 'Wallet'} on {network.label}
-        </div>
-      </div>
-      <dl className="flex w-full gap-6 border-t border-line pt-2 sm:ml-auto sm:w-auto sm:border-0 sm:pt-0 sm:text-right">
-        <div>
-          <dt className="text-[11px] text-mute">Trading since</dt>
-          <dd className="num text-sm font-semibold">{all.isLoading ? '-' : since ? new Date(since * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'No trades yet'}</dd>
-        </div>
-        <div>
-          <dt className="text-[11px] text-mute">All-time trades</dt>
-          <dd className="num text-sm font-semibold">{all.data ? all.data.tradeCount : '-'}</dd>
-        </div>
-      </dl>
     </div>
   )
 }

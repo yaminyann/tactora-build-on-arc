@@ -129,6 +129,29 @@ export function openPositions(positions: PnlDto['positions'], holdings: Holding[
   return { open, unrealized: open.reduce((s, o) => s + o.unrealized, 0), unpriced }
 }
 
+/**
+ * How far the holdings' value moved in 24 hours because prices moved: what is held now against the same amounts at yesterday's
+ * price. Trades and transfers are not part of it. Null when no coin's change is known, so a move is never invented.
+ */
+export function dayMove(holdings: Holding[]): { change: number; pct: number } | null {
+  let today = 0
+  let before = 0
+  let coins = 0
+  let known = 0
+  for (const h of holdings) {
+    if (h.value === null) continue
+    const pct = h.source === 'usdc' ? null : h.change24hPct
+    if (h.source !== 'usdc' && h.value > 0) {
+      coins += 1
+      if (pct !== null && pct > -100) known += 1
+    }
+    today += h.value
+    before += pct === null || pct <= -100 ? h.value : h.value / (1 + pct / 100)
+  }
+  if (before <= 0 || (coins > 0 && known === 0)) return null
+  return { change: today - before, pct: (today - before) / before }
+}
+
 export interface Holdings {
   connected: boolean
   /** True until the chain has answered; no figure means anything before that. */

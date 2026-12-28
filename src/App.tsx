@@ -63,6 +63,8 @@ function Shell() {
   const showFooter = showLanding || CONTENT_PAGES.includes(page)
   // The Bridge is one card that fits the window: the page itself does not scroll and there is no footer under it.
   const fitWindow = page === 'bridge'
+  // The connected Dashboard has its own side menu against the left edge, so from lg it takes the whole window and pads itself.
+  const edgeToEdge = page === 'dashboard' && isConnected
 
   // The Agent panel can be opened beside any app page. It is not offered on the Agent page (that is the Agent already), the landing
   // page or the admin.
@@ -107,7 +109,7 @@ function Shell() {
         className={
           fitWindow
             ? 'h-[calc(100dvh-var(--header-h)-env(safe-area-inset-top))] w-full overflow-hidden px-3 pb-[5.5rem] pt-2 sm:px-6 md:pb-3 lg:px-8'
-            : `w-full overflow-x-clip px-3 pt-2 sm:px-6 ${page === 'trade' ? 'lg:px-3' : 'lg:px-8'} ${showFooter ? 'pb-6' : 'pb-28 md:pb-6'}`
+            : `w-full overflow-x-clip px-3 pt-2 sm:px-6 ${edgeToEdge ? 'lg:p-0' : page === 'trade' ? 'lg:px-3' : 'lg:px-8'} ${showFooter ? 'pb-6' : 'pb-28 md:pb-6'}`
         }
       >
         <PageFade key={page} pageKey={page} className={fitWindow ? 'h-full' : undefined}>

@@ -42,7 +42,7 @@ The three contracts are deployed on Arc mainnet (2026-12-27, addresses in [archi
 | --- | --- |
 | Markets page | Arc pools from DexScreener (price, 24 h change, volume, liquidity), GeckoTerminal as a second pool source and for candles, a Spot volume card for the whole chain, sparklines. See [markets.md](markets.md) |
 | Trade chart | Candles from the chain, GeckoTerminal or Coinbase (BTC, ETH, EURC) with open orders drawn on them, a market list beside it, and the pool's trades. Free sources only; their limits are tracked by `GECKO_CALLS_PER_MIN` |
-| Dashboard | Overview, Analytics, Assets and Activity: account value and allocation, performance for 7, 30 or 90 days or all time (realized PnL at average cost, volume, win rate, fees, order types, per token, a trading calendar), priced holdings, orders, DCA plans, trade and fee history. From `GET /api/pnl` and `GET /api/activity`; never estimated |
+| Dashboard | Overview, Analytics, Assets, Orders, Trade history, DCA plans, and Fees and gas: account value and allocation, performance for 7, 30 or 90 days or all time (realized PnL at average cost, volume, win rate, fees, order types, per token, a trading calendar), priced holdings, orders, DCA plans, trade and fee history. From `GET /api/pnl` and `GET /api/activity`; never estimated |
 | History | Contract events come from the indexer. Market swaps appear only when the browser reported them to the indexer, so the history of swaps is incomplete by design |
 
 ## Agent

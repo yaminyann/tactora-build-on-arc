@@ -11,6 +11,7 @@ import { usdc } from './holdings'
 export const RANGES = [7, 30, 90, 0] as const
 export type Range = (typeof RANGES)[number]
 export const rangeLabel = (r: Range): string => (r === 0 ? 'All' : `${r}D`)
+export const rangeWords = (r: Range): string => (r === 0 ? 'All time' : `Last ${r} days`)
 
 export function usePnlStats(chainId: number, owner: Address | undefined, days: Range) {
   return useQuery<PnlDto>({
@@ -68,6 +69,15 @@ export function toWeeks(points: DayPoint[]): DayPoint[] {
     })
   }
   return out.reverse()
+}
+
+export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
+
+/** Volume in USDC by day of the week (Monday first, UTC like the daily figures). */
+export function byWeekday(daily: PnlDto['daily']): { day: (typeof WEEKDAYS)[number]; volume: number }[] {
+  const sums = WEEKDAYS.map((day) => ({ day, volume: 0 }))
+  for (const d of daily) sums[(new Date(toMs(d.day)).getUTCDay() + 6) % 7].volume += usdc(d.volume)
+  return sums
 }
 
 /** Gross profit over gross loss. Null when nothing was lost, so it is never shown as infinite or zero. */

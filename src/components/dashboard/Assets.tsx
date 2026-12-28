@@ -12,7 +12,9 @@ import type { NetworkConfig } from '@/trading/networks'
 import { TokenBase } from '../TokenIcon'
 import { useBridgeDrawer } from '../BridgeDrawer'
 import { Chip, Skeleton } from '../ui'
-import { Card, Nothing, Stat, Usdc, toneOf } from './bits'
+import { BarListView } from '../charts'
+import { Allocation } from './Allocation'
+import { Card, Nothing, Stat, Usdc, toneClass, toneOf } from './bits'
 
 /** A holding under this many USDC is "small". */
 const SMALL = 1
@@ -52,13 +54,13 @@ export function Assets({ network, holdings: h, owner }: { network: NetworkConfig
       </button>
     )
   const amount = (x: Holding, raw: bigint) => formatToken(raw, x.token.decimals, 6)
-  const share = (x: Holding) => (h.total > 0 && x.value !== null ? x.value / h.total : 0)
   const change = (x: Holding) => (x.change24hPct === null ? '-' : fmtPct(x.change24hPct / 100))
-  const changeClass = (x: Holding) => (x.change24hPct === null ? 'text-mute' : toneOf(x.change24hPct) === 'up' ? 'text-up' : toneOf(x.change24hPct) === 'down' ? 'text-down' : '')
+  const largest = Math.max(1e-9, ...open.open.map((o) => Math.abs(o.unrealized)))
+  const changeClass = (x: Holding) => (x.change24hPct === null ? 'text-mute' : toneClass(x.change24hPct))
   const unrealized = (x: Holding) => position.get(x.token.address.toLowerCase())
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Account value" sub={q.symbol}>
           {h.loading ? '-' : <Usdc value={h.total} unit={false} />}
@@ -76,6 +78,7 @@ export function Assets({ network, holdings: h, owner }: { network: NetworkConfig
 
       <Card
         title="Holdings"
+        flush
         action={
           <div className="flex flex-wrap items-center gap-2">
             {small > 0 && (
@@ -83,7 +86,7 @@ export function Assets({ network, holdings: h, owner }: { network: NetworkConfig
                 Hide small ({small})
               </Chip>
             )}
-            <label className="flex min-h-[32px] items-center gap-1.5 rounded-full bg-raised px-3">
+            <label className="flex min-h-[30px] items-center gap-1.5 rounded-full bg-panel px-3 ring-1 ring-line">
               <Search className="h-3.5 w-3.5 text-mute" aria-hidden="true" />
               <span className="sr-only">Search assets</span>
               <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className="w-28 bg-transparent text-xs outline-none placeholder:text-mute" />
@@ -92,24 +95,27 @@ export function Assets({ network, holdings: h, owner }: { network: NetworkConfig
         }
       >
         {h.loading ? (
-          <Skeleton className="h-40" />
+          <div className="p-4">
+            <Skeleton className="h-40" />
+          </div>
         ) : shown.length === 0 ? (
-          <Nothing>{needle ? `Nothing you hold matches "${query.trim()}".` : 'You hold nothing here yet.'}</Nothing>
+          <div className="flex p-4">
+            <Nothing>{needle ? `Nothing you hold matches "${query.trim()}".` : 'You hold nothing here yet.'}</Nothing>
+          </div>
         ) : (
           <>
             <div className="hidden overflow-x-auto lg:block">
               <table className="num w-full text-right text-xs">
                 <thead className="text-mute">
                   <tr>
-                    <th scope="col" className="py-2 text-left font-medium">Asset</th>
+                    <th scope="col" className="py-2 pl-4 text-left font-medium">Asset</th>
                     <th scope="col" className="px-2 py-2 font-medium">Price</th>
                     <th scope="col" className="px-2 py-2 font-medium">24h</th>
                     <th scope="col" className="px-2 py-2 font-medium">Wallet</th>
                     <th scope="col" className="px-2 py-2 font-medium">In orders</th>
                     <th scope="col" className="px-2 py-2 font-medium">Value</th>
-                    <th scope="col" className="w-28 px-2 py-2 font-medium">Share</th>
                     <th scope="col" className="px-2 py-2 font-medium">Unrealized PnL</th>
-                    <th scope="col" className="py-2 font-medium">
+                    <th scope="col" className="py-2 pr-4 font-medium">
                       <span className="sr-only">Actions</span>
                     </th>
                   </tr>
@@ -119,7 +125,7 @@ export function Assets({ network, holdings: h, owner }: { network: NetworkConfig
                     const u = unrealized(x)
                     return (
                       <tr key={x.token.address} className="border-t border-line">
-                        <th scope="row" className="py-2.5 text-left">
+                        <th scope="row" className="py-2 pl-4 text-left">
                           <span className="flex items-center gap-2">
                             <TokenBase token={x.token} size={24} />
                             <span>
@@ -136,21 +142,9 @@ export function Assets({ network, holdings: h, owner }: { network: NetworkConfig
                         <td className="sensitive px-2 py-2.5">{amount(x, x.available)}</td>
                         <td className="sensitive px-2 py-2.5">{x.locked > 0n ? amount(x, x.locked) : '-'}</td>
                         <td className="sensitive px-2 py-2.5 font-semibold">{x.value === null ? '-' : money(x.value, '').trim()}</td>
-                        <td className="px-2 py-2.5">
-                          {x.value === null ? (
-                            <span className="text-mute">-</span>
-                          ) : (
-                            <span className="flex items-center justify-end gap-2">
-                              <span className="h-1.5 w-12 overflow-hidden rounded-full bg-raised" aria-hidden="true">
-                                <span className="block h-full rounded-full bg-ink/75" style={{ width: `${share(x) * 100}%` }} />
-                              </span>
-                              <span className="w-10">{(share(x) * 100).toFixed(0)}%</span>
-                            </span>
-                          )}
-                        </td>
                         <td className="sensitive px-2 py-2.5">
                           {u ? (
-                            <span title={`Average cost ${priceFmt(u.avgCost)} ${q.symbol}`} className={toneOf(u.unrealized) === 'up' ? 'text-up' : toneOf(u.unrealized) === 'down' ? 'text-down' : ''}>
+                            <span title={`Average cost ${priceFmt(u.avgCost)} ${q.symbol}`} className={toneClass(u.unrealized)}>
                               {money(u.unrealized, '', true).trim()}
                               <span className="block text-[10px] text-mute">avg {priceFmt(u.avgCost)}</span>
                             </span>
@@ -158,14 +152,14 @@ export function Assets({ network, holdings: h, owner }: { network: NetworkConfig
                             <span className="text-mute">-</span>
                           )}
                         </td>
-                        <td className="py-2.5 text-right">{action(x)}</td>
+                        <td className="py-2 pr-4 text-right">{action(x)}</td>
                       </tr>
                     )
                   })}
                 </tbody>
               </table>
             </div>
-            <ul className="divide-y divide-line lg:hidden">
+            <ul className="divide-y divide-line px-4 lg:hidden">
               {shown.map((x) => {
                 const u = unrealized(x)
                 return (
@@ -187,7 +181,7 @@ export function Assets({ network, holdings: h, owner }: { network: NetworkConfig
                       <span className="num sensitive">
                         {x.locked > 0n && `${amount(x, x.locked)} in orders`}
                         {x.locked > 0n && u && ', '}
-                        {u && <span className={toneOf(u.unrealized) === 'up' ? 'text-up' : toneOf(u.unrealized) === 'down' ? 'text-down' : ''}>PnL {money(u.unrealized, '', true).trim()}</span>}
+                        {u && <span className={toneClass(u.unrealized)}>PnL {money(u.unrealized, '', true).trim()}</span>}
                       </span>
                       {action(x)}
                     </div>
@@ -197,12 +191,37 @@ export function Assets({ network, holdings: h, owner }: { network: NetworkConfig
             </ul>
           </>
         )}
-        <p className="mt-3 text-[11px] text-mute">
+        <p className="border-t border-line px-4 py-2.5 text-[11px] text-mute">
           Prices: the contract's oracle where it has a feed, otherwise the market price of the token's busiest pool. Values are in {q.symbol}.
           {h.unpriced > 0 ? ` ${h.unpriced} held ${h.unpriced === 1 ? 'token has' : 'tokens have'} no price and is left out of the totals.` : ''}
           {open.unpriced > 0 ? ` ${open.unpriced} bought ${open.unpriced === 1 ? 'coin has' : 'coins have'} no price, so its PnL is not shown.` : ''}
         </p>
       </Card>
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <Card title="Allocation" note="Share of account value">
+          {h.loading ? <Skeleton className="h-32" /> : <Allocation h={h} />}
+        </Card>
+        <Card title="Unrealized PnL" note="Coins bought here, at current prices">
+          {!stats.data ? (
+            stats.isError ? <Nothing>Your trade history could not be read just now.</Nothing> : <Skeleton className="h-32" />
+          ) : open.open.length === 0 ? (
+            <Nothing>Coins you buy here show their gain or loss.</Nothing>
+          ) : (
+            <div className="sensitive">
+              <BarListView
+                list={{
+                  title: '',
+                  items: open.open.map((o) => {
+                    const x = h.holdings.find((v) => v.token.address.toLowerCase() === o.base)
+                    return { name: x?.token.symbol ?? o.base, display: money(o.unrealized, q.symbol, true), value: o.unrealized, share: Math.abs(o.unrealized) / largest, tone: toneOf(o.unrealized) ?? ('mute' as const), sub: `Average cost ${priceFmt(o.avgCost)} ${q.symbol}` }
+                  }),
+                }}
+              />
+            </div>
+          )}
+        </Card>
+      </div>
     </div>
   )
 }
