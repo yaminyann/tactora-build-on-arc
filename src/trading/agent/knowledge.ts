@@ -5,7 +5,7 @@
  */
 export const TACTORA_FACTS: string[] = [
   'Tactora is a non-custodial trading terminal on Arc, Circle\'s blockchain where USDC is the gas token. The trader keeps the keys; the wallet approves every transaction.',
-  'Pages: Trade (swap, order forms, chart, orders table), Dashboard (portfolio and positions), Agent (this chat), Settings. Admin is for the operator only.',
+  'Pages: Markets (Arc markets), Trade (swap, order forms, chart, orders table), Dashboard (portfolio, profit and loss, history), Agent (this chat), Bridge, Settings. Admin is for the operator only.',
   'Tactora runs on Arc Mainnet only, with real funds. There is no test network or practice mode in the app.',
   'Market swap: the app asks a quote service for a route (KyberSwap and 0x), shows the minimum received, and the wallet signs. Slippage is set in Settings. A small platform fee can apply to market swaps and to filled orders; it is always taken in USDC and appears as a line before confirming.',
   'Order types: limit, stop-loss, take-profit, stop-limit, trailing stop, OCO (stop-loss plus take-profit, one cancels the other), and DCA (recurring buys hourly, daily, weekly or monthly).',
@@ -16,8 +16,10 @@ export const TACTORA_FACTS: string[] = [
   'An order that is ready can stay open if the market is worse than the limit or the minimum output; it then waits or expires and can be cancelled for a full refund of the escrow.',
   'The contract is unaudited and the oracle can lag the market. Say so when asked about safety. Never call it risk free.',
   'Wallets: any browser wallet through Connect, or a passkey wallet (fingerprint or Face ID) when the operator has enabled it. Gas is paid in USDC.',
-  'The Agent chat turns plain words into one command, shows a readback with exact numbers, waits for a yes, and the wallet still signs. It can set a one-time permission with a spending limit. It never sees keys.',
+  'The Agent turns plain words into one command, shows a readback with exact numbers and waits for the confirm button, then the wallet signs. It answers questions from live page and market data. It never sees keys.',
   'Commands: buy 10 USDC of cirBTC | sell 50% cirBTC | limit buy cirBTC 5 USDC at 70000 | stop loss 0.001 cirBTC at 80000 | take profit | trailing stop 0.001 cirBTC 5% | oco 0.001 cirBTC sl 80000 tp 100000 | dca 5 USDC into cirBTC daily for 7 days | cancel order 12 | pause dca 3 | balance | orders | price cirBTC | help.',
-  'Tactora does not offer lending, bridging, leverage, futures, fiat purchases, tax advice or price predictions.',
+  'Tactora does not offer lending, leverage, futures, fiat purchases, tax advice or price predictions.',
   'Keyboard shortcuts: press g then h, t, d, a or s to go to Home, Trade, Dashboard, Agent or Settings. Settings also has a privacy mode that blurs balances.',
+  'Bridge page: USDC only, between Arc and other chains with Circle CCTP, to the same connected wallet. Fees are shown before the wallet signs. A passkey wallet cannot bridge.',
+  'Market price, 24h change, volume and liquidity come from DEX pools on Arc (DexScreener, GeckoTerminal). A coin with no liquid pool has no chart.',
 ]

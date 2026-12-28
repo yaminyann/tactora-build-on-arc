@@ -1,4 +1,4 @@
-import { useDeferredValue, useState } from 'react'
+import { useDeferredValue, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpDown } from 'lucide-react'
 import { formatUnits, type Address } from 'viem'
@@ -9,6 +9,7 @@ import { addLocalTrade } from '@/trading/localTrades'
 import { reportSwap } from '@/trading/history'
 import { formatPrice18, formatToken, pctDiff, parseTokenAmount, toInputString, WAD } from '@/trading/math'
 import { Side } from '@/trading/types'
+import { clearTradePrefill, useTradePrefill } from '@/trading/tradePrefill'
 import { fmtUsd, priceFmt } from '@/trading/format'
 import { Button, Notice, Row } from './ui'
 import { AmountBox, balanceText, ConfirmModal, ConnectFirst, PercentRow, quickAmount, TokenChip, useEscrowFlow, type TradeCtx } from './TradeShared'
@@ -23,6 +24,21 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
   const health = useBackendHealth()
 
   const [amount, setAmount] = useState('')
+  // The amount an assistant's suggestion filled in, said once under the box until it is changed (or the coin or side is).
+  const suggested = useTradePrefill(base.address)
+  const [taken, setTaken] = useState(0)
+  const [assisted, setAssisted] = useState('')
+  const form = `${base.address}:${side}`
+  if (suggested && suggested.nonce !== taken && (suggested.side === 'buy') === buy) {
+    setTaken(suggested.nonce)
+    if (suggested.amount !== undefined) {
+      setAmount(suggested.amount)
+      setAssisted(form)
+    }
+  }
+  useEffect(() => {
+    if (taken) clearTradePrefill(taken)
+  }, [taken])
   const [confirm, setConfirm] = useState(false)
   // Which way round the price line reads: one base in USDC, or one USDC in base.
   const [flipped, setFlipped] = useState(false)
@@ -97,7 +113,11 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
 
   const errMsg = price.error instanceof Error ? price.error.message : null
   const overBalance = sellAmount !== null && balance !== undefined && sellAmount > balance
-  const share = (percent: number) => balance !== undefined && setAmount(toInputString(quickAmount(balance, percent, sellToken, buy), sellToken.decimals))
+  const share = (percent: number) => {
+    if (balance === undefined) return
+    setAssisted('')
+    setAmount(toInputString(quickAmount(balance, percent, sellToken, buy), sellToken.decimals))
+  }
 
   // Dollar values beside the two amounts: USDC is taken at one dollar, the token at the market's price.
   const usdOf = (units: number | null, isQuote: boolean) => (units === null ? null : isQuote ? units : priceUsd ? units * priceUsd : null)
@@ -129,12 +149,20 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
       <AmountBox
         label="Pay with"
         value={amount}
-        onChange={setAmount}
+        onChange={(v) => {
+          setAmount(v)
+          setAssisted('')
+        }}
         token={buy ? quoteToken : baseToken}
         usd={approx(usdOf(sellUnits, buy))}
         balance={`Balance: ${balanceText(balance, sellToken.decimals)}`}
         error={amount && sellAmount === null ? 'Enter a valid amount' : overBalance ? 'Exceeds your balance' : null}
       />
+      {assisted === form && amount !== '' && (
+        <p className="px-1 text-xs text-brand" role="status">
+          Filled by the assistant. Check the amount before you confirm.
+        </p>
+      )}
       <PercentRow disabled={balance === undefined} onPick={share} />
       <AmountBox
         label="Receive (estimate)"

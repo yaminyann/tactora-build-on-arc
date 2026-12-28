@@ -1,15 +1,17 @@
 /** The conversation itself, the same on the Agent page and in the side panel: notices, messages, cards and the empty chat. */
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, ArrowUpRight, Check, ChevronRight, Coins, Copy, Loader2, ShieldCheck, Wallet } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpRight, Check, ChevronRight, Coins, Copy, Loader2, Percent, PieChart, ShieldAlert, ShieldCheck, TrendingUp, Wallet } from 'lucide-react'
 import { clsx } from 'clsx'
-import { useSettings } from '@/trading/settings'
+import { useSettings, type Page } from '@/trading/settings'
 import { DEFAULT_AGENT } from '@/trading/agent-permission'
 import type { Msg } from '@/trading/agent/messages'
+import { useScreenCoin } from '@/trading/agent/screen'
 import { ErrorBoundary } from '../ErrorBoundary'
 import { Markdown, MarkdownTable } from '../Markdown'
 import { Pager } from '../Pager'
 import { ReportView } from '../charts'
 import { StrategyCard } from '../StrategyStudio'
+import { AiExtras } from './AiExtras'
 import { CARD, ConfirmCard, Fields, GrantForm } from './cards'
 import type { AgentSession } from './useAgentSession'
 
@@ -22,6 +24,32 @@ const QUESTIONS = [
   { icon: Wallet, text: "What's my balance?" },
   { icon: ArrowDownToLine, text: 'How do I deposit USDC?' },
 ]
+
+/** With the AI on, the side panel asks about what is on the page behind it. */
+function questionsFor(page: Page, coin: string | undefined): typeof QUESTIONS {
+  if (page === 'trade' && coin)
+    return [
+      { icon: TrendingUp, text: `How is ${coin} doing today?` },
+      { icon: ShieldAlert, text: `What are the risks of buying ${coin} now?` },
+      { icon: Percent, text: 'Explain slippage and fees for this trade' },
+      { icon: Wallet, text: `Should I hold or sell my ${coin}?` },
+    ]
+  if (page === 'dashboard')
+    return [
+      { icon: PieChart, text: 'How is my portfolio doing?' },
+      { icon: ShieldAlert, text: 'What is my biggest risk right now?' },
+      { icon: Percent, text: 'What did I pay in fees?' },
+      { icon: ArrowDownToLine, text: 'How do I deposit USDC?' },
+    ]
+  if (page === 'markets')
+    return [
+      { icon: TrendingUp, text: 'What is moving today?' },
+      { icon: PieChart, text: 'How is my watchlist doing?' },
+      { icon: ShieldAlert, text: 'Explain the risk of low liquidity coins' },
+      { icon: Coins, text: 'What can I trade right now?' },
+    ]
+  return QUESTIONS
+}
 
 /** Plain-words requests for the page's empty chat, so a newcomer sees what it can do. */
 function starters(sym: string): { title: string; text: string; run?: boolean }[] {
@@ -85,6 +113,7 @@ function Reply({ m, a }: { m: Extract<Msg, { kind: 'text' }>; a: AgentSession })
           ))}
         </ul>
       )}
+      {m.ai && <AiExtras ai={m.ai} a={a} />}
       {plain && (
         <div className="mt-0.5 h-7">
           <CopyButton text={plain} />
@@ -96,10 +125,13 @@ function Reply({ m, a }: { m: Extract<Msg, { kind: 'text' }>; a: AgentSession })
 
 /** The empty chat: what to ask. The panel offers quick questions, the page what it can do with a trade. */
 function Welcome({ a, variant }: { a: AgentSession; variant: AgentVariant }) {
+  const s = useSettings()
+  const coin = useScreenCoin()
+  const questions = a.modelOn ? questionsFor(s.page, coin?.symbol) : QUESTIONS
   const disclosure = a.modelOn
     ? variant === 'page'
-      ? "Wording the built-in rules cannot read may go to the operator's language model, with your message, the token symbols, your last few messages and, unless you switch it off, a small snapshot of what you hold. Never your address or prices."
-      : 'Some wording goes to a language model. Never your address or prices.'
+      ? "Questions go to the operator's AI model with your message, your last few messages, what you are looking at and, unless you switch sharing off, a rounded summary of your portfolio. Never your address or keys."
+      : 'Questions go to an AI model with live page data. Never your address or keys.'
     : 'Messages are read by fixed rules on your device.'
   const mark = (
     <span className="grid h-16 w-16 shrink-0 place-items-center rounded-full bg-panel shadow-card">
@@ -115,7 +147,7 @@ function Welcome({ a, variant }: { a: AgentSession; variant: AgentVariant }) {
           <h2 className="text-lg">What do you want to trade?</h2>
         </div>
         <ul className="space-y-1.5">
-          {QUESTIONS.map((q) => (
+          {questions.map((q) => (
             <li key={q.text}>
               <button onClick={() => void a.submit(q.text)} className="press group flex min-h-[46px] w-full items-center gap-3 rounded-2xl border border-line bg-panel px-3.5 py-2 text-left text-[13px] font-semibold hover:border-control">
                 <q.icon className="h-4 w-4 shrink-0 text-mute" aria-hidden="true" />

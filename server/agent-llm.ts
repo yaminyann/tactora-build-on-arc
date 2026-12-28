@@ -1,8 +1,8 @@
 /**
  * Language-model providers for the Agent chat, chosen by the admin and used with a fallback.
  *
- * The Agent understands plain wording with free built-in rules first. Only wording those rules cannot read goes to a
- * model, so cost stays near zero. Which model is used is an admin decision:
+ * Orders and look-ups the Agent can read with its own rules still cost nothing; questions go to the model, with short-lived
+ * caching (agent-cache.ts) and a daily budget keeping the cost down. Which model is used is an admin decision:
  *   - one slot switched on: that model is used;
  *   - two slots: the first is tried, and the second answers only if the first fails or times out.
  *
@@ -10,12 +10,13 @@
  * sees whether a key is present. The choice (provider and model per slot) is kept in a small JSON file in the data
  * directory so it survives restarts.
  *
- * What a model may do is unchanged (see agent-chat.ts): it sees one message and the token symbols, and may return a
- * short reply and at most one command that must pass the strict command parser. It cannot send a transaction.
+ * What a model is given and may do is in agent-chat.ts: live page, market and (when allowed) account figures, and in
+ * return a short reply, at most one command that must pass the strict command parser, and a suggested order that only
+ * fills a form. It cannot send a transaction.
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { askModel, askModelStream, type AgentChatConfig, type AgentChatInput, type AgentChatOutput, type TokenUsage } from './agent-chat'
+import { ModelHttpError, askModel, askModelStream, type AgentChatConfig, type AgentChatInput, type AgentChatOutput, type TokenUsage } from './agent-chat'
 import { BusyError, ConcurrencyLimit, intFrom } from './limiter'
 import type { DocHooks } from './shared-doc'
 
@@ -302,7 +303,58 @@ function errorText(e: unknown): string {
   return m.replace(/(sk|or|AIza)[-_A-Za-z0-9]{12,}/g, '[key]').slice(0, 160)
 }
 
+/** A failure that another attempt right away may not repeat: the provider's own error or a dropped connection. A timeout is not retried (it already waited), and "rate limited" moves on to the fallback instead. */
+export function retryable(e: unknown): boolean {
+  if (e instanceof ModelHttpError) return e.status >= 500 && e.status <= 504
+  return e instanceof TypeError
+}
+
+/**
+ * Which models are failing right now, so a dead one is not waited for on every message: after three failures in a row it is
+ * skipped for half a minute, and after "rate limited" for as long as the provider asks (at most two minutes). It is only
+ * skipped while another model can answer instead.
+ */
+export class ProviderHealth {
+  private readonly state = new Map<string, { failures: number; openUntil: number }>()
+  constructor(private readonly now: () => number = Date.now) {}
+
+  private key(slot: Slot) {
+    return `${slot.provider}:${slot.model}`
+  }
+
+  isOpen(slot: Slot): boolean {
+    return (this.state.get(this.key(slot))?.openUntil ?? 0) > this.now()
+  }
+
+  success(slot: Slot): void {
+    this.state.delete(this.key(slot))
+  }
+
+  failure(slot: Slot, e?: unknown): void {
+    const s = this.state.get(this.key(slot)) ?? { failures: 0, openUntil: 0 }
+    s.failures += 1
+    if (e instanceof ModelHttpError && e.status === 429) s.openUntil = this.now() + Math.min(120_000, Math.max(5_000, e.retryAfterMs ?? 20_000))
+    else if (s.failures >= 3) s.openUntil = this.now() + 30_000
+    this.state.set(this.key(slot), s)
+  }
+}
+
 type Fetch = (input: string, init: RequestInit) => Promise<Response>
+
+export interface ChainOptions {
+  env?: Env
+  fetchImpl?: Fetch
+  usage?: UsageTracker
+  timeoutMs?: number
+  gate?: ConcurrencyLimit
+  onDelta?: (text: string) => void
+  signal?: AbortSignal
+  /** Skips a model that keeps failing while another can answer. The server keeps one for all requests. */
+  health?: ProviderHealth
+  /** Further tries of the same model after a dropped connection or a server error (default 1). */
+  retries?: number
+  retryDelayMs?: number
+}
 
 /**
  * How many model calls run at once, all visitors together (AGENT_LLM_MAX_CONCURRENT, default 16), how many may wait (AGENT_LLM_QUEUE,
@@ -312,9 +364,10 @@ export const llmGate = new ConcurrencyLimit(intFrom(process.env.AGENT_LLM_MAX_CO
 
 /**
  * Asks the chosen model, then the fallback if the first failed. A model that answers with a reply and no command is a
- * success (the user asked a question); only an error, a timeout or an unreadable answer moves on to the fallback.
+ * success (the user asked a question); only an error, a timeout or an unreadable answer moves on to the fallback. A dropped
+ * connection or a server error is tried once more first, and a model that keeps failing is skipped for a while (health).
  */
-export async function runChain(cfg: LlmConfig, input: AgentChatInput, opts: { env?: Env; fetchImpl?: Fetch; usage?: UsageTracker; timeoutMs?: number; gate?: ConcurrencyLimit; onDelta?: (text: string) => void; signal?: AbortSignal } = {}): Promise<ChainResult & { busy?: boolean }> {
+export async function runChain(cfg: LlmConfig, input: AgentChatInput, opts: ChainOptions = {}): Promise<ChainResult & { busy?: boolean }> {
   const env = opts.env ?? process.env
   const result: ChainResult & { busy?: boolean } = { out: null, used: null, attempts: [] }
   const gate = opts.gate ?? llmGate
@@ -322,7 +375,12 @@ export async function runChain(cfg: LlmConfig, input: AgentChatInput, opts: { en
   let streamed = false
   let used: TokenUsage | undefined
   const slots: { slot: Slot; role: Attempt['role'] }[] = [{ slot: cfg.primary, role: 'primary' }, ...(cfg.fallback ? [{ slot: cfg.fallback, role: 'fallback' as const }] : [])]
-  for (const { slot, role } of slots) {
+  const ready = slots.filter((s) => slotToConfig(s.slot, env, opts.timeoutMs))
+  const healthy = opts.health ? ready.filter((s) => !opts.health?.isOpen(s.slot)) : ready
+  const skip = new Set(healthy.length ? ready.filter((s) => !healthy.includes(s)) : [])
+  for (const entry of slots) {
+    if (skip.has(entry)) continue
+    const { slot, role } = entry
     const callCfg = slotToConfig(slot, env, opts.timeoutMs)
     const started = Date.now()
     if (!callCfg) {
@@ -331,45 +389,58 @@ export async function runChain(cfg: LlmConfig, input: AgentChatInput, opts: { en
       opts.usage?.record(slot, false, error)
       continue
     }
-    try {
-      // One slot in the gate per call. A streamed answer holds it until the last word, so a burst cannot open unbounded connections.
-      const out = await gate.run(() =>
-        opts.onDelta
-          ? askModelStream(
-              callCfg,
-              input,
-              (t) => {
-                streamed = true
-                opts.onDelta?.(t)
-              },
-              opts.fetchImpl,
-              opts.signal,
-              (u) => (used = u),
-            )
-          : askModel(callCfg, input, opts.fetchImpl, (u) => (used = u)),
-      )
-      if (out) {
-        result.attempts.push({ slot, role, ok: true, ms: Date.now() - started })
-        opts.usage?.record(slot, true, undefined, { ms: Date.now() - started, usage: used })
-        result.out = out
-        result.used = slot
-        if (used) result.usage = used
-        return result
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        // One slot in the gate per call. A streamed answer holds it until the last word, so a burst cannot open unbounded connections.
+        const out = await gate.run(() =>
+          opts.onDelta
+            ? askModelStream(
+                callCfg,
+                input,
+                (t) => {
+                  streamed = true
+                  opts.onDelta?.(t)
+                },
+                opts.fetchImpl,
+                opts.signal,
+                (u) => (used = u),
+              )
+            : askModel(callCfg, input, opts.fetchImpl, (u) => (used = u)),
+        )
+        if (out) {
+          opts.health?.success(slot)
+          result.attempts.push({ slot, role, ok: true, ms: Date.now() - started })
+          opts.usage?.record(slot, true, undefined, { ms: Date.now() - started, usage: used })
+          result.out = out
+          result.used = slot
+          if (used) result.usage = used
+          return result
+        }
+        // The same question to the same model would read the same way, so an unreadable answer is not retried.
+        opts.health?.failure(slot)
+        const error = 'the model answer could not be read'
+        result.attempts.push({ slot, role, ok: false, ms: Date.now() - started, error })
+        opts.usage?.record(slot, false, error, { ms: Date.now() - started, usage: used })
+      } catch (e) {
+        if (e instanceof BusyError) {
+          // The gate is shared by every slot, so the fallback would be refused too: report busy rather than trying it.
+          result.busy = true
+          return result
+        }
+        // The visitor left: nothing more is asked, and the model is not blamed for it.
+        if (opts.signal?.aborted) return result
+        if (!streamed && attempt < (opts.retries ?? 1) && retryable(e)) {
+          await new Promise((done) => setTimeout(done, opts.retryDelayMs ?? 400))
+          continue
+        }
+        opts.health?.failure(slot, e)
+        const error = errorText(e)
+        result.attempts.push({ slot, role, ok: false, ms: Date.now() - started, error })
+        opts.usage?.record(slot, false, error, { ms: Date.now() - started })
+        // Words already reached the visitor from this model: a second model answering over them would read as two voices.
+        if (streamed) return result
       }
-      const error = 'the model answer could not be read'
-      result.attempts.push({ slot, role, ok: false, ms: Date.now() - started, error })
-      opts.usage?.record(slot, false, error, { ms: Date.now() - started, usage: used })
-    } catch (e) {
-      if (e instanceof BusyError) {
-        // The gate is shared by every slot, so the fallback would be refused too: report busy rather than trying it.
-        result.busy = true
-        return result
-      }
-      const error = errorText(e)
-      result.attempts.push({ slot, role, ok: false, ms: Date.now() - started, error })
-      opts.usage?.record(slot, false, error, { ms: Date.now() - started })
-      // Words already reached the visitor from this model: a second model answering over them would read as two voices.
-      if (streamed) return result
+      break
     }
   }
   return result

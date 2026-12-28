@@ -11,6 +11,7 @@
  * Stored data is read back defensively: a damaged or unexpected row becomes a plain text message, never a crash.
  */
 import type { AgentScope } from '../agent-permission'
+import { cleanAiMeta, type AiMeta } from './context'
 import { parseCommand, type Intent } from './parser'
 import type { Suggestion } from './chat'
 import type { PlanFees } from './fees'
@@ -68,6 +69,8 @@ export type Msg =
       report?: ReportData
       note?: string
       chips?: Chip[]
+      /** Written by the AI: its risk line, suggested order and the live figures it was given. */
+      ai?: AiMeta
     }
   | {
       id: string
@@ -175,6 +178,7 @@ export function toStored(m: Msg): { id: string; role: 'user' | 'agent'; content:
     if (m.report) metadata.report = m.report
     if (m.note) metadata.note = m.note
     if (m.chips) metadata.chips = m.chips
+    if (m.ai) metadata.ai = m.ai
     return { id: m.id, role: 'agent', content: m.text || m.linesTitle || '(no text)', metadata }
   }
   if (m.kind === 'strategy') return { id: m.id, role: 'agent', content: `Strategy: ${m.strategy.name}`.slice(0, 200), metadata: { kind: 'strategy', strategy: m.strategy, lang: m.lang, phase: m.phase, quote: m.quote } }
@@ -215,6 +219,7 @@ export function fromStored(s: StoredMessage): Msg {
       report: cleanReport(md.report),
       note: isStr(md.note) ? md.note : undefined,
       chips: chips(md.chips).length ? chips(md.chips) : undefined,
+      ai: cleanAiMeta(md.ai),
     }
   }
   if (md.kind === 'strategy' && isStr(md.quote)) {
