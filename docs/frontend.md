@@ -6,7 +6,7 @@ React 18, Vite, TypeScript, Tailwind, wagmi v2 (injected and WalletConnect conne
 
 | Page | Component | Contents |
 | --- | --- | --- |
-| Trade | `Terminal` | A slim mainnet warning, then three columns: the market list (from xl), the chart card (token figures over the Chart and Info tabs) with the order and history tabs under it, and the order panel (Market, Limit, Stops, DCA) with the account box. From 1800px the pool's trades have their own column. |
+| Trade | `Terminal` | A slim mainnet warning below xl (from xl the header's Mainnet tag carries it), then three columns: the market list (from xl), the chart card (token figures over the Chart and Info tabs) with the order and history tabs under it, and the order panel (Market, Limit, Stops, DCA) with the account box. From 1800px the pool's trades have their own column. |
 | Dashboard | `Dashboard` | Account value, available and escrowed USDC, realized and unrealized PnL, balances (zero balances of untradable tokens hidden), every order, plan, fill and position, DCA performance |
 | Home | `Landing` | The landing page, written to answer a visitor's questions in order: a hero where the real command parser reads a prompt at a live price beside a real chart, who it is for, trust (contract links, networks, token count read live, "no audit yet"), the problems in the trader's words, what you get (AI agent trading, advanced trading, dashboard), six steps from wallet to fill, what it costs (fee read live from the backend), an FAQ, and a closing call. Nothing on it is invented. A connected wallet skips this page and lands on Trade |
 | Agent | `AgentStation` | Command-driven trading with readback and one-time permission. See [agent-station.md](agent-station.md) |
@@ -32,7 +32,7 @@ Every setting applies the moment it changes and is remembered in this browser (`
 | Look | Theme (dark, light, follow system), accent colour (soft lavender, peach, rose, sky, butter), interface size, table density, motion (full, reduced, off) |
 | Display | 12 or 24 hour time, local time or UTC, hide balances (blurs amounts) |
 | Trading | Max slippage, order expiry, which order type the form opens on |
-| Chart | Style (candles or line), default timeframe, volume bars, moving average |
+| Chart | Style (candles or line), default timeframe, volume bars, moving average (the chart itself has no buttons for these) |
 | Notifications | Which toasts show (all, errors only, off) and where they appear |
 | Shortcuts | Switch keyboard shortcuts on or off (`g` then h, t, d, a or s) |
 | Agent | Permission summary, revoke, reset today's usage |

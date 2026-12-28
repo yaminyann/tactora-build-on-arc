@@ -1,6 +1,6 @@
 /**
  * The header's search: every listed token and every page, opened with the field, the icon or the "/" key. A token opens on
- * the Trade page. Prices and 24h changes come from the same market board as the Markets page; a token without one shows none.
+ * the Trade page. Prices and 24h changes are the same as in the Trade page's token lists; a token without a market is left out.
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -9,7 +9,7 @@ import { clsx } from 'clsx'
 import { RESOURCES } from '@/content/nav'
 import { useSettings, type Page } from '@/trading/settings'
 import { useTokenList } from '@/trading/tokens'
-import { changeText, pickMarketForTrade, priceText, useMainnetBoard, useSlashFocus } from '@/trading/markets'
+import { changeText, pickMarketForTrade, priceText, useMarketRows, useSlashFocus, withMarket } from '@/trading/markets'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import { TokenBase } from './TokenIcon'
 
@@ -56,7 +56,7 @@ export function GlobalSearch({ network }: { network: NetworkConfig }) {
 function Palette({ network, onClose }: { network: NetworkConfig; onClose: () => void }) {
   const { setPage } = useSettings()
   const list = useTokenList(network)
-  const board = useMainnetBoard()
+  const { board, rows } = useMarketRows(network, list.tokens)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const scroller = useRef<HTMLDivElement>(null)
@@ -68,11 +68,10 @@ function Palette({ network, onClose }: { network: NetworkConfig; onClose: () => 
   }, [])
 
   const needle = query.trim().toLowerCase()
-  const quoted = new Map((board.data?.markets ?? []).map((m) => [m.token.toLowerCase(), m]))
-  const volume = (t: TokenInfo) => quoted.get(t.address.toLowerCase())?.volume24hUsd ?? -1
+  const volume = (t: TokenInfo) => rows.get(t.address.toLowerCase())?.volume24hUsd ?? -1
   // A symbol that starts with what was typed comes first, then the busiest market.
   const rank = (t: TokenInfo) => (needle && t.symbol.toLowerCase().startsWith(needle) ? 1 : 0)
-  const tokens = list.tokens
+  const tokens = withMarket(list.tokens, board.data, new Set([needle]))
     .filter((t) => t.address.toLowerCase() !== network.quote.address.toLowerCase())
     .filter((t) => !needle || t.symbol.toLowerCase().includes(needle) || t.name.toLowerCase().includes(needle) || t.address.toLowerCase() === needle)
     .sort((a, b) => rank(b) - rank(a) || volume(b) - volume(a))
@@ -132,7 +131,7 @@ function Palette({ network, onClose }: { network: NetworkConfig; onClose: () => 
         <div ref={scroller} id="search-results" role="listbox" aria-label="Results" className="thin-scroll max-h-[min(60vh,28rem)] overflow-y-auto p-1.5">
           {tokens.length > 0 && <div className="px-2.5 py-1 text-[11px] font-semibold text-mute">{needle ? 'Tokens' : 'Busiest tokens'}</div>}
           {tokens.map((t, i) => {
-            const m = quoted.get(t.address.toLowerCase())
+            const m = rows.get(t.address.toLowerCase())
             const pct = m?.change24hPct ?? null
             return (
               <button key={t.address} id={`search-result-${i}`} role="option" aria-selected={i === at} tabIndex={-1} onClick={() => choose({ token: t })} className={rowClass(i)}>
@@ -143,7 +142,7 @@ function Palette({ network, onClose }: { network: NetworkConfig; onClose: () => 
                 </span>
                 {m && (
                   <span className="shrink-0 text-right">
-                    <span className="num block text-[13px] font-medium">${priceText(m.priceUsd)}</span>
+                    <span className="num block text-[13px] font-medium">${priceText(m.price)}</span>
                     <span className={clsx('num block text-[11px]', pct === null ? 'text-mute' : pct >= 0 ? 'text-up' : 'text-down')}>{changeText(pct)}</span>
                   </span>
                 )}

@@ -5,7 +5,7 @@
 import { clsx } from 'clsx'
 import { formatUnits } from 'viem'
 import { useAccountSummary } from '@/trading/account'
-import { changeText, priceText, rowsFromBoard, useMainnetBoard } from '@/trading/markets'
+import { changeText, priceText, useMarketRows } from '@/trading/markets'
 import { compactAmount, compactUsd } from '@/trading/format'
 import type { NetworkConfig } from '@/trading/networks'
 import { Empty, Skeleton } from './ui'
@@ -13,7 +13,7 @@ import { TokenBase } from './TokenIcon'
 
 export function HoldingsTable({ network, onPick }: { network: NetworkConfig; onPick: (address: string) => void }) {
   const account = useAccountSummary(network)
-  const board = useMainnetBoard()
+  const { rows: markets } = useMarketRows(network, account.rows.map((r) => r.token))
 
   if (account.loading)
     return (
@@ -23,7 +23,6 @@ export function HoldingsTable({ network, onPick }: { network: NetworkConfig; onP
       </div>
     )
 
-  const markets = new Map(rowsFromBoard(board.data).map((r) => [r.address.toLowerCase(), r]))
   const rows = account.rows
     .filter((r) => r.available + r.locked > 0n)
     .map((r) => {

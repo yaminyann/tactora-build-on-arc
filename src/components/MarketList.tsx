@@ -5,12 +5,10 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Search, Star } from 'lucide-react'
 import { clsx } from 'clsx'
-import { useQueries } from '@tanstack/react-query'
 import { useAccount } from 'wagmi'
 import { formatUnits } from 'viem'
 import { useBalances } from '@/trading/hooks'
-import { tokenViewQuery, type TokenView } from '@/trading/market'
-import { changeText, marketKey, priceText, rowsFromBoard, sortRows, useFavorites, useMainnetBoard, type MarketRow } from '@/trading/markets'
+import { changeText, marketKey, priceText, sortRows, useFavorites, useMarketRows, withMarket, type MarketRow } from '@/trading/markets'
 import { compactAmount, compactUsd } from '@/trading/format'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import { Panel, Skeleton } from './ui'
@@ -45,26 +43,6 @@ function brief(n: number | null | undefined): string {
   return n < 1 ? '<$1' : '$' + new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n)
 }
 
-/** A list row for a token the board leaves out, from its own pool reading. */
-function rowFromView(token: TokenInfo, view: TokenView | undefined): MarketRow | null {
-  const m = view?.market
-  if (!m) return null
-  return {
-    key: marketKey(token.address),
-    symbol: token.symbol,
-    name: token.name,
-    logoURI: token.logoURI ?? null,
-    address: token.address,
-    price: m.priceUsd,
-    change24hPct: m.change24hPct,
-    volume24hUsd: m.volume24hUsd,
-    liquidityUsd: m.liquidityUsd,
-    high24h: view?.stats?.high ?? null,
-    low24h: view?.stats?.low ?? null,
-    fdvUsd: view?.stats?.fdvUsd ?? null,
-  }
-}
-
 /** Order of the "All" tab. Tokens with no market keep the registry's order after the rest, and only under "Top". */
 function arrange(items: Item[], sort: Sort): Item[] {
   const priced = items.filter((i) => i.market)
@@ -85,7 +63,7 @@ function arrange(items: Item[], sort: Sort): Item[] {
 }
 
 export function MarketList({ network, tokens, selected, onSelect }: { network: NetworkConfig; tokens: TokenInfo[]; selected: string; onSelect: (token: TokenInfo) => void }) {
-  const board = useMainnetBoard()
+  const { board, rows } = useMarketRows(network, tokens)
   const { address } = useAccount()
   const balances = useBalances(network, address)
   const { favorites } = useFavorites()
@@ -93,36 +71,28 @@ export function MarketList({ network, tokens, selected, onSelect }: { network: N
   const [sort, setSort] = useState<Sort>('top')
   const [query, setQuery] = useState('')
 
-  // The market board leaves stablecoins out, EURC among them: the few with a reference price are read one by one.
-  const onBoard = new Set((board.data?.markets ?? []).map((m) => m.token.toLowerCase()))
-  const extra = board.data ? tokens.filter((t) => t.referenceProduct && t.address.toLowerCase() !== network.quote.address.toLowerCase() && !onBoard.has(t.address.toLowerCase())) : []
-  const views = useQueries({ queries: extra.map((t) => tokenViewQuery(network.chainId, t.address)) })
-  const extraRows = extra.flatMap((t, i) => {
-    const row = rowFromView(t, views[i]?.data)
-    return row ? [row] : []
-  })
-  const extraKey = extraRows.map((r) => `${r.address}:${r.price}:${r.volume24hUsd}`).join('|')
-
-  const items = useMemo<Item[]>(() => {
-    const byAddress = new Map([...rowsFromBoard(board.data), ...extraRows].map((r) => [r.address.toLowerCase(), r]))
-    return tokens
-      .filter((t) => t.address.toLowerCase() !== network.quote.address.toLowerCase())
-      .map((token) => {
-        const raw = balances.data?.[token.address.toLowerCase()] ?? 0n
-        return { token, market: byAddress.get(token.address.toLowerCase()) ?? null, held: raw > 0n ? Number(formatUnits(raw, token.decimals)) : 0 }
-      })
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- extraKey stands for extraRows
-  }, [board.data, extraKey, tokens, balances.data, network.quote.address])
+  const items = useMemo<Item[]>(
+    () =>
+      tokens
+        .filter((t) => t.address.toLowerCase() !== network.quote.address.toLowerCase())
+        .map((token) => {
+          const raw = balances.data?.[token.address.toLowerCase()] ?? 0n
+          return { token, market: rows.get(token.address.toLowerCase()) ?? null, held: raw > 0n ? Number(formatUnits(raw, token.decimals)) : 0 }
+        }),
+    [rows, tokens, balances.data, network.quote.address],
+  )
 
   const needle = query.trim().toLowerCase()
   const matches = (i: Item) => !needle || i.token.symbol.toLowerCase().includes(needle) || i.token.name.toLowerCase().includes(needle) || i.token.address.toLowerCase() === needle
   const value = (i: Item) => i.held * (i.market?.price ?? 0)
+  // "All" leaves out tokens with no market, unless a full address is typed. Held and starred ones have their own tabs.
+  const listed = new Set(withMarket(items.map((i) => i.token), board.data, new Set([needle])).map((t) => t.address))
   const shown = (
     tab === 'held'
       ? items.filter((i) => i.held > 0).sort((a, b) => value(b) - value(a))
       : tab === 'watch'
         ? arrange(items.filter((i) => favorites.has(marketKey(i.token.address))), 'top')
-        : arrange(items, sort)
+        : arrange(items.filter((i) => listed.has(i.token.address)), sort)
   ).filter(matches)
 
   let empty: ReactNode = null
@@ -206,6 +176,8 @@ export function MarketList({ network, tokens, selected, onSelect }: { network: N
                             <span className="hidden 2xl:inline">FDV {brief(market.fdvUsd)} · </span>
                             Vol {brief(market.volume24hUsd)}
                           </>
+                        ) : token.referenceProduct ? (
+                          '…' // read on its own, a moment after the rest
                         ) : (
                           'No market'
                         )}

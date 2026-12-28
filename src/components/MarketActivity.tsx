@@ -157,15 +157,14 @@ export function PoolFacts({ network, token, view }: { network: NetworkConfig; to
               {dexName(pool.dex)}, {pool.symbol}/{pool.quoteSymbol}
             </Fact>
             <Fact label="Pool">
-              {poolAddress ? (
-                <AddressLine network={network} address={poolAddress} />
-              ) : pool.url ? (
-                <a href={pool.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
-                  {shortAddr(pool.pair)} <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                </a>
-              ) : (
-                shortAddr(pool.pair)
-              )}
+              <span className="inline-flex items-center gap-2">
+                {poolAddress ? <AddressLine network={network} address={poolAddress} /> : shortAddr(pool.pair)}
+                {pool.url && (
+                  <a href={pool.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                    DexScreener
+                  </a>
+                )}
+              </span>
             </Fact>
             <Fact label="Pool price">${priceFmt(pool.priceUsd)}</Fact>
             <Fact label="Liquidity">{compactUsd(pool.liquidityUsd)}</Fact>

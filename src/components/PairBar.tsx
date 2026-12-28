@@ -1,15 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, Copy, ExternalLink, Search, Star, Waves } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, Search, Star } from 'lucide-react'
 import { clsx } from 'clsx'
 import { TokenBase } from './TokenIcon'
 import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import type { MarketState, TokenView } from '@/trading/market'
-import { changeText, marketKey, priceText, useFavorites, useMainnetBoard } from '@/trading/markets'
-import { useNowSeconds, type OracleState } from '@/trading/hooks'
+import { changeText, marketKey, priceText, useFavorites, useMarketRows, withMarket } from '@/trading/markets'
+import type { OracleState } from '@/trading/hooks'
 import { formatPrice18 } from '@/trading/math'
-import { compactAmount, compactUsd, dexName, fmtAgo, fmtNum, fmtPct, priceFmt, shortAddr } from '@/trading/format'
-import { buildAddressExplorerUrl } from '@/onchain-facts'
-import { toast } from 'sonner'
+import { compactUsd, fmtPct, priceFmt, shortAddr } from '@/trading/format'
 import { Skeleton } from './ui'
 
 /** Whether a token can be used for orders and DCA: the order contract needs a price feed for it. */
@@ -19,13 +17,13 @@ export type FeedMap = Record<string, OracleState | undefined>
 export function TokenSelector({ network, bases, value, onChange, feeds, variant = 'title' }: { network: NetworkConfig; bases: TokenInfo[]; value: TokenInfo | undefined; onChange: (t: TokenInfo) => void; feeds?: FeedMap; variant?: 'title' | 'pill' }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const searchable = bases.length > 8
   const needle = query.trim().toLowerCase()
-  // Prices and the order of the list come from the same market board as the Markets page and the tape.
-  const board = useMainnetBoard()
-  const quoted = useMemo(() => new Map((board.data?.markets ?? []).map((m) => [m.token.toLowerCase(), m])), [board.data])
-  // Busiest first; tokens with no market keep the registry's order, after them.
-  const ordered = useMemo(() => [...bases].sort((a, b) => (quoted.get(b.address.toLowerCase())?.volume24hUsd ?? -1) - (quoted.get(a.address.toLowerCase())?.volume24hUsd ?? -1)), [bases, quoted])
+  // Prices and the order of the list are the same as in the market column.
+  const { board, rows } = useMarketRows(network, bases)
+  // Tokens with a market, busiest first. One with no market is offered only when its full address is typed.
+  const listed = withMarket(bases, board.data, new Set([needle]))
+  const searchable = listed.length > 8 || bases.length > 8
+  const ordered = [...listed].sort((a, b) => (rows.get(b.address.toLowerCase())?.volume24hUsd ?? -1) - (rows.get(a.address.toLowerCase())?.volume24hUsd ?? -1))
   const shown = needle ? ordered.filter((t) => t.symbol.toLowerCase().includes(needle) || t.name.toLowerCase().includes(needle) || t.address.toLowerCase() === needle) : ordered
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -63,8 +61,10 @@ export function TokenSelector({ network, bases, value, onChange, feeds, variant 
                 <span className="whitespace-nowrap text-lg font-semibold leading-tight">{value.symbol}</span>
                 <span className="whitespace-nowrap text-lg leading-tight text-mute">/ {network.quote.symbol}</span>
               </span>
-              <span className="block max-w-[11rem] truncate text-[11px] leading-4 text-mute">
-                {value.name} · <span className="num">{shortAddr(value.address)}</span>
+              <span className="block max-w-[11rem] truncate text-[11px] leading-4 text-mute" title={value.address}>
+                {/* The name only when it says more than the symbol; the address always, to tell look-alikes apart. */}
+                {value.name.toLowerCase() !== value.symbol.toLowerCase() && <>{value.name} · </>}
+                <span className="num">{shortAddr(value.address)}</span>
               </span>
             </span>
           </>
@@ -80,7 +80,7 @@ export function TokenSelector({ network, bases, value, onChange, feeds, variant 
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={`Search ${bases.length} tokens`}
+                placeholder={`Search ${listed.length} tokens or paste an address`}
                 aria-label="Search tokens"
                 className="min-h-[42px] w-full bg-transparent text-sm outline-none placeholder:text-mute/60"
               />
@@ -89,7 +89,7 @@ export function TokenSelector({ network, bases, value, onChange, feeds, variant 
           <ul role="listbox" className="thin-scroll max-h-80 overflow-y-auto">
             {shown.length === 0 && <li className="px-3 py-4 text-center text-xs text-mute">No token matches "{query}".</li>}
             {shown.map((t) => {
-              const q = quoted.get(t.address.toLowerCase())
+              const q = rows.get(t.address.toLowerCase())
               const pct = q?.change24hPct ?? null
               return (
                 <li key={t.address}>
@@ -118,7 +118,7 @@ export function TokenSelector({ network, bases, value, onChange, feeds, variant 
                     </span>
                     {q && (
                       <span className="shrink-0 text-right">
-                        <span className="num block text-[13px] font-medium">{priceText(q.priceUsd)}</span>
+                        <span className="num block text-[13px] font-medium">${priceText(q.price)}</span>
                         <span className={clsx('num block text-[11px]', pct === null ? 'text-mute' : pct >= 0 ? 'text-up' : 'text-down')}>{changeText(pct)}</span>
                       </span>
                     )}
@@ -133,153 +133,87 @@ export function TokenSelector({ network, bases, value, onChange, feeds, variant 
   )
 }
 
+/** A figure: label and value side by side on a narrow card, stacked beside the price on a wide one. */
 function Stat({ label, children, title }: { label: string; children: ReactNode; title?: string }) {
   return (
-    <div className="flex items-baseline gap-1 whitespace-nowrap" title={title}>
-      <dt className="text-[11px] text-mute">{label}</dt>
-      <dd className="num text-xs font-semibold">{children}</dd>
+    <div className="flex items-baseline gap-1 whitespace-nowrap 2xl:block" title={title}>
+      <dt className="text-[11px] leading-4 text-mute">{label}</dt>
+      <dd className="num text-xs font-semibold 2xl:text-[13px] 2xl:leading-5">{children}</dd>
     </div>
   )
 }
 
-function IconLink({ label, href, onClick, children, active }: { label: string; href?: string; onClick?: () => void; children: ReactNode; active?: boolean }) {
-  const cls = clsx('press h-8 w-8 place-items-center rounded-full bg-panel/70 text-mute shadow-hard-sm hover:bg-panel hover:text-ink', href ? 'hidden sm:grid' : 'grid', active && 'text-warn')
-  return href ? (
-    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={label} className={cls}>
-      {children}
-    </a>
-  ) : (
-    <button type="button" onClick={onClick} aria-label={label} title={label} aria-pressed={active} className={cls}>
-      {children}
+function WatchButton({ token }: { token: TokenInfo }) {
+  const { favorites, toggle } = useFavorites()
+  const key = marketKey(token.address)
+  const starred = favorites.has(key)
+  const label = starred ? 'Remove from watchlist' : 'Add to watchlist'
+  return (
+    <button type="button" onClick={() => toggle(key)} aria-label={label} title={label} aria-pressed={starred} className={clsx('press grid h-8 w-8 place-items-center rounded-full bg-panel/70 text-mute shadow-hard-sm hover:bg-panel hover:text-ink', starred && 'text-warn')}>
+      <Star className={clsx('h-3.5 w-3.5', starred && 'fill-current')} aria-hidden="true" />
     </button>
   )
 }
 
-/** The token's own links and the watchlist star. */
-function TokenActions({ network, token, poolUrl, poolDex }: { network: NetworkConfig; token: TokenInfo; poolUrl: string | null | undefined; poolDex: string | undefined }) {
-  const { favorites, toggle } = useFavorites()
-  const key = marketKey(token.address)
-  const starred = favorites.has(key)
-  const copy = () => void navigator.clipboard?.writeText(token.address).then(() => toast.success('Token address copied'))
-  return (
-    <div className="flex items-center gap-1">
-      <IconLink label="Copy token address" onClick={copy}>
-        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-      </IconLink>
-      <IconLink label="Open token on the explorer" href={buildAddressExplorerUrl(network.chainId, token.address)}>
-        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-      </IconLink>
-      {poolUrl && (
-        <IconLink label={`${dexName(poolDex ?? 'dex')} pool on DexScreener`} href={poolUrl}>
-          <Waves className="h-3.5 w-3.5" aria-hidden="true" />
-        </IconLink>
-      )}
-      <IconLink label={starred ? 'Remove from watchlist' : 'Add to watchlist'} onClick={() => toggle(key)} active={starred}>
-        <Star className={clsx('h-3.5 w-3.5', starred && 'fill-current')} aria-hidden="true" />
-      </IconLink>
-    </div>
-  )
-}
-
 /**
- * The top of the chart card: the token picker, the price with its 24h move and the token's links on one line, then a single
- * thin line of figures. Every number is read from a real source; one that cannot be read shows a dash.
+ * The top of the chart card: token, price with its 24h move, three figures and the watchlist star (one row on wide screens).
+ * The source of the price is named once, under the chart; the address, pool and explorer links are in the Info tab.
  */
 export function MarketHeader({
-  network,
   token,
   selector,
   market,
   view,
-  oracle,
-  oracleLoading,
   indicative,
 }: {
-  network: NetworkConfig
   token: TokenInfo
   selector: ReactNode
   market: MarketState
-  /** The token's Arc pool as the server reads it: trade counts, and for a reference-priced coin also its Arc pool. */
+  /** The token's Arc pool as the server reads it: for a reference-priced coin, its volume and liquidity come from here. */
   view?: TokenView
-  oracle: OracleState | undefined
-  oracleLoading: boolean
   indicative?: { price18: bigint | null; loading: boolean }
 }) {
   const s = market.stats
   const up = (s?.changePct ?? 0) >= 0
   const moved = s ? s.last - s.open : 0
-  const now = useNowSeconds()
-  const age = oracle?.status === 'ok' ? Math.max(0, now - oracle.updatedAt) : null
   const hasMarket = market.kind !== null && !market.noPool && !market.error
-  // Without a market of its own the figure shown is the aggregator's quote, and says so.
-  const priceLabel = hasMarket && market.kind === 'dex' ? 'Pool price' : hasMarket && market.kind === 'cex' ? 'Coinbase reference' : 'Swap price (10 USDC)'
   const last = hasMarket ? market.last : null
   const priceLoading = last === null && (market.loading || Boolean(indicative?.loading))
   const price = last !== null ? `$${priceFmt(last)}` : indicative?.price18 ? `$${formatPrice18(indicative.price18, 6)}` : '-'
-  const showOracle = oracle?.status === 'ok' || oracleLoading
   const arcMarket = market.kind === 'dex' ? market.pool : view?.market
-  const arc = view?.stats
-  const trades = arc?.trades != null ? compactAmount(arc.trades) : '-'
-  const buySell = arc?.buys != null && arc.sells != null ? `${fmtNum(arc.buys, 0)} buys, ${fmtNum(arc.sells, 0)} sells` : undefined
 
   return (
-    <div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <div className="order-1 min-w-0">{selector}</div>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+      <div className="order-1 min-w-0">{selector}</div>
 
-        {/* On a phone the price has a line of its own, under the token and its buttons. */}
-        <div className="order-3 w-full min-w-0 sm:order-2 sm:w-auto sm:border-l sm:border-line/70 sm:pl-4">
-          <div className="flex items-baseline gap-2">
-            {priceLoading ? <Skeleton className="h-6 w-28" /> : <span className="num text-[22px] font-semibold leading-7 tracking-tight">{price}</span>}
-            {hasMarket && s && (
-              <span className={clsx('num whitespace-nowrap text-xs font-semibold', up ? 'text-up' : 'text-down')} title={`${moved >= 0 ? '+' : '-'}$${priceFmt(Math.abs(moved))} in 24 hours`}>
-                {fmtPct(s.changePct)} <span className="font-medium text-mute">24h</span>
-              </span>
-            )}
-          </div>
-          <div className="text-[11px] leading-4 text-mute">{priceLabel}</div>
+      {/* On a phone the price has a line of its own, under the token and the star. */}
+      <div className="order-3 w-full min-w-0 sm:order-2 sm:w-auto sm:border-l sm:border-line/70 sm:pl-4">
+        <div className="flex items-baseline gap-2">
+          {priceLoading ? <Skeleton className="h-6 w-28" /> : <span className="num text-[22px] font-semibold leading-7 tracking-tight">{price}</span>}
+          {hasMarket && s && (
+            <span className={clsx('num whitespace-nowrap text-xs font-semibold', up ? 'text-up' : 'text-down')} title={`${moved >= 0 ? '+' : '-'}$${priceFmt(Math.abs(moved))} in 24 hours`}>
+              {fmtPct(s.changePct)} <span className="font-medium text-mute">24h</span>
+            </span>
+          )}
         </div>
-
-        <div className="order-2 ml-auto sm:order-3">
-          <TokenActions network={network} token={token} poolUrl={arcMarket?.url} poolDex={arcMarket?.dex} />
-        </div>
-
-        {hasMarket && s && (
-          <dl className="order-4 flex w-full flex-wrap gap-x-4 gap-y-0.5">
-            {market.kind === 'dex' ? (
-              <Stat label="24h volume">{compactUsd(s.volume)}</Stat>
-            ) : (
-              // The price is the Coinbase reference; the volume is that of the token's own pool on Arc.
-              <Stat label="Arc volume" title="24h volume of the token's pool on Arc">
-                {compactUsd(view?.market?.volume24hUsd)}
-              </Stat>
-            )}
-            <Stat label="Liquidity">{compactUsd(arcMarket?.liquidityUsd)}</Stat>
-            <Stat label="FDV" title="Fully diluted value: price times total supply">
-              {compactUsd(arc?.fdvUsd)}
-            </Stat>
-            <Stat label="24h trades" title={buySell}>
-              {trades}
-            </Stat>
-            {showOracle && (
-              <Stat label="Oracle" title={age !== null ? `The price orders use. Updated ${fmtAgo(age)} ago` : 'The price orders use'}>
-                {oracle?.status === 'ok' ? `$${formatPrice18(oracle.price18)}` : '...'}
-              </Stat>
-            )}
-          </dl>
-        )}
+        {/* Without a market of its own the figure is the aggregator's quote, and says so. */}
+        {!hasMarket && !priceLoading && <div className="text-[11px] leading-4 text-mute">Swap quote for 10 USDC</div>}
       </div>
 
-      {!(hasMarket && s) && (
-        <p className="mt-1 text-xs text-mute">
-          {market.error
-            ? 'Market data is unavailable right now. The swap form still shows a live aggregator quote for your exact size.'
-            : market.noPool
-              ? 'The price above is the live aggregator quote for 10 USDC, not a pool price.'
-              : market.loading
-                ? 'Loading market data...'
-                : 'No market data for this asset. The price above is the live aggregator quote for 10 USDC.'}
-        </p>
+      <div className="order-2 ml-auto sm:order-3 2xl:order-4">
+        <WatchButton token={token} />
+      </div>
+
+      {hasMarket && s && (
+        <dl className="order-4 flex w-full flex-wrap gap-x-5 gap-y-0.5 2xl:order-3 2xl:w-auto">
+          <Stat label="24h volume" title={market.kind === 'cex' ? "Of the token's pool on Arc" : undefined}>
+            {compactUsd(market.kind === 'dex' ? s.volume : view?.market?.volume24hUsd)}
+          </Stat>
+          <Stat label="Liquidity">{compactUsd(arcMarket?.liquidityUsd)}</Stat>
+          <Stat label="FDV" title="Fully diluted value: price times total supply">
+            {compactUsd(view?.stats?.fdvUsd)}
+          </Stat>
+        </dl>
       )}
     </div>
   )

@@ -69,7 +69,7 @@ export function Header({ network }: { network: NetworkConfig }) {
         <div className="flex h-[var(--header-h)] w-full items-center gap-2 px-3 sm:px-5">
           <button onClick={() => go(isConnected ? 'trade' : 'home')} aria-label={`${BRAND.name}, ${isConnected ? 'open Trade' : 'home'}`} className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full pr-1 md:mr-1 xl:mr-3">
             <Logo size={23} />
-            <span className="hidden rounded-full bg-pill-up px-1.5 py-[3px] text-[10px] font-semibold leading-none text-up xl:inline">Mainnet</span>
+            <span title="Arc Mainnet: real funds. Transactions cannot be undone." className="hidden rounded-full bg-pill-up px-1.5 py-[3px] text-[10px] font-semibold leading-none text-up xl:inline">Mainnet</span>
           </button>
 
           {/* The page links sit beside the logo; the search takes the middle and the account tools the right edge. */}

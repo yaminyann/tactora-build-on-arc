@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   CandlestickSeries,
   ColorType,
@@ -6,14 +6,13 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
-  PriceScaleMode,
   createChart,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
   type UTCTimestamp,
 } from 'lightweight-charts'
-import { ChartCandlestick, ChartLine, Maximize2, Minimize2 } from 'lucide-react'
+import { Maximize2, Minimize2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { TIMEFRAMES, priceDecimals, sma, type Candle, type Timeframe } from '@/trading/market'
 import { useSettings } from '@/trading/settings'
@@ -31,13 +30,6 @@ export interface OrderLine {
   price: number
   title: string
   side: 'buy' | 'sell'
-}
-
-type Scale = 'linear' | 'log' | 'percent'
-
-/** What the toolbar asks of the drawn chart. */
-interface ChartApi {
-  fit: () => void
 }
 
 interface Props {
@@ -109,17 +101,15 @@ function CandleLegend({ candle, volumeInUsd }: { candle: Candle; volumeInUsd: bo
 }
 
 interface CanvasProps {
-  api: MutableRefObject<ChartApi | null>
   candles: Candle[]
   timeframe: Timeframe
   lastPrice: number | null
-  scale: Scale
   lines: OrderLine[]
   onHover: (time: number | null) => void
 }
 
 /** The drawn chart itself. It lives as long as there is something to draw, so switching tabs keeps the zoom. */
-function Canvas({ api, candles, timeframe, lastPrice, scale, lines, onHover }: CanvasProps) {
+function Canvas({ candles, timeframe, lastPrice, lines, onHover }: CanvasProps) {
   const { theme, accent, chartVolume: showVol, chartMa: showSma, chartType } = useSettings()
   const host = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -157,19 +147,12 @@ function Canvas({ api, candles, timeframe, lastPrice, scale, lines, onHover }: C
     closeRef.current = chart.addSeries(LineSeries, { color: cssRgb('fg'), lineWidth: 2, priceLineVisible: true, lastValueVisible: true, visible: false })
     smaRef.current = chart.addSeries(LineSeries, { color: cssRgb('fg', 0.55), lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
     chart.subscribeCrosshairMove((param) => onHover(typeof param.time === 'number' ? param.time : null))
-    api.current = {
-      fit: () => {
-        chart.priceScale('right').applyOptions({ autoScale: true })
-        chart.timeScale().fitContent()
-      },
-    }
     return () => {
-      api.current = null
       priceLines.current = []
       chart.remove()
       chartRef.current = null
     }
-  }, [api, onHover])
+  }, [onHover])
 
   useEffect(() => {
     // A frame later: the settings provider flips the theme class in its own effect, which runs after this one.
@@ -188,11 +171,6 @@ function Canvas({ api, candles, timeframe, lastPrice, scale, lines, onHover }: C
     })
     return () => cancelAnimationFrame(frame)
   }, [theme, accent])
-
-  useEffect(() => {
-    const mode = scale === 'log' ? PriceScaleMode.Logarithmic : scale === 'percent' ? PriceScaleMode.Percentage : PriceScaleMode.Normal
-    chartRef.current?.priceScale('right').applyOptions({ mode, autoScale: true })
-  }, [scale])
 
   const sma20 = useMemo(() => sma(candles, 20), [candles])
 
@@ -241,18 +219,15 @@ function Canvas({ api, candles, timeframe, lastPrice, scale, lines, onHover }: C
 }
 
 /**
- * The chart card: Chart and Info tabs, timeframes and chart tools, the chart with its OHLC legend, and a footer with the
- * data source and the price scale.
+ * The chart card: Chart and Info tabs, timeframes, the chart with its OHLC legend, and one line naming the data source.
+ * Chart style, volume bars and the moving average are set in Settings, Chart.
  */
 export function ChartCard({ candles, loading, error, timeframe, onTimeframe, sourceLabel, live, liveLabel = 'Live', lastPrice = null, volumeInUsd = false, noChart, info, lines = [], header }: Props) {
-  const { chartVolume: showVol, chartMa: showSma, chartType, set } = useSettings()
   const [tab, setTab] = useState<'chart' | 'info'>('chart')
-  const [scale, setScale] = useState<Scale>('linear')
   const [showOrders, setShowOrders] = useState(true)
   const [hovered, setHovered] = useState<number | null>(null)
   const [full, setFull] = useState(false)
   const card = useRef<HTMLDivElement>(null)
-  const api = useRef<ChartApi | null>(null)
   const shown = (hovered === null ? undefined : candles.find((c) => c.time === hovered)) ?? candles[candles.length - 1]
 
   useEffect(() => {
@@ -294,17 +269,8 @@ export function ChartCard({ candles, loading, error, timeframe, onTimeframe, sou
                 </button>
               ))}
             </div>
-            <span className="hidden h-4 w-px bg-line sm:block" aria-hidden="true" />
+            {(lines.length > 0 || (typeof document !== 'undefined' && document.fullscreenEnabled)) && <span className="hidden h-4 w-px bg-line sm:block" aria-hidden="true" />}
             <div className="flex items-center gap-0.5">
-              <Tool label={chartType === 'candles' ? 'Show a line chart' : 'Show candles'} onClick={() => set('chartType', chartType === 'candles' ? 'line' : 'candles')}>
-                {chartType === 'candles' ? <ChartCandlestick className="h-3.5 w-3.5" aria-hidden="true" /> : <ChartLine className="h-3.5 w-3.5" aria-hidden="true" />}
-              </Tool>
-              <Tool label="Volume" active={showVol} onClick={() => set('chartVolume', !showVol)}>
-                Vol
-              </Tool>
-              <Tool label="20-period moving average" active={showSma} onClick={() => set('chartMa', !showSma)}>
-                MA
-              </Tool>
               {lines.length > 0 && (
                 <Tool label="Show your open orders" active={showOrders} onClick={() => setShowOrders((v) => !v)}>
                   Orders
@@ -328,7 +294,7 @@ export function ChartCard({ candles, loading, error, timeframe, onTimeframe, sou
             <div className="pointer-events-none absolute inset-0 grid place-items-center opacity-[0.06]" aria-hidden="true">
               <LogoMark size={140} decorative />
             </div>
-            <Canvas api={api} candles={candles} timeframe={timeframe} lastPrice={lastPrice} scale={scale} lines={showOrders ? lines : []} onHover={setHovered} />
+            <Canvas candles={candles} timeframe={timeframe} lastPrice={lastPrice} lines={showOrders ? lines : []} onHover={setHovered} />
             {shown && <CandleLegend candle={shown} volumeInUsd={volumeInUsd} />}
             {loading && candles.length === 0 && <Skeleton className="absolute inset-2 rounded-2xl" />}
             {error && (
@@ -344,28 +310,11 @@ export function ChartCard({ candles, loading, error, timeframe, onTimeframe, sou
       {tab === 'info' && <div className={clsx('thin-scroll mt-1.5 overflow-y-auto', height)}>{info}</div>}
 
       {drawing && (
-        <div className="mt-1 flex items-center gap-2 text-[11px] text-mute">
-          <span className={clsx('inline-flex shrink-0 items-center rounded-full px-2 py-0.5 font-semibold', live ? 'bg-pill-up text-up' : 'bg-raised')}>{live ? liveLabel : 'Not updating'}</span>
-          <span className="min-w-0 flex-1 truncate" title={sourceLabel ?? undefined}>
+        <div className="mt-1 flex items-center gap-2 text-[11px] leading-5 text-mute">
+          <span className={clsx('inline-flex shrink-0 items-center rounded-full px-2 font-semibold', live ? 'bg-pill-up text-up' : 'bg-raised')}>{live ? liveLabel : 'Not updating'}</span>
+          <span className="min-w-0 flex-1 sm:truncate" title={sourceLabel ?? undefined}>
             {sourceLabel ?? 'No market data for this asset.'}
           </span>
-          <div className="flex gap-0.5">
-            <Tool label="Percent scale" active={scale === 'percent'} onClick={() => setScale((v) => (v === 'percent' ? 'linear' : 'percent'))}>
-              %
-            </Tool>
-            <Tool label="Log scale" active={scale === 'log'} onClick={() => setScale((v) => (v === 'log' ? 'linear' : 'log'))}>
-              Log
-            </Tool>
-            <Tool
-              label="Fit the chart and reset the scale"
-              onClick={() => {
-                setScale('linear')
-                api.current?.fit()
-              }}
-            >
-              Auto
-            </Tool>
-          </div>
         </div>
       )}
     </div>

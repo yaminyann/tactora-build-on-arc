@@ -2,9 +2,10 @@
  * Data and rules of the Markets page. Arc mainnet tokens only, real data only: every token with a real pool (DexScreener, through the
  * backend: /api/market/board), with a sparkline, 24h high and low from pool candles (/api/market/sparks).
  */
-import { useCallback, useEffect, useSyncExternalStore } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { NETWORKS } from './networks'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { tokenViewQuery, type TokenView } from './market'
+import { NETWORKS, type NetworkConfig, type TokenInfo } from './networks'
 
 /** The chain whose pools supply real market data. */
 export const MARKET_DATA_CHAIN = NETWORKS.arc.chainId
@@ -339,9 +340,66 @@ export async function fetchBoard(): Promise<BoardResponse> {
   return (await res.json()) as BoardResponse
 }
 
+/**
+ * The tokens worth listing: those with a market of their own (a pool on the board, or a reference exchange's price). A token
+ * without one has no price, volume or chart, so lists leave it out; holding it, or typing its full address, still shows it.
+ * Until the board has answered, every token is kept: a figure not read yet is not "no market".
+ */
+export function withMarket(tokens: TokenInfo[], board: BoardResponse | undefined, keep: ReadonlySet<string> = new Set()): TokenInfo[] {
+  if (!board) return tokens
+  const listed = new Set(board.markets.map((m) => m.token.toLowerCase()))
+  return tokens.filter((t) => {
+    const address = t.address.toLowerCase()
+    return Boolean(t.referenceProduct) || listed.has(address) || keep.has(address)
+  })
+}
+
 /** Every Arc token with a real pool. */
 export function useMainnetBoard(enabled = true) {
   return useQuery({ queryKey: BOARD_KEY, enabled, refetchInterval: 60_000, staleTime: 30_000, retry: 1, queryFn: fetchBoard })
+}
+
+/** A list row for a token the board leaves out, from its own pool reading. */
+function rowFromView(token: TokenInfo, view: TokenView | undefined): MarketRow | null {
+  const m = view?.market
+  if (!m) return null
+  return {
+    key: marketKey(token.address),
+    symbol: token.symbol,
+    name: token.name,
+    logoURI: token.logoURI ?? null,
+    address: token.address,
+    price: m.priceUsd,
+    change24hPct: m.change24hPct,
+    volume24hUsd: m.volume24hUsd,
+    liquidityUsd: m.liquidityUsd,
+    high24h: view?.stats?.high ?? null,
+    low24h: view?.stats?.low ?? null,
+    fdvUsd: view?.stats?.fdvUsd ?? null,
+  }
+}
+
+/**
+ * The market row of every token a list can show, by lowercase address: the board's, plus a coin with a reference price that
+ * the board leaves out (a stablecoin such as EURC), read on its own. The token lists all use this, so they agree.
+ */
+export function useMarketRows(network: NetworkConfig, tokens: TokenInfo[]) {
+  const board = useMainnetBoard()
+  const quote = network.quote.address.toLowerCase()
+  const onBoard = new Set((board.data?.markets ?? []).map((m) => m.token.toLowerCase()))
+  const extra = board.data ? tokens.filter((t) => t.referenceProduct && t.address.toLowerCase() !== quote && !onBoard.has(t.address.toLowerCase())) : []
+  const views = useQueries({ queries: extra.map((t) => tokenViewQuery(network.chainId, t.address)) })
+  const extraRows = extra.flatMap((t, i) => {
+    const row = rowFromView(t, views[i]?.data)
+    return row ? [row] : []
+  })
+  const extraKey = extraRows.map((r) => `${r.address}:${r.price}:${r.change24hPct}:${r.volume24hUsd}:${r.fdvUsd}`).join('|')
+  const rows = useMemo(
+    () => new Map([...rowsFromBoard(board.data), ...extraRows].map((r) => [r.address.toLowerCase(), r])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- extraKey stands for extraRows
+    [board.data, extraKey],
+  )
+  return { board, rows }
 }
 
 /** Volume, liquidity and active pools of the whole chain. */

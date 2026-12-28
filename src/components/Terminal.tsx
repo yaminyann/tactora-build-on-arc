@@ -108,12 +108,13 @@ export function Terminal({ network }: { network: NetworkConfig }) {
     )
   }
 
-  const poolData = market.source === 'onchain' ? 'Read straight from Arc.' : market.source === 'onchain+geckoterminal' ? 'Recent candles from Arc, older ones from GeckoTerminal.' : 'Data from DexScreener and GeckoTerminal.'
+  // Where the price and chart come from, said once, under the chart.
+  const poolData = market.source === 'onchain' ? 'read from Arc' : market.source === 'onchain+geckoterminal' ? 'older candles from GeckoTerminal' : 'data from DexScreener and GeckoTerminal'
   const sourceLabel =
     market.kind === 'cex'
-      ? `Reference chart from Coinbase ${base.referenceProduct}. It is not an Arc pool price.`
+      ? `Coinbase ${base.referenceProduct} reference price, not an Arc pool. Volume and liquidity are Arc's.`
       : market.kind === 'dex' && market.pool
-        ? `Deepest ${dexName(market.pool.dex)} pool on Arc (${market.pool.symbol}/${market.pool.quoteSymbol}), in USD. ${poolData}`
+        ? `${dexName(market.pool.dex)} ${market.pool.symbol}/${market.pool.quoteSymbol} pool on Arc, ${poolData}.`
         : null
 
   const noChart = hasChart ? undefined : (
@@ -161,13 +162,10 @@ export function Terminal({ network }: { network: NetworkConfig }) {
             <ChartCard
               header={
                 <MarketHeader
-                  network={network}
                   token={base}
                   selector={<TokenSelector network={network} bases={bases} value={base} onChange={pickBase} feeds={feeds} />}
                   market={market}
                   view={view.data}
-                  oracle={oracle.data}
-                  oracleLoading={oracle.isLoading}
                   indicative={{ price18: indicative.data ?? null, loading: indicative.isLoading }}
                 />
               }
@@ -178,7 +176,7 @@ export function Terminal({ network }: { network: NetworkConfig }) {
               onTimeframe={setTf}
               sourceLabel={sourceLabel}
               live={market.live}
-              liveLabel={market.kind === 'dex' ? (market.source === 'onchain' ? 'Live from Arc' : 'Auto-refresh') : 'Live'}
+              liveLabel={market.kind === 'dex' && market.source !== 'onchain' ? 'Auto-refresh' : 'Live'}
               lastPrice={market.last}
               volumeInUsd={market.kind === 'dex'}
               noChart={noChart}

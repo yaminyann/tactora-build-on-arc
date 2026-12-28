@@ -211,7 +211,7 @@ export function ConditionalForm({ ctx, kind }: { ctx: TradeCtx; kind: Conditiona
         />
       )}
       {needB && <Field compact label={labels.b ?? ''} placeholder="0.00" value={p2} onChange={(e) => setP2(e.target.value)} error={problems.b} right={network.quote.symbol} />}
-      {kind === 'trailing' && <Field compact label="Trailing distance" type="number" step="0.1" value={trail} onChange={(e) => setTrail(e.target.value)} error={problems.trail} right="%" />}
+      {kind === 'trailing' && <Field compact label="Trailing distance" type="number" step="0.1" value={trail} onChange={(e) => setTrail(e.target.value)} error={problems.trail} right="%" hint={price > 0n ? `Price now ${formatPrice18(price)}` : undefined} />}
 
       <AmountBox
         label="Receive (estimate)"

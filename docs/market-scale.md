@@ -37,7 +37,8 @@
 রেফারেন্স: titan.exchange/pro (spot)। নিজেদের ডিজাইন নিয়ম (`DESIGN.md`: glass panel, pill, ink accent, emoji বা em dash নয়) রেখে।
 
 - বাঁয়ে মার্কেট তালিকা (১২৮০px থেকে): All / Your tokens / Watchlist, সার্চ, Top/Trending/Gainers/Losers, প্রতিটা কয়েনে দাম, 24h বদল, FDV ও ভলিউম।
-- মাঝে এক কার্ডে টোকেন হেডার (দাম ও 24h বদল, তার নিচে এক লাইনে ভলিউম, liquidity, FDV, trades, oracle দাম) আর Chart/Info (O H L C, MA, ভলিউম, line/candle, full screen, %/Log/Auto, খোলা অর্ডারের দাম-রেখা)। Arc price, 24h range, ছবি সেভ আর UTC ঘড়ি ব্যবহারকারীর অনুরোধে (2026-12-28) সরানো হয়েছে, যাতে চার্ট পরিষ্কার থাকে।
+- মাঝে এক কার্ডে টোকেন হেডার (দাম ও 24h বদল, ভলিউম, liquidity, FDV আর watchlist তারা; চওড়া স্ক্রিনে এক সারিতে) আর Chart/Info (O H L C, ভলিউম, MA, full screen, খোলা অর্ডারের দাম-রেখা)। দামের উৎস শুধু একবার, চার্টের নিচে। ব্যবহারকারীর অনুরোধে (2026-12-28) সরানো হয়েছে: Arc price, 24h range, ছবি সেভ, UTC ঘড়ি, হেডারের trades সংখ্যা, oracle দাম আর কপি/explorer/DexScreener আইকন (সব Info ট্যাব আর অর্ডার ফর্মে আছে), চার্টের line/candle, Vol, MA বোতাম (Settings > Chart) আর %/Log/Auto।
+- যে টোকেনের কোনো বাজার নেই (pool নেই বা liquidity ১,০০০ ডলারের নিচে) সেগুলো তালিকা, বাছাই আর সার্চে দেখানো হয় না। পুরো ঠিকানা পেস্ট করলে, বা ওয়ালেটে বা watchlist-এ থাকলে খোলা যায়।
 - চার্টের নিচে ট্যাব (সবসময় এক লাইনে): Trades, Holdings, Orders, DCA, History, My trades, Fees, Positions। ১৮০০px থেকে trades আলাদা কলামে।
 - ডানে অর্ডার প্যানেল: Market/Limit/Stops/DCA, Buy/Sell, Pay with, 10% থেকে Max, Receive, দামের লাইন, বড় বোতাম, Exit orders (আলাদা অর্ডারের শর্টকাট, swap-এর সাথে জোড়া নয়)।
 - ওপরের navbar ৪৮px: logo-র পাশে page link, মাঝে token ও page খোঁজার search (`/`), ডানে Deposit, wallet, theme, settings।
