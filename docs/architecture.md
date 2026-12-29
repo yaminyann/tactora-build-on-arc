@@ -25,9 +25,9 @@ Companion documents: [features.md](features.md) (what the product does and does 
    ^             (server/worker.ts)            |   |
    |                    |                      |   +------ Redis (locks, sessions, cache)
    |                    v                      v
- ArcTradeOrders <--- execute(...)        KyberSwap, 0x, DexScreener, GeckoTerminal,
- ArcForwarder        (anyone may call)   Coinbase, Circle CCTP, chat and speech providers
- ArcBridgeReceiver
+ ArcTradeOrders <--- execute(...)        KyberSwap, OpenOcean, LI.FI, SushiSwap, 0x,
+ ArcForwarder        (anyone may call)   DexScreener, GeckoTerminal, Coinbase, Circle CCTP,
+ ArcBridgeReceiver                       chat and speech providers
 ```
 
 ## Trust boundaries
@@ -39,7 +39,8 @@ Companion documents: [features.md](features.md) (what the product does and does 
 | Relayer | No | Pays gas for signed create and cancel requests. `ArcForwarder` verifies the user's EIP-712 signature and only forwards the six user functions of `ArcTradeOrders` |
 | API operator | No | Never holds user funds or user keys. Can refuse to quote, stop workers, change the swap fee, rotate keys. The relayer and keeper keys are hot wallets that must stay low-balance |
 | Platform admin (wallet in `PLATFORM_ADMIN_ADDRESSES`) | No | Reads statistics, manages API keys and the chat model through the admin page. Cannot change the contract. Separate from the contract owner |
-| Swap router (KyberSwap, 0x, test routers) | Up to the exact approved amount during one call | The order contract approves exactly the order input and resets it to zero. Targets must be on the owner's allowlist |
+| Swap router (KyberSwap, OpenOcean, LI.FI, SushiSwap, 0x) | Up to the exact approved amount during one call | The order contract approves exactly the order input and resets it to zero. Targets must be on the owner's allowlist |
+| KyberSwap limit order contract | Only the approved coins, only to fill an order the user signed, at its price or better | Not upgradeable. A fill needs the user's signature and KyberSwap's co-signature. KyberSwap can pause it, and the user can cancel by signature or on chain |
 | Oracle (Chainlink feed) | Sets trigger and floor | Freshness, sign and round are checked. See [oracle-and-pricing.md](oracle-and-pricing.md) |
 
 The contracts are unaudited. The owner deployed them to Arc Mainnet on 2026-12-27: `ArcTradeOrders` `0x30b00a9f79f6ea360763d61564802ea6ce6c612a`, `ArcForwarder` `0x1b6fa2f95d1a655c5447ed8258fcad362156367d`, `ArcBridgeReceiver` `0x9e6fe4897bb133b4b1597768586f329f2ba06210`. An outside audit is still open ([audit-2026-12-mainnet-readiness.md](audit-2026-12-mainnet-readiness.md), [mainnet-runbook.md](mainnet-runbook.md)).
@@ -67,9 +68,13 @@ Escrow safety does not depend on the backend. The invariants the Foundry suite p
 
 Trailing-stop peaks and stop-limit activation are persisted only by `pokeTrailing` and `activateStop`, so a keeper must call them. DCA plans use the same execution path with a time schedule. Details: [order-types.md](order-types.md).
 
+### Limit order for a coin without a price feed (KyberSwap)
+
+The escrowed order contract needs an oracle price, and only a few coins on Arc have one. For the others, limit and take-profit orders are signed KyberSwap limit orders (`src/trading/kyberLimit.ts`): nothing is deposited, the user approves KyberSwap's limit order contract and signs, and the browser posts the order to KyberSwap's API. The order is rebuilt in the browser and KyberSwap's message must match it field by field before it is signed. KyberSwap's own swaps fill these orders; a fill is not guaranteed, and may be partial. Stops, trailing stops, OCO and DCA are not offered for these coins, because there is no price anyone can trust to trigger them.
+
 ### Market swap (no escrow)
 
-The browser asks `GET /api/price` and `/api/quote`. The gateway (`server/gateway/`) queries KyberSwap and 0x (needs `ZEROEX_API_KEY`), ranks the answers and simulates firm quotes with `eth_call` unless `GATEWAY_SIMULATE=false`. Before the wallet is asked to sign, `assertSwapMatchesRequest` in `src/trading/aggregator.ts` decodes the calldata and refuses anything that does not match the request (tokens, receiver, amount, minimum return). Public Arc RPC endpoints have no `eth_simulateV1`, which is why the browser decodes instead of simulating. The platform fee is taken by the aggregator in USDC (`server/gateway/fee.ts`, `PLATFORM_FEE_BPS`, hard cap 100). Swaps made from the browser are not recorded by the order contract; the app keeps the hash locally and reports it to `POST /api/swaps` for the indexer's history.
+The browser asks `GET /api/price` and `/api/quote`. The gateway (`server/gateway/`) queries KyberSwap, OpenOcean, LI.FI, SushiSwap and 0x (needs `ZEROEX_API_KEY`), ranks the answers and simulates firm quotes with `eth_call` unless `GATEWAY_SIMULATE=false`. Before the wallet is asked to sign, `assertSwapMatchesRequest` in `src/trading/aggregator.ts` decodes the calldata and refuses anything that does not match the request (tokens, receiver, amount, minimum return). Public Arc RPC endpoints have no `eth_simulateV1`, which is why the browser decodes instead of simulating. The platform fee is taken by the aggregator in USDC (`server/gateway/fee.ts`, `PLATFORM_FEE_BPS`, hard cap 100). Swaps made from the browser are not recorded by the order contract; the app keeps the hash locally and reports it to `POST /api/swaps` for the indexer's history.
 
 ### Gasless order
 
@@ -117,7 +122,7 @@ Sessions, rate limits and the response cache live in Redis. Since M1-8 so do the
 | Capability | Arc mainnet (5042) |
 | --- | --- |
 | Order contract | The owner deploys it (unaudited) |
-| Swaps | KyberSwap (keyless, live on Arc) and 0x (needs `ZEROEX_API_KEY`) |
+| Swaps | KyberSwap, OpenOcean, SushiSwap and LI.FI (keyless) and 0x (needs `ZEROEX_API_KEY`); the best price wins |
 | Price feeds for orders | Chainlink Data Feeds (24 h heartbeat); each feed is added by the owner through the timelock |
 | Tokens in the picker | About 60 aggregator-routable tokens from `GET /api/tokens` (`bases` in `src/trading/networks.ts` stay empty on purpose) |
 | Market data | DexScreener pools, GeckoTerminal candles, Coinbase for BTC, ETH, EURC |
@@ -130,13 +135,14 @@ Arc's native gas token is USDC. The app shows one USDC balance from the 6-decima
 | --- | --- |
 | `src/App.tsx` | Hash router and page shell. Pages: Home, Markets, Trade, Dashboard, Agent, Bridge, Settings, Admin |
 | `src/trading/networks.ts`, `hooks.ts`, `math.ts`, `tx.ts` | Network config, multicall reads, pure math mirrored from the contract, write and receipt handling |
-| `src/trading/aggregator.ts`, `gasless.ts`, `bridge.ts`, `cctp.ts` | Quote adapter with calldata checks, gasless signing, bridge runner and routes |
+| `src/trading/aggregator.ts`, `routers.ts`, `gasless.ts`, `bridge.ts`, `cctp.ts` | Quote adapter with calldata checks, router decoding, gasless signing, bridge runner and routes |
+| `src/trading/kyberLimit.ts`, `useKyberLimit.ts` | KyberSwap limit orders: building, checking, signing, listing and cancelling |
 | `src/trading/agent/` | Parser, engine, chat rules, strategies, voice |
 | `src/wallet/` | Circle passkey smart-account provider and wagmi connector (only when `VITE_CIRCLE_CLIENT_KEY` is set) |
 | `src/components/admin/` | Admin pages, one route per tab (`/admin/<tab>`) |
 | `src/onchain-facts.ts`, `src/onchain-money.ts` | Chain facts and exact amount math supplied by the Arc Studio scaffold; imported widely, leave as they are |
 | `server/index.ts` | HTTP server, routing, rate-limit buckets, admin and user sessions |
-| `server/gateway/` | Providers (`zeroex`, `kyber`), ranking, circuit breakers, fee, token list |
+| `server/gateway/` | Providers (`zeroex`, `kyber`, `openocean`, `lifi`, `sushi`), ranking, circuit breakers, fee, token list |
 | `server/keeper.ts`, `keeper-core.ts`, `scale.ts` | Keeper loop, pure decision helpers, cache, rate limiter, backoff |
 | `server/indexer/` | Event indexer, schema (`db.ts`), paged queries, swap reports |
 | `server/relay.ts`, `bridge-watch.ts` | Gasless relayer, CCTP mint relay and burn follower |

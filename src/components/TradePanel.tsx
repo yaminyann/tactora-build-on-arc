@@ -7,10 +7,12 @@ import type { OracleState } from '@/trading/hooks'
 import { useBackendHealth } from '@/trading/hooks'
 import { useSettings } from '@/trading/settings'
 import { useTradePrefill } from '@/trading/tradePrefill'
+import { KYBER_CHAIN_ID } from '@/trading/kyberLimit'
 import { Side } from '@/trading/types'
 import { Chip, Notice } from './ui'
 import { ConditionalForm, type ConditionalKind } from './ConditionalForm'
 import { DcaForm } from './DcaForm'
+import { KyberLimitForm } from './KyberLimitForm'
 import { MarketForm } from './MarketForm'
 import type { OkOracle, TradeCtx } from './TradeShared'
 
@@ -70,18 +72,33 @@ export function TradePanel({ network, base, oracle, priceUsd, picker }: { networ
   const ctxOracle: OkOracle | undefined = oracle?.status === 'ok' ? oracle : undefined
   const ctx: TradeCtx | null = base ? { network, base, side, oracle: ctxOracle, address, slippageBps, expiryDays, priceUsd, picker } : null
 
-  // Why the exit shortcuts cannot lead anywhere for this token.
-  const exitsOff = !network.ordersAddress ? 'Exit orders need the order contract, which is not set up here.' : oracle?.status === 'no-feed' ? `Exit orders need an on-chain price feed, and ${base?.symbol ?? 'this token'} has none yet.` : null
+  // A coin without a price feed cannot have an escrowed order; its limit and take-profit go to KyberSwap's order book instead.
+  const noFeed = oracle?.status === 'no-feed' && network.chainId === KYBER_CHAIN_ID
+  const viaKyber = noFeed && (kind === 'limit' || kind === 'take_profit')
+
+  // Why an exit shortcut cannot lead anywhere for this token.
+  const exitOff = (id: ConditionalKind) => {
+    if (noFeed) return id === 'take_profit' ? null : 'No price feed'
+    if (!network.ordersAddress) return 'Exit orders need the order contract, which is not set up here.'
+    return oracle?.status === 'no-feed' ? 'No price feed' : null
+  }
+  const exitNote = noFeed
+    ? `${base?.symbol ?? 'This token'} has no on-chain price feed: take profit works as a limit sell, stops need a feed.`
+    : !network.ordersAddress
+      ? 'Exit orders need the order contract, which is not set up here.'
+      : null
 
   // Why conditional orders can't be placed right now, if anything.
   let blocker: { title: string; body: string } | null = null
-  if (kind !== 'market') {
-    if (!network.ordersAddress) {
+  if (kind !== 'market' && !viaKyber) {
+    if (noFeed && kind !== 'dca') {
+      blocker = { title: `No price feed for ${base?.symbol ?? 'this token'}`, body: 'Stops sell at an on-chain price, and this coin has none. Limit and take-profit orders work, through KyberSwap.' }
+    } else if (!network.ordersAddress) {
       blocker = { title: 'Orders are not available here yet', body: 'The order contract is not configured for this network. Market swaps still work where a router exists.' }
     } else if (oracle?.status === 'no-feed') {
       blocker = {
-        title: `No oracle feed for ${base?.symbol ?? 'this token'}`,
-        body: 'Orders need a validated onchain price and this token has no feed on the contract yet.',
+        title: `No price feed for ${base?.symbol ?? 'this token'}`,
+        body: 'Recurring buys run at an on-chain price, and this token has no feed yet.',
       }
     } else if (oracle?.status === 'unavailable') {
       blocker = { title: 'Oracle price unavailable', body: oracle.message }
@@ -144,6 +161,8 @@ export function TradePanel({ network, base, oracle, priceUsd, picker }: { networ
         <MarketForm ctx={ctx} />
       ) : kind === 'dca' ? (
         <DcaForm ctx={ctx} />
+      ) : viaKyber ? (
+        <KyberLimitForm key={`${kind}-${side}-${base?.address}`} ctx={ctx} takeProfit={kind === 'take_profit'} />
       ) : (
         <ConditionalForm key={`${kind}-${side}-${base?.address}`} ctx={ctx} kind={kind} />
       )}
@@ -155,8 +174,8 @@ export function TradePanel({ network, base, oracle, priceUsd, picker }: { networ
             <button
               key={x.id}
               type="button"
-              title={x.hint}
-              disabled={Boolean(exitsOff)}
+              title={exitOff(x.id) ?? x.hint}
+              disabled={Boolean(exitOff(x.id))}
               onClick={() => setKind(x.id)}
               className="-mx-1.5 flex min-h-[32px] w-[calc(100%+0.75rem)] items-center gap-2.5 rounded-xl px-1.5 text-left text-[13px] font-medium hover:bg-panel/70 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
             >
@@ -167,13 +186,15 @@ export function TradePanel({ network, base, oracle, priceUsd, picker }: { networ
               <ChevronRight className="h-4 w-4 shrink-0 text-mute" aria-hidden="true" />
             </button>
           ))}
-          {exitsOff && <p className="pt-1 text-[11px] text-mute">{exitsOff}</p>}
+          {exitNote && <p className="pt-1 text-[11px] text-mute">{exitNote}</p>}
         </div>
       )}
 
       {kind !== 'market' && !blocker && (
         <p className="px-1 text-[11px] text-mute">
-          Orders fill when a keeper submits them, even with your browser closed. {health.data?.keeper.running ? 'The built-in keeper is running.' : 'The built-in keeper is not running, so orders wait until a keeper runs.'}
+          {viaKyber
+            ? "KyberSwap's order book: the order fills when a taker meets your price. Your coins stay in your wallet until then."
+            : `Orders fill when a keeper submits them, even with your browser closed. ${health.data?.keeper.running ? 'The built-in keeper is running.' : 'The built-in keeper is not running, so orders wait until a keeper runs.'}`}
         </p>
       )}
     </div>

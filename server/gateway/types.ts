@@ -53,9 +53,15 @@ export interface QuoteProvider {
   configured(): boolean
   supports(chainId: number): boolean
   fetch(kind: QuoteKind, req: GatewayRequest, signal: AbortSignal): Promise<ProviderResult>
+  /** False when this request must not go to this provider (for example a fee it cannot take in USDC). Not asked at all. */
+  eligible?(kind: QuoteKind, req: GatewayRequest): boolean
+  /** This provider's own upstream allowance, when it is tighter or looser than the gateway's default per minute. */
+  budget?: { max: number; windowMs: number }
+  /** The contracts its transactions go to. The keeper asks only providers whose router the orders contract allows. */
+  routers?(chainId: number): readonly string[]
 }
 
-export type Outcome = 'quote' | 'no_liquidity' | 'error' | 'timeout' | 'breaker_open' | 'budget' | 'unconfigured' | 'unsupported'
+export type Outcome = 'quote' | 'no_liquidity' | 'error' | 'timeout' | 'breaker_open' | 'budget' | 'unconfigured' | 'unsupported' | 'ineligible'
 
 export interface ProviderOutcome {
   provider: string

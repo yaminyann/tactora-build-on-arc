@@ -294,7 +294,7 @@ const TOPICS: Topic[] = [
   {
     match: /mainnet|testnet|test token|test usdc|faucet|fake money|demo|practice|real money|real funds|live trading/,
     title: 'Mainnet',
-    text: 'Tactora runs on Arc Mainnet and uses real funds. There is no Testnet or practice mode. Market swaps route through KyberSwap or 0x. Orders and DCA also need the order contract and a price feed for the token. The contract is unaudited, so start small.',
+    text: 'Tactora runs on Arc Mainnet and uses real funds. There is no Testnet or practice mode. Market swaps take the best of several routes (KyberSwap, 0x, OpenOcean, LI.FI, SushiSwap). Stops, OCO and DCA need the order contract and a price feed for the token; limit orders for other coins go to KyberSwap. The contract is unaudited, so start small.',
     example: 'price cirBTC',
   },
   {
@@ -324,7 +324,7 @@ const TOPICS: Topic[] = [
   {
     match: /which (tokens|coins)|what (tokens|coins)|supported (tokens|coins)|token list|coin list/,
     title: 'Tokens',
-    text: 'The token picker on Trade lists what you can trade. Market swaps work for any token the aggregator can route; orders need a price feed on the contract for that token.',
+    text: 'The token picker on Trade lists what you can trade. Market swaps work for any token a route can fill. Stops, OCO and DCA need a price feed on the contract; limit orders for other coins go through KyberSwap on the Trade page.',
     example: 'price cirBTC',
   },
   {

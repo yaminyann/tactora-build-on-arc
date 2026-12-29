@@ -1,4 +1,5 @@
 import { feeAmount, feeOnNetOutput, feeSide } from './fee'
+import { ZEROEX_ALLOWANCE_HOLDER } from './targets'
 import { fetchZeroEx, zeroExConfigured, ZEROEX_SUPPORTED_CHAINS } from '../zerox'
 import type { GatewayQuote, GatewayRequest, ProviderResult, QuoteKind, QuoteProvider, RouteFill } from './types'
 
@@ -44,6 +45,7 @@ export const zeroExProvider: QuoteProvider = {
   id: '0x',
   configured: zeroExConfigured,
   supports: (chainId) => ZEROEX_SUPPORTED_CHAINS.has(chainId),
+  routers: () => [ZEROEX_ALLOWANCE_HOLDER],
   async fetch(kind: QuoteKind, req: GatewayRequest, signal: AbortSignal): Promise<ProviderResult> {
     // USDC side only: no fee is requested when neither token is USDC.
     const side = req.fee ? feeSide(req.sellToken, req.buyToken) : null

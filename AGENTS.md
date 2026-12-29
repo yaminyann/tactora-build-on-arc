@@ -9,6 +9,12 @@ The app runs on **Arc Mainnet (5042) only**. The testnet network, test tokens an
 
 Market data (2026-12-28, `docs/market-scale.md`): the api reads every swap on Arc from the RPC itself first (`server/market/tape.ts`, `live.ts`; `MARKET_TAPE=off` stops it) and DexScreener and GeckoTerminal back it up, so upstream calls do not grow with visitors (check with `scripts/load-test-markets.ts`). Keyless GeckoTerminal allows about 5 calls a minute (measured), so `server/market/dex.ts` caps at 5, waits out a 429 and can fall back to a free CoinGecko Demo key (`COINGECKO_API_KEY`). A token with no liquid pool has no chart on purpose.
 
+## Swap routes and KyberSwap limit orders (2026-12-29, on request after AchSwap)
+
+- The quote gateway compares 0x, KyberSwap, OpenOcean (`0x6352a56caadC4F1E25CD6c75970Fa768A3304e64`), LI.FI (`0xA4072583658Fae592A3506A42431cb6316a8d40b`) and SushiSwap (`0xE52abd50ad151ecDf56427effD715E703696a6B1`) and the best guaranteed output wins; `GATEWAY_PROVIDERS` defaults to all five (a host with `0x,kyber` keeps only those). The last three's calldata is decoded by `src/trading/routers.ts` on the server and again before signing. OpenOcean and SushiSwap keep 20% of a platform fee (`PLATFORM_FEE_FULL_SHARE_ONLY`); LI.FI without `LIFI_API_KEY` allows about 75 quotes in two hours (firm quotes only, never fee swaps). The keeper asks only routes whose router the contract allows; allowing the new ones is optional (owner, 48 h).
+- Coins without an oracle feed get **KyberSwap limit orders** for limit buy, limit sell and take-profit (`src/trading/kyberLimit.ts`, contract `0xcab2FA2eeab7065B45CBcF6E3936dDE2506b4f6C`, not upgradeable): signed and posted from the browser to `limit-order.kyberswap.com`, nothing deposited, no platform fee, fills not guaranteed (263 in the 30 days before 2026-12-29, none in the last 3). The order is rebuilt locally and KyberSwap's message must match it. Stops, OCO, trailing and DCA stay feed-only on purpose (no price can be trusted to trigger them). No real order has been placed from this repository; try one small order first.
+- Feeds that match listed coins: cirBTC and EURC are configured; the owner could add WETH, GBPA and XAUm (and check syrupUSDC). Most Arc feeds are for coins with no token on Arc.
+
 ## What This App Does
 
 Non-custodial trading terminal on Arc: market swaps through a quote gateway (0x, KyberSwap), escrowed conditional orders and DCA via `ArcTradeOrders`, and a portfolio page.

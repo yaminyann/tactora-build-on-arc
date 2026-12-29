@@ -17,6 +17,7 @@ export function LegalDialog({ kind, onClose }: { kind: LegalKind | null; onClose
               <li>The order contract is unaudited software on a young chain. Funds escrowed in it can be lost to bugs.</li>
               <li>Stop-loss and trailing orders follow a price oracle that can lag the market. A triggered order is not guaranteed to fill.</li>
               <li>Orders run only when a keeper submits them. If no keeper runs, nothing happens until one does.</li>
+              <li>Limit orders for coins without a price feed rest in KyberSwap&apos;s order book, which others fill. You approve KyberSwap&apos;s contract for the amount, and an order may fill in parts or never.</li>
               <li>Tokens in the list can be routed, which is not an endorsement. Anyone can create a token, and many are worthless or hostile.</li>
               <li>The Agent turns text into transactions. Read each confirmation, and set limits you can afford to lose.</li>
             </ul>
@@ -32,7 +33,8 @@ export function LegalDialog({ kind, onClose }: { kind: LegalKind | null; onClose
         {kind === 'privacy' && (
           <>
             <p>The app stores your settings and recent swap hashes in your browser only. It reads public blockchain data for your wallet address.</p>
-            <p>Quote requests, token lists and chart data go through this site&apos;s backend and on to KyberSwap, Coinbase market data and the RPC provider. They see your IP address and the request.</p>
+            <p>Quote requests, which include your wallet address, go through this site&apos;s backend to the swap routes (0x, KyberSwap, OpenOcean, LI.FI and SushiSwap). Chart and price data come through the backend from market data services, live prices from Coinbase load in your browser, and blockchain reads go to the RPC providers.</p>
+            <p>Limit orders for coins without a price feed go from your browser straight to KyberSwap, which shows them publicly with your wallet address. To list your orders, your browser asks KyberSwap for them by wallet address. Services your browser reaches directly see your IP address.</p>
             {!BRAND.links.privacy && <p className="rounded-2xl bg-raised p-4 text-xs">This is a plain-language placeholder. Have a lawyer replace it, then set VITE_PRIVACY_URL so this link opens your real policy.</p>}
           </>
         )}

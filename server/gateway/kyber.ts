@@ -89,6 +89,7 @@ export function createKyberProvider(opts: KyberOptions = {}): QuoteProvider {
     id: 'kyber',
     configured: () => true,
     supports: (chainId) => chainId in CHAIN_SLUGS,
+    routers: () => routers,
     async fetch(kind: QuoteKind, req: GatewayRequest, signal: AbortSignal): Promise<ProviderResult> {
       const slug = CHAIN_SLUGS[req.chainId]
       if (!slug) return err(400, 'CHAIN_NOT_SUPPORTED', `KyberSwap does not support chain ${req.chainId}.`)

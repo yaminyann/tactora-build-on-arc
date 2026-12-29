@@ -24,7 +24,7 @@ import { buildAllocationReport, buildFeeReport, buildPnlReport, buildVolumeRepor
 import { feeBreakdown, type PlanFees } from './fees'
 import { contractMinimum } from '../fill'
 import { tr, type Lang } from './lang'
-import { AggregatorError, getAggregator } from '../aggregator'
+import { AggregatorError, firmQuote, getAggregator, routeName } from '../aggregator'
 import { readOracle, useBackendHealth } from '../hooks'
 import { ordersAbi } from '../ordersAbi'
 import { reportSwap } from '../history'
@@ -223,7 +223,7 @@ export function useAgentEngine(network: NetworkConfig) {
         ['You receive (est.)', `${formatToken(quote.buyAmount, buyToken.decimals, 6)} ${buyToken.symbol}`],
         ['Minimum received', `${formatToken(quote.minBuyAmount, buyToken.decimals, 6)} ${buyToken.symbol}`],
         ['Max slippage', `${(slippageBps / 100).toFixed(2)}%`],
-        ['Route', quote.provider ?? 'aggregator'],
+        ['Route', quote.provider ? routeName(quote.provider) : 'aggregator'],
       ]
       if (quote.platformFee) lines.push([`Platform fee (${(quote.platformFee.bps / 100).toFixed(2)}%)`, `${formatToken(quote.platformFee.amount, q.decimals, 6)} ${q.symbol}`])
       const valueUsdc = side === 'buy' ? usdcNumber(sellAmount, q.decimals) : usdcNumber(quote.buyAmount, q.decimals)
@@ -246,7 +246,7 @@ export function useAgentEngine(network: NetworkConfig) {
             progress('Getting a firm quote…')
             let firm
             try {
-              firm = await agg.quote(req)
+              firm = await firmQuote(agg, req, quote.provider, async (spender) => (client ? client.readContract({ address: sellToken.address, abi: erc20Abi, functionName: 'allowance', args: [address, spender] }) : 0n))
             } catch (e) {
               throw new Error(e instanceof AggregatorError ? e.message : 'Could not get a firm quote.')
             }
@@ -273,16 +273,16 @@ export function useAgentEngine(network: NetworkConfig) {
         },
       }
     },
-    [address, resolveToken, network, q, slippageBps, resolveAmount, ensureAllowance, tx],
+    [address, resolveToken, network, q, slippageBps, resolveAmount, ensureAllowance, tx, client],
   )
 
   // ---------- conditional orders ----------
   const ordersReady = useCallback(
-    async (base: TokenInfo): Promise<{ orders: Address; price18: bigint } | { error: string }> => {
+    async (base: TokenInfo): Promise<{ orders: Address; price18: bigint } | { error: string; noFeed?: boolean }> => {
       if (!network.ordersAddress) return { error: `Orders are not available on ${network.label}: the order contract is not set up. Market buys and sells still work.` }
       if (!client) return { error: 'No connection to the network.' }
       const o = await readOracle(client, network.ordersAddress, base.address)
-      if (o.status === 'no-feed') return { error: `${base.symbol} has no price feed on the order contract, so it cannot be used for orders or DCA. A market swap still works.` }
+      if (o.status === 'no-feed') return { error: `${base.symbol} has no price feed on the order contract, so it cannot be used for orders or DCA. A market swap still works.`, noFeed: true }
       if (o.status === 'unavailable') return { error: `The ${base.symbol} price is unavailable right now: ${o.message}` }
       if (o.status !== 'ok') return { error: 'The order contract is not set up.' }
       return { orders: network.ordersAddress, price18: o.price18 }
@@ -297,6 +297,9 @@ export function useAgentEngine(network: NetworkConfig) {
       if ('error' in r) return fail(r.error)
       const base = r.token
       const ready = await ordersReady(base)
+      // Coins without a feed have their limit orders in KyberSwap's order book, placed from the Trade page.
+      if ('noFeed' in ready && ready.noFeed && (intent.kind === 'limit' || intent.kind === 'take_profit'))
+        return fail(`${base.symbol} has no price feed, so its ${intent.kind === 'limit' ? 'limit order' : 'take-profit'} goes through KyberSwap: open Trade, choose ${base.symbol}, and use ${intent.kind === 'limit' ? 'the Limit tab' : 'Take profit'}.`)
       if ('error' in ready) return fail(ready.error)
       const { orders, price18: now } = ready
 

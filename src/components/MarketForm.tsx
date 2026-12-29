@@ -1,9 +1,10 @@
 import { useDeferredValue, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpDown } from 'lucide-react'
-import { formatUnits, type Address } from 'viem'
+import { usePublicClient } from 'wagmi'
+import { ArrowUpDown, ChevronDown } from 'lucide-react'
+import { erc20Abi, formatUnits, type Address } from 'viem'
 import { Amount, gasTokenToUsdc } from '@/onchain-money'
-import { AggregatorError, assertNotWorseThanShown, getAggregator } from '@/trading/aggregator'
+import { AggregatorError, assertNotWorseThanShown, firmQuote, getAggregator, routeName } from '@/trading/aggregator'
 import { useBackendHealth, useBalances } from '@/trading/hooks'
 import { addLocalTrade } from '@/trading/localTrades'
 import { reportSwap } from '@/trading/history'
@@ -22,6 +23,7 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
   const balances = useBalances(network, address)
   const balance = balances.data?.[sellToken.address.toLowerCase()]
   const health = useBackendHealth()
+  const client = usePublicClient({ chainId: network.chainId })
 
   const [amount, setAmount] = useState('')
   // The amount an assistant's suggestion filled in, said once under the box until it is changed (or the coin or side is).
@@ -71,6 +73,19 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
       impliedVsOracle = pctDiff(implied, oracle.price18)
     }
   }
+  // Without an oracle, compare with the market price: how much less this swap gets (thin liquidity shows up here).
+  let worseThanMarket: number | null = null
+  if (q && !oracle && priceUsd) {
+    const paid = Number(formatUnits(buy ? q.sellAmount : q.buyAmount, network.quote.decimals))
+    const tokens = Number(formatUnits(buy ? q.buyAmount : q.sellAmount, base.decimals))
+    if (paid > 0 && tokens > 0) worseThanMarket = buy ? paid / tokens / priceUsd - 1 : 1 - paid / tokens / priceUsd
+  }
+  const warning =
+    impliedVsOracle !== null && Math.abs(impliedVsOracle) > 0.02
+      ? 'This quote is more than 2% away from the oracle price.'
+      : worseThanMarket !== null && worseThanMarket > 0.05
+        ? `This swap gets about ${(worseThanMarket * 100).toFixed(0)}% less than the market price (thin liquidity). A smaller amount usually does better.`
+        : null
 
   const flow = useEscrowFlow(network, sellToken, address, q?.allowanceSpender ?? undefined, sellAmount)
 
@@ -78,7 +93,9 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
     if (!sellAmount || !address || !q) return
     const shown = q
     const ok = await flow.run('Swap', async () => {
-      const firm = await aggregator.quote({ chainId: network.chainId, sellToken: sellToken.address, buyToken: buyToken.address, sellAmount, taker: address, slippageBps })
+      const req = { chainId: network.chainId, sellToken: sellToken.address, buyToken: buyToken.address, sellAmount, taker: address, slippageBps }
+      // The best route now, unless it needs an approval other than the one just given for the route on screen.
+      const firm = await firmQuote(aggregator, req, shown.provider, async (spender) => (client ? client.readContract({ address: sellToken.address, abi: erc20Abi, functionName: 'allowance', args: [address, spender] }) : 0n))
       if (!firm?.transaction) throw new AggregatorError('NO_ROUTE', 'No executable route right now.')
       assertNotWorseThanShown(shown, firm)
       const receipt = await flow.tx.send('Swap', { to: firm.transaction.to, data: firm.transaction.data, value: firm.transaction.value })
@@ -197,19 +214,49 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
       <div className="rounded-2xl bg-panel/60 px-3 py-1.5">
         <Row dense label="Minimum received" value={q ? `${formatToken(q.minBuyAmount, buyToken.decimals, 6)} ${buyToken.symbol}` : '-'} />
         <Row dense label="Slippage" value={`${(slippageBps / 100).toFixed(2)}%`} />
-        <Row
-          dense
-          label="Vs oracle price"
-          value={impliedVsOracle === null ? '-' : `${impliedVsOracle > 0 ? '+' : ''}${(impliedVsOracle * 100).toFixed(2)}%`}
-          tone={impliedVsOracle !== null && Math.abs(impliedVsOracle) > 0.01 ? 'down' : undefined}
-        />
+        {oracle ? (
+          <Row
+            dense
+            label="Vs oracle price"
+            value={impliedVsOracle === null ? '-' : `${impliedVsOracle > 0 ? '+' : ''}${(impliedVsOracle * 100).toFixed(2)}%`}
+            tone={impliedVsOracle !== null && Math.abs(impliedVsOracle) > 0.01 ? 'down' : undefined}
+          />
+        ) : (
+          <Row
+            dense
+            label="Vs market price"
+            value={worseThanMarket === null ? '-' : worseThanMarket <= 0 ? 'At or better' : `-${(worseThanMarket * 100).toFixed(2)}%`}
+            tone={worseThanMarket !== null && worseThanMarket > 0.02 ? 'down' : undefined}
+          />
+        )}
         {q?.platformFee && (
           <Row dense label={`Platform fee (${(q.platformFee.bps / 100).toFixed(2)}%)`} value={`${formatToken(q.platformFee.amount, network.quote.decimals, 6)} ${network.quote.symbol}`} />
         )}
         <Row dense label="Network fee" value={fee === null ? '-' : fee === 0n ? '< 0.000001 USDC' : `${formatToken(fee, 6, 6)} USDC`} />
-        {q?.provider && <Row dense label="Best route via" value={q.alternatives && q.alternatives.length > 1 ? `${q.provider} (best of ${q.alternatives.length})` : q.provider} />}
+        {q?.provider && <Row dense label="Best route via" value={q.alternatives && q.alternatives.length > 1 ? `${routeName(q.provider)} (best of ${q.alternatives.length})` : routeName(q.provider)} />}
         <Row dense label="Route" value={q?.route.length ? q.route.map((r) => `${r.source} ${Number(r.proportionBps) / 100}%`).join(', ') : '-'} />
         {oracle && <Row dense label="Oracle price" value={formatPrice18(oracle.price18)} tone="mute" />}
+        {q?.alternatives && q.alternatives.length > 1 && (
+          <details className="group">
+            <summary className="flex min-h-[28px] cursor-pointer list-none items-center justify-between text-xs text-mute hover:text-ink [&::-webkit-details-marker]:hidden">
+              Compare {q.alternatives.length} routes
+              <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <ul className="pb-1">
+              {q.alternatives.map((a) => (
+                <li key={a.provider} className="flex min-h-[24px] items-center justify-between gap-3 text-xs">
+                  <span className={a.provider === q.provider ? 'font-medium text-ink' : 'text-mute'}>
+                    {routeName(a.provider)}
+                    {a.provider === q.provider ? ' (used)' : ''}
+                  </span>
+                  <span className={a.provider === q.provider ? 'num font-medium text-ink' : 'num text-mute'}>
+                    at least {formatToken(a.minBuyAmount, buyToken.decimals, 6)} {buyToken.symbol}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </div>
       )}
 
@@ -222,7 +269,7 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
           ['Receive at least', q ? `${formatToken(q.minBuyAmount, buyToken.decimals, 6)} ${buyToken.symbol}` : '-'],
           ['Slippage', `${(slippageBps / 100).toFixed(2)}%`],
         ]}
-        warnings={impliedVsOracle !== null && Math.abs(impliedVsOracle) > 0.02 ? ['This quote is more than 2% away from the oracle price.'] : undefined}
+        warnings={warning ? [warning] : undefined}
         needsApproval={flow.needsApproval}
         tokenSymbol={sellToken.symbol}
         step={flow.step}

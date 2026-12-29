@@ -1,8 +1,9 @@
 /**
  * Token list for the swap picker, taken from KyberSwap's public token registry for Arc (keyless).
- * The list is untrusted input: only whitelisted tokens that are not flagged as honeypots or
- * fee-on-transfer are kept, every text field is sanitised, and logos must be https URLs. Being in this
- * list does not make a token safe to hold; it only means the aggregator can route it.
+ * The registry is untrusted input: only whitelisted tokens that are not flagged as honeypots or
+ * fee-on-transfer are kept, every text field is sanitised, and logos must be https URLs. A few tokens the
+ * registry does not whitelist are added by hand (`ISSUER_TOKENS`). Being in this list does not make a token
+ * safe to hold; it only means the aggregator can route it.
  */
 export interface ListedToken {
   address: string
@@ -29,6 +30,22 @@ const SUPPORTED_CHAINS: ReadonlySet<number> = new Set([5042])
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 const PAGE_SIZE = 100
 const MAX_PAGES = 5
+
+/**
+ * Tokens the registry does not whitelist although the issuer publishes the Arc address and a pool trades them
+ * (checked 2026-12-29). Add one only with the address from the issuer's own page: many copies share these names.
+ * Being listed does not make a token orderable; orders and DCA still need its price feed on the order contract.
+ */
+export const ISSUER_TOKENS: Readonly<Record<number, readonly ListedToken[]>> = {
+  5042: [
+    // Circle's StableFX supported currencies page.
+    { address: '0xbbe6aab0ed76e90aea0d1cd978ec231c8adcdf8b', symbol: 'GBPA', name: 'Agant GBP', decimals: 6 },
+    // Matrixdock's contract address page.
+    { address: '0x178b01f61cbea1d2a5581fe1621be607835ec349', symbol: 'XAUM', name: 'Matrixdock Gold', decimals: 18 },
+    // Maple's cross-chain integration page.
+    { address: '0x0dc6b79f3c3854e4d74514fd4d29be6c96beee39', symbol: 'syrupUSDC', name: 'Syrup USDC', decimals: 6 },
+  ],
+}
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -64,12 +81,15 @@ export interface TokenListOptions {
   fetchFn?: Fetch
   ttlMs?: number
   now?: () => number
+  /** Hand-added tokens per chain; the default is `ISSUER_TOKENS`. */
+  extra?: Readonly<Record<number, readonly ListedToken[]>>
 }
 
 export function createTokenList(opts: TokenListOptions = {}) {
   const doFetch: Fetch = opts.fetchFn ?? ((input, init) => fetch(input, init))
   const ttl = opts.ttlMs ?? 10 * 60_000
   const now = opts.now ?? (() => Date.now())
+  const extra = opts.extra ?? ISSUER_TOKENS
   const cache = new Map<number, { at: number; tokens: ListedToken[] }>()
   const inflight = new Map<number, Promise<ListedToken[]>>()
 
@@ -84,7 +104,9 @@ export function createTokenList(opts: TokenListOptions = {}) {
       const total = json.data?.pagination?.totalItems ?? raw.length
       if (tokens.length < PAGE_SIZE || raw.length >= total) break
     }
-    return normalizeTokens(raw)
+    const listed = normalizeTokens(raw)
+    const have = new Set(listed.map((t) => t.address))
+    return [...listed, ...(extra[chainId] ?? []).filter((t) => !have.has(t.address))]
   }
 
   return {

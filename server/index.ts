@@ -1509,7 +1509,10 @@ const server = Bun.serve({
           const out = await allowanceCache.get(allowanceKey + ':' + cacheKey, () => withTakerAllowance(shared, parsed, readAllowance))
           return json(out.body, out.status, { 'x-cache': fresh ? 'miss' : 'hit' })
         }
-        const out = await gateway.best('quote', withFee(parsed))
+        // A firm quote may be asked of one provider: the route whose router the wallet has just approved.
+        const provider = url.searchParams.get('provider')
+        if (provider && !gateway.ids().includes(provider)) return json({ error: { code: 'INPUT_INVALID', message: 'provider is not one of the quote providers' } }, 400)
+        const out = await gateway.best('quote', withFee(parsed), { provider: provider ?? undefined })
         return json(out.body, out.status)
       } catch {
         metrics.http.upstreamErrors += 1

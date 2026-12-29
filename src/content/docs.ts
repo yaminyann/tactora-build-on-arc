@@ -21,8 +21,8 @@ export const DOCS: DocPage[] = [
 
 ## What you can do
 
-- Swap at market through a quote gateway that compares KyberSwap and 0x.
-- Place conditional orders that wait in an escrow contract until a keeper fills them: limit, stop-loss, take-profit, stop-limit, trailing stop and OCO.
+- Swap at market: the best of several swap routes (KyberSwap, 0x, OpenOcean, LI.FI, SushiSwap) is picked for you.
+- Place conditional orders that wait in an escrow contract until a keeper fills them: limit, stop-loss, take-profit, stop-limit, trailing stop and OCO. Coins without a price feed get limit orders through KyberSwap.
 - Buy on a schedule with DCA.
 - Describe a strategy to the Agent in plain words and approve the plan it builds.
 - Move USDC to and from Arc with the Bridge.
@@ -32,7 +32,7 @@ export const DOCS: DocPage[] = [
 1. Connect a wallet. See [Wallets](/docs/wallets). The app runs on Arc Mainnet and uses real USDC.
 2. No USDC on Arc yet? Bring it over with the [Bridge](/docs/bridge).
 3. Open **Trade** and place a small market swap.
-4. Then place a limit order a few percent away from the price. Orders need a price feed for the coin.
+4. Then place a limit order a few percent away from the price. Stops, OCO and DCA need a price feed for the coin; limit orders work for any coin.
 5. Open **Dashboard** to watch the order, and cancel it for a refund if you like.
 
 > Arc uses USDC as its gas token, so one USDC balance covers both trading and fees.
@@ -71,7 +71,7 @@ A connected wallet goes straight to Markets instead of the landing page. The hea
 
 ## How the quote is found
 
-The quote gateway asks every configured provider at once (KyberSwap and 0x), drops the ones that fail or time out, and ranks the rest by the amount you are guaranteed to receive. A firm quote is also checked with a dry run from your address, and one that fails is ranked below the ones that pass.
+The quote gateway asks every route that can take the swap at once (0x, KyberSwap, OpenOcean, LI.FI and SushiSwap), drops the ones that fail or time out, and ranks the rest by the amount you are guaranteed to receive, after network fees. A firm quote is also checked with a dry run from your address, and one that fails is ranked below the ones that pass. The form names the winning route and can show the others.
 
 ## What the browser checks before you sign
 
@@ -83,7 +83,7 @@ The minimum you receive is shown before you confirm. If no route has liquidity, 
 
 ## Tokens
 
-On Mainnet the picker lists about sixty tokens the aggregator can route. Being listed means a route exists, not that the token is safe. Roughly a third have no liquid pool and show a quote without a chart. Orders additionally need a price feed for the token.
+On Mainnet the picker lists about sixty tokens the aggregator can route. Being listed means a route exists, not that the token is safe. Roughly a third have no liquid pool and show a quote without a chart. Stops, OCO and DCA additionally need a price feed for the token.
 
 ## Fees
 
@@ -94,7 +94,7 @@ A small platform fee can apply, always in USDC and never in the token you trade,
     group: 'Trading',
     title: 'Conditional orders',
     summary: 'Limit, stop, take-profit, trailing and OCO orders.',
-    body: `Conditional orders wait in an escrow contract. When the price condition is met, a keeper submits the swap. You do not need to be online.
+    body: `Conditional orders wait in an escrow contract. When the price condition is met, a keeper submits the swap. You do not need to be online. They need an on-chain price feed for the coin; other coins have limit orders through KyberSwap, below.
 
 ## Order types
 
@@ -115,6 +115,17 @@ Stop-style orders are sell side only. Buy-side stops are not built.
 - You can cancel your own order at any time and get your funds back. Anyone can refund an expired order to its owner.
 - A triggered order is not guaranteed to fill. If the best route is worse than the order's floor, it stays open until it expires.
 - Trailing stops and stop-limits depend on a keeper recording the peak or the activation. Without a running keeper they trigger late or not at all.
+
+## Coins without a price feed
+
+Limit orders, and a take-profit (a limit sell above the market), go to KyberSwap's limit order book. Stops, OCO and DCA are not possible without a feed: nothing on chain can say when to sell.
+
+- Nothing is deposited. You approve KyberSwap's limit order contract for the amount and sign the order; your coins stay in your wallet.
+- It fills when someone takes it at your price. KyberSwap's swaps use these orders, so it can fill in parts, or not at all.
+- You receive exactly your price; KyberSwap's fee comes out of what the taker gets.
+- It fills only while your balance and approval cover it.
+- Cancel with a free signature (final within minutes if a fill was just signed for), or cancel every order at once with one transaction.
+- The order, your address, the amounts and the price are public on KyberSwap.
 
 ## Gasless create and cancel
 
@@ -242,6 +253,7 @@ It cannot bridge because it has no address on other chains.`,
 | Fee | Applies to | Paid to | Set by |
 | --- | --- | --- | --- |
 | Protocol fee | Order and DCA executions | The contract treasury | Contract owner, ceiling 3%, raises are queued behind a timelock |
+| KyberSwap limit order fee | Fills of limit orders for coins without a feed | KyberSwap, from the taker's side | KyberSwap |
 | Keeper flat fee | Order and DCA executions | Whoever sends the execution | Contract owner, ceiling 1 USDC, never more than a tenth of the swap |
 | Platform swap fee | Browser market swaps | The platform fee wallet, inside the swap | Server setting, at most 1%, none when USDC is on neither side |
 | Bridge fee | Deposits through the bridge receiver | The receiver treasury | Contract owner, ceiling 1%, 0% today |
@@ -267,7 +279,7 @@ The amounts for orders are set on the contract by its owner. The order form show
 - Stop-loss and trailing orders follow a price oracle that can lag the market, and a triggered order may not fill.
 - Orders run only while a keeper is running.
 - Listed tokens are routable, not endorsed. Anyone can create a token.
-- There is no order book. Arc liquidity is pool based, and the form shows the live quote and route for your size.
+- Market swaps use pool liquidity, and the form shows the live quote and route for your size. KyberSwap limit orders rest in KyberSwap's order book, which Tactora does not run, and a small or thinly traded one may never fill.
 
 > Trading can lose all of its value.`,
   },

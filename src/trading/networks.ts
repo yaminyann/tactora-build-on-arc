@@ -2,6 +2,7 @@ import type { Address, Hex } from 'viem'
 import { arc } from 'viem/chains'
 import { getChain, getUsdc } from '@/onchain-facts'
 import { env } from '@/runtimeEnv'
+import { EXTRA_ROUTERS } from './routers'
 
 export type NetworkKey = 'arc'
 
@@ -75,7 +76,7 @@ export const NETWORKS: Record<NetworkKey, NetworkConfig> = {
     zeroEx: { supported: true, reason: '' },
     oracle: { supported: true, reason: '' },
     // Extra reviewed targets can be added with VITE_SWAP_TARGETS_ARC (comma-separated addresses).
-    swapTargets: [ZEROEX_ALLOWANCE_HOLDER, KYBER_ROUTER, ...String(env.VITE_SWAP_TARGETS_ARC ?? '').split(',').map((s) => addr(s.trim())).filter((a): a is Address => Boolean(a))],
+    swapTargets: [ZEROEX_ALLOWANCE_HOLDER, KYBER_ROUTER, ...EXTRA_ROUTERS, ...String(env.VITE_SWAP_TARGETS_ARC ?? '').split(',').map((s) => addr(s.trim())).filter((a): a is Address => Boolean(a))],
   },
 }
 

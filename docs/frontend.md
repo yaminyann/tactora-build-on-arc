@@ -74,7 +74,9 @@ Positions only count what was bought through the contract: a sell larger than th
 | `networks.ts` | Network config and token lists, reads contract addresses from `VITE_*` |
 | `hooks.ts` | `useOracle`, `useOraclePrices`, `useBalances`, `useAllowance`, `useOrders`, `useDcas`, `useExecutionLogs`, `useBackendHealth`, `useNowSeconds` |
 | `tx.ts` | `useTx`: ensure the wallet is on the right chain, send, wait for receipt, toast, parse errors |
-| `aggregator.ts` | Aggregator adapter, 0x adapter, backend health fetch |
+| `aggregator.ts` | Quote adapter with calldata checks (and the firm quote after an approval), 0x adapter, backend health fetch |
+| `routers.ts` | Reads OpenOcean, LI.FI and SushiSwap calldata; the server and the browser use the same rules |
+| `kyberLimit.ts`, `useKyberLimit.ts` | KyberSwap limit orders for coins without a price feed: build, check, sign, post, list, cancel |
 | `market.ts` | Coinbase candles (paged), 4h and 1W aggregation, SMA/EMA, live ticker |
 | `math.ts` | Price and amount math mirrored from the contract |
 | `portfolio.ts` | Positions and PnL from executed orders and DCA totals |
@@ -125,5 +127,5 @@ A soft glass trading terminal, written up in [DESIGN.md](../DESIGN.md): a lavend
 
 - **New token**: add it to `networks.ts` and queue its feed on the contract.
 - **New order field**: update `ordersAbi.ts` (regenerate from the build artifact), `types.ts`, the form, and `math.ts` previews, then add a test.
-- **New aggregator**: add a provider in `server/gateway/` and allowlist its router on the contract (see the market swap flow in [architecture.md](architecture.md)).
+- **New aggregator**: add a provider in `server/gateway/`, its router to `swapTargets` and, when its calldata is new, a reader to `src/trading/routers.ts`; allowlist the router on the contract for the keeper (see the market swap flow in [architecture.md](architecture.md)).
 - **Regenerating the ABI**: after any contract change, rebuild and regenerate `src/trading/ordersAbi.ts` from `contracts/out/ArcTradeOrders.sol/ArcTradeOrders.json`.

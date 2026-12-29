@@ -804,7 +804,9 @@ export async function tick(ctx: Ctx) {
     const built = await mapLimit(batch, ctx.quoteConcurrency, async (c): Promise<Job | null> => {
       const key = keyOf(c)
       try {
-        const { ranked } = await quotes.rank('quote', { chainId: ctx.chainId, sellToken: c.sellToken, buyToken: c.buyToken, sellAmount: swapAmountAfterPlatformFee(c.sellAmount, ctx.platformBps, c.sellToken.toLowerCase() === quoteToken.toLowerCase(), ctx.keeperFlatFee).toString(), taker: address, slippageBps: Math.min(c.slippageBps, 100) }, { simulate: false })
+        // Only providers whose router the contract allows are asked, so a route that cannot execute is never quoted.
+        const { ranked, unlisted } = await quotes.rank('quote', { chainId: ctx.chainId, sellToken: c.sellToken, buyToken: c.buyToken, sellAmount: swapAmountAfterPlatformFee(c.sellAmount, ctx.platformBps, c.sellToken.toLowerCase() === quoteToken.toLowerCase(), ctx.keeperFlatFee).toString(), taker: address, slippageBps: Math.min(c.slippageBps, 100) }, { simulate: false, allowTarget: isAllowed })
+        if (ranked.length === 0 && unlisted?.length) status.lastError = `No quote from a router the orders contract allows (not asked: ${unlisted.join(', ')}).`
         // Every quote whose target the contract owner has allowlisted, best first. The first that simulates
         // successfully is used, so a provider that is out of liquidity or failing does not block the order.
         const options: JobOption[] = []

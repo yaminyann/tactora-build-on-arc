@@ -64,7 +64,7 @@ All read endpoints return `503 INDEXER_DISABLED` when the indexer is off, and ho
 
 Market swaps never touch the order contract, so nothing onchain marks them as this app's. The browser reports a transaction hash after it confirms, and the backend ignores everything else the caller says. It fetches the receipt itself and accepts the swap only if:
 
-1. the transaction succeeded and was sent to a known swap contract for that chain (0x AllowanceHolder or the KyberSwap router; see `server/gateway/targets.ts`);
+1. the transaction succeeded and was sent to a known swap contract for that chain (0x AllowanceHolder or the KyberSwap, OpenOcean, LI.FI or SushiSwap router; see `server/gateway/targets.ts`);
 2. exactly one token left the sender and exactly one other token arrived, derived from the ERC-20 `Transfer` logs (a refund of part of the input is netted out).
 
 Arc emits a `Transfer`-shaped log for the native gas fee from the pseudo-address `0xfffffffffffffffffffffffffffffffffffffffe`; it is ignored. This was found by running the verifier against a real swap: without the exception the swap was rejected as ambiguous.

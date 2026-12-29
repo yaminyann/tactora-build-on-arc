@@ -14,6 +14,8 @@ import { ONCHAIN_CHAINS } from '../src/onchain-facts'
 
 /** Live prices (src/trading/market.ts). */
 export const COINBASE_HOSTS = ['https://api.exchange.coinbase.com', 'wss://ws-feed.exchange.coinbase.com'] as const
+/** KyberSwap limit orders (src/trading/kyberLimit.ts). */
+export const KYBER_LIMIT_HOSTS = ['https://limit-order.kyberswap.com'] as const
 /** The passkey wallet's transport (src/wallet/circle.ts DEFAULT_CLIENT_URL). */
 export const CIRCLE_HOSTS = ['https://modular-sdk.circle.com'] as const
 /**
@@ -46,7 +48,7 @@ export function originOf(url: string): string | null {
 
 /** Every origin that is known when the image is built, sorted and without repeats. */
 export function fixedConnectHosts(): string[] {
-  const urls: string[] = [...COINBASE_HOSTS, ...CIRCLE_HOSTS, ...WALLETCONNECT_HOSTS]
+  const urls: string[] = [...COINBASE_HOSTS, ...KYBER_LIMIT_HOSTS, ...CIRCLE_HOSTS, ...WALLETCONNECT_HOSTS]
   for (const c of ONCHAIN_CHAINS) if (!c.isTestnet) urls.push(...c.rpcUrls)
   for (const c of CONFIG_CHAINS) {
     const d: { http: readonly string[]; webSocket?: readonly string[] } = c.rpcUrls.default
