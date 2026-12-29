@@ -7,9 +7,7 @@ import { BRAND_COLORS, INDIGO_SCALE, UI_COLORS, contrast, hexToRgb, readableOn, 
 import { useSettings } from '@/trading/settings'
 import { Badge, Panel } from '../ui'
 import { Reveal } from '../motion'
-import { AvatarsSection, ImagerySection, MotionSection, PartnershipsSection } from './BrandLibrary'
-import { DesktopSection } from './BrandDesktop'
-import { MobileSection } from './BrandMobile'
+import { ImagesSection, MotionSection } from './BrandLibrary'
 import { CopyButton, Section, SubHead, Tile, ValueRow, copyText } from './parts'
 
 const SECTIONS = [
@@ -17,12 +15,8 @@ const SECTIONS = [
   { id: 'logo', label: 'Logo' },
   { id: 'colour', label: 'Colour' },
   { id: 'type', label: 'Typography' },
-  { id: 'imagery', label: 'Imagery' },
+  { id: 'images', label: 'Images' },
   { id: 'motion', label: 'Motion' },
-  { id: 'avatars', label: 'Avatars' },
-  { id: 'partners', label: 'Partnerships' },
-  { id: 'mobile', label: 'Mobile' },
-  { id: 'desktop', label: 'Desktop' },
 ] as const
 
 const L = (n: string) => `/brand/logo/${n}.svg`
@@ -77,7 +71,7 @@ export function BrandKitPage() {
       <Hero onLogo={() => go('logo')} animate={animate} />
 
       <nav aria-label="Brand kit sections" className="sticky top-[calc(var(--header-h)+env(safe-area-inset-top))] z-30 -mx-3 mt-4 bg-white/40 px-3 py-2 backdrop-blur-xl dark:bg-black/30 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
-        <ul ref={tabsRef} className="thin-scroll flex gap-1.5 overflow-x-auto">
+        <ul ref={tabsRef} className="no-scrollbar flex gap-1.5 overflow-x-auto">
           {SECTIONS.map((s) => (
             <li key={s.id} className="shrink-0">
               <button
@@ -100,12 +94,8 @@ export function BrandKitPage() {
         <LogoSection />
         <ColourSection />
         <TypeSection />
-        <ImagerySection />
+        <ImagesSection />
         <MotionSection />
-        <AvatarsSection />
-        <PartnershipsSection />
-        <MobileSection />
-        <DesktopSection />
       </div>
     </div>
   )
@@ -244,30 +234,14 @@ function LogoSection() {
         <Tile title="Primary, dark" sub="Colour mark, white wordmark" src={L('tactora-logo-dark')} files={files('tactora-logo-dark', 'tactora-logo-dark')} bg="dark" imgClass="max-h-20" minH="min-h-[200px]" />
       </div>
 
-      <SubHead note="When colour is not possible: one ink, one fill. The fold in the stem merges into it.">One colour</SubHead>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Tile title="Black" src={L('tactora-logo-black')} files={files('tactora-logo-black', 'tactora-logo-black')} bg="light" imgClass="max-h-12" />
-        <Tile title="White" src={L('tactora-logo-white')} files={files('tactora-logo-white', 'tactora-logo-white')} bg="ink" imgClass="max-h-12" />
-        <Tile title="White on indigo" src={L('tactora-logo-white')} files={files('tactora-logo-white', 'tactora-logo-white')} bg="indigo" imgClass="max-h-12" />
-        <Tile title="Indigo" src={L('tactora-logo-brand')} files={files('tactora-logo-brand', 'tactora-logo-brand')} bg="mist" imgClass="max-h-12" />
-      </div>
-
-      <SubHead note="For square and narrow spaces. Use the colour version on a light field and the white one on indigo.">Stacked</SubHead>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Tile title="Stacked" sub="Colour mark, ink wordmark" src={L('tactora-logo-stacked')} files={files('tactora-logo-stacked', 'tactora-logo-stacked')} bg="light" imgClass="max-h-40" minH="min-h-[240px]" />
-        <Tile title="Stacked, white on indigo" src={L('tactora-logo-stacked-white')} files={files('tactora-logo-stacked-white', 'tactora-logo-stacked-white')} bg="indigo" imgClass="max-h-40" minH="min-h-[240px]" />
-      </div>
-
-      <SubHead note="The symbol works alone as an icon, avatar or watermark. The wordmark works alone where the symbol already appears.">Symbol and wordmark</SubHead>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Tile title="Symbol" src={L('tactora-symbol')} files={files('tactora-symbol', 'tactora-symbol')} bg="light" imgClass="max-h-24" />
-        <Tile title="Symbol, white" src={L('tactora-symbol-white')} files={files('tactora-symbol-white', 'tactora-symbol-white')} bg="dark" imgClass="max-h-24" />
-        <Tile title="Symbol, black" src={L('tactora-symbol-black')} files={files('tactora-symbol-black', 'tactora-symbol-black')} bg="mist" imgClass="max-h-24" />
-        <Tile title="Symbol, indigo" src={L('tactora-symbol-brand')} files={files('tactora-symbol-brand')} bg="light" imgClass="max-h-24" />
-        <Tile title="Wordmark" src={L('tactora-wordmark')} files={files('tactora-wordmark', 'tactora-wordmark')} bg="light" imgClass="max-h-10" />
-        <Tile title="Wordmark, white" src={L('tactora-wordmark-white')} files={files('tactora-wordmark-white', 'tactora-wordmark-white')} bg="dark" imgClass="max-h-10" />
-        <Tile title="Wordmark, indigo" src={L('tactora-wordmark-brand')} files={files('tactora-wordmark-brand')} bg="mist" imgClass="max-h-10" />
-        <Tile title="App icon" sub="1024 px, rounded" src={L('tactora-app-icon')} files={[...files('tactora-app-icon'), { label: 'PNG', href: P('tactora-app-icon-1024') }]} bg="mist" imgClass="max-h-24" />
+      <SubHead note="For one ink, narrow spaces and square slots. Every other colour version is in the download.">Variations</SubHead>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <Tile title="Black" sub="One ink" src={L('tactora-logo-black')} files={files('tactora-logo-black', 'tactora-logo-black')} bg="light" imgClass="max-h-12" />
+        <Tile title="White on indigo" sub="One ink" src={L('tactora-logo-white')} files={files('tactora-logo-white', 'tactora-logo-white')} bg="indigo" imgClass="max-h-12" />
+        <Tile title="Stacked" sub="For narrow spaces" src={L('tactora-logo-stacked')} files={files('tactora-logo-stacked', 'tactora-logo-stacked')} bg="light" imgClass="max-h-24" />
+        <Tile title="Symbol" sub="Where the name already appears" src={L('tactora-symbol')} files={files('tactora-symbol', 'tactora-symbol')} bg="mist" imgClass="max-h-20" />
+        <Tile title="Wordmark" sub="Where the symbol already appears" src={L('tactora-wordmark')} files={files('tactora-wordmark', 'tactora-wordmark')} bg="light" imgClass="max-h-10" />
+        <Tile title="App icon" sub="The browser tab and home screen" src={L('tactora-app-icon')} files={[...files('tactora-app-icon'), { label: 'PNG', href: P('tactora-app-icon-1024') }]} bg="mist" imgClass="max-h-20" />
       </div>
 
       <ClearSpace />
@@ -336,13 +310,13 @@ function Misuse() {
   return (
     <>
       <SubHead>Please do not</SubHead>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {bad.map((b) => (
           <figure key={b.title} className="overflow-hidden rounded-[22px] bg-panel shadow-card">
-            <div className="grid min-h-[130px] place-items-center overflow-hidden bg-white px-4 py-8">
-              <img src={L('tactora-logo')} alt="" height={36} style={{ height: 36, width: 'auto', ...b.style }} draggable={false} />
+            <div className="grid min-h-[96px] place-items-center overflow-hidden bg-white px-4 py-6">
+              <img src={L('tactora-logo')} alt="" height={26} style={{ height: 26, width: 'auto', ...b.style }} draggable={false} />
             </div>
-            <figcaption className="px-4 py-3 text-sm font-semibold text-down">{b.title}</figcaption>
+            <figcaption className="px-4 py-2.5 text-xs font-semibold text-down">{b.title}</figcaption>
           </figure>
         ))}
       </div>

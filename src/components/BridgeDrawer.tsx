@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { X } from 'lucide-react'
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import type { NetworkConfig } from '@/trading/networks'
 import { BridgePanel } from './Bridge'
+import { Sheet } from './ui'
 
 export interface DrawerPreset {
   /** USDC to fill in, as typed (for example "500"). */
@@ -37,35 +37,11 @@ export function BridgeDrawerProvider({ children }: { children: ReactNode }) {
 /** A panel that slides in from the right on a desktop and rises from the bottom on a phone. The page behind stays where it was. */
 export function BridgeDrawer({ network }: { network: NetworkConfig }) {
   const { isOpen, close, preset, epoch } = useBridgeDrawer()
-  useEffect(() => {
-    if (!isOpen) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [isOpen, close])
-  if (!isOpen) return null
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-end bg-black/30 sm:items-stretch" onMouseDown={close}>
-      <aside
-        role="dialog"
-        aria-modal="true"
-        aria-label="Deposit USDC to Arc"
-        onMouseDown={(e) => e.stopPropagation()}
-        className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-line bg-panel shadow-[0_12px_40px_rgb(0_0_0/0.18)] sm:max-h-none sm:w-[440px] sm:rounded-none sm:border-y-0 sm:border-r-0"
-      >
-        <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-          <div>
-            <h2 className="text-sm font-semibold">Deposit USDC to Arc</h2>
-            <p className="text-xs text-mute">From another chain, with Circle CCTP</p>
-          </div>
-          <button aria-label="Close" onClick={close} className="press grid h-8 w-8 place-items-center rounded-lg text-mute hover:bg-raised hover:text-ink">
-            <X className="h-4 w-4" />
-          </button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <BridgePanel key={`${network.key}:${epoch}`} network={network} preset={preset ?? undefined} compact lockDirection />
-        </div>
-      </aside>
-    </div>
+    <Sheet open={isOpen} onClose={close} title="Deposit USDC to Arc" description="From another chain, with Circle CCTP" className="sm:w-[480px]">
+      <div className="px-5 py-5 sm:px-6">
+        <BridgePanel key={`${network.key}:${epoch}`} network={network} preset={preset ?? undefined} compact lockDirection />
+      </div>
+    </Sheet>
   )
 }

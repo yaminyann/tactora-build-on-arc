@@ -24,7 +24,6 @@ export const PAGE_SLUG = {
   'brand-kit': 'brand-kit',
   docs: 'docs',
   api: 'api-reference',
-  sdk: 'sdk',
   changelog: 'changelog',
   announcements: 'announcements',
 } as const
@@ -37,8 +36,8 @@ const SLUG_PAGE = new Map<string, Page>((Object.entries(PAGE_SLUG) as [Page, str
 export function parsePath(pathname: string): { page: Page | null; sub: string[] } {
   const parts = pathname.split('?')[0].split('/').filter(Boolean)
   const first = (parts[0] ?? '').toLowerCase()
-  // `/home` is the landing page under its old name.
-  const page = first === 'home' ? 'home' : (SLUG_PAGE.get(first) ?? null)
+  // `/home` is the landing page under its old name, and the SDK preview page is now part of the API reference.
+  const page = first === 'home' ? 'home' : first === 'sdk' ? 'api' : (SLUG_PAGE.get(first) ?? null)
   return { page, sub: page && parts.length > 0 ? parts.slice(1) : [] }
 }
 

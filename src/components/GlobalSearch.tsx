@@ -105,8 +105,8 @@ function Palette({ network, onClose }: { network: NetworkConfig; onClose: () => 
   const rowClass = (i: number) => clsx('flex min-h-[44px] w-full items-center gap-2.5 rounded-2xl px-2.5 text-left text-sm', i === at ? 'bg-raised' : 'hover:bg-raised/60')
 
   return createPortal(
-    <div className="fixed inset-0 z-50 bg-black/30 px-3 pt-[10vh] backdrop-blur-[2px]" onMouseDown={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Search tokens or pages" onMouseDown={(e) => e.stopPropagation()} className="mx-auto w-full max-w-[32rem] overflow-hidden rounded-[22px] bg-panel text-ink shadow-hard-lg">
+    <div className="anim-overlay fixed inset-0 z-50 bg-black/30 px-3 pt-[8vh] backdrop-blur-[3px]" data-state="open" onMouseDown={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Search tokens or pages" onMouseDown={(e) => e.stopPropagation()} data-state="open" className="anim-modal mx-auto w-full max-w-[40rem] overflow-hidden rounded-[26px] bg-panel text-ink shadow-hard-lg">
         <div className="flex items-center gap-2.5 border-b border-line px-4">
           <Search className="h-4 w-4 shrink-0 text-mute" aria-hidden="true" />
           <input
@@ -121,14 +121,14 @@ function Palette({ network, onClose }: { network: NetworkConfig; onClose: () => 
             aria-label="Search tokens or pages"
             aria-controls="search-results"
             aria-activedescendant={results.length ? `search-result-${at}` : undefined}
-            className="h-12 w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-mute/70"
+            className="h-14 w-full min-w-0 bg-transparent text-[15px] outline-none placeholder:text-mute/70"
           />
           <button type="button" onClick={onClose} className="rounded-md bg-raised px-1.5 py-0.5 text-[10px] font-semibold text-mute hover:text-ink">
             Esc
           </button>
         </div>
 
-        <div ref={scroller} id="search-results" role="listbox" aria-label="Results" className="thin-scroll max-h-[min(60vh,28rem)] overflow-y-auto p-1.5">
+        <div ref={scroller} id="search-results" role="listbox" aria-label="Results" className="thin-scroll max-h-[min(68vh,36rem)] overflow-y-auto p-2">
           {tokens.length > 0 && <div className="px-2.5 py-1 text-[11px] font-semibold text-mute">{needle ? 'Tokens' : 'Busiest tokens'}</div>}
           {tokens.map((t, i) => {
             const m = rows.get(t.address.toLowerCase())

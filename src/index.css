@@ -189,6 +189,14 @@ input[type='number']::-webkit-outer-spin-button {
   background: transparent;
 }
 
+/* A row of chips that scrolls sideways without drawing a bar under it. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Toasts match the cards. */
 [data-sonner-toast] {
   border: 1px solid rgb(var(--line)) !important;
@@ -207,6 +215,64 @@ input[type='number']::-webkit-outer-spin-button {
   from {
     transform: translateX(24px);
     opacity: 0;
+  }
+}
+
+/* Dialogs, side panels and popovers (Radix, components/ui.tsx and the header). Named anim- so Settings > Motion covers them. */
+.anim-overlay[data-state='open'] {
+  animation: ui-fade-in 0.16s ease-out;
+}
+.anim-overlay[data-state='closed'],
+.anim-modal[data-state='closed'],
+.anim-sheet[data-state='closed'] {
+  animation: ui-fade-out 0.12s ease-in forwards;
+}
+.anim-modal[data-state='open'] {
+  animation: ui-rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.anim-sheet[data-state='open'] {
+  animation: ui-sheet-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (min-width: 640px) {
+  .anim-sheet[data-state='open'] {
+    animation-name: ui-sheet-side;
+  }
+}
+.anim-pop[data-state='open'] {
+  animation: ui-pop 0.14s ease-out;
+}
+@keyframes ui-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ui-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes ui-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+}
+@keyframes ui-sheet-up {
+  from {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+}
+@keyframes ui-sheet-side {
+  from {
+    transform: translateX(40px);
+    opacity: 0;
+  }
+}
+@keyframes ui-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
   }
 }
 
@@ -270,7 +336,11 @@ html[data-motion='off'] *::after {
 /* The system "reduce motion" request stops pulses and spinners too, not only the Settings choice. */
 @media (prefers-reduced-motion: reduce) {
   .animate-pulse,
-  .animate-spin {
+  .animate-spin,
+  .anim-overlay,
+  .anim-modal,
+  .anim-sheet,
+  .anim-pop {
     animation: none !important;
   }
 }

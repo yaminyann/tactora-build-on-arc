@@ -1,5 +1,6 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
-import { AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react'
+import { type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { AlertTriangle, ArrowLeft, CheckCircle2, Info, Loader2, X } from 'lucide-react'
 import { clsx } from 'clsx'
 
 /** A white card. `glass` is the frosted panel that holds cards; `raised` adds a deeper lift for the one featured block. */
@@ -178,68 +179,81 @@ export function Switch({ checked, onChange, label, hint, disabled, compact }: { 
   )
 }
 
-/** Dialog. Escape and the close button end it, focus moves in and returns, and the page behind stays put. */
-/**
- * A dialog. `plain` is the quiet variant for account and wallet screens: a white sheet with a 1px border, a small radius,
- * a hairline under a compact header and no frosted or oversized shapes. The default keeps the app's rounded look.
- */
-export function Modal({ open, onClose, title, children, wide, plain }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean; plain?: boolean }) {
-  const shell = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const before = document.activeElement as HTMLElement | null
-    shell.current?.focus()
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      before?.focus?.()
-    }
-  }, [open, onClose])
-  if (!open) return null
-  if (plain) {
-    return (
-      <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" onMouseDown={onClose}>
-        <div
-          ref={shell}
-          tabIndex={-1}
-          role="dialog"
-          aria-modal="true"
-          aria-label={title}
-          onMouseDown={(e) => e.stopPropagation()}
-          className={clsx('max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-line bg-panel shadow-[0_12px_40px_rgb(0_0_0/0.14)] outline-none sm:rounded-2xl', wide ? 'sm:max-w-[460px]' : 'sm:max-w-[400px]')}
-        >
-          <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-            <h2 className="text-sm font-semibold">{title}</h2>
-            <button aria-label="Close" onClick={onClose} className="press grid h-8 w-8 place-items-center rounded-lg text-mute hover:bg-raised hover:text-ink">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="px-5 py-4">{children}</div>
-        </div>
-      </div>
-    )
-  }
+/** A click on a toast while a dialog is open must not close the dialog behind it. */
+const keepToasts = (e: { target: EventTarget | null; preventDefault: () => void }) => {
+  if (e.target instanceof Element && e.target.closest('[data-sonner-toaster]')) e.preventDefault()
+}
+
+const closeButton = 'press grid h-10 w-10 shrink-0 place-items-center rounded-full bg-raised text-mute hover:text-ink'
+
+/** The head every dialog and side panel shares: a title, an optional line under it, and Close (with Back inside a panel's sub-view). */
+function DialogHead({ title, description, actions, onBack }: { title: string; description?: ReactNode; actions?: ReactNode; onBack?: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-sm sm:items-center sm:p-4" onMouseDown={onClose}>
-      <div
-        ref={shell}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onMouseDown={(e) => e.stopPropagation()}
-        className={clsx('max-h-[92dvh] w-full overflow-y-auto rounded-t-[28px] bg-panel p-5 shadow-hard-lg sm:rounded-[28px]', wide ? 'max-w-xl' : 'max-w-md')}
-      >
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-xl">{title}</h2>
-          <button aria-label="Close" onClick={onClose} className="press grid h-10 w-10 place-items-center rounded-full bg-raised hover:bg-raised/70">
-            <X className="h-4 w-4" />
+    <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-5 py-4 sm:px-6">
+      <div className="flex min-w-0 items-center gap-3">
+        {onBack && (
+          <button type="button" onClick={onBack} className={closeButton} aria-label="Back">
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           </button>
+        )}
+        <div className="min-w-0">
+          <Dialog.Title className="truncate text-lg font-semibold leading-tight">{title}</Dialog.Title>
+          {description && <Dialog.Description className="mt-1 text-xs text-mute">{description}</Dialog.Description>}
         </div>
-        {children}
       </div>
-    </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {actions}
+        <Dialog.Close className={closeButton} aria-label="Close">
+          <X className="h-4 w-4" aria-hidden="true" />
+        </Dialog.Close>
+      </div>
+    </header>
+  )
+}
+
+/**
+ * A dialog: roomy, with its own head and a body that scrolls. Radix handles focus (trapped and returned), Escape, the page
+ * behind (no scroll) and screen readers. On a phone it rises from the bottom. `wide` is for tables and long text.
+ */
+export function Modal({ open, onClose, title, description, children, wide }: { open: boolean; onClose: () => void; title: string; description?: ReactNode; children: ReactNode; wide?: boolean }) {
+  return (
+    <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 flex items-end justify-center bg-black/35 backdrop-blur-[3px] sm:items-center sm:p-4">
+          <Dialog.Content
+            {...(description ? {} : { 'aria-describedby': undefined })}
+            onPointerDownOutside={keepToasts}
+            onInteractOutside={keepToasts}
+            className={clsx('anim-modal flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-panel text-ink shadow-hard-lg outline-none sm:max-h-[min(90dvh,760px)] sm:rounded-[28px]', wide ? 'sm:max-w-3xl' : 'sm:max-w-xl')}
+          >
+            <DialogHead title={title} description={description} />
+            <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
+          </Dialog.Content>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
+
+/** A panel that slides in from the right edge (from the bottom on a phone), for things that stay beside the page: settings, the deposit. */
+export function Sheet({ open, onClose, onBack, title, description, actions, footer, children, className }: { open: boolean; onClose: () => void; onBack?: () => void; title: string; description?: ReactNode; actions?: ReactNode; footer?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 flex items-end justify-end bg-black/30 sm:items-stretch sm:p-2">
+          <Dialog.Content
+            {...(description ? {} : { 'aria-describedby': undefined })}
+            onPointerDownOutside={keepToasts}
+            onInteractOutside={keepToasts}
+            className={clsx('anim-sheet flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-panel text-ink shadow-hard-lg outline-none sm:max-h-none sm:w-[440px] sm:rounded-[28px]', className)}
+          >
+            <DialogHead title={title} description={description} actions={actions} onBack={onBack} />
+            <div className="thin-scroll min-h-0 flex-1 overflow-y-auto">{children}</div>
+            {footer && <footer className="shrink-0 border-t border-line px-5 py-3 sm:px-6">{footer}</footer>}
+          </Dialog.Content>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }
 

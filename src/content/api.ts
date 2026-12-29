@@ -25,6 +25,15 @@ export interface Endpoint {
 
 export const API_BASE = 'https://tactora.xyz/api'
 
+const SWAP_PARAMS: Param[] = [
+  { name: 'chainId', type: 'integer', required: true, note: '5042, Arc mainnet. Other chains return CHAIN_NOT_SUPPORTED.' },
+  { name: 'sellToken', type: 'address', required: true, note: 'Token you sell. Must differ from buyToken.' },
+  { name: 'buyToken', type: 'address', required: true, note: 'Token you buy.' },
+  { name: 'sellAmount', type: 'integer', required: true, note: 'Positive integer in the sell token base units.' },
+  { name: 'taker', type: 'address', required: true, note: 'The address that will hold the sell token.' },
+  { name: 'slippageBps', type: 'integer', required: false, note: '0 to 1000, default 50.' },
+]
+
 export const ENDPOINTS: Endpoint[] = [
   {
     id: 'health',
@@ -48,14 +57,7 @@ export const ENDPOINTS: Endpoint[] = [
     path: '/price',
     group: 'Quotes',
     summary: 'An indicative price for a swap. No transaction is returned.',
-    params: [
-      { name: 'chainId', type: 'integer', required: true, note: '5042, Arc mainnet. Other chains return CHAIN_NOT_SUPPORTED.' },
-      { name: 'sellToken', type: 'address', required: true, note: 'Token you sell. Must differ from buyToken.' },
-      { name: 'buyToken', type: 'address', required: true, note: 'Token you buy.' },
-      { name: 'sellAmount', type: 'integer', required: true, note: 'Positive integer in the sell token base units.' },
-      { name: 'taker', type: 'address', required: true, note: 'The address that will hold the sell token.' },
-      { name: 'slippageBps', type: 'integer', required: false, note: '0 to 1000, default 50.' },
-    ],
+    params: SWAP_PARAMS,
     request: `curl "${API_BASE}/price?chainId=5042&sellToken=0x...&buyToken=0x...&sellAmount=1000000&taker=0x..."`,
     response: `{
   "liquidityAvailable": true,
@@ -79,7 +81,7 @@ export const ENDPOINTS: Endpoint[] = [
     path: '/quote',
     group: 'Quotes',
     summary: 'A firm quote with the transaction to sign. Same parameters as /price.',
-    params: [{ name: '(same as /price)', type: '', required: true, note: 'chainId, sellToken, buyToken, sellAmount, taker, slippageBps.' }],
+    params: SWAP_PARAMS,
     request: `curl "${API_BASE}/quote?chainId=5042&sellToken=0x...&buyToken=0x...&sellAmount=1000000&taker=0x..."`,
     response: `{
   "liquidityAvailable": true,

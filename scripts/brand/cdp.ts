@@ -1,5 +1,5 @@
 /**
- * A very small Chrome DevTools Protocol driver for the brand screenshot scripts (no packages): starts headless Chrome or Edge on its
+ * A very small Chrome DevTools Protocol driver for the brand build scripts (no packages): starts headless Chrome or Edge on its
  * own profile, and gives back `send`, `evaluate` and `close`.
  */
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -84,57 +84,5 @@ export async function openBrowser(port = 9333): Promise<Browser> {
   } catch (e) {
     await close()
     throw e
-  }
-}
-
-export interface Screen {
-  name: string
-  /** The address of the page, such as '/markets'. */
-  path: string
-  steps?: { click?: string; wait?: number }[]
-}
-
-/**
- * Takes `screens` in light and dark at the given size and writes `<theme>-<name>.png` into `outDir`. Every screen is a full page load
- * with the real Settings key seeded (theme), no wallet, and reduced motion so nothing is caught mid-slide.
- */
-export async function captureScreens(opts: { base: string; outDir: string; width: number; height: number; dpr: number; mobile: boolean; screens: Screen[]; write: (file: string, data: Buffer) => void }) {
-  const b = await openBrowser()
-  try {
-    await b.send('Page.enable')
-    await b.send('Emulation.setDeviceMetricsOverride', { width: opts.width, height: opts.height, deviceScaleFactor: opts.dpr, mobile: opts.mobile })
-    if (opts.mobile) await b.send('Emulation.setTouchEmulationEnabled', { enabled: true })
-    await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
-    for (const theme of ['light', 'dark'] as const) {
-      for (const s of opts.screens) {
-        await b.send('Page.navigate', { url: `${opts.base}/` })
-        await sleep(1200)
-        await b.evaluate(`localStorage.clear(); localStorage.setItem('lumarc-settings-v2', JSON.stringify({ themePref: '${theme}', motion: 'reduced' })); sessionStorage.clear(); true`)
-        // A full load of the target address. (A hash change followed by a reload can race and reload the old address.)
-        await b.send('Page.navigate', { url: 'about:blank' })
-        await sleep(300)
-        await b.send('Page.navigate', { url: `${opts.base}${s.path}` })
-        await sleep(2000)
-        const at = await b.evaluate('location.pathname')
-        if (at !== s.path) throw new Error(`${s.name}: expected ${s.path}, the page is at ${String(at)}`)
-        for (const step of s.steps ?? []) {
-          if (step.click) {
-            const ok = await b.evaluate(
-              `(() => { const el = [...document.querySelectorAll('button,[role=tab]')].find((x) => (x.getAttribute('aria-label') || x.textContent || '').trim() === ${JSON.stringify(step.click)}); if (!el) return false; el.click(); return true })()`,
-            )
-            if (!ok) console.warn(`  ${s.name}: no "${step.click}" control`)
-          }
-          await sleep(step.wait ?? 500)
-        }
-        // The Agent's conversation opens at its newest end; show it from the top, where the starter cards are.
-        await b.evaluate("window.scrollTo(0, 0); document.querySelector('[role=log]')?.scrollTo(0, 0); true")
-        const shot = await b.send('Page.captureScreenshot', { format: 'png' })
-        if (!shot.data) throw new Error('Chrome returned no image')
-        opts.write(`${theme}-${s.name}.png`, Buffer.from(shot.data, 'base64'))
-        console.log(`  ${theme}-${s.name}.png`)
-      }
-    }
-  } finally {
-    await b.close()
   }
 }

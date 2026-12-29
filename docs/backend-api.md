@@ -36,6 +36,9 @@ Two kinds of credential open `/admin/*`: the `ADMIN_TOKEN` bearer (break-glass) 
 | `POST /admin/auth/login` | Body `{ address, nonce, signature }`. Checks the signature against the stored message and returns `{ token, address, expiresAt }` (8 hours). A wallet that is not an admin and a wallet whose signature does not match get the same `401 SIGNATURE_INVALID` with the same message. A challenge works once and expires after 5 minutes. The same origin check applies (`403`) |
 | `POST /admin/auth/logout` | Ends the session |
 | `GET /admin/session` | `{ kind: 'wallet' or 'token', address, expiresAt }` for a valid credential |
+| `GET /admin/news` | Every entry, drafts included |
+| `POST /admin/news` | Create: `{ kind: "announcement" or "changelog", date, title, summary, category, points, link: { label, href } or null, soon, pinned, published }`. Links are pages of this site or https |
+| `PUT` / `DELETE /admin/news/<id>` | Edit or delete one entry. `404 NOT_FOUND` for an unknown id |
 | `GET /admin/platform/stats?days=30&users=100` | Statistics from the indexer (see [admin-panel.md](admin-panel.md)): a running total read in pages, so a long history costs a first read once and then about 15 ms. `503 INDEXER_DISABLED` without the indexer. Cached 20 s |
 | `GET /admin/secrets` | Which API keys are set and where from (`admin`, `env`, `none`) plus the last four characters of keys saved here. Never the key |
 | `PUT /admin/secrets/<NAME>` | Body `{ value }`. Saves an encrypted key. `409 SECRETS_DISABLED` without `SECRETS_ENCRYPTION_KEY`. Names: `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `AGENT_LLM_API_KEY`, `ZEROEX_API_KEY` |
@@ -69,6 +72,10 @@ Free market data for any token the picker lists. The chain itself is read first 
 ### `GET /market/sparks` and `GET /market/spark`
 
 The day line, 24 hour high and low of the listed markets (`?chainId=5042`; `spark` also takes `token`). `sparks` answers `{ "sparks": { "0x...": { "points": [...], "high": 1.2, "low": 1.1 } }, "waiting": ["0x..."] }`; `waiting` are markets the server has not read yet. `spark` answers one market, with `"busy": true` when it could not be read just now. The server reads the markets in the background, one at a time (`server/market/sparks.ts`), and keeps them in `DATA_DIR/market-sparks.json` (and Redis).
+
+### `GET /news`
+
+Public. `{ announcements, changelog }` as written in the admin, published entries only: announcements with pinned ones first, then newest; the changelog newest first. Cached a few seconds (`cache-control: public, max-age=30`). `503 NEWS_UNAVAILABLE` when the database is not open. The app shows the built-in entries if this fails.
 
 ### `GET /tokens?chainId=5042`
 

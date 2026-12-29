@@ -6,21 +6,21 @@ React 18, Vite, TypeScript, Tailwind, wagmi v2 (injected and WalletConnect conne
 
 | Page | Component | Contents |
 | --- | --- | --- |
-| Trade | `Terminal` | A slim mainnet warning below xl (from xl the header's Mainnet tag carries it), then three columns: the market list (from xl), the chart card (token figures over the Chart and Info tabs) with the order and history tabs under it, and the order panel (Market, Limit, Stops, DCA) with the account box. From 1800px the pool's trades have their own column. |
+| Trade | `Terminal` | A slim real-funds warning below xl (from xl the header's network chip carries it in its tooltip), then three columns: the market list (from xl), the chart card (token figures over the Chart and Info tabs) with the order and history tabs under it, and the order panel (Market, Limit, Stops, DCA) with the account box. From 1800px the pool's trades have their own column. |
 | Dashboard | `Dashboard`, `components/dashboard/` | A side menu (pills below lg) and seven pages, each with its own address; the head has Deposit, Withdraw (the bridge, Arc out), Swap and an eye that blurs balances; live prices run along the bottom from lg. **Overview** (`/dashboard`): who is connected, the account value with its 24h price move and a chart (realized PnL, volume or fees over 7D, 30D, 90D or all time), profit and loss with daily gains and losses, what is in the wallet and in orders, allocation, recent trades, a trading calendar and the most traded coins. **Analytics** (`/dashboard/analytics`): the same window in detail (average and largest trade, profit factor, best and worst sell, volume, daily gains and losses, buys against sells, volume by weekday, order types, per token). **Assets** (`/dashboard/assets`): holdings with price, source, escrow and unrealized PnL, plus allocation and unrealized PnL by coin. **Orders** (`/dashboard/orders`), **Trade history** (`/dashboard/trades`) and **DCA plans** (`/dashboard/dca`, with performance): the tables under a few totals. **Fees and gas** (`/dashboard/fees`): totals, where the fees went, fees over time and the fee of each fill. The old `/dashboard/activity` opens Orders |
 | Home | `Landing` | The landing page, written to answer a visitor's questions in order: a hero where the real command parser reads a prompt at a live price beside a real chart, who it is for, trust (contract links, networks, token count read live, "no audit yet"), the problems in the trader's words, what you get (AI agent trading, advanced trading, dashboard), six steps from wallet to fill, what it costs (fee read live from the backend), an FAQ, and a closing call. Nothing on it is invented. A connected wallet skips this page and lands on Trade |
 | Agent | `components/agent/` (`AgentHost`, `AgentPage`, `AgentPanel`) | Command-driven trading with readback and one-time permission, as a page and as a panel beside any page (Ask AI). See [agent-station.md](agent-station.md) |
-| Settings | `SettingsPage` | Look, display, trading, chart, notifications, shortcuts, agent, data and about. Own page (`/settings`), reached from the gear in the header or the bottom bar |
+| Settings | `SettingsPanel` | A side panel over whatever page is open: appearance, trading, preferences and more, each row opening its own view. The gear in the header or the More sheet opens it; `/settings` opens it over Markets |
 | Admin | `Admin` | Owner only. See [admin-panel.md](admin-panel.md#contract-tab-owner-wallet) |
-| Brand kit | `BrandKitPage` | `/brand-kit`: logo, colour, type, images, motion, avatars and partner banner templates, each downloadable. See [brand-kit.md](brand-kit.md) |
-| Docs, API reference, SDK, Changelog, Announcements | `DocsPage`, `ApiReferencePage`, `SdkPage`, `ChangelogPage`, `AnnouncementsPage` | Information pages in `src/components/content/` with their text in `src/content/`. They show the footer. The SDK is a labelled preview, announcements are labelled demo data. Reached from the Resources menu in the header, the More sheet on phones and the footer |
+| Brand kit | `BrandKitPage` | `/brand-kit`: logo, colour, type, the share card and avatars, motion, each downloadable. See [brand-kit.md](brand-kit.md) |
+| Docs, API reference, Changelog, Announcements | `DocsPage`, `ApiReferencePage`, `ChangelogPage`, `AnnouncementsPage` | Information pages in `src/components/content/`. Docs and API text is in `src/content/`; announcements and the changelog come from `GET /api/news`, which a platform admin writes (Admin, News), and the header's bell shows the latest announcements. They show the footer. Reached from the More menu in the header, the More sheet on phones and the footer |
 | Platform | `Platform` | Platform admin wallets only (`PLATFORM_ADMIN_ADDRESSES`). Wallet sign-in, volume, users, revenue and fee wallet balance, daily chart, activity, API keys and the chat model. See [admin-panel.md](admin-panel.md). The header link shows only for an admin wallet; the server checks every request |
 
 The layout follows the exchange-terminal pattern: a price header, chart and order form on top, then the orders table beside an account box. The look is a soft glass terminal (light by default, dark available); see [DESIGN.md](../DESIGN.md). The brand (name, tagline, social and legal links) lives in `src/brand.ts`; the logo is `Logo.tsx`.
 
 Pages have clean addresses (`/trade`, `/agent`, `/docs/orders`), so any page can be linked and the back button works. `src/lib/route.ts` holds the list of pages and their paths (`PAGE_SLUG`), `navigate()`, and `installRouter()`, which makes a plain click on one of our own links a client-side move (files such as `/brand/tactora-brand-kit.zip`, other sites and `#fragment` links load as usual) and rewrites an old `/#/markets` address once. The API reference is `/api-reference`, not `/api`, because `/api/` is the backend proxy (`deploy/nginx.conf`, the Vite proxy); nginx serves `index.html` for every other unknown path, so a refresh on any address works. Page changes fade; landing sections reveal as they scroll into view. On phones a fixed bottom tab bar (`BottomNav`) carries Home (Dashboard once a wallet is connected), Markets, Trade, Agent and More; the current page is a named pill and the More sheet holds Bridge, Settings, the information pages and the theme. The price tape on Trade, Markets and the Dashboard shows from lg up only. Motion obeys Settings and the system "reduce motion" request (`html[data-motion]`), and "off" removes every animation and transition.
 
-Navigation, the network tag (Arc Mainnet), the token and page search (`GlobalSearch`, `/`), Ask AI (the Agent panel), Deposit, wallet button, USDC balance, theme toggle and settings live in `Header` (a 48px bar, its height is the CSS variable `--header-h`); `Footer` shows live status (backend, network, keeper), links, socials and the risk notice. A page that crashes shows a recovery card with a reload button (`ErrorBoundary`) instead of a blank screen. Social links appear only when their `VITE_SOCIAL_*` variable is set (GitHub defaults to this repository); Terms and Privacy open a plain-language placeholder until `VITE_TERMS_URL` / `VITE_PRIVACY_URL` point at real documents.
+Navigation with a More menu, the token and page search (`GlobalSearch`, `/`), Ask AI (the Agent panel), Deposit, the network chip (or a Switch to Arc button on another chain), the wallet button with its USDC balance, the notification bell and the settings gear live in `Header` (a 48px bar, its height is the CSS variable `--header-h`); `Footer` shows live status (backend, network, keeper), links, socials and the risk notice. A page that crashes shows a recovery card with a reload button (`ErrorBoundary`) instead of a blank screen. Social links appear only when their `VITE_SOCIAL_*` variable is set (GitHub defaults to this repository); Terms and Privacy open a plain-language placeholder until `VITE_TERMS_URL` / `VITE_PRIVACY_URL` point at real documents.
 
 While the Agent panel sits beside the page (from 1340px wide), `html[data-dock]` and `--dock` are set, every layout above 1024px switches 360px later (`postcss.config.js` splits those media queries, `useMediaQuery` shifts the same ones) and the fixed price tape and toasts stop at the panel.
 
@@ -28,20 +28,14 @@ While the Agent panel sits beside the page (from 1340px wide), `html[data-dock]`
 
 Every setting applies the moment it changes and is remembered in this browser (`src/trading/settings.tsx`, sanitised on load, so old or hand-edited values cannot break the app):
 
-| Tab | Settings |
-| --- | --- |
-| General | Page the app opens on (Home, Trade, Dashboard) |
-| Look | Theme (dark, light, follow system), accent colour (soft lavender, peach, rose, sky, butter), interface size, table density, motion (full, reduced, off) |
-| Display | 12 or 24 hour time, local time or UTC, hide balances (blurs amounts) |
-| Trading | Max slippage, order expiry, which order type the form opens on |
-| Chart | Style (candles or line), default timeframe, volume bars, moving average (the chart itself has no buttons for these) |
-| Notifications | Which toasts show (all, errors only, off) and where they appear |
-| Shortcuts | Switch keyboard shortcuts on or off (`g` then h, t, d, a or s) |
-| Agent | Permission summary, revoke, reset today's usage |
-| Data | Export, import (validated, size-limited, bad files get a plain message), clear swap history, reset all |
-| About | Network, contract and links |
+Settings is a side panel (`components/settings/`). The first view holds the everyday rows; a row with an arrow opens its own view with a back button.
 
-On phones Settings is a list screen; choosing a row opens it with a back button.
+| Group | Rows |
+| --- | --- |
+| Appearance | Mode (light, dark, system), accent colour, display (interface size, table density, motion), hide balances |
+| Trading | Slippage and expiry (and which order type the form opens on), chart (candles or line, timeframe, volume bars, moving average), gasless orders |
+| Preferences | Notifications, time (12 or 24 hour, local or UTC), the page the app opens on, keyboard shortcuts (`g` then h, t, d, a or s), Agent permission |
+| More | Data and privacy (export, import, clear swap history, reset all), About (network, contract, links, risk notice) |
 
 On phones the Trade page shows one pane at a time (Order, Chart, Orders, Account) under the pair header; from the `lg` breakpoint everything is visible and the trade panel is a right-hand column. The Agent page works the same way (Chat, Permission, Commands). A setup with no tokens or contract (until it is configured) shows a single "Trading is not enabled" card instead of disabled panels. Only tokens with an oracle feed are offered for trading (`tradableBases`): the other tokens can still be swapped at market price.
 

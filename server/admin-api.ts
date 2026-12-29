@@ -22,12 +22,14 @@ import type { SourceHealth } from './market/dex'
 import { walletStats } from './wallet-events'
 import { adminStrategies } from './admin-strategies'
 import { parseChainId } from './strategy-store'
+import { allNews, createNews, deleteNews, updateNews } from './news-store'
+import { parseNewsInput } from '../src/content/news'
 
 /** How a spoken message is marked in its saved metadata. Passed as a bound value: Bun's SQL returns nothing for a pattern with quotes written into the query text. */
 const VOICE_MARK = '%"voice":true%'
 
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...extra } })
-const bad = (message: string, status = 400) => json({ error: { code: status === 503 ? 'UNAVAILABLE' : 'INPUT_INVALID', message } }, status)
+const bad = (message: string, status = 400) => json({ error: { code: status === 503 ? 'UNAVAILABLE' : status === 404 ? 'NOT_FOUND' : 'INPUT_INVALID', message } }, status)
 
 export interface VoiceState {
   config: VoiceConfig | null
@@ -502,6 +504,34 @@ export function createAdminApi(d: AdminDeps) {
       if (wallet && !/^0x[0-9a-fA-F]{40}$/.test(wallet)) return bad('wallet must be a 0x address.')
       const q = { chainId, wallet, status: url.searchParams.get('status'), page: url.searchParams.get('page'), logPage: url.searchParams.get('logPage') }
       return json(await strategyCache.get(JSON.stringify(q), () => adminStrategies(db, q)))
+    }
+
+    if (p === '/admin/news' && get) {
+      const db = await d.chatDb()
+      if (!db) return bad('No database is open.', 503)
+      return json({ posts: await allNews(db) })
+    }
+    const newsOne = /^\/admin\/news\/([a-z0-9-]{3,64})$/.exec(p)
+    if ((p === '/admin/news' && post) || (newsOne && (req.method === 'PUT' || req.method === 'DELETE'))) {
+      const db = await d.chatDb()
+      if (!db) return bad('No database is open.', 503)
+      if (req.method === 'DELETE') {
+        if (!(await deleteNews(db, newsOne![1]!))) return bad('There is no such entry.', 404)
+        await record({ kind: 'admin', ok: true, detail: `${actor}: removed news entry ${newsOne![1]}` })
+        return json({ ok: true })
+      }
+      let body: unknown
+      try {
+        body = await req.json()
+      } catch {
+        return bad('Body must be JSON.')
+      }
+      const input = parseNewsInput(body)
+      if (!input.ok) return bad(input.message)
+      const saved = newsOne ? await updateNews(db, newsOne[1]!, input.value) : await createNews(db, input.value)
+      if (!saved) return bad('There is no such entry.', 404)
+      await record({ kind: 'admin', ok: true, detail: `${actor}: ${newsOne ? 'changed' : 'added'} ${saved.kind} "${saved.title.slice(0, 80)}"${saved.published ? '' : ' (draft)'}` })
+      return json({ post: saved })
     }
 
     if (p === '/admin/wallets' && get) {

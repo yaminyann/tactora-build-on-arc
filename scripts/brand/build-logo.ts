@@ -42,19 +42,22 @@ function wordmarkFile(fill: string) {
 
 
 // ---------------------------------------------------------------- app icon (square tile)
-/** dark/light: rounded tile for favicons and web. square: full bleed (iOS applies its own mask). maskable: full bleed, mark inside the safe circle. */
-function appIcon(kind: 'dark' | 'light' | 'square' | 'maskable') {
+/**
+ * The white mark on indigo, large enough to read in a browser tab. primary: rounded tile for favicons and web. square: full bleed
+ * (iOS applies its own mask). maskable: full bleed, mark inside the safe circle. light: the colour mark on a pale tile.
+ */
+function appIcon(kind: 'primary' | 'light' | 'square' | 'maskable') {
   const size = 1024
-  const bg = kind === 'light' ? COLORS.pale : COLORS.deep
-  const inner = kind === 'maskable' ? 0.5 : 0.66 // share of the tile the mark may fill
+  const bg = kind === 'light' ? COLORS.pale : COLORS.brand
+  const inner = kind === 'maskable' ? 0.6 : 0.74 // share of the tile's width the mark may fill
   const sm = (size * inner) / SYMBOL.box.w
   const mw = SYMBOL.box.w * sm
   const mh = SYMBOL.box.h * sm
   const tx = (size - mw) / 2
   const ty = (size - mh) / 2 - SYMBOL.box.y * sm
-  const radius = kind === 'dark' || kind === 'light' ? 228 : 0
+  const radius = kind === 'primary' || kind === 'light' ? 228 : 0
   const tile = `<rect width="${size}" height="${size}" rx="${radius}" fill="${bg}"/>`
-  const inner2 = tile + symbolGroup('ic' + kind, kind === 'light' ? 'color' : 'color-dark', `translate(${r(tx)} ${r(ty)}) scale(${r(sm)})`)
+  const inner2 = tile + symbolGroup('ic' + kind, kind === 'light' ? 'color' : COLORS.white, `translate(${r(tx)} ${r(ty)}) scale(${r(sm)})`)
   return svg(size, size, `0 0 ${size} ${size}`, inner2, 'Tactora app icon')
 }
 
@@ -112,7 +115,7 @@ const files: Record<string, string> = {
   'tactora-logo-stacked.svg': stacked('color', COLORS.ink, 'tl', 'Tactora'),
   'tactora-logo-stacked-black.svg': stacked(COLORS.ink, COLORS.ink, 'tk', 'Tactora'),
   'tactora-logo-stacked-white.svg': stacked(COLORS.white, COLORS.white, 'tw', 'Tactora'),
-  'tactora-app-icon.svg': appIcon('dark'),
+  'tactora-app-icon.svg': appIcon('primary'),
   'tactora-app-icon-light.svg': appIcon('light'),
   'tactora-app-icon-square.svg': appIcon('square'),
   'tactora-app-icon-maskable.svg': appIcon('maskable'),
