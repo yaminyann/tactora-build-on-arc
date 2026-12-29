@@ -49,7 +49,7 @@ Generate a starting file: `bun run scripts/coolify/gen-env.ts --mainnet --new-ke
 | --- | --- |
 | `VITE_CIRCLE_CLIENT_KEY` (`LIVE_API_KEY:...`), `VITE_CIRCLE_CLIENT_URL`, `VITE_CIRCLE_SPONSOR_GAS` | Passkey wallet. Build-time. Needs the Passkey Domain set to your production host, and a Gas Station policy for sponsored fees. It must be a `LIVE_` key |
 | `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | Agent chat model. Or paste them on the Platform page |
-| `ZEROEX_API_KEY` | Second quote source next to KyberSwap |
+| `ZEROEX_API_KEY`, `LIFI_API_KEY` | More quote sources next to KyberSwap, OpenOcean and SushiSwap. Set `GATEWAY_PROVIDERS` to `0x,kyber,openocean,lifi,sushi` if the host has an older shorter list |
 | `ALERT_WEBHOOK_URL` | Slack or Discord alerts for the workers, indexer, relayer, RPC and quote providers |
 | `KEEPER_WS_URL`, `KEEPER_ROLE`, `GECKO_CALLS_PER_MIN`, `AGENT_LLM_DAILY_CALLS` | Tuning |
 | `VITE_SOCIAL_*`, `VITE_DOCS_URL`, `VITE_SUPPORT_URL`, `VITE_TERMS_URL`, `VITE_PRIVACY_URL` | Footer links. A social link shows only when set |

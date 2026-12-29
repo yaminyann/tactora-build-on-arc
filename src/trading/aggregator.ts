@@ -7,6 +7,7 @@ import { createPublicClient, decodeFunctionData, fallback, http, parseAbi, type 
 import { getChain } from '@/onchain-facts'
 import { env } from '@/runtimeEnv'
 import type { NetworkConfig } from './networks'
+import { minimumFloor, readRouterSwap, routerSwapProblem } from './routers'
 
 export interface SwapQuoteRequest {
   chainId: number
@@ -27,7 +28,8 @@ export interface RouteFill {
 export interface SwapQuote {
   /** Aggregator that produced this quote (for example 0x or kyber), when the gateway reports it. */
   provider?: string
-  alternatives?: { provider: string; buyAmount: bigint }[]
+  /** Every route that answered, best first (the chosen one included). */
+  alternatives?: { provider: string; buyAmount: bigint; minBuyAmount: bigint }[]
   buyAmount: bigint
   minBuyAmount: bigint
   sellAmount: bigint
@@ -58,12 +60,36 @@ export interface AggregatorAdapter {
   /** Why swaps are unavailable on this network, or null when they can work. */
   unavailableReason(): string | null
   price(req: SwapQuoteRequest): Promise<SwapQuote | null>
-  quote(req: SwapQuoteRequest): Promise<SwapQuote | null>
+  /** A firm quote with calldata; `provider` asks that one route only. */
+  quote(req: SwapQuoteRequest, provider?: string): Promise<SwapQuote | null>
+}
+
+/** The names people know the routes by. */
+const ROUTE_NAMES: Readonly<Record<string, string>> = { '0x': '0x', kyber: 'KyberSwap', openocean: 'OpenOcean', lifi: 'LI.FI', sushi: 'SushiSwap' }
+export const routeName = (provider: string): string => ROUTE_NAMES[provider] ?? provider
+
+/**
+ * The firm quote to send once the user has confirmed (and approved the router of the quote on screen, when that was needed).
+ * The best route of this moment is used when the wallet already allows its router. When the best route has moved to another
+ * router, the confirmed route is asked for again, so nobody is asked for a second approval; the caller still refuses it if
+ * it is worse than what was shown. `allowanceOf` reads the chain, not the quote's own report.
+ */
+export async function firmQuote(
+  adapter: Pick<AggregatorAdapter, 'quote'>,
+  req: SwapQuoteRequest,
+  shownProvider: string | undefined,
+  allowanceOf: (spender: Address) => Promise<bigint>,
+): Promise<SwapQuote | null> {
+  const best = await adapter.quote(req)
+  if (!shownProvider) return best
+  if (!best) return adapter.quote(req, shownProvider)
+  if (best.provider === shownProvider || !best.allowanceSpender) return best
+  return (await allowanceOf(best.allowanceSpender)) >= req.sellAmount ? best : adapter.quote(req, shownProvider)
 }
 
 interface RawQuote {
   provider?: string
-  alternatives?: { provider: string; buyAmount: string }[]
+  alternatives?: { provider: string; buyAmount: string; minBuyAmount?: string }[]
   liquidityAvailable: boolean
   buyAmount?: string
   minBuyAmount?: string
@@ -109,9 +135,6 @@ const settlerAbi = parseAbi(['function execute((address recipient, address buyTo
 const ARC_USDC = '0x3600000000000000000000000000000000000000'
 const NATIVE_PLACEHOLDER = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
 
-/** The least the calldata may accept: the quoted amount less the user's slippage and half a percent for rounding and fees. */
-const minimumFloor = (quoted: bigint, slippageBps: number) => (quoted * BigInt(10_000 - slippageBps - 50)) / 10_000n
-
 const KYBER_ROUTER_ADDRESS = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5'
 const ZEROEX_ALLOWANCE_HOLDER_ADDRESS = '0x0000000000001fF3684f28c67538d4D072C22734'
 
@@ -126,6 +149,8 @@ const ZEROEX_ALLOWANCE_HOLDER_ADDRESS = '0x0000000000001fF3684f28c67538d4D072C22
  *  - 0x exec(): the token and amount that move are verified here, and so is the Settler call inside it: the receiver (must be
  *    the taker), the token bought and the minimum output, which the Settler itself enforces on chain. assertZeroExSettler
  *    checks who may move the funds.
+ *  - OpenOcean, LI.FI and SushiSwap: the same four figures, read by routers.ts (the server applies the same reading), and
+ *    the minimum must be at least the one the quote showed.
  */
 export function assertSwapMatchesRequest(req: SwapQuoteRequest, quote: SwapQuote): void {
   const tx = quote.transaction
@@ -133,6 +158,15 @@ export function assertSwapMatchesRequest(req: SwapQuoteRequest, quote: SwapQuote
   const to = tx.to.toLowerCase()
   const refuse = (why: string): never => {
     throw new AggregatorError('CALLDATA_MISMATCH', `Refusing this swap: ${why}. Nothing was sent.`)
+  }
+  const extra = readRouterSwap(tx.to, tx.data)
+  if (extra) {
+    if (!extra.ok) return refuse(extra.why)
+    const problem = routerSwapProblem(extra.swap, req)
+    if (problem) return refuse(problem)
+    if (extra.swap.minBuyAmount < minimumFloor(quote.buyAmount, req.slippageBps)) return refuse('its minimum output is far below what you accepted')
+    if (extra.swap.minBuyAmount < quote.minBuyAmount) return refuse('its minimum output is lower than the one it showed')
+    return
   }
   if (to === KYBER_ROUTER_ADDRESS.toLowerCase()) {
     let desc
@@ -232,7 +266,7 @@ export function parseRawQuote(raw: RawQuote): SwapQuote | null {
   if (!raw.liquidityAvailable || !raw.buyAmount || !raw.minBuyAmount || !raw.sellAmount) return null
   return {
     provider: raw.provider,
-    alternatives: raw.alternatives?.map((a) => ({ provider: a.provider, buyAmount: BigInt(a.buyAmount) })),
+    alternatives: raw.alternatives?.map((a) => ({ provider: a.provider, buyAmount: BigInt(a.buyAmount), minBuyAmount: BigInt(a.minBuyAmount ?? a.buyAmount) })),
     buyAmount: BigInt(raw.buyAmount),
     minBuyAmount: BigInt(raw.minBuyAmount),
     sellAmount: BigInt(raw.sellAmount),
@@ -265,7 +299,7 @@ export class ZeroExAdapter implements AggregatorAdapter {
     return this.network.zeroEx.supported ? null : this.network.zeroEx.reason
   }
 
-  private async call(path: 'price' | 'quote', req: SwapQuoteRequest): Promise<SwapQuote | null> {
+  private async call(path: 'price' | 'quote', req: SwapQuoteRequest, provider?: string): Promise<SwapQuote | null> {
     const reason = this.unavailableReason()
     if (reason) throw new AggregatorError('CHAIN_NOT_SUPPORTED', reason)
     const qs = new URLSearchParams({
@@ -276,6 +310,7 @@ export class ZeroExAdapter implements AggregatorAdapter {
       taker: req.taker,
       slippageBps: String(req.slippageBps),
     })
+    if (provider) qs.set('provider', provider)
     let res: Response
     try {
       res = await fetch(`/api/${path}?${qs}`)
@@ -299,8 +334,8 @@ export class ZeroExAdapter implements AggregatorAdapter {
     return this.call('price', req)
   }
 
-  quote(req: SwapQuoteRequest) {
-    return this.call('quote', req)
+  quote(req: SwapQuoteRequest, provider?: string) {
+    return this.call('quote', req, provider)
   }
 }
 

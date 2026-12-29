@@ -151,9 +151,14 @@ PLATFORM_FEE_BPS=0
 PLATFORM_FEE_RECIPIENT=${carry('PLATFORM_FEE_RECIPIENT')}
 
 # ---- Quote providers --------------------------------------------------------------------------------
-GATEWAY_PROVIDERS=0x,kyber
-# Optional. Without it only KyberSwap answers.
+# Every route is compared and the best one is used. KyberSwap, OpenOcean, SushiSwap and LI.FI need no key; 0x needs one.
+# OpenOcean and SushiSwap keep 20% of a platform fee they collect; PLATFORM_FEE_FULL_SHARE_ONLY=true leaves them out of fee swaps.
+GATEWAY_PROVIDERS=0x,kyber,openocean,lifi,sushi
+# Optional. Adds 0x.
 ZEROEX_API_KEY=
+# Optional. Without it LI.FI allows about 75 quotes in two hours and is asked only when a swap is being made.
+LIFI_API_KEY=
+PLATFORM_FEE_FULL_SHARE_ONLY=false
 
 # ---- RPC (comma-separated: each worker starts at a different endpoint and a refused one rests, see docs/rpc-scaling.md) ----
 # The four public endpoints Arc lists, no key needed.

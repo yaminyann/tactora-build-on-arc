@@ -79,7 +79,7 @@ Public. `{ announcements, changelog }` as written in the admin, published entrie
 
 ### `GET /tokens?chainId=5042`
 
-The tradable token list for the swap picker, from KyberSwap's public registry (keyless), cached 10 minutes with the last good list served if the registry is down. Only whitelisted tokens that are not flagged honeypot or fee-on-transfer are returned; text is sanitised and logos must be https. Chains without a registry return `{ "tokens": [] }`. Being listed means the aggregator can route the token, not that it is safe.
+The tradable token list for the swap picker, from KyberSwap's public registry (keyless), cached 10 minutes with the last good list served if the registry is down. Only whitelisted tokens that are not flagged honeypot or fee-on-transfer are kept; text is sanitised and logos must be https. A few tokens the registry does not whitelist are added by hand from the issuer's own published address (`ISSUER_TOKENS` in `server/gateway/tokens.ts`: GBPA, XAUM, syrupUSDC). Chains without a registry return `{ "tokens": [] }`. Being listed means the aggregator can route the token, not that it is safe.
 
 ```json
 { "tokens": [ { "address": "0xbef5...", "symbol": "EURC", "name": "EURC", "decimals": 6, "logoURI": "https://..." } ] }
@@ -137,18 +137,30 @@ Successful response (fields the app uses; others are dropped):
 
 ## Quote gateway
 
-`/price` and `/quote` no longer talk to one aggregator. The gateway (`server/gateway/`) asks every configured provider in parallel (today: 0x and KyberSwap), drops providers that are unconfigured, unsupported, over their budget, timed out or in an open circuit breaker, and ranks the rest by guaranteed output (`minBuyAmount`) minus gas when the buy token is USDC. Firm quotes are checked with an `eth_call` from the taker; a failing quote is demoted below passing ones.
+`/price` and `/quote` no longer talk to one aggregator. The gateway (`server/gateway/`) asks every configured provider in parallel (0x, KyberSwap, OpenOcean, LI.FI and SushiSwap), drops providers that are unconfigured, unsupported, not eligible for this request, over their budget, timed out or in an open circuit breaker, and ranks the rest by guaranteed output (`minBuyAmount`) minus gas when USDC is either side. Firm quotes are checked with an `eth_call` from the taker; a failing quote is demoted below passing ones.
+
+| Provider | Router on Arc | Key | Notes |
+| --- | --- | --- | --- |
+| `kyber` | `0x6131B5fae19EA4f9D964eAc0408E4408b66337b5` | none | Its liquidity includes KyberSwap limit orders |
+| `openocean` | `0x6352a56caadC4F1E25CD6c75970Fa768A3304e64` | none | Takes a platform fee only when USDC is sold and keeps 20% of it |
+| `sushi` | `0xE52abd50ad151ecDf56427effD715E703696a6B1` | none | Keeps 20% of a platform fee |
+| `lifi` | `0xA4072583658Fae592A3506A42431cb6316a8d40b` | optional `LIFI_API_KEY` | Never asked for a swap with a platform fee. Without a key only firm quotes (about 75 in two hours) |
+| `0x` | AllowanceHolder | `ZEROEX_API_KEY` | Needs the key |
+
+The calldata of OpenOcean, LI.FI and SushiSwap is decoded with the rules in `src/trading/routers.ts`, on the server before a quote is offered and again in the browser before the wallet signs: tokens, amount, recipient and minimum output must match the request, and anything unrecognised is refused.
 
 The response keeps the fields above and adds:
 
 | Field | Meaning |
 | --- | --- |
-| `provider` | Winning provider (`0x` or `kyber`) |
+| `provider` | Winning provider (`0x`, `kyber`, `openocean`, `lifi` or `sushi`) |
 | `alternatives` | Every valid quote in rank order (`provider`, `buyAmount`, `minBuyAmount`, `simulation`) |
-| `providers` | What each provider did (`quote`, `no_liquidity`, `error`, `timeout`, `breaker_open`, `budget`, `unconfigured`, `unsupported`) with timing |
+| `providers` | What each provider did (`quote`, `no_liquidity`, `error`, `timeout`, `breaker_open`, `budget`, `unconfigured`, `unsupported`, `ineligible`) with timing |
 | `simulation` | `ok`, `failed` or `skipped` (skipped when the taker's allowance is insufficient) |
 
-Trust rules per provider: the KyberSwap router the API returns must be in `KYBER_ROUTER_ALLOWLIST`, and the quoted sell amount must equal the request. The browser additionally pins every transaction target and approval spender (see Abuse and trust controls). A keeper uses the same ranking with `taker = the orders contract`, takes the best quote whose target the contract owner has allowlisted, and skips the `eth_call` check.
+Trust rules per provider: the KyberSwap router the API returns must be in `KYBER_ROUTER_ALLOWLIST`, and the quoted sell amount must equal the request. The browser additionally pins every transaction target and approval spender (see Abuse and trust controls). A keeper uses the same ranking with `taker = the orders contract`, asks only the providers whose router the contract owner has allowlisted, takes the best quote whose target is allowlisted, and skips the `eth_call` check.
+
+`/quote` also accepts `provider=<id>`: the app uses it to get the firm quote of the route the user has already approved when the best route has moved to another router, so nobody is asked for a second approval (the app still refuses it if it is worse than what was shown).
 
 Adding a provider: implement `QuoteProvider` (`server/gateway/types.ts`), normalize to `GatewayQuote`, register it in `server/gateway/instance.ts`, add its router to the frontend `swapTargets` and queue it on the orders contract (timelocked) before keepers can use it.
 
@@ -201,7 +213,7 @@ All errors use `{ "error": { "code": "...", "message": "..." } }`.
 - **Global upstream budget**: `UPSTREAM_BUDGET_PER_MIN` (default 600) caps all calls to 0x from this process. When exceeded, `/price` and `/quote` return `503 UPSTREAM_BUDGET_EXCEEDED`.
 - **Origin gate**: with `ALLOWED_ORIGINS` set, `/price` and `/quote` require a matching `Origin` or `Referer`, otherwise `403 ORIGIN_NOT_ALLOWED`. This stops casual use from other sites; it is not authentication.
 - **Operator endpoints**: `/metrics` returns `403` unless the request carries `Authorization: Bearer $ADMIN_TOKEN`. Without `ADMIN_TOKEN` only a direct loopback connection without `x-forwarded-for` qualifies. The public `/health` omits the keeper address and replaces raw keeper errors (which can embed RPC URLs) with a generic message.
-- **Frontend pinning**: the browser accepts a market-swap transaction or approval spender only if it names a contract in `NETWORKS[...].swapTargets` (the 0x AllowanceHolder or the KyberSwap router) and sends no native value. A compromised or spoofed backend cannot make the wallet sign a transaction to another contract through this path.
+- **Frontend pinning**: the browser accepts a market-swap transaction or approval spender only if it names a contract in `NETWORKS[...].swapTargets` (the 0x AllowanceHolder and the KyberSwap, OpenOcean, LI.FI and SushiSwap routers) and sends no native value. A compromised or spoofed backend cannot make the wallet sign a transaction to another contract through this path.
 
 ## Security notes
 

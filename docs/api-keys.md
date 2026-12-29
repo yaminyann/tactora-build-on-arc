@@ -10,8 +10,9 @@ Everything below is free or optional. Nothing here is required to run the termin
 | OpenAI key | Agent chat model | Paid per use, no free tier | `OPENAI_API_KEY` (secret) |
 | Groq key | Voice input (speech to text for the Agent microphone) | Free tier | `GROQ_API_KEY` (secret) |
 | 0x API key | Extra swap quotes on Arc mainnet | Free plan | `ZEROEX_API_KEY` (secret) |
+| LI.FI API key | LI.FI quotes in the previews too (without it LI.FI is asked only for a swap being made) | Free | `LIFI_API_KEY` (secret) |
 | Arc RPC URL | Faster, less rate-limited chain reads | Free tiers exist | `VITE_RPC_URL_ARC*`, `RPC_URL_Arc*` |
-| DexScreener, GeckoTerminal, KyberSwap, Coinbase | Prices, charts, token list, quotes | Free, **no key** | Nothing to set |
+| DexScreener, GeckoTerminal, KyberSwap, OpenOcean, SushiSwap, Coinbase | Prices, charts, token list, quotes, limit orders | Free, **no key** | Nothing to set |
 
 ## 1. Circle passkey wallet (fingerprint, Face ID, security key)
 
@@ -85,12 +86,13 @@ If no key is set, or the admin turns the model off, the Agent still works with t
 | Data | Source | Key |
 | --- | --- | --- |
 | Token list and swap quotes on Arc mainnet | KyberSwap aggregator | none |
+| More swap quotes, best price wins | OpenOcean, SushiSwap, LI.FI | none (`LIFI_API_KEY` optional) |
 | Extra swap quotes | 0x Swap API | `ZEROEX_API_KEY` (optional) |
 | Price, 24h change, volume, liquidity, best pool | DexScreener | none |
 | Candles for any token with a pool | GeckoTerminal | none |
 | BTC, ETH, EURC reference candles | Coinbase Exchange | none |
 
-All of these are called by the backend, never by the browser, and cached and coalesced per pair so many visitors cost the same as one. GeckoTerminal allows roughly 30 calls a minute; the backend keeps to `GECKO_CALLS_PER_MIN` (default 24) and serves cached candles when the budget is used up.
+All of these are called by the backend, never by the browser (KyberSwap's limit orders are the exception: the browser talks to `limit-order.kyberswap.com` itself), and cached and coalesced per pair so many visitors cost the same as one. GeckoTerminal allows roughly 30 calls a minute; the backend keeps to `GECKO_CALLS_PER_MIN` (default 24) and serves cached candles when the budget is used up.
 
 A token appears in the picker when the aggregator can route it. It gets a chart only when a liquid pool exists on a DEX that DexScreener indexes. Tokens with no such pool show the aggregator quote and a clear "no chart data" message instead of a fake chart. Placing conditional orders also needs a price feed for the token on the contract (see the feed list in `docs/oracle-and-pricing.md`).
 

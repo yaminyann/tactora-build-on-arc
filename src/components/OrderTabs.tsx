@@ -9,6 +9,7 @@ import { activityTable, useActivity } from '@/trading/activity'
 import { useTokenList } from '@/trading/tokens'
 import { RelayError, useGasless } from '@/trading/gasless'
 import { useTx } from '@/trading/tx'
+import { useKyberOrders } from '@/trading/useKyberLimit'
 import { ordersAbi } from '@/trading/ordersAbi'
 import { averagePrice18, formatPrice18, formatToken } from '@/trading/math'
 import { computePositions, unrealizedQuote, type Position } from '@/trading/portfolio'
@@ -18,6 +19,7 @@ import type { NetworkConfig, TokenInfo } from '@/trading/networks'
 import { Empty, Notice, Panel, Skeleton } from './ui'
 import { HoldingsTable } from './HoldingsTable'
 import { DcaTable, OpenOrdersTable, OrderHistoryTable, ServerTable, Table, TxLink, lookupToken } from './OrderTables'
+import { KyberOpenOrders, KyberOrderHistory } from './KyberOrders'
 
 const TABS = [
   { id: 'open', label: 'Open orders' },
@@ -98,8 +100,13 @@ export function OrderTabs({ network, trade, only, className }: { network: Networ
   const loading = Boolean(address) && (orders.isLoading || dcas.isLoading)
   const now = useNowSeconds()
 
+  // Coins without a price feed have their limit orders in KyberSwap's order book: they are listed beside the escrowed ones.
+  const kyber = useKyberOrders(network, address, 'open')
+  const narrowToken = narrowed ? trade!.token.address : undefined
+  const kyberOpen = (kyber.data ?? []).filter((o) => !narrowToken || [o.makerAsset.toLowerCase(), o.takerAsset.toLowerCase()].includes(narrowToken.toLowerCase()))
+
   const counts: Partial<Record<TabId, number>> = {
-    open: all.filter((o) => o.status === Status.OPEN).length,
+    open: all.filter((o) => o.status === Status.OPEN).length + (kyber.data?.length ?? 0),
     dca: dcaList.filter((d) => d.status <= 1).length,
   }
 
@@ -114,7 +121,8 @@ export function OrderTabs({ network, trade, only, className }: { network: Networ
     switch (tab) {
       case 'open': {
         // Ready to execute but not yet filled: no keeper has picked them up, or the market is worse than the limit.
-        const stuck = all.filter((o) => mine(o.base) && o.status === Status.OPEN && now < o.expiry && o.reasonCode === 0)
+        const escrowed = all.filter((o) => mine(o.base) && o.status === Status.OPEN)
+        const stuck = escrowed.filter((o) => now < o.expiry && o.reasonCode === 0)
         body = (
           <>
             {stuck.length > 0 && (
@@ -124,19 +132,27 @@ export function OrderTabs({ network, trade, only, className }: { network: Networ
                 </Notice>
               </div>
             )}
-            <OpenOrdersTable
-              network={network}
-              orders={all.filter((o) => mine(o.base) && o.status === Status.OPEN)}
-              busy={tx.busy || gaslessBusy}
-              onCancel={(id) => void act('Cancel order', 'cancelOrder', id)}
-              onExpire={(id) => void act('Refund expired order', 'expireOrder', id)}
-            />
+            {(escrowed.length > 0 || kyberOpen.length === 0) && (
+              <OpenOrdersTable
+                network={network}
+                orders={escrowed}
+                busy={tx.busy || gaslessBusy}
+                onCancel={(id) => void act('Cancel order', 'cancelOrder', id)}
+                onExpire={(id) => void act('Refund expired order', 'expireOrder', id)}
+              />
+            )}
+            <KyberOpenOrders network={network} only={narrowToken} />
           </>
         )
         break
       }
       case 'history':
-        body = <OrderHistoryTable network={network} orders={all.filter((o) => mine(o.base) && o.status !== Status.OPEN)} logs={logList} />
+        body = (
+          <>
+            <OrderHistoryTable network={network} orders={all.filter((o) => mine(o.base) && o.status !== Status.OPEN)} logs={logList} />
+            <KyberOrderHistory network={network} only={narrowToken} />
+          </>
+        )
         break
       case 'trades': {
         // With the backend history running, the server cuts the list into pages. Without it the browser builds the list itself, below.

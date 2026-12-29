@@ -2,7 +2,7 @@
  * Quote gateway: asks every configured aggregator in parallel, ranks the answers by guaranteed
  * output net of gas, and degrades gracefully. A provider that keeps failing is skipped for a
  * cooldown (circuit breaker); a slow one is cut off by a timeout; each provider has its own
- * request budget so one noisy caller cannot burn a paid API key.
+ * request budget so one noisy caller cannot burn a paid API key or a free tier.
  */
 import { RateLimiter } from '../scale'
 import type { GatewayQuote, GatewayRequest, Outcome, ProviderOutcome, QuoteKind, QuoteProvider } from './types'
@@ -31,6 +31,16 @@ export interface GatewayResult {
   outcomes: ProviderOutcome[]
   /** First provider error, kept so callers can surface a real reason when nothing answered. */
   firstError?: { status: number; code: string; message: string }
+  /** Providers left out because none of their routers passed `allowTarget`. */
+  unlisted: string[]
+}
+
+export interface RankOptions {
+  simulate?: boolean
+  /** Ask only this provider (the route a user already approved). */
+  provider?: string
+  /** Ask only providers with a router this accepts (the keeper: routers the orders contract allows). */
+  allowTarget?: (to: string) => Promise<boolean>
 }
 
 export interface WireResponse {
@@ -91,40 +101,65 @@ export class Gateway {
     this.breakers.set(id, b)
   }
 
-  private budget(id: string): RateLimiter {
-    let r = this.budgets.get(id)
+  private budget(p: QuoteProvider): RateLimiter {
+    let r = this.budgets.get(p.id)
     if (!r) {
-      r = new RateLimiter(this.opts.budgetPerMin, 60_000)
-      this.budgets.set(id, r)
+      r = new RateLimiter(p.budget?.max ?? this.opts.budgetPerMin, p.budget?.windowMs ?? 60_000)
+      this.budgets.set(p.id, r)
     }
     return r
   }
 
-  /** Score used for ranking: guaranteed output, minus gas when both are denominated in USDC. */
+  /**
+   * Score used for ranking: guaranteed output, minus gas. Gas is paid in USDC, so it is counted when USDC is one side of the
+   * swap (converted at the quote's own rate when USDC is sold); between two other tokens there is no rate to use.
+   */
   score(req: GatewayRequest, q: GatewayQuote): bigint {
     const usdc = this.opts.usdc?.[req.chainId]?.toLowerCase()
     let s = q.minBuyAmount
-    if (usdc && req.buyToken.toLowerCase() === usdc && q.networkFeeNative !== null) s -= q.networkFeeNative / NATIVE_PER_USDC_UNIT
+    if (!usdc || q.networkFeeNative === null) return s
+    const gas = q.networkFeeNative / NATIVE_PER_USDC_UNIT
+    if (req.buyToken.toLowerCase() === usdc) s -= gas
+    else if (req.sellToken.toLowerCase() === usdc && q.sellAmount > 0n) s -= (gas * q.buyAmount) / q.sellAmount
     return s
+  }
+
+  /** The providers to ask: all of them, or only the one named, or only those whose router `allowTarget` accepts. */
+  private async candidates(chainId: number, opts: RankOptions): Promise<{ list: readonly QuoteProvider[]; unlisted: string[] }> {
+    let list: readonly QuoteProvider[] = opts.provider ? this.providers.filter((p) => p.id === opts.provider) : this.providers
+    const allow = opts.allowTarget
+    if (!allow) return { list, unlisted: [] }
+    const listed = await Promise.all(
+      list.map(async (p) => {
+        const routers = p.routers?.(chainId)
+        if (!routers) return true
+        for (const r of routers) if (await allow(r)) return true
+        return false
+      }),
+    )
+    const unlisted = list.filter((_, i) => !listed[i]).map((p) => p.id)
+    return { list: list.filter((_, i) => listed[i]), unlisted }
   }
 
   /**
    * `simulate: false` skips the eth_call check. Keepers use it because their taker is the orders contract,
    * which only holds an approval inside `execute`, so a standalone call would always look like a failure.
    */
-  async rank(kind: QuoteKind, req: GatewayRequest, opts: { simulate?: boolean } = {}): Promise<GatewayResult> {
+  async rank(kind: QuoteKind, req: GatewayRequest, opts: RankOptions = {}): Promise<GatewayResult> {
     const outcomes: ProviderOutcome[] = []
     const quotes: GatewayQuote[] = []
     let firstError: GatewayResult['firstError']
+    const { list, unlisted } = await this.candidates(req.chainId, opts)
 
     await Promise.all(
-      this.providers.map(async (p) => {
+      list.map(async (p) => {
         const started = this.now()
         const done = (outcome: Outcome, code?: string) => outcomes.push({ provider: p.id, outcome, ms: this.now() - started, code })
         if (!p.configured()) return done('unconfigured')
         if (!p.supports(req.chainId)) return done('unsupported')
+        if (p.eligible && !p.eligible(kind, req)) return done('ineligible')
         if (this.breakerOpen(p.id)) return done('breaker_open')
-        if (!this.budget(p.id).allow('all')) return done('budget')
+        if (!this.budget(p).allow('all')) return done('budget')
 
         const ctrl = new AbortController()
         const timer = setTimeout(() => ctrl.abort(), this.opts.timeoutMs)
@@ -177,15 +212,20 @@ export class Gateway {
       if (sa !== sb) return sa > sb ? -1 : 1
       return a.provider < b.provider ? -1 : 1
     })
-    return { ranked, outcomes: outcomes.sort((a, b) => (a.provider < b.provider ? -1 : 1)), firstError }
+    return { ranked, outcomes: outcomes.sort((a, b) => (a.provider < b.provider ? -1 : 1)), firstError, unlisted }
+  }
+
+  /** The ids a request may name with `provider`. */
+  ids(): string[] {
+    return this.providers.map((p) => p.id)
   }
 
   /** Best answer in the wire format the frontend already understands, plus the alternatives considered. */
-  async best(kind: QuoteKind, req: GatewayRequest): Promise<WireResponse> {
+  async best(kind: QuoteKind, req: GatewayRequest, opts: Pick<RankOptions, 'provider'> = {}): Promise<WireResponse> {
     if (!this.configured) {
       return { status: 503, body: { error: { code: 'NO_PROVIDER_CONFIGURED', message: 'No quote provider is configured on the server.' } } }
     }
-    const { ranked, outcomes, firstError } = await this.rank(kind, req)
+    const { ranked, outcomes, firstError } = await this.rank(kind, req, opts)
     const best = ranked[0]
     if (!best) {
       const answered = outcomes.some((o) => o.outcome === 'no_liquidity')

@@ -115,6 +115,7 @@ export function ConfirmModal({
   onConfirm,
   gasless,
   blocked,
+  approveLabel,
 }: {
   open: boolean
   onClose: () => void
@@ -123,6 +124,8 @@ export function ConfirmModal({
   warnings?: string[]
   needsApproval: boolean
   tokenSymbol: string
+  /** When the approval is for more than this order's amount. */
+  approveLabel?: string
   step: 'idle' | 'approve' | 'action'
   phase: 'idle' | 'wallet' | 'confirming'
   confirmLabel: string
@@ -134,7 +137,7 @@ export function ConfirmModal({
 }) {
   const busy = step !== 'idle'
   const steps = [
-    ...(needsApproval && !gasless ? [{ id: 'approve', label: `Approve ${tokenSymbol} (exact amount)` }] : []),
+    ...(needsApproval && !gasless ? [{ id: 'approve', label: approveLabel ?? `Approve ${tokenSymbol} (exact amount)` }] : []),
     { id: 'action', label: confirmLabel },
   ]
   const activeIdx = steps.findIndex((s) => s.id === step)

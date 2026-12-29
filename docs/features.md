@@ -14,8 +14,9 @@ The three contracts are deployed on Arc mainnet (2026-12-27, addresses in [archi
 
 | Area | State |
 | --- | --- |
-| Market swaps (instant buy and sell) | Works through KyberSwap; 0x needs `ZEROEX_API_KEY` (0x fee parameters never run against a live key) |
+| Market swaps (instant buy and sell) | KyberSwap, OpenOcean, LI.FI and SushiSwap, best price wins; 0x needs `ZEROEX_API_KEY` (0x fee parameters never run against a live key). Routes checked by simulation, not yet with real money |
 | Conditional orders and DCA | Need the order contract and, per token, a Chainlink feed the owner adds through the timelock |
+| Limit and take-profit for coins without a feed | KyberSwap limit orders. Built and checked against KyberSwap's live API; no real order has been placed yet |
 | Gasless create and cancel | Needs the forwarder, the order contract and a funded `RELAYER_PRIVATE_KEY_ARC` |
 | Bridge deposits to Arc (CCTP V2) | Needs the bridge receiver for the fee ledger; do one small real transfer before announcing |
 | Agent chat and strategies | Works; strategies running with real funds are not verified |
@@ -28,13 +29,14 @@ The three contracts are deployed on Arc mainnet (2026-12-27, addresses in [archi
 
 | Feature | Details | Where |
 | --- | --- | --- |
-| Market swap | Quote gateway ranks KyberSwap and 0x. The browser decodes the calldata and refuses anything that does not match the request before the wallet signs. A platform fee in USDC is added by the aggregator when `PLATFORM_FEE_BPS` and `PLATFORM_FEE_RECIPIENT` are set (hard cap 100 bps, no fee when neither side is USDC) | `server/gateway/`, `src/trading/aggregator.ts`, [backend-api.md](backend-api.md) |
+| Market swap | Quote gateway compares KyberSwap, OpenOcean, LI.FI, SushiSwap and 0x and takes the best price. The browser decodes the calldata and refuses anything that does not match the request before the wallet signs. A platform fee in USDC is added by the aggregator when `PLATFORM_FEE_BPS` and `PLATFORM_FEE_RECIPIENT` are set (hard cap 100 bps, no fee when neither side is USDC) | `server/gateway/`, `src/trading/aggregator.ts`, [backend-api.md](backend-api.md) |
 | Order types | Limit (buy or sell), stop-loss, take-profit, stop-limit, trailing stop, OCO. Stop-style orders are sell-side only; buy-side stops are not built | `contracts/ArcTradeOrders.sol`, [order-types.md](order-types.md) |
+| Limit orders without a price feed | Limit buy, limit sell and take-profit go to KyberSwap's order book: signed, nothing deposited, may fill in parts or not at all; open orders and history sit with the other orders, each cancelable by signature or all at once on chain. Stops, OCO, trailing stops and DCA need a feed | `src/trading/kyberLimit.ts`, `src/components/KyberLimitForm.tsx`, `KyberOrders.tsx` |
 | DCA | Recurring buys with a fixed amount per buy, interval and optional price cap. Pause, resume and cancel work, cancel refunds the rest | [order-types.md](order-types.md) |
 | Escrow rules | Each order spends its whole input in one swap or reverts; there are no partial fills. The owner can always cancel; anyone can refund an expired order. Cancel and refund keep working while the contract is paused | [security.md](security.md) |
 | Fees on orders | A protocol fee and a flat keeper fee per execution, both in USDC, and a minimum order size. Planned values: 0.10%, 0.02 USDC and 5 USDC (`deploy/mainnet-config.example.json`). Fees are owner settings with compiled-in ceilings: raises are queued behind the timelock, drops are instant | [contract-reference.md](contract-reference.md) |
 | Gasless create and cancel | The user signs an EIP-712 request, the relayer pays gas. Daily cap per network (default 500) and per-wallet hourly cap (default 30). The app falls back to the normal wallet route if the relayer is off | `src/trading/gasless.ts`, `server/relay.ts`, [gasless.md](gasless.md) |
-| Token picker | Mainnet: about 60 aggregator-routable tokens from `GET /api/tokens`; market swaps work for all of them, orders need an oracle feed on the contract. Roughly a third of the list has no liquid pool and shows a quote with no chart, never a fake one | `server/gateway/tokens.ts` |
+| Token picker | Mainnet: about 60 aggregator-routable tokens from `GET /api/tokens`, plus GBPA, XAUM and syrupUSDC added by hand from their issuers' addresses; market swaps work for all of them; escrowed orders need an oracle feed on the contract (limit and take-profit orders work without one, through KyberSwap). Roughly a third of the list has no liquid pool and shows a quote with no chart, never a fake one | `server/gateway/tokens.ts` |
 
 ## Markets and Dashboard
 

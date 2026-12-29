@@ -131,11 +131,13 @@ Secrets stay on the backend and never carry a `VITE_` prefix: `VITE_` values are
 | `RATE_LIMIT_SCALE` | `1` | Multiplier for per-client rate limits ([backend-api.md](backend-api.md)) |
 | `HTTP_IDLE_TIMEOUT_S` | `90` | Idle connection timeout. Bun defaults to 10, which cuts off streamed model answers. nginx waits 75 s on `/api` |
 | `MAX_REQUEST_BODY_BYTES` | `4194304` | Largest request body (between 64 KB and 32 MB). A voice clip is the largest real one |
-| `GATEWAY_PROVIDERS` | `0x,kyber` | Quote providers. `0x` needs `ZEROEX_API_KEY`; `kyber` is keyless |
+| `GATEWAY_PROVIDERS` | `0x,kyber,openocean,lifi,sushi` | Quote providers, all compared for the best price. `0x` needs `ZEROEX_API_KEY`; the others need no key |
 | `ZEROEX_API_KEY` | none | Adds 0x quotes |
+| `LIFI_API_KEY`, `LIFI_INTEGRATOR` | none | Optional. Without a key LI.FI allows about 75 quotes in two hours, so it is asked only for a swap being made. A key adds it to the previews |
+| `PLATFORM_FEE_FULL_SHARE_ONLY` | `false` | OpenOcean and SushiSwap keep 20% of a swap fee they collect. `true` leaves them out of swaps that carry a fee |
 | `GATEWAY_TIMEOUT_MS`, `GATEWAY_BREAKER_THRESHOLD`, `GATEWAY_BREAKER_COOLDOWN_MS` | `4000`, `3`, `30000` | Per-provider time limit; failures that open a breaker and how long it stays open |
 | `GATEWAY_SIMULATE` | on | `false` skips the `eth_call` check of firm quotes |
-| `UPSTREAM_BUDGET_PER_MIN` | `600` | Requests this process sends to each quote provider per minute |
+| `UPSTREAM_BUDGET_PER_MIN` | `600` | Requests this process sends to each quote provider per minute. OpenOcean and SushiSwap are capped at 100, LI.FI at 60 in two hours (90 a minute with a key) |
 | `PRICE_CACHE_TTL_MS` | `4000` | Identical `/price` requests share one upstream call |
 | `KYBER_CLIENT_ID`, `KYBER_ROUTER_ALLOWLIST` | `arc-terminal`, KyberSwap router `0x6131B5fae19EA4f9D964eAc0408E4408b66337b5` | Client id header; routers accepted from KyberSwap |
 | `PLATFORM_FEE_BPS`, `PLATFORM_FEE_RECIPIENT` | `0`, none | Swap fee (max 100 = 1%) and where the aggregator pays it. An invalid pair turns the fee off and logs a warning |

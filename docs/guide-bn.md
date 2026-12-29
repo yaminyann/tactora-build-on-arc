@@ -57,7 +57,7 @@
 | --- | --- | --- |
 | **Arc Mainnet** | **৫৯টি টোকেন** (USDC বাদে) | KyberSwap এর রেজিস্ট্রি থেকে লাইভ লোড হয়: `GET /api/tokens`। শুধু whitelisted এবং honeypot / fee-on-transfer নয় এমন টোকেন। নাম, সিম্বল বা কন্ট্রাক্ট অ্যাড্রেস দিয়ে সার্চ করা যায় |
 
-Mainnet এ লিস্ট করা প্রতিটি টোকেনে **market swap** কাজ করে (USDC ↔ টোকেন)। **Limit / stop-loss / DCA** এর জন্য কন্ট্রাক্টে ওই টোকেনের oracle feed লাগে। Feed না থাকলে ফর্মে পরিষ্কার লেখা দেখায়: "No oracle feed for X"।
+Mainnet এ লিস্ট করা প্রতিটি টোকেনে **market swap** কাজ করে (USDC ↔ টোকেন)। **Limit / stop-loss / DCA** এর জন্য কন্ট্রাক্টে ওই টোকেনের oracle feed লাগে। Feed না থাকলে stop-loss, OCO, trailing ও DCA ফর্মে পরিষ্কার লেখা দেখায় ("No price feed for X"), কিন্তু **limit** আর **take-profit** KyberSwap এর limit order দিয়ে করা যায় (coin আপনার wallet এই থাকে, order পূরণ হওয়ার নিশ্চয়তা নেই)।
 
 লাইভ যাচাই (Arc mainnet quote, কোনো ট্রেড না করে): ARCMAN এ 5 USDC → প্রায় 438.6 ARCMAN, route uniswap-v4, platform fee সারি দেখাচ্ছে।
 
@@ -183,8 +183,9 @@ Preflight দেখে: RPC ঠিক নেটওয়ার্কের ক�
 | `KEEPER_ENABLED` | না (`true`) | `api` এর ভেতরে keeper চালায় |
 | `KEEPER_PRIVATE_KEY_ARC` | keeper চালু থাকলে | আলাদা, কম ব্যালেন্সের wallet। **কখনো owner key নয়** |
 | `PLATFORM_FEE_BPS`, `PLATFORM_FEE_RECIPIENT` | না (`0`) | swap fee (সর্বোচ্চ 100 = 1%) ও recipient |
-| `GATEWAY_PROVIDERS` | না | quote provider। ডিফল্ট `0x,kyber` |
-| `ZEROEX_API_KEY` | না | mainnet এ 0x যোগ করে। KyberSwap এ key লাগে না |
+| `GATEWAY_PROVIDERS` | না | quote provider, সবগুলোর মধ্যে সেরা দাম নেওয়া হয়। ডিফল্ট `0x,kyber,openocean,lifi,sushi` |
+| `ZEROEX_API_KEY` | না | mainnet এ 0x যোগ করে। KyberSwap, OpenOcean, SushiSwap ও LI.FI তে key লাগে না |
+| `LIFI_API_KEY` | না | দিলে LI.FI দাম preview তেও আসে; না দিলে শুধু swap করার সময় |
 | `RPC_URL_Arc` | না | কমা দিয়ে RPC লিস্ট (failover)। খালি = public RPC |
 | `KEEPER_WS_URL` | না | নতুন order এ keeper সঙ্গে সঙ্গে জাগে |
 | `INDEXER_ENABLED`, `INDEXER_INTERVAL_MS`, `DATABASE_URL` | না | ডিফল্টে চালু, volume এ SQLite। Postgres সম্ভব, তবে SQLite টেস্ট করা পথ |
