@@ -1,5 +1,5 @@
 /*
- * The public HTTP API of the Tactora backend, written from docs/backend-api.md. Request shapes, limits and error codes are the
+ * The public HTTP API of the Tactora backend. Request shapes, limits and error codes are the
  * real ones; every response body here is shortened and uses sample values (addresses and amounts are examples, not live data).
  */
 

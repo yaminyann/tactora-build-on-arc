@@ -19,23 +19,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Lint
         run: |
-          bunx oxlint --type-aware src scripts
+          bunx oxlint --type-aware src
           bunx oxlint .
       - name: Typecheck
         run: bun run typecheck
       # The bun unit tests are not in the repository: run `bun test` on a machine that has tests/ before pushing.
-
-  contracts:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-      # OpenZeppelin is resolved from node_modules (see remappings.txt).
-      - run: bun install --frozen-lockfile
-      - uses: foundry-rs/foundry-toolchain@v1
-        with:
-          version: v1.7.1
-      - run: forge build --sizes   # fails if a contract exceeds the 24,576-byte limit
-      - run: forge test

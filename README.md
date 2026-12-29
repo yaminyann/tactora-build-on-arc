@@ -1,41 +1,23 @@
 # Tactora
 
-Tactora (tactora.xyz): AI-assisted, non-custodial trading terminal on Arc, Circle's chain where USDC is the gas token. Market swaps go through a quote gateway (KyberSwap, 0x). Conditional orders (limit, stop-loss, take-profit, stop-limit, trailing stop, OCO) and recurring buys (DCA) are escrowed in the `ArcTradeOrders` contract and executed by permissionless keepers. Around that: a Markets page, a wallet dashboard, a command-driven Agent, a CCTP bridge, gasless order creation, and an admin dashboard for the operator. The interface is a soft glass terminal in light and dark ([DESIGN.md](DESIGN.md)) that works like an app on phones.
+[tactora.xyz](https://tactora.xyz) is a non-custodial trading terminal on Arc, Circle's chain where USDC is the gas token. You trade from your own wallet, and your wallet signs every transaction.
 
-The app runs on Arc mainnet only, with real funds. The contracts are unaudited; the operator deploys them with `scripts/mainnet/`.
+- **Swap** at the best price across KyberSwap, OpenOcean, LI.FI, SushiSwap and 0x.
+- **Orders**: limit, stop-loss, take-profit, stop-limit, trailing stop, OCO and DCA for coins with a price feed, held in an escrow contract. Limit and take-profit through KyberSwap for the other coins.
+- **Agent**: describe a trade or a strategy in plain words, check the plan, then sign.
+- **Bridge** USDC between Arc and other chains with Circle's CCTP.
+- **Markets** and a wallet **Dashboard**.
 
-## Where to read
+It runs on Arc Mainnet with real funds. The contracts have had no independent audit.
 
-| You want | Read |
+## Documentation
+
+| Read | About |
 | --- | --- |
-| What the product does and what is not verified | [docs/features.md](docs/features.md) |
-| How the parts fit and what each may do | [docs/architecture.md](docs/architecture.md) |
-| Run, configure, deploy on Docker or Coolify, scale, troubleshoot | [docs/operations.md](docs/operations.md) |
-| Go live on Arc mainnet | [docs/go-live-checklist.md](docs/go-live-checklist.md), [docs/mainnet-runbook.md](docs/mainnet-runbook.md) |
-| Every other topic | [docs/README.md](docs/README.md) (index) |
-| Bengali guide | [docs/guide-bn.md](docs/guide-bn.md) |
-| Agent and repository conventions | [AGENTS.md](AGENTS.md) |
-
-## Development
-
-Prerequisites: Bun (`.bun-version`), Foundry (`.foundry-version`).
-
-```bash
-bun install
-bun run dev              # frontend on :5173, proxies /api to :3001
-bun run server           # backend on :3001 (ROLE=all, SQLite in ./data)
-bun run check            # lint and typecheck
-forge test               # contract tests (bun run contracts:test)
-```
-
-Put your settings in a local `.env`; every variable is explained in [docs/operations.md](docs/operations.md#configuration-reference). Secrets stay on the backend and never carry a `VITE_` prefix. Never commit `.env`.
-
-The env templates (`.env.example`, `deploy/coolify/production.env.example`) and the bun unit tests (`tests/`) are kept outside this repository. The production template can be written again with `bun run scripts/coolify/gen-env.ts --template --out deploy/coolify/production.env.example --force`.
-
-## Fees
-
-Gas is paid in USDC. Orders pay a protocol fee and a flat keeper fee, both in USDC, set on the contract by its owner within fixed ceilings. Market swaps can carry a platform fee in USDC taken by the aggregator (`PLATFORM_FEE_BPS`, at most 1%). The bridge fee is a contract setting and is 0% today. The table is in [docs/features.md](docs/features.md#fees-at-a-glance).
-
-## Tech stack
-
-React 18, Vite, TypeScript, Tailwind, wagmi, viem, Lightweight Charts. Bun backend (`server/`) with SQLite or Postgres and optional Redis. Solidity with OpenZeppelin and Foundry in `contracts/`.
+| [Getting started](docs/getting-started.md) | Wallets, first trade, shortcuts |
+| [Trading](docs/trading.md) | Swaps, orders, DCA, limit orders |
+| [Agent](docs/agent.md) | Plain-language trading and strategies |
+| [Bridge](docs/bridging.md) | Moving USDC in and out of Arc |
+| [Fees](docs/fees.md) | Every fee |
+| [Safety and limits](docs/safety.md) | What protects you, and what does not |
+| [Development](docs/development.md) | Run and build it locally |

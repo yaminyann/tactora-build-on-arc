@@ -25,6 +25,6 @@
       "viem/_types/*": ["./node_modules/viem/_types/*"]
     }
   },
-  "include": ["src", "scripts"]
+  "include": ["src", "scripts", "deploy/build"]
 }
 

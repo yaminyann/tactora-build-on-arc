@@ -1,5 +1,5 @@
 /*
- * User docs, in the order they appear in the sidebar. Written from docs/features.md and the product itself: each page says what
+ * User docs, in the order they appear in the sidebar. Written from the product itself: each page says what
  * works and what is not verified. Plain Markdown (see components/content/DocText.tsx).
  */
 
@@ -133,7 +133,7 @@ Where the relayer is switched on, you sign a request and the relayer pays the ga
 
 ## Size and fees
 
-The contract charges a protocol fee and a flat keeper fee per execution, both in USDC, and asks for a minimum order size. The planned values are 0.10%, 0.02 USDC and 5 USDC. The form always shows what the contract charges and warns when your slippage is smaller than the fees.`,
+The contract charges a protocol fee and a flat keeper fee per execution, both in USDC, and asks for a minimum order size. Today they are 0.10%, 0.02 USDC and 5 USDC. The form always shows what the contract charges and warns when your slippage is smaller than the fees.`,
   },
   {
     slug: 'dca',

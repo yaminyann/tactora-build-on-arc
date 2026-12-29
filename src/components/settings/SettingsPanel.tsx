@@ -478,6 +478,8 @@ function DataView() {
 }
 
 function AboutView({ network }: { network: NetworkConfig }) {
+  const s = useSettings()
+  const { close } = useSettingsPanel()
   const health = useBackendHealth()
   const [risk, setRisk] = useState(false)
   const out = 'press inline-flex min-h-[40px] items-center gap-2 rounded-full bg-raised px-4 text-[13px] font-semibold hover:bg-raised/70'
@@ -503,12 +505,27 @@ function AboutView({ network }: { network: NetworkConfig }) {
         <Fact label="Platform fee" value={health.data?.platformFee ? `${(health.data.platformFee.bps / 100).toFixed(2)}% on market swaps` : 'None'} />
       </dl>
       <div className="flex flex-wrap gap-2">
-        <a href={BRAND.links.docs} target="_blank" rel="noopener noreferrer" className={out}>
-          Documentation <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-        </a>
-        <a href={BRAND.links.github} target="_blank" rel="noopener noreferrer" className={out}>
-          Source code <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-        </a>
+        {BRAND.links.docs ? (
+          <a href={BRAND.links.docs} target="_blank" rel="noopener noreferrer" className={out}>
+            Documentation <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        ) : (
+          <button
+            type="button"
+            className={out}
+            onClick={() => {
+              close()
+              s.setPage('docs')
+            }}
+          >
+            Documentation
+          </button>
+        )}
+        {BRAND.links.github && (
+          <a href={BRAND.links.github} target="_blank" rel="noopener noreferrer" className={out}>
+            Source code <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        )}
         <button type="button" onClick={() => setRisk(true)} className={out}>
           Risk notice
         </button>

@@ -92,8 +92,9 @@ export function Footer() {
     BRAND.links.x && { label: 'X', icon: faXTwitter, href: BRAND.links.x },
     BRAND.links.discord && { label: 'Discord', icon: faDiscord, href: BRAND.links.discord },
     BRAND.links.telegram && { label: 'Telegram', icon: faTelegram, href: BRAND.links.telegram },
-    { label: 'GitHub', icon: faGithub, href: BRAND.links.github },
+    BRAND.links.github && { label: 'GitHub', icon: faGithub, href: BRAND.links.github },
   ].filter(Boolean) as { label: string; icon: IconDefinition; href: string }[]
+  const community = Boolean(BRAND.links.github || BRAND.links.docs || BRAND.links.support)
   const toTop = () => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
 
   return (
@@ -126,7 +127,7 @@ export function Footer() {
               ))}
             </ul>
           </div>
-          <nav aria-label="Footer" className="grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-4">
+          <nav aria-label="Footer" className={`grid grid-cols-2 gap-x-6 gap-y-10 ${community ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
             <Column title="Product">
               <FooterLink icon={faChartLine} page="markets">
                 Markets
@@ -156,19 +157,25 @@ export function Footer() {
                 </FooterLink>
               ))}
             </Column>
-            <Column title="Community">
-              <FooterLink icon={faGithub} href={BRAND.links.github}>
-                Source code
-              </FooterLink>
-              <FooterLink icon={faBookOpen} href={BRAND.links.docs}>
-                Repository docs
-              </FooterLink>
-              {BRAND.links.support && (
-                <FooterLink icon={faLifeRing} href={BRAND.links.support}>
-                  Support
-                </FooterLink>
-              )}
-            </Column>
+            {community && (
+              <Column title="Community">
+                {BRAND.links.github && (
+                  <FooterLink icon={faGithub} href={BRAND.links.github}>
+                    Source code
+                  </FooterLink>
+                )}
+                {BRAND.links.docs && (
+                  <FooterLink icon={faBookOpen} href={BRAND.links.docs}>
+                    Repository docs
+                  </FooterLink>
+                )}
+                {BRAND.links.support && (
+                  <FooterLink icon={faLifeRing} href={BRAND.links.support}>
+                    Support
+                  </FooterLink>
+                )}
+              </Column>
+            )}
             <Column title="Legal">
               <FooterLink icon={faTriangleExclamation} onClick={() => setLegal('risk')}>
                 Risk notice
