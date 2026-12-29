@@ -5,13 +5,13 @@
 #   report   a second, report-only policy that lists the hosts the app connects to. The browser still allows everything; a host that is
 #            not listed shows up as a violation in the browser console. Use this first, on the real site, with the real wallets.
 #   enforce  the same list as a second enforced policy. A browser applies every policy it is sent, so the narrower one wins.
-# The list is the hosts known at build time (/etc/nginx/csp-hosts.txt, from scripts/csp-hosts.ts), the origins of VITE_RPC_URL_ARC
+# The list is the hosts known at build time (/etc/nginx/csp-hosts.txt, from deploy/build/csp-hosts.ts), the origins of VITE_RPC_URL_ARC
 # and VITE_CIRCLE_CLIENT_URL, and CSP_CONNECT_EXTRA (origins separated by spaces or commas). Anything that is not a plain
 # http(s) or ws(s) origin is skipped with a line in the container log; a skipped value never stops the container.
 # It also touches index.html on every start. A browser that revalidates a cached page keeps the headers of the stored copy that the
 # 304 answer does not repeat, so a Content-Security-Policy-Report-Only or enforced header that was once sent would stay on that page for
 # a returning visitor after the mode was changed or turned off. A new modification time gives the page a new ETag, so the next visit
-# is a full answer with the current headers only (found in the browser while checking this, see docs/operations.md).
+# is a full answer with the current headers only (found in the browser while checking this).
 # CSP_CONNECT_OUT, CSP_HOSTS_FILE and CSP_INDEX_FILE only exist so that tests can run this script outside the image.
 set -u
 MODE=${CSP_CONNECT_MODE:-off}

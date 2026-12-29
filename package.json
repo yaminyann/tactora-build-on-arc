@@ -7,11 +7,8 @@
     "dev": "vite",
     "server": "bun run server/index.ts",
     "test": "bun test",
-    "lint": "oxlint --type-aware src scripts --fix; s=$?; oxlint --fix .; exit $((s>0?s:$?))",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
-    "check": "bash scripts/check.sh",
-    "contracts:build": "forge build",
-    "contracts:test": "forge test"
+    "lint": "oxlint --type-aware src --fix; s=$?; oxlint --fix .; exit $((s>0?s:$?))",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json"
   },
   "dependencies": {
     "@circle-fin/modular-wallets-core": "^1.0.16",

@@ -417,7 +417,7 @@ function Trust() {
       title: 'Public contract',
       body: arcNet.ordersAddress ? <>Orders sit in escrow at {link(buildAddressExplorerUrl(arcNet.chainId, arcNet.ordersAddress), shortAddr(arcNet.ordersAddress))} on Arc.</> : 'The order contract is not configured here.',
     },
-    { title: 'Open code', body: <>Read it, run it. {link(BRAND.links.github, 'Source code')}</> },
+    { title: 'Cancel any time', body: 'You can cancel your own order and get your funds back, even while the contract is paused.' },
     { title: 'Not audited', body: 'There are automated tests, but no independent audit yet. Risk only what you can lose.' },
   ]
   return (

@@ -23,8 +23,10 @@ export const BRAND = {
     x: clean(env.VITE_SOCIAL_X),
     discord: clean(env.VITE_SOCIAL_DISCORD),
     telegram: clean(env.VITE_SOCIAL_TELEGRAM),
-    github: clean(env.VITE_SOCIAL_GITHUB) ?? 'https://github.com/yaminyann/dex-on-arc',
-    docs: clean(env.VITE_DOCS_URL) ?? 'https://github.com/yaminyann/dex-on-arc/tree/main/docs',
+    // Shown only when set: the site does not point at a code repository on its own.
+    github: clean(env.VITE_SOCIAL_GITHUB),
+    // An outside documentation site. Without one the app's own /docs pages are used.
+    docs: clean(env.VITE_DOCS_URL),
     support: clean(env.VITE_SUPPORT_URL),
     terms: clean(env.VITE_TERMS_URL),
     privacy: clean(env.VITE_PRIVACY_URL),

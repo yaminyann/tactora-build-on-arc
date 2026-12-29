@@ -30,12 +30,12 @@ COPY index.html vite.config.ts tailwind.config.js postcss.config.js tsconfig.jso
 COPY src ./src
 COPY public ./public
 # The Brand Kit page offers one zip of public/brand; it is built here, not stored in git.
-COPY scripts/brand ./scripts/brand
-RUN bun scripts/brand/make-zip.ts
+COPY deploy/build/make-brand-zip.ts ./deploy/build/make-brand-zip.ts
+RUN bun deploy/build/make-brand-zip.ts
 RUN node node_modules/vite/bin/vite.js build
 # The hosts the browser app connects to (RPC endpoints of every chain in the wagmi config, Coinbase, Circle, WalletConnect), for the optional strict connect-src.
-COPY scripts/csp-hosts.ts ./scripts/csp-hosts.ts
-RUN bun scripts/csp-hosts.ts /app/csp-hosts.txt
+COPY deploy/build/csp-hosts.ts ./deploy/build/csp-hosts.ts
+RUN bun deploy/build/csp-hosts.ts /app/csp-hosts.txt
 
 # ---------- web (nginx) ----------
 FROM nginx:1.27-alpine AS web

@@ -8,7 +8,7 @@
 #   api             Bun API only (ROLE=api): quote gateway, admin API, history. Sessions, rate limits, the response cache and
 #                   the relayer (counters, send turn, nonce), the day's model calls and what an admin saves (keys, model
 #                   choice, voice switch) live in Redis too, so replicas agree on them and api may scale. Per replica: followed
-#                   bridge burns, the admin log and model usage totals (docs/architecture.md, State of the API replicas).
+#                   bridge burns, the admin log and model usage totals.
 #   keeper-mainnet  Bun worker (ROLE=keeper): sends the order and DCA executions. Run 1, or 2 for a hot standby; only the
 #                   leader (a Redis lock) works and a claim per order stops double fills.
 #   indexer-mainnet Bun worker (ROLE=indexer): writes contract events to Postgres.
@@ -17,7 +17,7 @@
 #
 # Every ${VARIABLE} below is set in Coolify's Environment Variables tab (or in an .env file next to this file for
 # plain docker compose). Secrets (ADMIN_TOKEN, KEEPER_PRIVATE_KEY, database and Redis passwords, API keys) only reach the
-# containers that need them. Full guide: docs/operations.md and docs/mainnet-runbook.md
+# containers that need them.
 
 # Every service: restart on any crash or reboot, a real init process (clean signals, no zombies), time to stop cleanly (a keeper hands
 # its leader lock back on SIGTERM), and log rotation so the disk never fills up (5 files of 10 MB per service).
@@ -86,11 +86,11 @@ x-keeper-env: &keeper-env
   WORKER_START_RETRY_MS: ${WORKER_START_RETRY_MS:-15000}
   KEEPER_BACKOFF_BASE_MS: ${KEEPER_BACKOFF_BASE_MS:-5000}
   KEEPER_BACKOFF_MAX_MS: ${KEEPER_BACKOFF_MAX_MS:-60000}
-  # The leader saves its cursors and open ids to Redis so a restart or a takeover reads only what is new (see docs/operations.md, "Restart and takeover").
+  # The leader saves its cursors and open ids to Redis so a restart or a takeover reads only what is new.
   KEEPER_STATE_SNAPSHOT: ${KEEPER_STATE_SNAPSHOT:-true}
   KEEPER_STATE_SAVE_MS: ${KEEPER_STATE_SAVE_MS:-30000}
   KEEPER_HISTORY_CHECK_PER_TICK: ${KEEPER_HISTORY_CHECK_PER_TICK:-2}
-  # A transaction not mined within the wait is sent again with the same nonce and fees raised by this percent (0 = never). See docs/operations.md.
+  # A transaction not mined within the wait is sent again with the same nonce and fees raised by this percent (0 = never).
   # Read only orders near their trigger and plans that are due; a full pass every KEEPER_FULL_SCAN_MS. false reads everything every tick.
   KEEPER_PREFILTER: ${KEEPER_PREFILTER:-true}
   KEEPER_PREFILTER_BAND_BPS: ${KEEPER_PREFILTER_BAND_BPS:-50}
@@ -104,7 +104,7 @@ x-indexer-env: &indexer-env
   WORKER_HEALTH_PORT: "3002"
   # The indexer ends itself (and Docker restarts it) when it has neither finished a pass nor stored a batch for this long.
   WORKER_STALL_MS: ${WORKER_STALL_MS:-180000}
-  # Blocks before the cursor that every pass reads again, so an event a lagging RPC node left out is found (0 = off). See docs/indexer.md.
+  # Blocks before the cursor that every pass reads again, so an event a lagging RPC node left out is found (0 = off).
   INDEXER_RESCAN_BLOCKS: ${INDEXER_RESCAN_BLOCKS:-120}
 
 x-keeper: &keeper
@@ -196,13 +196,13 @@ services:
       # Wallets allowed into /admin (signature sign-in). Put the contract owner here too.
       PLATFORM_ADMIN_ADDRESSES: ${PLATFORM_ADMIN_ADDRESSES:-}
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
-      # Gasless relayer: its own wallet, separate from the keeper and the owner, holding only gas money (docs/gasless.md).
+      # Gasless relayer: its own wallet, separate from the keeper and the owner, holding only gas money.
       RELAYER_PRIVATE_KEY_ARC: ${RELAYER_PRIVATE_KEY_ARC:-}
       RELAY_ENABLED: ${RELAY_ENABLED:-}
       RELAY_DAILY_TX: ${RELAY_DAILY_TX:-}
       RELAY_PER_WALLET_HOURLY: ${RELAY_PER_WALLET_HOURLY:-}
       RELAY_PER_IP_DAILY: ${RELAY_PER_IP_DAILY:-}
-      # The watchdog (docs/operations.md, Alerts): this process alerts for a worker that stopped, a relayer low on gas and more.
+      # The watchdog: this process alerts for a worker that stopped, a relayer low on gas and more.
       WATCHDOG_ENABLED: ${WATCHDOG_ENABLED:-}
       WATCHDOG_INTERVAL_MS: ${WATCHDOG_INTERVAL_MS:-}
       WATCHDOG_LAG_BLOCKS: ${WATCHDOG_LAG_BLOCKS:-}
@@ -301,7 +301,7 @@ services:
       VITE_SUPPORT_URL: ${VITE_SUPPORT_URL:-}
       VITE_TERMS_URL: ${VITE_TERMS_URL:-}
       VITE_PRIVACY_URL: ${VITE_PRIVACY_URL:-}
-      # Strict connect-src (docs/operations.md "Security headers"): off (default), report (browser console only) or enforce.
+      # Strict connect-src: off (default), report (browser console only) or enforce.
       CSP_CONNECT_MODE: ${CSP_CONNECT_MODE:-off}
       CSP_CONNECT_EXTRA: ${CSP_CONNECT_EXTRA:-}
     healthcheck:

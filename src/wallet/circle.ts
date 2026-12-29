@@ -1,7 +1,7 @@
 /**
  * Circle Modular Wallets: a wallet that signs with a passkey (fingerprint, Face ID or a security key).
  *
- * Needs a free Client Key from the Circle Console (see docs/api-keys.md). Without one the passkey option is simply not
+ * Needs a free Client Key from the Circle Console. Without one the passkey option is simply not
  * offered. The SDK is loaded only when someone uses it, so it adds nothing to the first page load.
  *
  * Notes on safety:

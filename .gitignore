@@ -19,6 +19,22 @@ deploy/coolify/*.env
 .env.example
 deploy/coolify/production.env.example
 /tests/
+
+# Also kept off the repository: contracts, operator tools, internal notes and brand sources
+/scripts/
+/contracts/
+/lib/
+/brand/
+/AGENTS.md
+/DESIGN.md
+/DEPLOYMENT_READINESS_REPORT.md
+/.claude/
+/foundry.toml
+/remappings.txt
+/.foundry-version
+/slither.config.json
+/deploy/mainnet-config.example.json
+/docs-local/
 powershell.cmd
 .scratch
 

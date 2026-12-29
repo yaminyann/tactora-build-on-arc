@@ -45,7 +45,7 @@ const socials = () =>
     BRAND.links.x && { label: 'X', icon: faXTwitter, href: BRAND.links.x },
     BRAND.links.discord && { label: 'Discord', icon: faDiscord, href: BRAND.links.discord },
     BRAND.links.telegram && { label: 'Telegram', icon: faTelegram, href: BRAND.links.telegram },
-    { label: 'GitHub', icon: faGithub, href: BRAND.links.github },
+    BRAND.links.github && { label: 'GitHub', icon: faGithub, href: BRAND.links.github },
   ].filter(Boolean) as { label: string; icon: IconDefinition; href: string }[]
 
 function ItemBody({ item }: { item: Item }) {
