@@ -56,3 +56,4 @@ tactora-promo/
 
 # Brand kit zip: built from public/brand by scripts/brand/make-zip.ts (the web image build runs it)
 public/brand/tactora-brand-kit.zip
+/.github/workflows/social-post.yml
