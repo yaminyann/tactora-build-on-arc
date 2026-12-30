@@ -3,15 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Tactora | AI-assisted trading, signed by you</title>
-    <meta name="description" content="Tactora is a non-custodial trading terminal. Describe a trade to an AI agent or set limit, stop-loss, take-profit, trailing, OCO and DCA orders yourself, compare swap routes, and approve every transaction from your own wallet." />
+    <!-- Title, description, canonical address, social tags and structured data, per address: src/content/seo.ts. -->
+    <!--seo-head-->
     <meta name="theme-color" content="#dde0f0" />
-    <meta property="og:site_name" content="Tactora" />
-    <meta property="og:title" content="Tactora | AI-assisted trading, signed by you" />
-    <meta property="og:description" content="Describe a trade in plain words, review it, and sign it from your own wallet. Advanced orders, DCA and cross-chain USDC." />
-    <meta property="og:url" content="https://tactora.xyz" />
-    <meta property="og:image" content="https://tactora.xyz/icon-512.png?v=3" />
-    <meta name="twitter:card" content="summary" />
     <!-- ?v= changes with the icon, so a browser that kept the old one asks again. -->
     <link rel="icon" href="/favicon.ico?v=3" sizes="48x48" />
     <link rel="icon" type="image/svg+xml" href="/brand/logo/tactora-app-icon.svg?v=3" />
@@ -42,6 +36,7 @@
   </head>
   <body>
     <div id="splash" aria-hidden="true"><!--splash-logo--></div>
+    <!--seo-body-->
     <div id="root"></div>
     <script src="/env.js"></script>
     <script type="module" src="/src/main.tsx"></script>

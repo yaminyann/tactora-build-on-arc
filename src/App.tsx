@@ -1,41 +1,82 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useAccount } from 'wagmi'
 import { Toaster } from 'sonner'
 import { MotionConfig } from 'framer-motion'
 import { NETWORKS } from '@/trading/networks'
 import { SettingsProvider, useSettings, type Page } from '@/trading/settings'
 import { Header } from '@/components/Header'
-import { BridgePage } from '@/components/Bridge'
 import { BridgeDrawer, BridgeDrawerProvider } from '@/components/BridgeDrawer'
 import { LandingHeader } from '@/components/LandingHeader'
 import { MobileBottomNav } from '@/components/MobileBottomNav'
 import { Preloader } from '@/components/Preloader'
 import { Footer } from '@/components/Footer'
-import { Terminal } from '@/components/Terminal'
-import { MarketsPage } from '@/components/Markets'
-import { Dashboard } from '@/components/Dashboard'
-import { AdminGate } from '@/components/AdminGate'
-import { AgentHost } from '@/components/agent/AgentHost'
 import { AgentDockProvider, useAgentDock, useRoomBeside } from '@/components/agent/dock'
 import { setDocked } from '@/lib/dock'
 import { SettingsPanelProvider, useSettingsPanel } from '@/components/settings/panel'
 import { SettingsPanel } from '@/components/settings/SettingsPanel'
-import { BrandKitPage } from '@/components/brandkit/BrandKit'
-import { AnnouncementsPage } from '@/components/content/Announcements'
-import { ApiReferencePage } from '@/components/content/ApiReference'
-import { ChangelogPage } from '@/components/content/Changelog'
-import { DocsPage } from '@/components/content/Docs'
 import { CONTENT_PAGES } from '@/content/nav'
 import { PageFade } from '@/components/motion'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { useShortcuts } from '@/lib/shortcuts'
+import { useHead } from '@/lib/head'
+import { lazyPage } from '@/lib/lazyPage'
+import { pageFromPath } from '@/lib/route'
 import { useReportWalletConnected } from '@/wallet/report'
 import { ConnectDialogProvider } from '@/wallet/ConnectDialog'
 
-// The landing page and its motion libraries are a chunk of their own: the app screens never load them.
-const Landing = lazy(() => import('@/components/Landing').then((m) => ({ default: m.Landing })))
+// Every page's code is a file of its own, so a visit downloads only what it shows (deploy/build/seo-pages.ts preloads it).
+// The landing page's motion libraries are never loaded by the app screens.
+const Landing = lazyPage(() => import('@/components/Landing').then((m) => m.Landing))
+const MarketsPage = lazyPage(() => import('@/components/Markets').then((m) => m.MarketsPage))
+const Terminal = lazyPage(() => import('@/components/Terminal').then((m) => m.Terminal))
+const Dashboard = lazyPage(() => import('@/components/Dashboard').then((m) => m.Dashboard))
+const BridgePage = lazyPage(() => import('@/components/Bridge').then((m) => m.BridgePage))
+const AdminGate = lazyPage(() => import('@/components/AdminGate').then((m) => m.AdminGate))
+const AgentHost = lazyPage(() => import('@/components/agent/AgentHost').then((m) => m.AgentHost))
+const BrandKitPage = lazyPage(() => import('@/components/brandkit/BrandKit').then((m) => m.BrandKitPage))
+const AnnouncementsPage = lazyPage(() => import('@/components/content/Announcements').then((m) => m.AnnouncementsPage))
+const ApiReferencePage = lazyPage(() => import('@/components/content/ApiReference').then((m) => m.ApiReferencePage))
+const ChangelogPage = lazyPage(() => import('@/components/content/Changelog').then((m) => m.ChangelogPage))
+const DocsPage = lazyPage(() => import('@/components/content/Docs').then((m) => m.DocsPage))
+const PAGE_CODE: Partial<Record<Page, { preload: () => void }>> = {
+  home: Landing,
+  markets: MarketsPage,
+  trade: Terminal,
+  dashboard: Dashboard,
+  bridge: BridgePage,
+  agent: AgentHost,
+  'brand-kit': BrandKitPage,
+  announcements: AnnouncementsPage,
+  api: ApiReferencePage,
+  changelog: ChangelogPage,
+  docs: DocsPage,
+}
 // The same indigo as the hero, so nothing flashes while the page is on its way.
 const landingHold = <div className="min-h-[100svh] bg-tactora-indigo" aria-hidden="true" />
+// Keeps the footer where it was while another page's code arrives.
+const pageHold = <div className="min-h-[70svh]" aria-hidden="true" />
+
+/** Fetches a page's code a moment before it is asked for: when a link to it is touched, and on the app screens when idle. */
+function usePreloadPages(onLanding: boolean) {
+  useEffect(() => {
+    const onIntent = (event: Event) => {
+      const link = event.target instanceof Element ? event.target.closest('a[href]') : null
+      if (!(link instanceof HTMLAnchorElement) || link.origin !== window.location.origin) return
+      const page = pageFromPath(link.pathname)
+      if (page) PAGE_CODE[page]?.preload()
+    }
+    const events = ['pointerover', 'touchstart', 'focusin'] as const
+    events.forEach((name) => document.addEventListener(name, onIntent, { passive: true }))
+    return () => events.forEach((name) => document.removeEventListener(name, onIntent))
+  }, [])
+
+  useEffect(() => {
+    // Not on the landing page (running other pages' code would stutter its scroll), nor when the visitor saves data.
+    if (onLanding || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return
+    const timer = window.setTimeout(() => [MarketsPage, Terminal, AgentHost, Dashboard, BridgePage].forEach((p) => p.preload()), 3000)
+    return () => window.clearTimeout(timer)
+  }, [onLanding])
+}
 
 function Shell() {
   const { networkKey, page, setPage, toasts, toastPosition, theme } = useSettings()
@@ -53,6 +94,7 @@ function Shell() {
   const reconnecting = waiting && !gaveUp
   useShortcuts()
   useReportWalletConnected()
+  useHead()
 
   // `/settings` is a panel over the page you were on (Markets when the link is opened directly), not a page of its own.
   const [under, setUnder] = useState<Page>(page === 'settings' ? 'markets' : page)
@@ -76,6 +118,7 @@ function Shell() {
   }, [page, setPage])
 
   const showLanding = shown === 'home' && !isConnected
+  usePreloadPages(shown === 'home')
   // Information pages (docs, API, changelog and the rest) read like a site, so they end with the footer too.
   const showFooter = showLanding || CONTENT_PAGES.includes(shown)
   // The Bridge is one card that fits the window: the page itself does not scroll and there is no footer under it.
@@ -108,7 +151,9 @@ function Shell() {
     return (
       <div className="app-bg text-ink">
         <ErrorBoundary resetKey={shown}>
-          <AdminGate network={network} />
+          <Suspense fallback={pageHold}>
+            <AdminGate network={network} />
+          </Suspense>
         </ErrorBoundary>
         {toasts !== 'off' && <Toaster position={toastPosition} offset={16} duration={5000} theme={theme} />}
       </div>
@@ -133,21 +178,25 @@ function Shell() {
       >
         <PageFade key={shown} pageKey={shown} className={fitWindow ? 'h-full' : undefined}>
             <ErrorBoundary resetKey={shown}>
-              {shown === 'home' && (reconnecting ? landingHold : showLanding ? <Suspense fallback={landingHold}><Landing /></Suspense> : null)}
-              {shown === 'markets' && <MarketsPage />}
-              {shown === 'trade' && <Terminal network={network} />}
-              {shown === 'dashboard' && <Dashboard network={network} />}
-              {shown === 'bridge' && <BridgePage network={network} />}
-              {shown === 'brand-kit' && <BrandKitPage />}
-              {shown === 'docs' && <DocsPage />}
-              {shown === 'api' && <ApiReferencePage />}
-              {shown === 'changelog' && <ChangelogPage />}
-              {shown === 'announcements' && <AnnouncementsPage />}
+              <Suspense fallback={pageHold}>
+                {shown === 'home' && (reconnecting ? landingHold : showLanding ? <Suspense fallback={landingHold}><Landing /></Suspense> : null)}
+                {shown === 'markets' && <MarketsPage />}
+                {shown === 'trade' && <Terminal network={network} />}
+                {shown === 'dashboard' && <Dashboard network={network} />}
+                {shown === 'bridge' && <BridgePage network={network} />}
+                {shown === 'brand-kit' && <BrandKitPage />}
+                {shown === 'docs' && <DocsPage />}
+                {shown === 'api' && <ApiReferencePage />}
+                {shown === 'changelog' && <ChangelogPage />}
+                {shown === 'announcements' && <AnnouncementsPage />}
+              </Suspense>
             </ErrorBoundary>
         </PageFade>
         {agentUsed && (
           <ErrorBoundary widget="The Agent" resetKey={shown}>
-            <AgentHost network={network} onPage={shown === 'agent'} panel={panelOpen} beside={beside} />
+            <Suspense fallback={null}>
+              <AgentHost network={network} onPage={shown === 'agent'} panel={panelOpen} beside={beside} />
+            </Suspense>
           </ErrorBoundary>
         )}
       </main>

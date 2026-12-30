@@ -49,12 +49,13 @@ const ON_DISC = new Set(['XRP'])
 
 export function TokenBase({ token, size = 22 }: { token: Pick<TokenInfo, 'symbol'> & { logoURI?: string }; size?: number }) {
   const Known = ICONS[token.symbol]
-  if (Known) return <Known variant={ON_DISC.has(token.symbol) ? 'background' : 'branded'} size={size} />
+  // The symbol is always written next to the logo, so the logo itself is hidden from screen readers.
+  if (Known) return <Known variant={ON_DISC.has(token.symbol) ? 'background' : 'branded'} size={size} aria-hidden="true" />
   if (token.logoURI) {
     return <img src={token.logoURI} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" className="rounded-full border border-line bg-raised" style={{ width: size, height: size }} onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
   }
   return (
-    <span className="grid place-items-center rounded-full border border-line bg-raised text-[10px] font-semibold" style={{ width: size, height: size }}>
+    <span className="grid place-items-center rounded-full border border-line bg-raised text-[10px] font-semibold" style={{ width: size, height: size }} aria-hidden="true">
       {token.symbol.slice(0, 2)}
     </span>
   )

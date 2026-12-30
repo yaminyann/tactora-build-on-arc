@@ -32,6 +32,8 @@ COPY public ./public
 # The Brand Kit page offers one zip of public/brand; it is built here, not stored in git.
 COPY deploy/build/make-brand-zip.ts ./deploy/build/make-brand-zip.ts
 RUN bun deploy/build/make-brand-zip.ts
+# vite.config.ts imports it: the per-page HTML files, sitemap.xml and llms-full.txt.
+COPY deploy/build/seo-pages.ts ./deploy/build/seo-pages.ts
 RUN node node_modules/vite/bin/vite.js build
 # The hosts the browser app connects to (RPC endpoints of every chain in the wagmi config, Coinbase, Circle, WalletConnect), for the optional strict connect-src.
 COPY deploy/build/csp-hosts.ts ./deploy/build/csp-hosts.ts
@@ -44,8 +46,9 @@ COPY deploy/market-proxy.conf /etc/nginx/market-proxy.conf
 COPY deploy/security-headers.conf /etc/nginx/security-headers.conf
 COPY deploy/40-runtime-env.sh /docker-entrypoint.d/40-runtime-env.sh
 COPY deploy/41-csp-connect.sh /docker-entrypoint.d/41-csp-connect.sh
+COPY deploy/42-search-verification.sh /docker-entrypoint.d/42-search-verification.sh
 COPY --from=build /app/csp-hosts.txt /etc/nginx/csp-hosts.txt
-RUN chmod +x /docker-entrypoint.d/40-runtime-env.sh /docker-entrypoint.d/41-csp-connect.sh && : > /etc/nginx/csp-connect.conf
+RUN chmod +x /docker-entrypoint.d/40-runtime-env.sh /docker-entrypoint.d/41-csp-connect.sh /docker-entrypoint.d/42-search-verification.sh && : > /etc/nginx/csp-connect.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80
 HEALTHCHECK --interval=15s --timeout=3s --retries=5 CMD wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1

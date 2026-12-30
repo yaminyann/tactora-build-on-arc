@@ -75,7 +75,7 @@ export function TokenSelector({ network, bases, value, onChange, feeds, variant 
         <div className={clsx('absolute top-full z-30 mt-2 w-[min(22rem,calc(100vw-2rem))] rounded-[22px] bg-panel p-2 shadow-hard-lg', variant === 'pill' ? 'right-0' : 'left-0')}>
           {searchable && (
             <label className="mb-1 flex items-center gap-2 rounded-full bg-raised px-3.5">
-              <Search className="h-3.5 w-3.5 text-mute" />
+              <Search className="h-3.5 w-3.5 text-mute" aria-hidden="true" />
               <input
                 autoFocus
                 value={query}

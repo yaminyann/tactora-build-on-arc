@@ -11,7 +11,7 @@ import { ArrowUpRight, Blocks, BookOpen, Braces, ChevronDown, FileCode2, History
 import { clsx } from 'clsx'
 import { BRAND } from '@/brand'
 import { RESOURCES } from '@/content/nav'
-import { pagePath } from '@/lib/route'
+import { onPlainClick, pagePath } from '@/lib/route'
 import { buildAddressExplorerUrl } from '@/onchain-facts'
 import { explorerBase, NETWORKS } from '@/trading/networks'
 import { useSettings, type Page } from '@/trading/settings'
@@ -158,9 +158,9 @@ export function MoreTiles({ onPick, onLegal }: { onPick: (page: Page) => void; o
         {items.map((item) => (
           <li key={item.label}>
             {item.page ? (
-              <button type="button" onClick={() => onPick(item.page!)} aria-current={page === item.page ? 'page' : undefined} className={clsx(tile, 'w-full', page === item.page && 'bg-raised')}>
+              <a href={pagePath(item.page)} onClick={onPlainClick(() => onPick(item.page!))} aria-current={page === item.page ? 'page' : undefined} className={clsx(tile, 'w-full', page === item.page && 'bg-raised')}>
                 <ItemBody item={item} />
-              </button>
+              </a>
             ) : (
               <a href={item.href} target="_blank" rel="noopener noreferrer" className={tile}>
                 <ItemBody item={item} />

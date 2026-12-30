@@ -1,7 +1,10 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, Suspense, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import type { NetworkConfig } from '@/trading/networks'
-import { BridgePanel } from './Bridge'
+import { lazyPage } from '@/lib/lazyPage'
 import { Sheet } from './ui'
+
+// The bridge's code arrives when the drawer (or the Bridge page) is first opened.
+const BridgePanel = lazyPage(() => import('./Bridge').then((m) => m.BridgePanel))
 
 export interface DrawerPreset {
   /** USDC to fill in, as typed (for example "500"). */
@@ -40,7 +43,9 @@ export function BridgeDrawer({ network }: { network: NetworkConfig }) {
   return (
     <Sheet open={isOpen} onClose={close} title="Deposit USDC to Arc" description="From another chain, with Circle CCTP" className="sm:w-[480px]">
       <div className="px-5 py-5 sm:px-6">
-        <BridgePanel key={`${network.key}:${epoch}`} network={network} preset={preset ?? undefined} compact lockDirection />
+        <Suspense fallback={<div className="min-h-[24rem]" aria-hidden="true" />}>
+          <BridgePanel key={`${network.key}:${epoch}`} network={network} preset={preset ?? undefined} compact lockDirection />
+        </Suspense>
       </div>
     </Sheet>
   )

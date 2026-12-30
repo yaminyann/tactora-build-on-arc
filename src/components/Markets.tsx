@@ -58,7 +58,7 @@ const tone = (pct: number | null) => (pct === null ? 'text-mute' : pct >= 0 ? 't
 function Star_({ on, onClick, symbol }: { on: boolean; onClick: () => void; symbol: string }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={on} aria-label={`${on ? 'Remove' : 'Add'} ${symbol} ${on ? 'from' : 'to'} favorites`} className="press grid h-8 w-8 place-items-center rounded-full text-mute hover:text-ink sm:h-9 sm:w-9">
-      <Star className={clsx('h-4 w-4', on && 'fill-[rgb(var(--warn))] stroke-[rgb(var(--warn))]')} />
+      <Star className={clsx('h-4 w-4', on && 'fill-[rgb(var(--warn))] stroke-[rgb(var(--warn))]')} aria-hidden="true" />
     </button>
   )
 }
@@ -160,7 +160,7 @@ function MarketTr({ row, fav, onFav, onTrade }: { row: MarketRow; fav: boolean; 
       </td>
       <td className="py-2 pl-1 pr-2 text-right sm:pl-2 sm:pr-3">
         <button type="button" onClick={() => onTrade(row)} className="press inline-flex min-h-[36px] items-center gap-1 rounded-full bg-accent px-2 text-xs sm:px-4 font-semibold text-accent-ink hover:opacity-90" aria-label={`Trade ${row.symbol}`}>
-          <span className="hidden sm:inline">Trade</span> <ArrowUpRight className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+          <span className="hidden sm:inline">Trade</span> <ArrowUpRight className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
         </button>
       </td>
     </tr>

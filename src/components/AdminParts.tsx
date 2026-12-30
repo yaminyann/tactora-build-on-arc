@@ -21,7 +21,7 @@ export function AddressLink({ network, address, label }: { network: NetworkConfi
   return (
     <a href={buildAddressExplorerUrl(network.chainId, address)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2" title={address}>
       {label ? `${label} ${shortAddr(address)}` : shortAddr(address)}
-      <ExternalLink className="h-3 w-3" />
+      <ExternalLink className="h-3 w-3" aria-hidden="true" />
     </a>
   )
 }

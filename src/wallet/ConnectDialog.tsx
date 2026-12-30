@@ -403,7 +403,7 @@ function WalletDialog({ open, onClose }: { open: boolean; onClose: () => void })
             <p className="mt-0.5 text-[13px] text-mute">{isConnected ? 'Your account on Tactora' : 'Pick a wallet, or create a passkey wallet in one tap.'}</p>
           </div>
           <button aria-label="Close" onClick={onClose} className="press grid h-10 w-10 shrink-0 place-items-center rounded-full bg-raised text-mute hover:text-ink">
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
         {isConnected ? (

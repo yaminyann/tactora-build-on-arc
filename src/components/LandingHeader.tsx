@@ -2,7 +2,7 @@ import { useEffect, useState, type MouseEvent } from 'react'
 import { motion, useScroll, useSpring } from 'framer-motion'
 import { clsx } from 'clsx'
 import { BRAND } from '@/brand'
-import { pagePath } from '@/lib/route'
+import { onPlainClick, pagePath } from '@/lib/route'
 import { scrollToId, scrollToTop } from '@/lib/smoothScroll'
 import { useSettings } from '@/trading/settings'
 import { useConnectDialog } from '@/wallet/ConnectDialog'
@@ -114,9 +114,9 @@ export function LandingHeader() {
           <button type="button" onClick={connect.open} aria-haspopup="dialog" className={clsx('press hidden h-10 items-center whitespace-nowrap rounded-full px-4 text-[13px] font-semibold ring-1 ring-inset lg:inline-flex', solid ? 'ring-ink/20 hover:bg-ink/5' : 'ring-white/35 hover:bg-white/10')}>
             Connect Wallet
           </button>
-          <button type="button" onClick={() => setPage('trade')} className={clsx('press inline-flex h-11 items-center whitespace-nowrap rounded-full px-4 text-[13px] font-semibold md:h-10', solid ? 'bg-tactora-indigo text-white hover:bg-tactora-indigo-600' : 'bg-white text-tactora-indigo-700 hover:bg-white/90')}>
+          <a href={pagePath('trade')} onClick={onPlainClick(() => setPage('trade'))} draggable={false} className={clsx('press inline-flex h-11 items-center whitespace-nowrap rounded-full px-4 text-[13px] font-semibold md:h-10', solid ? 'bg-tactora-indigo text-white hover:bg-tactora-indigo-600' : 'bg-white text-tactora-indigo-700 hover:bg-white/90')}>
             Launch Terminal
-          </button>
+          </a>
         </div>
       </div>
     </header>

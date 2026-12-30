@@ -98,6 +98,18 @@ function upgradeLegacyHash(): void {
   emit()
 }
 
+/**
+ * For a link that does something of its own on a plain click (close a menu, go back to the top): it stays a real `<a href>`, so
+ * search engines can follow it and middle-click or "open in new tab" work, and a plain click runs `act` instead.
+ */
+export function onPlainClick(act: () => void) {
+  return (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; preventDefault(): void }): void => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    act()
+  }
+}
+
 function onClick(e: MouseEvent): void {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
   const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null

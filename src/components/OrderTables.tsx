@@ -96,7 +96,7 @@ export function TxLink({ chainId, hash }: { chainId: number; hash?: string }) {
   return (
     <a href={buildTxExplorerUrl(chainId, hash)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
       {hash.slice(0, 8)}
-      <ExternalLink className="h-3 w-3" />
+      <ExternalLink className="h-3 w-3" aria-hidden="true" />
     </a>
   )
 }

@@ -301,6 +301,9 @@ services:
       VITE_SUPPORT_URL: ${VITE_SUPPORT_URL:-}
       VITE_TERMS_URL: ${VITE_TERMS_URL:-}
       VITE_PRIVACY_URL: ${VITE_PRIVACY_URL:-}
+      # Ownership tags for Google Search Console and Bing Webmaster Tools, added to the landing page at start (42-search-verification.sh).
+      VITE_GSC_VERIFICATION: ${VITE_GSC_VERIFICATION:-}
+      VITE_BING_VERIFICATION: ${VITE_BING_VERIFICATION:-}
       # Strict connect-src: off (default), report (browser console only) or enforce.
       CSP_CONNECT_MODE: ${CSP_CONNECT_MODE:-off}
       CSP_CONNECT_EXTRA: ${CSP_CONNECT_EXTRA:-}
