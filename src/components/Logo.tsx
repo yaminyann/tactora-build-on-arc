@@ -11,9 +11,11 @@ import { LOCKUP, SYMBOL_BOX, SYMBOL_GRADIENTS, SYMBOL_GRADIENTS_ON_DARK, SYMBOL_
  */
 
 type GradientKey = keyof typeof SYMBOL_GRADIENTS
-type Tone = 'auto' | 'light' | 'dark'
+/** `white` is the one-colour mark for the indigo surfaces. */
+export type Tone = 'auto' | 'light' | 'dark' | 'white'
 
 const KEYS = Object.keys(SYMBOL_GRADIENTS) as GradientKey[]
+const WHITE_TONES: Record<GradientKey, number> = { bar: 1, stem: 0.92, facet: 0.6, shard: 0.8 }
 
 function Gradients({ id, set, suffix }: { id: string; set: typeof SYMBOL_GRADIENTS | typeof SYMBOL_GRADIENTS_ON_DARK; suffix: string }) {
   return (
@@ -32,11 +34,22 @@ function Gradients({ id, set, suffix }: { id: string; set: typeof SYMBOL_GRADIEN
   )
 }
 
+// Each blade carries its own class so AnimatedLogo can draw it and part it; `pathLength` makes the draw the same for all.
 function Blades({ id, suffix, className }: { id: string; suffix: string; className?: string }) {
   return (
     <g className={className}>
       {KEYS.map((key) => (
-        <path key={key} d={SYMBOL_PATHS[key]} fill={`url(#${id}-${key}${suffix})`} />
+        <path key={key} d={SYMBOL_PATHS[key]} className={`logo-part logo-${key}`} pathLength={1} fill={`url(#${id}-${key}${suffix})`} stroke={`url(#${id}-${key}${suffix})`} strokeWidth={0} />
+      ))}
+    </g>
+  )
+}
+
+function WhiteBlades() {
+  return (
+    <g>
+      {KEYS.map((key) => (
+        <path key={key} d={SYMBOL_PATHS[key]} className={`logo-part logo-${key}`} pathLength={1} fill="#fff" fillOpacity={WHITE_TONES[key]} stroke="#fff" strokeWidth={0} />
       ))}
     </g>
   )
@@ -58,11 +71,12 @@ export function LogoMark({ size = 28, decorative = false, tone = 'auto' }: { siz
       focusable="false"
     >
       <defs>
-        {tone !== 'dark' && <Gradients id={id} set={SYMBOL_GRADIENTS} suffix="" />}
-        {tone !== 'light' && <Gradients id={id} set={SYMBOL_GRADIENTS_ON_DARK} suffix="-d" />}
+        {(tone === 'light' || tone === 'auto') && <Gradients id={id} set={SYMBOL_GRADIENTS} suffix="" />}
+        {(tone === 'dark' || tone === 'auto') && <Gradients id={id} set={SYMBOL_GRADIENTS_ON_DARK} suffix="-d" />}
       </defs>
       {tone === 'light' && <Blades id={id} suffix="" />}
       {tone === 'dark' && <Blades id={id} suffix="-d" />}
+      {tone === 'white' && <WhiteBlades />}
       {tone === 'auto' && (
         <>
           <Blades id={id} suffix="" className="dark:hidden" />
@@ -94,12 +108,12 @@ export function Wordmark({ capHeight = 16, className }: { capHeight?: number; cl
 }
 
 /** Symbol plus wordmark, in the proportions of the brand kit. `size` is the height of the symbol. */
-export function Logo({ showName = true, size = 26, tone = 'auto' }: { showName?: boolean; size?: number; tone?: Tone }) {
+export function Logo({ showName = true, size = 26, tone = 'auto', nameClassName = 'hidden min-[430px]:block md:max-lg:hidden' }: { showName?: boolean; size?: number; tone?: Tone; nameClassName?: string }) {
   const capHeight = size / (LOCKUP.markHeight / WORDMARK_CAP)
   return (
     <span className="flex items-center" style={{ gap: Math.round(size * (LOCKUP.gap / LOCKUP.markHeight) * 10) / 10 }}>
       <LogoMark size={size} decorative={showName} tone={tone} />
-      {showName && <Wordmark capHeight={capHeight} className="hidden shrink-0 select-none min-[430px]:block md:max-lg:hidden" />}
+      {showName && <Wordmark capHeight={capHeight} className={`shrink-0 select-none ${nameClassName}`} />}
       {showName && <span className="sr-only">{BRAND.name}</span>}
     </span>
   )

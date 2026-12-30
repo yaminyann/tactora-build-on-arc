@@ -17,8 +17,9 @@ import { clsx } from 'clsx'
 import { TIMEFRAMES, priceDecimals, sma, type Candle, type Timeframe } from '@/trading/market'
 import { useSettings } from '@/trading/settings'
 import { compactAmount, compactUsd, fmtPct, priceFmt } from '@/trading/format'
+import { EventChartLoader } from './EventChartLoader'
 import { LogoMark } from './Logo'
-import { Notice, Skeleton } from './ui'
+import { Notice } from './ui'
 
 function cssRgb(name: string, alpha = 1): string {
   const v = getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim().replace(/\s+/g, ' ')
@@ -296,7 +297,7 @@ export function ChartCard({ candles, loading, error, timeframe, onTimeframe, sou
             </div>
             <Canvas candles={candles} timeframe={timeframe} lastPrice={lastPrice} lines={showOrders ? lines : []} onHover={setHovered} />
             {shown && <CandleLegend candle={shown} volumeInUsd={volumeInUsd} />}
-            {loading && candles.length === 0 && <Skeleton className="absolute inset-2 rounded-2xl" />}
+            {loading && candles.length === 0 && <EventChartLoader className="absolute inset-2" label="Reading the market" />}
             {error && (
               <div className="absolute inset-x-3 top-3">
                 <Notice tone="error" title="Market data unavailable">

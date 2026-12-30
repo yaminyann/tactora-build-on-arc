@@ -1,13 +1,13 @@
 /**
  * "More": the information pages, the chain's explorer and the source in one menu, with the notices and social links under
  * them. The header draws it as a two-column drop-down (NavigationMenu); the tablet menu and the phone's More sheet draw
- * the same list as tiles. Liquidity Hub is listed as Soon and is not a link, because nothing is live behind it yet.
+ * the same list as tiles.
  */
 import { useState } from 'react'
 import * as Nav from '@radix-ui/react-navigation-menu'
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core'
 import { faDiscord, faGithub, faTelegram, faXTwitter } from '@fortawesome/free-brands-svg-icons'
-import { ArrowUpRight, Blocks, BookOpen, Braces, ChevronDown, Droplets, FileCode2, History, Megaphone, Palette, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, Blocks, BookOpen, Braces, ChevronDown, FileCode2, History, Megaphone, Palette, type LucideIcon } from 'lucide-react'
 import { clsx } from 'clsx'
 import { BRAND } from '@/brand'
 import { RESOURCES } from '@/content/nav'
@@ -17,7 +17,6 @@ import { explorerBase, NETWORKS } from '@/trading/networks'
 import { useSettings, type Page } from '@/trading/settings'
 import { Icon } from './Icon'
 import { LegalDialog, type LegalKind } from './LegalDialog'
-import { Badge } from './ui'
 
 const PAGE_ICONS: Partial<Record<Page, LucideIcon>> = { docs: BookOpen, api: Braces, changelog: History, announcements: Megaphone, 'brand-kit': Palette }
 
@@ -63,22 +62,6 @@ function ItemBody({ item }: { item: Item }) {
         <span className="block truncate text-xs text-mute">{item.hint}</span>
       </span>
     </>
-  )
-}
-
-function HubRow({ className }: { className?: string }) {
-  return (
-    <div aria-disabled="true" className={clsx('flex items-center gap-3 rounded-2xl px-3 py-2.5', className)}>
-      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-raised text-mute">
-        <Droplets className="h-[18px] w-[18px]" aria-hidden="true" />
-      </span>
-      <span className="min-w-0">
-        <span className="flex items-center gap-2 text-[13px] font-semibold">
-          Liquidity Hub <Badge tone="accent">Soon</Badge>
-        </span>
-        <span className="block truncate text-xs text-mute">Not live yet</span>
-      </span>
-    </div>
   )
 }
 
@@ -153,9 +136,6 @@ export function MoreMenu() {
                     </Nav.Link>
                   </li>
                 ))}
-                <li>
-                  <HubRow />
-                </li>
               </ul>
               <LegalRow onOpen={setLegal} className="mt-2 border-t border-line px-3 pt-2.5" />
             </Nav.Content>
@@ -188,9 +168,6 @@ export function MoreTiles({ onPick, onLegal }: { onPick: (page: Page) => void; o
             )}
           </li>
         ))}
-        <li>
-          <HubRow className="min-h-[56px]" />
-        </li>
       </ul>
       <LegalRow onOpen={onLegal} className="mt-2 border-t border-line px-3 pt-3" />
     </div>

@@ -34,7 +34,7 @@ export const ACCENTS: Record<Accent, { label: string; rgb: string; fg: string }>
   primary: { label: 'Indigo', rgb: '81 49 250', fg: '255 255 255' },
   violet: { label: 'Deep indigo', rgb: '59 27 218', fg: '255 255 255' },
   lavender: { label: 'Pale indigo', rgb: '194 196 254', fg: '17 14 36' },
-  glow: { label: 'Periwinkle', rgb: '127 160 250', fg: '17 14 36' },
+  glow: { label: 'Soft indigo', rgb: '143 154 255', fg: '17 14 36' },
 }
 
 /** Names used by earlier builds, mapped to the nearest brand colour so a saved choice survives. */

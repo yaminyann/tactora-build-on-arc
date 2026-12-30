@@ -17,8 +17,8 @@ export const BRAND = {
   name: 'Tactora',
   domain: 'tactora.xyz',
   url: 'https://tactora.xyz',
-  tagline: 'AI-powered trading on Arc',
-  description: 'An intelligent on-chain trading platform: execute complex strategies with natural-language AI agents and advanced order tools, from your own wallet.',
+  tagline: 'AI-assisted trading, signed by you',
+  description: 'A non-custodial trading terminal: describe a trade to an AI agent or set advanced orders yourself, and sign every transaction from your own wallet.',
   links: {
     x: clean(env.VITE_SOCIAL_X),
     discord: clean(env.VITE_SOCIAL_DISCORD),

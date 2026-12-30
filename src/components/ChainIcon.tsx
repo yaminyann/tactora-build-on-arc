@@ -24,3 +24,19 @@ export function ChainIcon({ chain, size = 22 }: { chain: string; size?: number }
     </span>
   )
 }
+
+// Each mark is drawn about 18 units into its 24px box, but their shapes weigh differently: a solid square (Base) looks far
+// larger than a narrow diamond (Ethereum). These factors make them read as one size side by side.
+const OPTICAL: Record<string, number> = { base: 0.72, ethereum: 1.12, optimism: 1.08, arc: 0.95 }
+
+/** One-colour mark in the text colour, for rows of chains where brand colours would shout. `size` is the box it is centred in. */
+export function ChainMark({ chain, size = 40 }: { chain: string; size?: number }) {
+  const key = chain.toLowerCase()
+  const Known = ICONS[key]
+  if (!Known) return <ChainIcon chain={chain} size={size} />
+  return (
+    <span className="grid shrink-0 place-items-center" style={{ width: size, height: size }} data-chain-mark={key} aria-hidden="true">
+      <Known variant="mono" size={Math.round(size * (OPTICAL[key] ?? 1))} />
+    </span>
+  )
+}
