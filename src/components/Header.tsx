@@ -10,6 +10,7 @@ import { useSettings, type Page } from '@/trading/settings'
 import { useBalances } from '@/trading/hooks'
 import { useKnownAdminWallet } from '@/trading/platform'
 import { formatToken } from '@/trading/math'
+import { onPlainClick, pagePath } from '@/lib/route'
 import { useAgentDock } from './agent/dock'
 import { useBridgeDrawer } from './BridgeDrawer'
 import { GlobalSearch } from './GlobalSearch'
@@ -81,24 +82,26 @@ export function Header({ network }: { network: NetworkConfig }) {
     <>
       <header className="sticky top-0 z-40 bg-white/40 pt-[env(safe-area-inset-top)] shadow-[0_1px_0_rgb(255_255_255/0.65)] backdrop-blur-xl dark:bg-black/30 dark:shadow-[0_1px_0_rgb(255_255_255/0.07)]">
         <div className="flex h-[var(--header-h)] w-full items-center gap-2 px-3 sm:px-5">
-          <button onClick={() => go(isConnected ? 'trade' : 'home')} aria-label={`${BRAND.name}, ${isConnected ? 'open Trade' : 'home'}`} className="flex min-h-[40px] shrink-0 items-center rounded-full pr-1 md:mr-1 xl:mr-3">
+          <a href={pagePath(isConnected ? 'trade' : 'home')} onClick={onPlainClick(() => go(isConnected ? 'trade' : 'home'))} draggable={false} aria-label={`${BRAND.name}, ${isConnected ? 'open Trade' : 'home'}`} className="flex min-h-[40px] shrink-0 items-center rounded-full pr-1 md:mr-1 xl:mr-3">
             <AnimatedLogo size={23} />
-          </button>
+          </a>
 
           {/* The page links sit beside the logo; the search takes the middle and the account tools the right edge. */}
           <nav className="hidden shrink-0 items-center gap-0.5 md:flex" aria-label="Pages">
             {nav.map((p) => {
               const active = s.page === p.id
               return (
-                <button
+                <a
                   key={p.id}
-                  onClick={() => go(p.id)}
+                  href={pagePath(p.id)}
+                  onClick={onPlainClick(() => go(p.id))}
+                  draggable={false}
                   aria-current={active ? 'page' : undefined}
-                  className={clsx('relative h-8 whitespace-nowrap rounded-full px-2 text-[13px] font-semibold lg:px-2.5 xl:px-3', active ? 'text-ink' : 'text-mute hover:bg-panel/60 hover:text-ink')}
+                  className={clsx('relative inline-flex h-8 items-center justify-center whitespace-nowrap rounded-full px-2 text-[13px] font-semibold lg:px-2.5 xl:px-3', active ? 'text-ink' : 'text-mute hover:bg-panel/60 hover:text-ink')}
                 >
                   {active && <motion.span layoutId="app-nav-pill" className="absolute inset-0 rounded-full bg-panel shadow-card" transition={s.animate ? { type: 'spring', stiffness: 500, damping: 40 } : { duration: 0 }} aria-hidden="true" />}
                   <span className="relative">{p.label}</span>
-                </button>
+                </a>
               )
             })}
             <MoreMenu />
@@ -139,11 +142,11 @@ export function Header({ network }: { network: NetworkConfig }) {
             <ThemeToggle className={clsx(iconBtn, 'hidden h-8 w-8 lg:grid')} />
 
             <button type="button" aria-label="Open settings" aria-haspopup="dialog" aria-expanded={settings.isOpen} onClick={openSettings} className={clsx(iconBtn, 'hidden h-8 w-8 data-[open=true]:bg-panel data-[open=true]:text-ink lg:grid')} data-open={settings.isOpen}>
-              <SettingsIcon className="h-4 w-4" />
+              <SettingsIcon className="h-4 w-4" aria-hidden="true" />
             </button>
             {/* Phones have the dock's Menu sheet; this button is for tablets. */}
             <button aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} aria-controls="mobile-menu" onClick={() => setMenu((v) => !v)} className={clsx(iconBtn, iconSize, 'hidden md:grid lg:hidden')}>
-              {menu ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              {menu ? <X className="h-4 w-4" aria-hidden="true" /> : <Menu className="h-4 w-4" aria-hidden="true" />}
             </button>
           </div>
         </div>
@@ -159,10 +162,10 @@ export function Header({ network }: { network: NetworkConfig }) {
               )}
               <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
                 <button onClick={deposit} className={menuRow}>
-                  <ArrowDownToLine className="h-4 w-4 text-brand" /> Deposit
+                  <ArrowDownToLine className="h-4 w-4 text-brand" aria-hidden="true" /> Deposit
                 </button>
                 <button onClick={openSettings} className={menuRow}>
-                  <SettingsIcon className="h-4 w-4 text-brand" /> Settings
+                  <SettingsIcon className="h-4 w-4 text-brand" aria-hidden="true" /> Settings
                 </button>
                 <button
                   onClick={() => {
@@ -171,12 +174,12 @@ export function Header({ network }: { network: NetworkConfig }) {
                   }}
                   className={menuRow}
                 >
-                  {s.theme === 'dark' ? <Sun className="h-4 w-4 text-brand" /> : <Moon className="h-4 w-4 text-brand" />}
+                  {s.theme === 'dark' ? <Sun className="h-4 w-4 text-brand" aria-hidden="true" /> : <Moon className="h-4 w-4 text-brand" aria-hidden="true" />}
                   {s.theme === 'dark' ? 'Light' : 'Dark'}
                 </button>
                 {isPlatformAdmin && (
                   <button onClick={() => go('admin')} className={menuRow}>
-                    <ShieldCheck className="h-4 w-4 text-brand" /> Admin
+                    <ShieldCheck className="h-4 w-4 text-brand" aria-hidden="true" /> Admin
                   </button>
                 )}
               </div>

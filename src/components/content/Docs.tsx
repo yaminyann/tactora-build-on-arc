@@ -20,7 +20,7 @@ export function DocsPage() {
   const toc = doc ? headingsOf(doc.body) : []
 
   return (
-    <ContentPage title="Docs" intro="How to trade, automate and move money with Tactora. Each page says what works today and what does not." wide>
+    <ContentPage title="Docs" titleAs={doc ? 'p' : 'h1'} intro="How to trade, automate and move money with Tactora. Each page says what works today and what does not." wide>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
         <aside className="min-w-0 lg:sticky lg:top-[calc(var(--header-h)+env(safe-area-inset-top)+1rem)] lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto">
           <nav aria-label="Docs" className="hidden space-y-5 lg:block">
@@ -58,7 +58,7 @@ export function DocsPage() {
           <div className="min-w-0">
             <Panel className="p-5 sm:p-9">
               <p className="text-sm font-semibold text-brand">{doc.group}</p>
-              <h2 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">{doc.title}</h2>
+              <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">{doc.title}</h1>
               <p className="mt-2 text-mute">{doc.summary}</p>
               {toc.length > 1 && (
                 <ul className="mt-5 flex flex-wrap gap-2" aria-label="On this page">

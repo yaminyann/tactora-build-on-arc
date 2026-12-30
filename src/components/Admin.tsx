@@ -66,7 +66,7 @@ export function Admin({ network }: { network: NetworkConfig }) {
     return (
       <div className="space-y-4">
         <Panel className="p-6 text-center">
-          <ShieldAlert className="mx-auto h-6 w-6 text-mute" />
+          <ShieldAlert className="mx-auto h-6 w-6 text-mute" aria-hidden="true" />
           <h1 className="mt-3 text-2xl">{ownerIsContract ? 'The owner is a contract wallet' : 'Owner wallet required'}</h1>
           <p className="mx-auto mt-2 max-w-md text-sm text-mute">
             {ownerIsContract
@@ -377,7 +377,7 @@ function ConfigSection({ network, s, busy, run }: SectionProps) {
                 <span className="num w-36 shrink-0 text-mute">{fmtDateTime(e.blockTime)}</span>
                 <span>{e.name}</span>
                 <a href={buildTxExplorerUrl(network.chainId, e.txHash)} target="_blank" rel="noopener noreferrer" className="ml-auto text-mute underline" aria-label="Open transaction">
-                  <ExternalLink className="h-3 w-3" />
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
                 </a>
               </li>
             ))}

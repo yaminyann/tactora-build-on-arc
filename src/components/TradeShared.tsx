@@ -177,7 +177,7 @@ export function ConfirmModal({
           const active = busy && i === activeIdx
           return (
             <li key={s.id} className="flex items-center gap-2 text-xs">
-              {done ? <CheckCircle2 className="h-4 w-4 text-up" /> : active ? <Loader2 className="h-4 w-4 animate-spin" /> : <Circle className="h-4 w-4 text-mute" />}
+              {done ? <CheckCircle2 className="h-4 w-4 text-up" aria-hidden="true" /> : active ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Circle className="h-4 w-4 text-mute" aria-hidden="true" />}
               <span className={active ? 'text-ink' : 'text-mute'}>
                 {s.label}
                 {active && (phase === 'wallet' ? (gasless ? ' - sign in your wallet' : ' - confirm in wallet') : phase === 'confirming' ? ' - waiting for confirmation' : '')}

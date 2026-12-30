@@ -35,7 +35,7 @@ export function Button({
       disabled={rest.disabled || loading}
       className={clsx('press inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40', styles[variant], className)}
     >
-      {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+      {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
       {children}
     </button>
   )
@@ -140,7 +140,7 @@ export function Notice({
   const color = tone === 'ok' ? 'text-up' : tone === 'error' ? 'text-down' : tone === 'warn' ? 'text-warn' : 'text-ink'
   return (
     <div className="flex gap-2.5 rounded-2xl bg-raised/80 p-3 text-xs">
-      <Icon className={clsx('mt-0.5 h-4 w-4 shrink-0', color)} />
+      <Icon className={clsx('mt-0.5 h-4 w-4 shrink-0', color)} aria-hidden="true" />
       <div className="min-w-0">
         {title && <div className="mb-0.5 font-semibold">{title}</div>}
         <div className="text-mute">{children}</div>

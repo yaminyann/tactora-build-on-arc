@@ -3,6 +3,7 @@ import { useAccount } from 'wagmi'
 import { motion } from 'framer-motion'
 import { clsx } from 'clsx'
 import { ArrowDownToLine, ArrowLeftRight, ChartCandlestick, ChartNoAxesColumn, House, LayoutGrid, Moon, Settings as SettingsIcon, ShieldCheck, Sun, Wallet, type LucideIcon } from 'lucide-react'
+import { onPlainClick, pagePath } from '@/lib/route'
 import { scrollToTop } from '@/lib/smoothScroll'
 import { useKnownAdminWallet } from '@/trading/platform'
 import { useSettings, type Page } from '@/trading/settings'
@@ -41,24 +42,43 @@ export function MobileBottomNav() {
     action()
   }
 
-  const actions: { label: string; icon: LucideIcon; onClick: () => void; current?: boolean }[] = [
-    ...(isConnected ? [] : [{ label: 'Dashboard', icon: Wallet, onClick: () => open('dashboard'), current: page === 'dashboard' }]),
-    { label: 'Bridge', icon: ArrowLeftRight, onClick: () => open('bridge'), current: page === 'bridge' },
+  // `to` makes the action a link to that page.
+  const actions: { label: string; icon: LucideIcon; onClick: () => void; current?: boolean; to?: Page }[] = [
+    ...(isConnected ? [] : [{ label: 'Dashboard', icon: Wallet, onClick: () => open('dashboard'), current: page === 'dashboard', to: 'dashboard' as Page }]),
+    { label: 'Bridge', icon: ArrowLeftRight, onClick: () => open('bridge'), current: page === 'bridge', to: 'bridge' },
     { label: 'Deposit', icon: ArrowDownToLine, onClick: run(bridge.open) },
     { label: 'Settings', icon: SettingsIcon, onClick: run(settings.open) },
     { label: theme === 'dark' ? 'Light theme' : 'Dark theme', icon: theme === 'dark' ? Sun : Moon, onClick: run(toggleTheme) },
     ...(isPlatformAdmin ? [{ label: 'Admin', icon: ShieldCheck, onClick: () => open('admin') }] : []),
   ]
 
-  const tab = (id: typeof current, label: string, icon: ReactNode, onClick: () => void, extra?: Record<string, string | boolean>) => {
+  // A tab that goes to a page is a link (`to`); the Menu tab is a button.
+  const tab = (id: typeof current, label: string, icon: ReactNode, onClick: () => void, to?: Page, extra?: Record<string, string | boolean>) => {
     const active = current === id
+    const look = {
+      whileTap: animate ? { scale: 0.93 } : undefined,
+      'aria-label': label,
+      'aria-current': active ? ('page' as const) : undefined,
+      className: clsx('relative flex h-[54px] w-full min-w-0 flex-col items-center justify-center gap-1 rounded-[20px] text-[11px] font-semibold leading-none', active ? 'text-white' : 'text-ink/65 dark:text-ink/70'),
+    }
+    const body = (
+      <>
+        {active && <motion.span layoutId="dock-pill" className="absolute inset-0 rounded-[20px] bg-tactora-indigo" transition={animate ? { type: 'spring', stiffness: 500, damping: 38, mass: 0.8 } : { duration: 0 }} aria-hidden="true" />}
+        <span className="relative grid h-5 place-items-center">{icon}</span>
+        <span className="relative">{label}</span>
+      </>
+    )
     return (
       <li>
-        <motion.button type="button" onClick={onClick} whileTap={animate ? { scale: 0.93 } : undefined} aria-label={label} aria-current={active ? 'page' : undefined} {...extra} className={clsx('relative flex h-[54px] w-full min-w-0 flex-col items-center justify-center gap-1 rounded-[20px] text-[11px] font-semibold leading-none', active ? 'text-white' : 'text-ink/65 dark:text-ink/70')}>
-          {active && <motion.span layoutId="dock-pill" className="absolute inset-0 rounded-[20px] bg-tactora-indigo" transition={animate ? { type: 'spring', stiffness: 500, damping: 38, mass: 0.8 } : { duration: 0 }} aria-hidden="true" />}
-          <span className="relative grid h-5 place-items-center">{icon}</span>
-          <span className="relative">{label}</span>
-        </motion.button>
+        {to ? (
+          <motion.a href={pagePath(to)} onClick={onPlainClick(onClick)} draggable={false} {...look}>
+            {body}
+          </motion.a>
+        ) : (
+          <motion.button type="button" onClick={onClick} {...look} {...extra}>
+            {body}
+          </motion.button>
+        )}
       </li>
     )
   }
@@ -68,11 +88,11 @@ export function MobileBottomNav() {
     <>
       <nav aria-label="Pages" className="pb-safe pointer-events-none fixed inset-x-0 bottom-0 z-40 md:hidden">
         <ul className="pointer-events-auto mx-3 mb-2.5 grid max-w-md grid-cols-5 gap-1 rounded-[26px] bg-white/85 p-1.5 shadow-hard-lg ring-1 ring-ink/10 backdrop-blur-xl min-[472px]:mx-auto dark:bg-[#10121a]/85 dark:ring-white/10">
-          {tab('home', 'Home', <House className={glyph} aria-hidden="true" />, go(home))}
-          {tab('trade', 'Trade', <ChartCandlestick className={glyph} aria-hidden="true" />, go('trade'))}
-          {tab('markets', 'Markets', <ChartNoAxesColumn className={glyph} aria-hidden="true" />, go('markets'))}
-          {tab('agent', 'AI', <LogoMark size={17} decorative tone={current === 'agent' ? 'white' : 'auto'} />, go('agent'))}
-          {tab('menu', 'Menu', <LayoutGrid className={glyph} aria-hidden="true" />, () => setMenu(true), { 'aria-haspopup': 'dialog', 'aria-expanded': menu })}
+          {tab('home', 'Home', <House className={glyph} aria-hidden="true" />, go(home), home)}
+          {tab('trade', 'Trade', <ChartCandlestick className={glyph} aria-hidden="true" />, go('trade'), 'trade')}
+          {tab('markets', 'Markets', <ChartNoAxesColumn className={glyph} aria-hidden="true" />, go('markets'), 'markets')}
+          {tab('agent', 'AI', <LogoMark size={17} decorative tone={current === 'agent' ? 'white' : 'auto'} />, go('agent'), 'agent')}
+          {tab('menu', 'Menu', <LayoutGrid className={glyph} aria-hidden="true" />, () => setMenu(true), undefined, { 'aria-haspopup': 'dialog', 'aria-expanded': menu })}
         </ul>
       </nav>
 
@@ -81,12 +101,17 @@ export function MobileBottomNav() {
           <div className="grid grid-cols-3 gap-2">
             {actions.map((a) => {
               const Glyph = a.icon
-              return (
-                <button key={a.label} type="button" onClick={a.onClick} aria-current={a.current ? 'page' : undefined} className={clsx('press flex min-h-[64px] flex-col items-center justify-center gap-1.5 rounded-2xl px-2 text-center text-xs font-semibold hover:bg-raised', a.current ? 'bg-raised' : 'bg-raised/60')}>
-                  <Glyph className="h-[18px] w-[18px] shrink-0 text-brand" aria-hidden="true" />
-                  {a.label}
-                </button>
-              )
+              const tile = {
+                'aria-current': a.current ? ('page' as const) : undefined,
+                className: clsx('press flex min-h-[64px] flex-col items-center justify-center gap-1.5 rounded-2xl px-2 text-center text-xs font-semibold hover:bg-raised', a.current ? 'bg-raised' : 'bg-raised/60'),
+                children: (
+                  <>
+                    <Glyph className="h-[18px] w-[18px] shrink-0 text-brand" aria-hidden="true" />
+                    {a.label}
+                  </>
+                ),
+              }
+              return a.to ? <a key={a.label} href={pagePath(a.to)} onClick={onPlainClick(a.onClick)} {...tile} /> : <button key={a.label} type="button" onClick={a.onClick} {...tile} />
             })}
           </div>
           <MoreTiles onPick={open} onLegal={(kind) => run(() => setLegal(kind))()} />

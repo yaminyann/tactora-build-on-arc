@@ -168,7 +168,7 @@ function Block({ tag, title, children }: { tag: string; title: string; children:
 
 const Connector = () => (
   <div className="grid place-items-center py-0.5 text-mute" aria-hidden="true">
-    <ArrowDown className="h-4 w-4" />
+    <ArrowDown className="h-4 w-4" aria-hidden="true" />
   </div>
 )
 

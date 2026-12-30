@@ -45,7 +45,7 @@ export function CopyButton({ value, label, className }: { value: string; label: 
       onClick={() => void copy()}
       className={clsx('press grid h-9 w-9 shrink-0 place-items-center rounded-full text-mute hover:bg-raised hover:text-ink', className)}
     >
-      {done ? <Check className="h-4 w-4 text-up" /> : <Copy className="h-4 w-4" />}
+      {done ? <Check className="h-4 w-4 text-up" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
     </button>
   )
 }

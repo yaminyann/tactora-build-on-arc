@@ -1,0 +1,45 @@
+# Tactora
+
+> A non-custodial trading terminal on Arc (chain ID 5042). You trade from your own wallet: Tactora never holds your keys or your funds, and your wallet signs every transaction.
+
+Tactora is a web app at https://tactora.xyz. Arc uses USDC as its gas token. Fees are paid in USDC and shown before you sign.
+
+What it does:
+
+- Market swaps: a quote gateway compares several routes (0x, KyberSwap, OpenOcean, LI.FI, SushiSwap) and picks the one that guarantees the most; the browser checks the transaction against the request before anything is signed.
+- Conditional orders held in an escrow contract and filled by keepers: limit, stop-loss, take-profit, stop-limit, trailing stop and OCO, for coins with an on-chain price feed. Coins without a feed get KyberSwap limit orders.
+- DCA: buy a fixed amount on a schedule.
+- The Agent: describe a trade in plain words; it builds a plan from live data, reads it back and waits for your confirmation. It understands English, Bangla, Banglish, Hindi and Hinglish.
+- Bridge: move USDC between Arc and Ethereum, Base, Arbitrum, OP Mainnet and Polygon with Circle CCTP V2.
+
+## App
+
+- [Home](https://tactora.xyz/): what Tactora is and does
+- [Markets](https://tactora.xyz/markets): live prices, 24-hour change, volume and liquidity of tokens trading on Arc
+- [Trade](https://tactora.xyz/trade): market swaps, conditional orders and DCA (needs a wallet)
+- [Agent](https://tactora.xyz/agent): trade by describing what you want
+- [Bridge](https://tactora.xyz/bridge): move USDC to and from Arc
+
+## Docs
+
+- [Getting started](https://tactora.xyz/docs/start): the first five minutes
+- [Wallets](https://tactora.xyz/docs/wallets): browser wallets, WalletConnect and the passkey wallet
+- [Market swaps](https://tactora.xyz/docs/swaps): routes, checks and slippage
+- [Conditional orders](https://tactora.xyz/docs/orders): order types and the escrow rules
+- [DCA](https://tactora.xyz/docs/dca): scheduled buys
+- [The Agent](https://tactora.xyz/docs/agent): how sentences become plans
+- [Strategy Studio](https://tactora.xyz/docs/strategies): strategies as saved data
+- [Bridge](https://tactora.xyz/docs/bridge): steps, timing and fees
+- [Fees](https://tactora.xyz/docs/fees): every fee, who gets it and who sets it
+- [Safety and limits](https://tactora.xyz/docs/safety): what protects you and what does not
+- [All docs as one file](https://tactora.xyz/llms-full.txt)
+
+## Developers
+
+- [API reference](https://tactora.xyz/api-reference): the HTTP API for quotes, tokens, market data and the Agent
+
+## Optional
+
+- [Changelog](https://tactora.xyz/changelog): what changed, newest first
+- [Announcements](https://tactora.xyz/announcements): product news
+- [Brand kit](https://tactora.xyz/brand-kit): logo, colours and files

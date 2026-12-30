@@ -168,6 +168,8 @@ export function Terminal({ network }: { network: NetworkConfig }) {
 
       {/* On phones the columns dissolve into one list that shows a pane at a time. */}
       <div className="flex flex-col gap-2.5 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start xl:grid-cols-[264px_minmax(0,1fr)_330px] 2xl:grid-cols-[300px_minmax(0,1fr)_340px] min-[1800px]:grid-cols-[300px_minmax(0,1fr)_248px_340px]">
+        {/* The screen's name for screen readers and search engines; absolutely placed, so it takes no cell. */}
+        <h1 className="sr-only">Trade</h1>
         {hasList && (
           <aside className="sticky top-14 h-[calc(100dvh-4rem)]" aria-label="Markets">
             <MarketList network={network} tokens={bases} selected={base.address} onSelect={pickBase} />

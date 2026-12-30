@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 import { nodePolyfills } from 'vite-plugin-node-polyfills'
 import { SYMBOL_BOX, SYMBOL_PATHS } from './src/brand/logoPaths'
+import { seoPages } from './deploy/build/seo-pages'
 
 /** The first-visit splash is drawn from the app's own logo geometry, so index.html never holds a copy of it. */
 function splashLogo() {
@@ -12,7 +13,7 @@ function splashLogo() {
 }
 
 export default defineConfig({
-  plugins: [react(), nodePolyfills(), splashLogo()],
+  plugins: [react(), nodePolyfills(), splashLogo(), seoPages()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
