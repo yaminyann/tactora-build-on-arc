@@ -1,207 +1,169 @@
 import { useState, type ReactNode } from 'react'
-import type { IconDefinition } from '@fortawesome/fontawesome-svg-core'
 import { faDiscord, faGithub, faTelegram, faXTwitter } from '@fortawesome/free-brands-svg-icons'
-import {
-  faArrowRight,
-  faArrowRightArrowLeft,
-  faArrowUp,
-  faArrowUpRightFromSquare,
-  faBook,
-  faBookOpen,
-  faBridge,
-  faBullhorn,
-  faChartLine,
-  faClockRotateLeft,
-  faCode,
-  faCommentDots,
-  faDroplet,
-  faFileLines,
-  faGaugeHigh,
-  faLifeRing,
-  faPalette,
-  faShieldHalved,
-  faTriangleExclamation,
-} from '@fortawesome/free-solid-svg-icons'
+import type { IconDefinition } from '@fortawesome/fontawesome-svg-core'
+import { ArrowUp, ArrowUpRight } from 'lucide-react'
 import { BRAND } from '@/brand'
+import { WORDMARK_CAP, WORDMARK_PATHS, WORDMARK_WIDTH } from '@/brand/logoPaths'
 import { RESOURCES } from '@/content/nav'
 import { pagePath } from '@/lib/route'
+import { scrollToTop } from '@/lib/smoothScroll'
 import type { Page } from '@/trading/settings'
+import { AnimatedLogo } from './AnimatedLogo'
 import { Icon } from './Icon'
 import { LegalDialog, type LegalKind } from './LegalDialog'
-import { Logo } from './Logo'
 
 const COPYRIGHT_YEAR = new Date().getFullYear()
 
-const RESOURCE_ICON: Partial<Record<Page, IconDefinition>> = {
-  docs: faBook,
-  api: faCode,
-  changelog: faClockRotateLeft,
-  announcements: faBullhorn,
-  'brand-kit': faPalette,
+/** A page of ours (`sub` names a part of it, such as a docs topic), or another site. */
+interface FooterLink {
+  label: string
+  page?: Page
+  sub?: string
+  href?: string
+  icon?: IconDefinition
 }
 
-const link = 'group inline-flex min-h-[40px] items-center gap-2.5 rounded-lg text-sm text-white/65 transition-colors hover:text-white'
-const iconTone = 'text-[13px] text-white/35 transition-colors group-hover:text-tactora-periwinkle'
+const TERMINAL: FooterLink[] = [
+  { label: 'Trade', page: 'trade' },
+  { label: 'Markets', page: 'markets' },
+  { label: 'Dashboard', page: 'dashboard' },
+  { label: 'AI Agent', page: 'agent' },
+]
 
-/** One footer link: a page of ours (a real address, so it can be opened in a new tab), another site, or a button that opens a notice. */
-function FooterLink({ icon, page, href, onClick, children }: { icon: IconDefinition; page?: Page; href?: string; onClick?: () => void; children: ReactNode }) {
-  const inner = (
-    <>
-      <Icon icon={icon} className={iconTone} />
-      {children}
-      {href && <Icon icon={faArrowUpRightFromSquare} className="text-[10px] text-white/0 transition-colors group-hover:text-white/50" />}
-    </>
-  )
-  if (page !== undefined) {
+const ROUTING: FooterLink[] = [
+  { label: 'Bridge', page: 'bridge' },
+  { label: 'Swap routing', page: 'docs', sub: 'swaps' },
+  { label: 'Conditional orders', page: 'docs', sub: 'orders' },
+  { label: 'Fees', page: 'docs', sub: 'fees' },
+]
+
+// The information pages (content/nav.ts), split into what you read and what belongs to the name and its people.
+const COMMUNITY_PAGES: Page[] = ['brand-kit', 'announcements']
+
+/** The columns. Links set by the operator (VITE_* settings) show only when filled in; nothing is invented. */
+function columns(): { title: string; links: FooterLink[] }[] {
+  const { docs, support, x, discord, telegram, github } = BRAND.links
+  const resource = (r: (typeof RESOURCES)[number]): FooterLink => ({ label: r.label, page: r.page })
+  return [
+    { title: 'Terminal', links: TERMINAL },
+    { title: 'Routing & Bridge', links: ROUTING },
+    {
+      title: 'Resources',
+      links: [...RESOURCES.filter((r) => !COMMUNITY_PAGES.includes(r.page)).map(resource), ...(docs ? [{ label: 'Repository docs', href: docs }] : []), ...(support ? [{ label: 'Support', href: support }] : [])],
+    },
+    {
+      title: 'Brand Kit & Community',
+      links: [
+        ...COMMUNITY_PAGES.flatMap((p) => RESOURCES.filter((r) => r.page === p).map(resource)),
+        ...(x ? [{ label: 'X', href: x, icon: faXTwitter }] : []),
+        ...(discord ? [{ label: 'Discord', href: discord, icon: faDiscord }] : []),
+        ...(telegram ? [{ label: 'Telegram', href: telegram, icon: faTelegram }] : []),
+        ...(github ? [{ label: 'GitHub', href: github, icon: faGithub }] : []),
+      ],
+    },
+  ]
+}
+
+const link = 'inline-flex min-h-[44px] min-w-[44px] items-center gap-2 rounded-md text-[15px] text-ink/70 transition-colors hover:text-brand md:min-h-[34px]'
+const small = 'inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-sm text-ink/70 transition-colors hover:text-brand'
+
+function FooterAnchor({ item }: { item: FooterLink }) {
+  if (item.page !== undefined) {
     return (
-      <a href={pagePath(page)} className={link}>
-        {inner}
-      </a>
-    )
-  }
-  if (href) {
-    return (
-      <a href={href} target="_blank" rel="noopener noreferrer" className={link}>
-        {inner}
+      <a href={pagePath(item.page, item.sub ?? '')} className={link}>
+        {item.label}
       </a>
     )
   }
   return (
-    <button type="button" onClick={onClick} className={link}>
-      {inner}
+    <a href={item.href} target="_blank" rel="noopener noreferrer" className={link}>
+      {item.icon && <Icon icon={item.icon} />}
+      {item.label}
+      <ArrowUpRight className="h-3.5 w-3.5 opacity-50" aria-hidden="true" />
+    </a>
+  )
+}
+
+/** A notice in a dialog, or the operator's own page when its address is set. */
+function Legal({ href, onOpen, children }: { href?: string; onOpen: () => void; children: ReactNode }) {
+  return href ? (
+    <a href={href} target="_blank" rel="noopener noreferrer" className={small}>
+      {children}
+    </a>
+  ) : (
+    <button type="button" onClick={onOpen} className={small}>
+      {children}
     </button>
   )
 }
 
-function Column({ title, children }: { title: string; children: ReactNode }) {
+/** The brand's own wordmark, white on indigo and as wide as the page: the last thing on it. */
+function GiantWordmark() {
   return (
-    <div>
-      <h3 className="text-sm font-semibold text-white">{title}</h3>
-      <div className="mt-2 flex flex-col">{children}</div>
+    // On a phone the floating dock sits over the last screenful, so the band keeps room under the letters.
+    <div className="bg-tactora-indigo px-4 pb-24 pt-10 sm:px-8 md:pb-12 md:pt-14" aria-hidden="true">
+      <svg viewBox={`0 ${-WORDMARK_CAP - 2} ${WORDMARK_WIDTH} ${WORDMARK_CAP + 4}`} className="mx-auto block h-auto w-full max-w-[1520px] select-none text-white" fill="currentColor">
+        {WORDMARK_PATHS.map((p, i) => (
+          <path key={i} d={p.d} fillRule={p.evenodd ? 'evenodd' : undefined} />
+        ))}
+      </svg>
     </div>
   )
 }
 
-/**
- * Footer for the landing page and the information pages (docs, API, changelog and so on). The app screens have none.
- * Social links appear only when their VITE_SOCIAL_* variable is set; GitHub always does.
- */
+/** The footer of the landing page and the information pages (docs, API, changelog and so on); app screens have none. */
 export function Footer() {
   const [legal, setLegal] = useState<LegalKind | null>(null)
-  const socials = [
-    BRAND.links.x && { label: 'X', icon: faXTwitter, href: BRAND.links.x },
-    BRAND.links.discord && { label: 'Discord', icon: faDiscord, href: BRAND.links.discord },
-    BRAND.links.telegram && { label: 'Telegram', icon: faTelegram, href: BRAND.links.telegram },
-    BRAND.links.github && { label: 'GitHub', icon: faGithub, href: BRAND.links.github },
-  ].filter(Boolean) as { label: string; icon: IconDefinition; href: string }[]
-  const community = Boolean(BRAND.links.github || BRAND.links.docs || BRAND.links.support)
-  const toTop = () => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
 
   return (
-    <footer className="px-3 pb-28 sm:px-6 md:pb-6 lg:px-8">
-      <div className="overflow-hidden rounded-[32px] bg-tactora-deep text-white dark:bg-[#10131a] dark:ring-1 dark:ring-white/[0.07]">
-        <div className="grid gap-12 px-6 py-12 sm:px-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12 lg:px-14 lg:py-16">
+    <footer className="border-t border-ink/10 bg-white text-ink dark:border-white/10 dark:bg-[#0a0b11]">
+      <div className="mx-auto max-w-[1240px] px-5 pt-12 sm:px-8 lg:pt-16">
+        <div className="grid gap-10 lg:grid-cols-[minmax(0,3fr)_minmax(0,9fr)] lg:gap-12">
           <div className="flex flex-col items-start">
-            <a href={pagePath('home')} className="flex min-h-[44px] items-center rounded-full" aria-label={`${BRAND.name} home`}>
-              <Logo size={30} tone="dark" />
+            <a href={pagePath('home')} aria-label={`${BRAND.name} home`} className="inline-flex min-h-[44px] items-center rounded-full">
+              <AnimatedLogo size={30} nameClassName="block" />
             </a>
-            <p className="mt-4 max-w-xs text-sm leading-relaxed text-white/60">Non-custodial trading on Arc. Your wallet signs everything, and {BRAND.name} never holds your funds.</p>
-            <a href={pagePath('trade')} className="press mt-7 inline-flex min-h-[48px] items-center gap-2.5 rounded-full bg-white px-6 text-sm font-semibold text-tactora-deep hover:bg-white/90">
-              Open the terminal
-              <Icon icon={faArrowRight} className="text-xs" />
-            </a>
-            <ul className="mt-8 flex flex-wrap gap-2.5" aria-label={`Follow ${BRAND.name}`}>
-              {socials.map((s) => (
-                <li key={s.label}>
-                  <a
-                    href={s.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`${BRAND.name} on ${s.label}`}
-                    title={s.label}
-                    className="press grid h-11 w-11 place-items-center rounded-full bg-white/10 text-base text-white/80 transition-colors hover:bg-white hover:text-tactora-deep"
-                  >
-                    <Icon icon={s.icon} />
-                  </a>
-                </li>
-              ))}
-            </ul>
+            <p className="mt-3 max-w-xs text-[15px] leading-relaxed text-ink/70">A non-custodial trading terminal with AI-assisted orders, smart routing and USDC across chains.</p>
           </div>
-          <nav aria-label="Footer" className={`grid grid-cols-2 gap-x-6 gap-y-10 ${community ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
-            <Column title="Product">
-              <FooterLink icon={faChartLine} page="markets">
-                Markets
-              </FooterLink>
-              <FooterLink icon={faArrowRightArrowLeft} page="trade">
-                Trade
-              </FooterLink>
-              <FooterLink icon={faGaugeHigh} page="dashboard">
-                Dashboard
-              </FooterLink>
-              <FooterLink icon={faCommentDots} page="agent">
-                Agent
-              </FooterLink>
-              <FooterLink icon={faBridge} page="bridge">
-                Bridge
-              </FooterLink>
-              <span className={`${link} cursor-default whitespace-nowrap`} title="Coming soon">
-                <Icon icon={faDroplet} className="text-[13px] text-white/35" />
-                Liquidity Hub
-                <span className="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold leading-none text-white">Soon</span>
-              </span>
-            </Column>
-            <Column title="Resources">
-              {RESOURCES.map((r) => (
-                <FooterLink key={r.page} icon={RESOURCE_ICON[r.page] ?? faBook} page={r.page}>
-                  {r.label}
-                </FooterLink>
-              ))}
-            </Column>
-            {community && (
-              <Column title="Community">
-                {BRAND.links.github && (
-                  <FooterLink icon={faGithub} href={BRAND.links.github}>
-                    Source code
-                  </FooterLink>
-                )}
-                {BRAND.links.docs && (
-                  <FooterLink icon={faBookOpen} href={BRAND.links.docs}>
-                    Repository docs
-                  </FooterLink>
-                )}
-                {BRAND.links.support && (
-                  <FooterLink icon={faLifeRing} href={BRAND.links.support}>
-                    Support
-                  </FooterLink>
-                )}
-              </Column>
-            )}
-            <Column title="Legal">
-              <FooterLink icon={faTriangleExclamation} onClick={() => setLegal('risk')}>
-                Risk notice
-              </FooterLink>
-              <FooterLink icon={faFileLines} href={BRAND.links.terms} onClick={() => setLegal('terms')}>
-                Terms
-              </FooterLink>
-              <FooterLink icon={faShieldHalved} href={BRAND.links.privacy} onClick={() => setLegal('privacy')}>
-                Privacy
-              </FooterLink>
-            </Column>
+
+          <nav aria-label="Footer" className="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4">
+            {columns().map((c) => (
+              <div key={c.title} className="min-w-0">
+                <h2 className="text-sm font-semibold text-ink">{c.title}</h2>
+                <ul className="mt-2 flex flex-col">
+                  {c.links.map((l) => (
+                    <li key={l.label}>
+                      <FooterAnchor item={l} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </nav>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-white/10 px-6 py-4 text-xs text-white/55 sm:px-10 lg:px-14">
-          <span>
-            &copy; {COPYRIGHT_YEAR} {BRAND.name}
-          </span>
-          <span className="order-last w-full sm:order-none sm:w-auto">The order contract is unaudited. Trading can lose all of its value.</span>
-          <button type="button" onClick={toTop} className="group inline-flex min-h-[40px] items-center gap-2 rounded-full pl-2 text-white/65 transition-colors hover:text-white">
+
+        <div className="mt-10 flex flex-col gap-2 border-t border-ink/10 py-4 text-sm text-ink/60 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-6 dark:border-white/10">
+          <div className="flex flex-wrap items-center gap-x-5">
+            <span>
+              &copy; {COPYRIGHT_YEAR} {BRAND.name}
+            </span>
+            <Legal onOpen={() => setLegal('risk')}>Risk notice</Legal>
+            <Legal href={BRAND.links.terms} onOpen={() => setLegal('terms')}>
+              Terms
+            </Legal>
+            <Legal href={BRAND.links.privacy} onOpen={() => setLegal('privacy')}>
+              Privacy
+            </Legal>
+          </div>
+          <button type="button" onClick={scrollToTop} className="group inline-flex min-h-[44px] items-center gap-2 self-start rounded-full text-ink/70 transition-colors hover:text-ink sm:self-auto">
             Back to top
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-white/10 transition-colors group-hover:bg-white group-hover:text-tactora-deep">
-              <Icon icon={faArrowUp} className="text-xs" />
+            <span className="grid h-9 w-9 place-items-center rounded-full border border-ink/15 transition-colors group-hover:border-tactora-indigo group-hover:bg-tactora-indigo group-hover:text-white dark:border-white/15">
+              <ArrowUp className="h-4 w-4" aria-hidden="true" />
             </span>
           </button>
         </div>
       </div>
+      <GiantWordmark />
 
       <LegalDialog kind={legal} onClose={() => setLegal(null)} />
     </footer>

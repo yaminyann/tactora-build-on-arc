@@ -45,8 +45,8 @@
   --muted: 148 157 173; /* 6.8:1 on a card */
   --accent: 237 240 246; /* near-white pill, flips from the light theme's near-black */
   --accent-fg: 10 12 16;
-  --brand: 127 160 250; /* brand periwinkle #7FA0FA: indigo is too dark for text on obsidian (7.4:1 on a card) */
-  --ring: 127 160 250;
+  --brand: 143 154 255; /* soft indigo #8F9AFF, the hue of #5131FA: indigo itself is too dark for text on obsidian (7.3:1 on a card) */
+  --ring: 143 154 255;
   --shadow: 0 0 0;
   --up: 52 211 153;
   --down: 248 113 129;
@@ -109,7 +109,7 @@ svg.lucide {
   min-height: 100dvh;
   background:
     radial-gradient(60% 55% at 88% 6%, rgba(250, 226, 206, 0.8) 0%, transparent 62%),
-    radial-gradient(60% 60% at 6% 0%, rgba(210, 220, 252, 0.95) 0%, transparent 68%),
+    radial-gradient(60% 60% at 6% 0%, rgba(213, 219, 251, 0.95) 0%, transparent 68%),
     linear-gradient(160deg, #dde2f6 0%, #e6e1ee 46%, #dce0f4 100%);
   background-attachment: fixed;
 }
@@ -117,7 +117,7 @@ svg.lucide {
   /* One faint indigo glow in a corner and a slate one opposite; the rest is flat obsidian, so cards carry the hierarchy. */
   background:
     radial-gradient(55% 45% at 90% 0%, rgba(99, 112, 255, 0.1) 0%, transparent 65%),
-    radial-gradient(50% 40% at 4% 0%, rgba(120, 140, 180, 0.07) 0%, transparent 65%),
+    radial-gradient(50% 40% at 4% 0%, rgba(130, 136, 180, 0.07) 0%, transparent 65%),
     linear-gradient(180deg, #0b0d12 0%, #08090c 55%, #07080b 100%);
   background-attachment: fixed;
 }
@@ -141,6 +141,11 @@ svg.lucide {
 :focus-visible {
   outline: 2px solid rgb(var(--ring));
   outline-offset: 2px;
+}
+
+/* The ink and soft indigo rings are too weak on an indigo ground: there the ring is white. */
+.on-indigo :focus-visible {
+  outline-color: #fff;
 }
 
 /* A bare input that opts out with `outline-none` draws its ring on a wrapper; this rule comes after the one above, so it has to say so itself. */
@@ -321,6 +326,95 @@ html[data-density='compact'] th {
   animation-play-state: paused;
 }
 
+/* The logo (components/AnimatedLogo.tsx): the blades part under the pointer and lock again, like the brand film. */
+.logo-part {
+  transition: transform 0.35s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+@media (hover: hover) {
+  .logo-hover:hover .logo-bar {
+    transform: translate(-34px, 0);
+  }
+  .logo-hover:hover .logo-stem,
+  .logo-hover:hover .logo-facet {
+    transform: translate(0, 26px);
+  }
+  .logo-hover:hover .logo-shard {
+    transform: translate(30px, -18px);
+  }
+}
+/* First load: the outlines draw, then the blades fill. The end state is the logo's own, so with motion off it is simply there. */
+.anim-logo-intro .logo-part {
+  stroke-dasharray: 1;
+  animation:
+    logo-draw 0.75s cubic-bezier(0.45, 0, 0.2, 1) both,
+    logo-fill 0.35s ease-in 0.55s both;
+}
+@keyframes logo-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes logo-fill {
+  from {
+    fill-opacity: 0;
+    stroke-width: 10px;
+  }
+}
+
+/* The chart loader (components/EventChartLoader.tsx): candles breathe, a line draws through them and a light sweeps across. Transforms and opacity only. */
+.anim-candle {
+  animation: loader-candle 1.5s ease-in-out infinite;
+}
+@keyframes loader-candle {
+  0%,
+  100% {
+    transform: scaleY(0.6);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+.anim-trace {
+  animation: loader-trace 2s cubic-bezier(0.6, 0, 0.3, 1) infinite;
+}
+.anim-trace-back {
+  animation: loader-trace-back 2s cubic-bezier(0.6, 0, 0.3, 1) infinite;
+}
+@keyframes loader-trace {
+  0% {
+    transform: translateX(-100%);
+  }
+  70%,
+  100% {
+    transform: translateX(0);
+  }
+}
+@keyframes loader-trace-back {
+  0% {
+    transform: translateX(100%);
+  }
+  70%,
+  100% {
+    transform: translateX(0);
+  }
+}
+.anim-sweep {
+  animation: loader-sweep 1.7s linear infinite;
+}
+@keyframes loader-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
 /* Settings > Motion. Reduced drops the demo loop and entrances. Off removes every transition. */
 html[data-motion='reduced'] [class*='anim-'] {
   animation: none !important;
@@ -340,8 +434,16 @@ html[data-motion='off'] *::after {
   .anim-overlay,
   .anim-modal,
   .anim-sheet,
-  .anim-pop {
+  .anim-pop,
+  .anim-logo-intro .logo-part,
+  .anim-candle,
+  .anim-trace,
+  .anim-trace-back,
+  .anim-sweep {
     animation: none !important;
+  }
+  .logo-part {
+    transition: none;
   }
 }
 

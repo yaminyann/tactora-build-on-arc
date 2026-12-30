@@ -8,7 +8,7 @@ import { ContentPage, niceDate } from './ContentLayout'
 
 const DOT: Record<string, string> = {
   Feature: 'bg-brand',
-  Improvement: 'bg-[#7FA0FA]',
+  Improvement: 'bg-tactora-indigo-soft',
   Fix: 'bg-warn',
   Reliability: 'bg-up',
   Contracts: 'bg-ink',

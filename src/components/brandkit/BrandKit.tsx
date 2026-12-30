@@ -327,7 +327,7 @@ function Misuse() {
 // ---------------------------------------------------------------- colour
 function ColourSection() {
   return (
-    <Section id="colour" title="Colour" intro="One hue. Indigo carries the brand, a cool light blue sits beside it on dark, and the rest is deep field, ink and mist. Click the copy button beside any value.">
+    <Section id="colour" title="Colour" intro="One hue. Indigo carries the brand, a soft tint of it does the work on dark, and the rest is deep field, ink and mist. Click the copy button beside any value.">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {BRAND_COLORS.map((c) => {
           const on = readableOn(c.hex)
@@ -426,7 +426,7 @@ const SCALE = [
 const TYPE_ON = [
   { name: 'Ink', hex: '#18171A', on: '#FFFFFF', use: 'Headings and body on light surfaces' },
   { name: 'Indigo', hex: '#5131FA', on: '#FFFFFF', use: 'Links and selected text on light surfaces' },
-  { name: 'Periwinkle', hex: '#7FA0FA', on: '#0A0A29', use: 'Links and accents on the deep field' },
+  { name: 'Soft indigo', hex: '#8F9AFF', on: '#0A0A29', use: 'Links and accents on the deep field' },
 ]
 
 function TypeColours() {

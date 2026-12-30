@@ -1,7 +1,7 @@
 {
   "name": "Tactora",
   "short_name": "Tactora",
-  "description": "An intelligent on-chain trading platform: advanced orders and natural-language AI agents on Arc.",
+  "description": "A non-custodial trading terminal: advanced orders and a plain-language AI agent, signed from your own wallet.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#5131FA",

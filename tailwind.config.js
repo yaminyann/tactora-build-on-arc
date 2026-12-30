@@ -28,8 +28,7 @@ export default {
         'pill-down': token('pill-down'),
         // The brand palette (src/brand/palette.ts, shown on the Brand Kit page).
         tactora: {
-          indigo: { DEFAULT: '#5131FA', 50: '#F0F1FF', 100: '#E0E2FF', 200: '#C2C4FE', 300: '#9696FD', 400: '#6C65FB', 500: '#5131FA', 600: '#3B1BDA', 700: '#351BA7', 800: '#261575', 900: '#140F48', 950: '#0A0A29' },
-          periwinkle: '#7FA0FA',
+          indigo: { DEFAULT: '#5131FA', 50: '#F0F1FF', 100: '#E0E2FF', 200: '#C2C4FE', 300: '#9696FD', 400: '#6C65FB', 500: '#5131FA', 600: '#3B1BDA', 700: '#351BA7', 800: '#261575', 900: '#140F48', 950: '#0A0A29', soft: '#8F9AFF' },
           deep: '#0A0A29',
           ink: '#18171A',
           mist: '#DDE0F0',

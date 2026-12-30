@@ -12,13 +12,13 @@ export interface Swatch {
 }
 
 /*
- * One hue. Indigo is the brand colour; everything else is a tone of it, a cool light blue beside it, or a neutral.
+ * One hue. Indigo is the brand colour; everything else is a tone of it or a neutral.
  * There is no purple, orchid or lilac in the system, and no gradient between hues.
  */
 export const BRAND_COLORS: Swatch[] = [
   { name: 'Indigo', hex: '#5131FA', token: 'tactora-indigo', role: 'The brand colour. Actions, links, selected states and the top blade of the mark.' },
   { name: 'Indigo dark', hex: '#3B1BDA', token: 'tactora-indigo-600', role: 'Pressed states and the stem of the mark.' },
-  { name: 'Periwinkle', hex: '#7FA0FA', token: 'tactora-periwinkle', role: 'The brand colour on dark surfaces, and the shard of the mark.' },
+  { name: 'Soft indigo', hex: '#8F9AFF', token: 'tactora-indigo-soft', role: 'The brand colour on dark surfaces, and the shard of the mark.' },
   { name: 'Deep', hex: '#0A0A29', token: 'tactora-deep', role: 'The dark field behind the logo, covers and app icons.' },
   { name: 'Ink', hex: '#18171A', token: 'tactora-ink', role: 'Text and the wordmark on light backgrounds.' },
   { name: 'Mist', hex: '#DDE0F0', token: 'tactora-mist', role: 'The pale wash behind the app. Quiet surfaces.' },
@@ -55,7 +55,7 @@ export const UI_COLORS: UiSwatch[] = [
   { name: 'Raised', light: '#F2F2F7', dark: '#1A1D24', cls: 'bg-raised', role: 'Chips, inputs, hover.' },
   { name: 'Ink', light: '#18171A', dark: '#EDF0F6', cls: 'text-ink', role: 'Text.' },
   { name: 'Mute', light: '#686876', dark: '#949DAD', cls: 'text-mute', role: 'Secondary text.' },
-  { name: 'Brand', light: '#5131FA', dark: '#7FA0FA', cls: 'text-brand', role: 'Small links and marks.' },
+  { name: 'Brand', light: '#5131FA', dark: '#8F9AFF', cls: 'text-brand', role: 'Small links and marks.' },
   { name: 'Up', light: '#148068', dark: '#34D399', cls: 'text-up', role: 'Gains, buy, success.' },
   { name: 'Down', light: '#C83742', dark: '#F87181', cls: 'text-down', role: 'Losses, sell, errors.' },
   { name: 'Warn', light: '#966400', dark: '#F5B942', cls: 'text-warn', role: 'Cautions.' },

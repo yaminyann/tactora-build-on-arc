@@ -2,9 +2,17 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 import { nodePolyfills } from 'vite-plugin-node-polyfills'
+import { SYMBOL_BOX, SYMBOL_PATHS } from './src/brand/logoPaths'
+
+/** The first-visit splash is drawn from the app's own logo geometry, so index.html never holds a copy of it. */
+function splashLogo() {
+  const { x, y, w, h } = SYMBOL_BOX
+  const blades = (['bar', 'stem', 'facet', 'shard'] as const).map((k) => `<path class="splash-blade splash-${k}" pathLength="1" d="${SYMBOL_PATHS[k]}"/>`).join('')
+  return { name: 'tactora-splash-logo', transformIndexHtml: (html: string) => html.replace('<!--splash-logo-->', `<svg viewBox="${x} ${y} ${w} ${h}">${blades}</svg>`) }
+}
 
 export default defineConfig({
-  plugins: [react(), nodePolyfills()],
+  plugins: [react(), nodePolyfills(), splashLogo()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

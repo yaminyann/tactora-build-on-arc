@@ -1,12 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useAccount } from 'wagmi'
 import { Toaster } from 'sonner'
+import { MotionConfig } from 'framer-motion'
 import { NETWORKS } from '@/trading/networks'
 import { SettingsProvider, useSettings, type Page } from '@/trading/settings'
 import { Header } from '@/components/Header'
 import { BridgePage } from '@/components/Bridge'
 import { BridgeDrawer, BridgeDrawerProvider } from '@/components/BridgeDrawer'
-import { BottomNav } from '@/components/BottomNav'
+import { LandingHeader } from '@/components/LandingHeader'
+import { MobileBottomNav } from '@/components/MobileBottomNav'
+import { Preloader } from '@/components/Preloader'
 import { Footer } from '@/components/Footer'
 import { Terminal } from '@/components/Terminal'
 import { MarketsPage } from '@/components/Markets'
@@ -17,7 +20,6 @@ import { AgentDockProvider, useAgentDock, useRoomBeside } from '@/components/age
 import { setDocked } from '@/lib/dock'
 import { SettingsPanelProvider, useSettingsPanel } from '@/components/settings/panel'
 import { SettingsPanel } from '@/components/settings/SettingsPanel'
-import { Landing } from '@/components/Landing'
 import { BrandKitPage } from '@/components/brandkit/BrandKit'
 import { AnnouncementsPage } from '@/components/content/Announcements'
 import { ApiReferencePage } from '@/components/content/ApiReference'
@@ -26,10 +28,14 @@ import { DocsPage } from '@/components/content/Docs'
 import { CONTENT_PAGES } from '@/content/nav'
 import { PageFade } from '@/components/motion'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
-import { Skeleton } from '@/components/ui'
 import { useShortcuts } from '@/lib/shortcuts'
 import { useReportWalletConnected } from '@/wallet/report'
 import { ConnectDialogProvider } from '@/wallet/ConnectDialog'
+
+// The landing page and its motion libraries are a chunk of their own: the app screens never load them.
+const Landing = lazy(() => import('@/components/Landing').then((m) => ({ default: m.Landing })))
+// The same indigo as the hero, so nothing flashes while the page is on its way.
+const landingHold = <div className="min-h-[100svh] bg-tactora-indigo" aria-hidden="true" />
 
 function Shell() {
   const { networkKey, page, setPage, toasts, toastPosition, theme } = useSettings()
@@ -114,18 +120,20 @@ function Shell() {
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-full focus:bg-accent focus:px-4 focus:py-2 focus:text-accent-ink">
         Skip to content
       </a>
-      <Header network={network} />
+      {showLanding ? <LandingHeader /> : <Header network={network} />}
       <main
         id="main"
         className={
-          fitWindow
+          showLanding
+            ? 'w-full overflow-x-clip'
+            : fitWindow
             ? 'h-[calc(100dvh-var(--header-h)-env(safe-area-inset-top))] w-full overflow-hidden px-3 pb-[5.5rem] pt-2 sm:px-6 md:pb-3 lg:px-8'
             : `w-full overflow-x-clip px-3 pt-2 sm:px-6 ${edgeToEdge ? 'lg:p-0' : shown === 'trade' ? 'lg:px-3' : 'lg:px-8'} ${showFooter ? 'pb-6' : 'pb-28 md:pb-6'}`
         }
       >
         <PageFade key={shown} pageKey={shown} className={fitWindow ? 'h-full' : undefined}>
             <ErrorBoundary resetKey={shown}>
-              {shown === 'home' && (reconnecting ? <Skeleton className="h-[60vh]" /> : showLanding ? <Landing /> : null)}
+              {shown === 'home' && (reconnecting ? landingHold : showLanding ? <Suspense fallback={landingHold}><Landing /></Suspense> : null)}
               {shown === 'markets' && <MarketsPage />}
               {shown === 'trade' && <Terminal network={network} />}
               {shown === 'dashboard' && <Dashboard network={network} />}
@@ -145,7 +153,8 @@ function Shell() {
       </main>
       {/* The footer belongs to the landing page and the information pages: every app screen is a focused page with nothing under it. */}
       {showFooter && <Footer />}
-      <BottomNav />
+      <MobileBottomNav />
+      <Preloader />
       <BridgeDrawer network={network} />
       <SettingsPanel network={network} />
       {toasts !== 'off' && <Toaster position={toastPosition} offset={toastPosition === 'top-center' ? 64 : 76} duration={5000} theme={theme} />}
@@ -153,18 +162,26 @@ function Shell() {
   )
 }
 
+/** Every Motion animation follows the device's reduced-motion request, and Settings > Motion when it is off. */
+function MotionRoot({ children }: { children: ReactNode }) {
+  const { animate } = useSettings()
+  return <MotionConfig reducedMotion={animate ? 'user' : 'always'}>{children}</MotionConfig>
+}
+
 export default function App() {
   return (
     <SettingsProvider>
-      <ConnectDialogProvider>
-        <BridgeDrawerProvider>
-          <AgentDockProvider>
-            <SettingsPanelProvider>
-              <Shell />
-            </SettingsPanelProvider>
-          </AgentDockProvider>
-        </BridgeDrawerProvider>
-      </ConnectDialogProvider>
+      <MotionRoot>
+        <ConnectDialogProvider>
+          <BridgeDrawerProvider>
+            <AgentDockProvider>
+              <SettingsPanelProvider>
+                <Shell />
+              </SettingsPanelProvider>
+            </AgentDockProvider>
+          </BridgeDrawerProvider>
+        </ConnectDialogProvider>
+      </MotionRoot>
     </SettingsProvider>
   )
 }

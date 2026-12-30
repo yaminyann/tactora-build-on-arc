@@ -15,11 +15,11 @@ interface Tones {
 }
 
 const TONES: Record<string, Tones> = {
-  Product: { bg: '#5131FA', bar: '#FFFFFF', stem: '#C2C4FE', facet: '#9696FD', shard: '#A9BDFF' },
-  Agent: { bg: '#0A0A29', bar: '#6C65FB', stem: '#4C35E6', facet: '#2C1B90', shard: '#93AEFF' },
-  Developers: { bg: '#E0E2FF', bar: '#5131FA', stem: '#3B1BDA', facet: '#261575', shard: '#7FA0FA' },
-  Brand: { bg: '#F0F1FF', bar: '#6C65FB', stem: '#3B1BDA', facet: '#261575', shard: '#7FA0FA' },
-  Security: { bg: '#18171A', bar: '#FFFFFF', stem: '#9696FD', facet: '#5131FA', shard: '#7FA0FA' },
+  Product: { bg: '#5131FA', bar: '#FFFFFF', stem: '#C2C4FE', facet: '#9696FD', shard: '#B2BBFF' },
+  Agent: { bg: '#0A0A29', bar: '#6C65FB', stem: '#4C35E6', facet: '#2C1B90', shard: '#A4AEFF' },
+  Developers: { bg: '#E0E2FF', bar: '#5131FA', stem: '#3B1BDA', facet: '#261575', shard: '#8F9AFF' },
+  Brand: { bg: '#F0F1FF', bar: '#6C65FB', stem: '#3B1BDA', facet: '#261575', shard: '#8F9AFF' },
+  Security: { bg: '#18171A', bar: '#FFFFFF', stem: '#9696FD', facet: '#5131FA', shard: '#8F9AFF' },
 }
 
 /** Where the mark sits in the 640 by 280 frame: each layout is a list of [x, y, scale, opacity]. */
