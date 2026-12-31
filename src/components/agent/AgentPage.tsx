@@ -35,7 +35,7 @@ function SideMenu({ a }: { a: AgentSession }) {
     <aside className="glass thin-scroll hidden min-h-0 flex-col overflow-y-auto rounded-[28px] p-3 lg:flex" aria-label="Agent menu">
       <div className="flex items-center gap-2.5 px-1.5 pb-3 pt-0.5">
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-2xl bg-panel shadow-card">
-          <img src="/tactora-mark.png" alt="" aria-hidden="true" className="h-5 w-auto" />
+          <img src="/tactora-mark-128.webp" alt="" aria-hidden="true" className="h-5 w-auto" />
         </span>
         <span className="text-lg font-semibold">Agent</span>
       </div>

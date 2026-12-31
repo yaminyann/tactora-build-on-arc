@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { usePublicClient } from 'wagmi'
 import { ArrowUpDown, ChevronDown } from 'lucide-react'
@@ -12,6 +12,7 @@ import { formatPrice18, formatToken, pctDiff, parseTokenAmount, toInputString, W
 import { Side } from '@/trading/types'
 import { clearTradePrefill, useTradePrefill } from '@/trading/tradePrefill'
 import { fmtUsd, priceFmt } from '@/trading/format'
+import { useDebounced } from '@/lib/useDebounced'
 import { Button, Notice, Row } from './ui'
 import { AmountBox, balanceText, ConfirmModal, ConnectFirst, PercentRow, quickAmount, TokenChip, useEscrowFlow, type TradeCtx } from './TradeShared'
 
@@ -44,7 +45,10 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
   const [confirm, setConfirm] = useState(false)
   // Which way round the price line reads: one base in USDC, or one USDC in base.
   const [flipped, setFlipped] = useState(false)
-  const sellAmount = parseTokenAmount(useDeferredValue(amount), sellToken.decimals)
+  const sellAmount = parseTokenAmount(amount, sellToken.decimals)
+  // A quote is asked for once the box has been quiet for a moment, not for every key: each one asks several routers.
+  const quoteAmount = parseTokenAmount(useDebounced(amount, 350), sellToken.decimals)
+  const settled = quoteAmount === sellAmount
   const aggregator = getAggregator(network)
   const unavailable = aggregator.unavailableReason()
   const providersReady = health.data ? (health.data.gateway ? health.data.gateway.configured : health.data.zeroEx.configured) : true
@@ -52,15 +56,17 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
   const backendDown = !unavailable && health.isError
 
   const price = useQuery({
-    queryKey: ['swap-price', network.key, sellToken.address, buyToken.address, sellAmount?.toString(), address, slippageBps],
-    enabled: Boolean(sellAmount && address && !unavailable && !keyMissing && !backendDown),
+    queryKey: ['swap-price', network.key, sellToken.address, buyToken.address, quoteAmount?.toString(), address, slippageBps],
+    enabled: Boolean(quoteAmount && address && !unavailable && !keyMissing && !backendDown),
     staleTime: 8_000,
     refetchInterval: 12_000,
     retry: false,
     queryFn: () =>
-      aggregator.price({ chainId: network.chainId, sellToken: sellToken.address, buyToken: buyToken.address, sellAmount: sellAmount!, taker: address as Address, slippageBps }),
+      aggregator.price({ chainId: network.chainId, sellToken: sellToken.address, buyToken: buyToken.address, sellAmount: quoteAmount!, taker: address as Address, slippageBps }),
   })
-  const q = price.data
+  // Never a quote for a different amount than the one in the box: while it is still being typed there is none to act on.
+  const q = settled ? price.data : undefined
+  const waiting = !settled && Boolean(sellAmount && address && !keyMissing && !backendDown)
   const fee = q?.networkFeeNative ? gasTokenToUsdc(network.chainId, Amount.fromRaw(q.networkFeeNative, 18)).raw : null
 
   // Implied execution price (quote per whole base) vs the contract oracle, as a sanity check.
@@ -128,7 +134,7 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
     )
   }
 
-  const errMsg = price.error instanceof Error ? price.error.message : null
+  const errMsg = settled && price.error instanceof Error ? price.error.message : null
   const overBalance = sellAmount !== null && balance !== undefined && sellAmount > balance
   const share = (percent: number) => {
     if (balance === undefined) return
@@ -148,18 +154,20 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
   const baseToken = picker ?? <TokenChip token={base} />
   const quoteToken = <TokenChip token={network.quote} />
 
-  const label = !sellAmount ? 'Enter an amount' : overBalance ? `Not enough ${sellToken.symbol}` : price.isFetching && !q ? 'Getting a quote...' : `${buy ? 'Buy' : 'Sell'} ${base.symbol}`
+  const label = !sellAmount ? 'Enter an amount' : overBalance ? `Not enough ${sellToken.symbol}` : (price.isFetching || waiting) && !q ? 'Getting a quote...' : `${buy ? 'Buy' : 'Sell'} ${base.symbol}`
 
   return (
     <div className="space-y-2">
       {keyMissing && (
-        <Notice tone="warn" title="0x API key missing">
-          Add ZEROEX_API_KEY to .env and restart the backend (`bun run server`).
+        <Notice tone="warn" title="Quotes are unavailable">
+          No swap route is set up on the server yet, so no price can be shown.
+          {import.meta.env.DEV && ' Add ZEROEX_API_KEY to .env and restart the backend (`bun run server`).'}
         </Notice>
       )}
       {backendDown && (
         <Notice tone="warn" title="Quote service offline">
-          Start the backend with `bun run server`.
+          Swaps are paused because the quote service is not answering. Try again in a moment.
+          {import.meta.env.DEV && ' Start the backend with `bun run server`.'}
         </Notice>
       )}
 
@@ -183,7 +191,7 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
       <PercentRow disabled={balance === undefined} onPick={share} />
       <AmountBox
         label="Receive (estimate)"
-        value={q ? formatToken(q.buyAmount, buyToken.decimals, 6) : price.isFetching ? '...' : ''}
+        value={q ? formatToken(q.buyAmount, buyToken.decimals, 6) : price.isFetching || waiting ? '...' : ''}
         readOnly
         token={buy ? baseToken : quoteToken}
         usd={approx(usdOf(buyUnits, !buy))}
@@ -197,7 +205,7 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
 
       {errMsg ? (
         <p className="px-1 text-xs text-down">{errMsg}</p>
-      ) : price.isSuccess && !q ? (
+      ) : settled && price.isSuccess && !q ? (
         <p className="px-1 text-xs text-mute">No route has liquidity for this size. Try a smaller amount.</p>
       ) : null}
 

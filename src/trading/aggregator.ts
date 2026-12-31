@@ -315,7 +315,7 @@ export class ZeroExAdapter implements AggregatorAdapter {
     try {
       res = await fetch(`/api/${path}?${qs}`)
     } catch {
-      throw new AggregatorError('BACKEND_UNREACHABLE', 'The quote service is not reachable. Start the backend with `bun run server`.')
+      throw new AggregatorError('BACKEND_UNREACHABLE', 'The quote service is not reachable. Try again in a moment.')
     }
     const raw = (await res.json().catch(() => ({}))) as RawQuote
     if (!res.ok) {

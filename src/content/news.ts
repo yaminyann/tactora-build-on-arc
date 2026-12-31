@@ -47,6 +47,8 @@ export const NEWS_LIMITS = { title: 140, summary: 1200, points: 12, point: 300, 
 /** A link we are willing to publish: a page of this site, or an https address. */
 export function safeHref(href: string): boolean {
   if (href.length > NEWS_LIMITS.href) return false
+  // A browser drops tabs and newlines from an address, so "/<tab>/evil.example" would leave the site: no control characters or spaces at all.
+  if (/[\u0000-\u0020\u007f]/.test(href)) return false
   if (href.startsWith('/')) return !href.startsWith('//') && !href.includes('\\')
   return /^https:\/\/[^\s]+$/.test(href)
 }

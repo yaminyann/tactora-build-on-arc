@@ -1,12 +1,17 @@
-import { useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
 import { clsx } from 'clsx'
 import { setAgentPrefill } from '@/trading/agent/prefill'
 import { fetchStats } from '@/trading/market'
 import { useSettings } from '@/trading/settings'
+import { ScrollTrigger } from '@/lib/gsap'
 import { Reveal } from '../motion'
-import { readSentence, type Reading } from './reading'
+import type { Reading } from './reading'
+
+type Reader = typeof import('./reading').readSentence
+// The real parser is fetched once the page has drawn (this section is below the hero), and kept for the next visit.
+let parser: Reader | null = null
 
 // Each of these is read by the real parser: a limit buy, a DCA and a market buy in Bangla.
 const EXAMPLES = [
@@ -15,8 +20,9 @@ const EXAMPLES = [
   { chip: 'বাংলায়', text: '২০ ডলারের cirBTC কিনতে চাই' },
 ]
 
-/** The Agent's reading of the sentence, set as type. Nothing is sent from here. */
-function ReadingOut({ reading }: { reading: Reading | null }) {
+/** The Agent's reading of the sentence, set as type. Nothing is sent from here. Undefined while the parser is on its way. */
+function ReadingOut({ reading }: { reading: Reading | null | undefined }) {
+  if (reading === undefined) return null
   if (reading?.kind !== 'proposal') return <p className="max-w-xl text-lg leading-relaxed text-ink/70">{reading ? reading.text : 'Type an order and the Agent shows what it understood.'}</p>
   return (
     <>
@@ -43,7 +49,28 @@ export function SayIt() {
   // The price behind a "drops 5%" trigger, from a public reference feed.
   const eth = useQuery({ queryKey: ['landing-stats', 'ETH-USD'], queryFn: () => fetchStats('ETH-USD'), refetchInterval: 60_000, staleTime: 30_000, retry: 1 })
   const price = eth.data?.last ?? null
-  const reading = useMemo(() => readSentence(text, price), [text, price])
+  const [read, setRead] = useState<Reader | null>(() => parser)
+  useEffect(() => {
+    if (read) return
+    let alive = true
+    void import('./reading').then(
+      (m) => {
+        parser = m.readSentence
+        if (alive) setRead(() => m.readSentence)
+      },
+      () => {
+        if (alive) setRead(() => () => null)
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [read])
+  const reading = useMemo(() => (read ? read(text, price) : undefined), [read, text, price])
+  // The words can make the section a little taller once the parser is in: the scroll positions below are measured again.
+  useEffect(() => {
+    if (read) ScrollTrigger.refresh()
+  }, [read])
   const open = () => {
     setAgentPrefill(text)
     setPage('agent')

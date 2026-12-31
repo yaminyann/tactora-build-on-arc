@@ -86,7 +86,8 @@ export class SecretStore {
   }
 
   private open(s: Sealed): string {
-    const d = createDecipheriv('aes-256-gcm', this.key as Buffer, Buffer.from(s.iv, 'base64'))
+    // The full 16-byte tag only: without this a shortened tag would be accepted, which makes a forged entry much easier.
+    const d = createDecipheriv('aes-256-gcm', this.key as Buffer, Buffer.from(s.iv, 'base64'), { authTagLength: 16 })
     d.setAuthTag(Buffer.from(s.tag, 'base64'))
     return Buffer.concat([d.update(Buffer.from(s.data, 'base64')), d.final()]).toString('utf8')
   }

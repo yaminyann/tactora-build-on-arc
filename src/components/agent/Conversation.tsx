@@ -135,7 +135,7 @@ function Welcome({ a, variant }: { a: AgentSession; variant: AgentVariant }) {
     : 'Messages are read by fixed rules on your device.'
   const mark = (
     <span className="grid h-16 w-16 shrink-0 place-items-center rounded-full bg-panel shadow-card">
-      <img src="/tactora-mark.png" alt="" aria-hidden="true" className="h-9 w-auto" />
+      <img src="/tactora-mark-128.webp" alt="" aria-hidden="true" className="h-9 w-auto" />
     </span>
   )
 
@@ -331,7 +331,7 @@ export function Conversation({ a, variant }: { a: AgentSession; variant: AgentVa
               </div>
             ) : (
               <div className="flex items-center gap-2 text-mute" role="status">
-                <img src="/tactora-mark.png" alt="" aria-hidden="true" className="h-4 w-auto animate-pulse motion-reduce:animate-none" />
+                <img src="/tactora-mark-128.webp" alt="" aria-hidden="true" className="h-4 w-auto animate-pulse motion-reduce:animate-none" />
                 {a.stoppable ? 'Thinking' : 'Checking live data'}
               </div>
             ))}

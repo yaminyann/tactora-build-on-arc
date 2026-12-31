@@ -14,8 +14,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAccount, useSignMessage } from 'wagmi'
-import { foldStatus, newId, statusRow, toStored, contextOf, type Msg, type NewMsg, type StoredMessage } from './messages'
-import { tr } from './lang'
+import { newId, statusRow, toStored, contextOf, type Msg, type NewMsg, type StoredMessage } from './messages'
 
 export const FIRST_PAGE = 30
 export const OLDER_PAGE = 30
@@ -110,6 +109,19 @@ export const chatApi = {
     call<{ token: string; address: string; expiresAt: number }>('/auth/user/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address, nonce, signature, chainId }) }),
   page: (token: string, limit: number, before?: string | null) => call<{ messages: StoredMessage[]; next: string | null }>(`/chat?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ''}`, { headers: auth(token) }),
   save: (token: string, messages: Thread['unsent']) => call<{ saved: number }>('/chat', { method: 'POST', headers: { ...auth(token), 'content-type': 'application/json' }, body: JSON.stringify({ messages }) }),
+}
+
+/**
+ * Turns saved rows back into messages. Its code (and the parser behind it) is fetched the first time a saved conversation is
+ * opened, so pages without the Agent do not carry it. Null if it cannot be fetched.
+ */
+async function loadReader(): Promise<((rows: StoredMessage[]) => Msg[]) | null> {
+  try {
+    const [{ foldStatus }, { tr }] = await Promise.all([import('./restore'), import('./lang')])
+    return (rows) => foldStatus(rows, (lang) => tr(lang, 'oldProposal'))
+  } catch {
+    return null
+  }
 }
 
 // ---------- the provider ----------
@@ -209,7 +221,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const loadFirst = useCallback(
     async (a: string, token: string) => {
       update(a, (t) => ({ ...t, mode: 'loading' }))
-      const r = await chatApi.page(token, FIRST_PAGE)
+      const [r, read] = await Promise.all([chatApi.page(token, FIRST_PAGE), loadReader()])
       if (!r.ok) {
         if (r.kind === 'auth') {
           writeToken(a, null)
@@ -217,7 +229,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         } else update(a, (t) => ({ ...t, mode: 'local', reason: r.kind === 'no-storage' ? 'no-storage' : 'offline', unsent: r.kind === 'no-storage' ? [] : t.unsent }))
         return
       }
-      const saved = foldStatus(r.messages, (lang) => tr(lang, 'oldProposal'))
+      if (!read) {
+        update(a, (t) => ({ ...t, mode: 'local', reason: 'offline' }))
+        return
+      }
+      const saved = read(r.messages)
       update(a, (t) => {
         // Anything written on this page before the thread arrived stays after the saved messages.
         const have = new Set(saved.map((m) => m.id))
@@ -278,12 +294,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const token = readToken(who)
     if (!t.next || !token || t.loadingOlder) return
     update(who, (x) => ({ ...x, loadingOlder: true }))
-    const r = await chatApi.page(token, OLDER_PAGE, t.next)
-    if (!r.ok) {
+    const [r, read] = await Promise.all([chatApi.page(token, OLDER_PAGE, t.next), loadReader()])
+    if (!r.ok || !read) {
       update(who, (x) => ({ ...x, loadingOlder: false }))
       return
     }
-    const older = foldStatus(r.messages, (lang) => tr(lang, 'oldProposal'))
+    const older = read(r.messages)
     update(who, (x) => {
       const have = new Set(x.messages.map((m) => m.id))
       return { ...x, messages: [...older.filter((m) => !have.has(m.id)), ...x.messages], next: r.next, loadingOlder: false }

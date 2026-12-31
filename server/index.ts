@@ -681,16 +681,17 @@ const server = Bun.serve({
           }),
         ),
       )
-      // The public view hides the keeper address and raw errors (an error string can embed an RPC URL).
+      // The public view hides the keeper address, raw errors (an error string can embed an RPC URL) and what else only an operator needs:
+      // the worker's notes, why it did not start and which instance it is.
       const view = operator
         ? keeper
-        : { ...keeper, keeperAddress: null, balanceUsdc: undefined, lastError: keeper.lastError ? 'Keeper reported an error. Details are restricted to operators.' : null }
+        : { ...keeper, keeperAddress: null, balanceUsdc: undefined, lastError: keeper.lastError ? 'Keeper reported an error. Details are restricted to operators.' : null, notes: [], startError: undefined, instance: undefined }
       return json({
         ok: true,
         zeroEx: { configured: gateway.status().some((p) => p.id === '0x' && p.configured), chains: [...ZEROEX_SUPPORTED_CHAINS] },
         gateway: { configured: gateway.configured, providers: gateway.status() },
         keeper: view,
-        indexer: operator ? indexerNow : { ...indexerNow, lastError: indexerNow.lastError ? 'Indexer reported an error. Details are restricted to operators.' : null },
+        indexer: operator ? indexerNow : { ...indexerNow, lastError: indexerNow.lastError ? 'Indexer reported an error. Details are restricted to operators.' : null, startError: undefined, instance: undefined },
         automationProviders: listProviders(keeper.running),
         defaultNetwork: defaultNet,
         networks,

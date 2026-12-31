@@ -155,7 +155,7 @@ export function AdminDashboard({ network, token, address, onSignOut }: { network
     <div className="fixed inset-0 flex flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-white/50 bg-panel/60 px-3 backdrop-blur dark:border-white/10 sm:gap-3 sm:px-5">
         <a href="/trade" className="press flex min-h-[36px] items-center gap-2 rounded-full pr-2" title="Back to the app">
-          <img src="/tactora-mark.png" alt="" className="h-7 w-7 shrink-0 rounded-lg" />
+          <img src="/tactora-mark-128.webp" alt="" className="h-7 w-7 shrink-0 rounded-lg" />
           <span className="hidden text-sm font-semibold sm:inline">Tactora Admin</span>
         </a>
         <div className="ml-auto flex items-center gap-2">

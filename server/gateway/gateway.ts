@@ -236,8 +236,11 @@ export class Gateway {
   }
 }
 
-/** Neutral address used for cacheable /price lookups. The real taker only matters for the allowance, which is added afterwards. */
-export const NEUTRAL_TAKER = '0x000000000000000000000000000000000000dEaD'
+/**
+ * Neutral address used for cacheable /price lookups. The real taker only matters for the allowance, which is added afterwards.
+ * It must be above 0x...ffff: 0x refuses lower addresses (so the plain 0x...dEaD burn address drops it from every preview).
+ */
+export const NEUTRAL_TAKER = '0x000000000000000000000000000000000001DEAd'
 
 export type AllowanceRead = (chainId: number, token: string, owner: string, spender: string) => Promise<bigint | null>
 

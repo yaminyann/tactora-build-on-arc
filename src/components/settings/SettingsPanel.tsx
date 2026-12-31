@@ -15,7 +15,7 @@ import { Badge, Button, Field, Notice, Segmented, Sheet } from '@/components/ui'
 import { SHORTCUTS } from '@/lib/shortcuts'
 import { buildAddressExplorerUrl } from '@/onchain-facts'
 import { clearUsage, isGrantActive, loadSpentToday } from '@/trading/agent-permission'
-import { useBackendHealth, useNowSeconds } from '@/trading/hooks'
+import { useBackendHealth, useNowSeconds } from '@/trading/shellHooks'
 import type { NetworkConfig } from '@/trading/networks'
 import {
   ACCENTS, SCALES, TIMEFRAME_CHOICES, useSettings,
