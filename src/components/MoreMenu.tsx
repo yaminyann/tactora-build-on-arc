@@ -5,7 +5,7 @@
  */
 import { useState } from 'react'
 import * as Nav from '@radix-ui/react-navigation-menu'
-import type { IconDefinition } from '@fortawesome/fontawesome-svg-core'
+import type { IconDefinition } from '@fortawesome/free-brands-svg-icons'
 import { faDiscord, faGithub, faTelegram, faXTwitter } from '@fortawesome/free-brands-svg-icons'
 import { ArrowUpRight, Blocks, BookOpen, Braces, ChevronDown, FileCode2, History, Megaphone, Palette, type LucideIcon } from 'lucide-react'
 import { clsx } from 'clsx'

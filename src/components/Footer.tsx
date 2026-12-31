@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { faDiscord, faGithub, faTelegram, faXTwitter } from '@fortawesome/free-brands-svg-icons'
-import type { IconDefinition } from '@fortawesome/fontawesome-svg-core'
+import type { IconDefinition } from '@fortawesome/free-brands-svg-icons'
 import { ArrowUp, ArrowUpRight } from 'lucide-react'
 import { BRAND } from '@/brand'
 import { WORDMARK_CAP, WORDMARK_PATHS, WORDMARK_WIDTH } from '@/brand/logoPaths'

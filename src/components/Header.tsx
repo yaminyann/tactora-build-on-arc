@@ -7,7 +7,7 @@ import { BRAND } from '@/brand'
 import { ConnectWalletButton } from '@/wallet/ConnectDialog'
 import type { NetworkConfig } from '@/trading/networks'
 import { useSettings, type Page } from '@/trading/settings'
-import { useBalances } from '@/trading/hooks'
+import { useBalances } from '@/trading/shellHooks'
 import { useKnownAdminWallet } from '@/trading/platform'
 import { formatToken } from '@/trading/math'
 import { onPlainClick, pagePath } from '@/lib/route'
@@ -114,7 +114,7 @@ export function Header({ network }: { network: NetworkConfig }) {
           <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
             {offerAgent && (
               <button type="button" onClick={askAgent} aria-expanded={agent.open} aria-controls="agent-dock" title="Ask the Agent" className={clsx('press hidden h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold md:inline-flex xl:w-auto xl:px-3', agent.open ? 'bg-accent text-accent-ink' : 'bg-panel text-ink shadow-card hover:bg-raised')}>
-                <img src="/tactora-mark.png" alt="" aria-hidden="true" className="h-4 w-auto" />
+                <img src="/tactora-mark-128.webp" alt="" aria-hidden="true" className="h-4 w-auto" />
                 <span className="sr-only xl:not-sr-only">Ask AI</span>
               </button>
             )}
