@@ -159,13 +159,15 @@ export function MarketForm({ ctx }: { ctx: TradeCtx }) {
   return (
     <div className="space-y-2">
       {keyMissing && (
-        <Notice tone="warn" title="0x API key missing">
-          Add ZEROEX_API_KEY to .env and restart the backend (`bun run server`).
+        <Notice tone="warn" title="Quotes are unavailable">
+          No swap route is set up on the server yet, so no price can be shown.
+          {import.meta.env.DEV && ' Add ZEROEX_API_KEY to .env and restart the backend (`bun run server`).'}
         </Notice>
       )}
       {backendDown && (
         <Notice tone="warn" title="Quote service offline">
-          Start the backend with `bun run server`.
+          Swaps are paused because the quote service is not answering. Try again in a moment.
+          {import.meta.env.DEV && ' Start the backend with `bun run server`.'}
         </Notice>
       )}
 

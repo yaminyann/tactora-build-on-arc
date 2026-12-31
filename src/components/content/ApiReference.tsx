@@ -15,8 +15,8 @@ import { CopyButton } from '../brandkit/parts'
 import { Code, DocText, Table } from './DocText'
 
 const GROUPS = ['Status', 'Quotes', 'Market data', 'Agent'] as const
-/** An address nobody holds the key of: the quote routes need one, and a reader can type their own. */
-const PLACEHOLDER_TAKER = '0x000000000000000000000000000000000000dEaD'
+/** An address nobody holds the key of (and above 0x...ffff, which 0x requires): the quote routes need one, and a reader can type their own. */
+const PLACEHOLDER_TAKER = '0x000000000000000000000000000000000001DEAd'
 const SHOWN_CHARS = 8000
 
 type Lang = 'curl' | 'js'
