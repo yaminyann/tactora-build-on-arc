@@ -15,9 +15,10 @@
 #   postgres        the shared database (history, statistics, admin events)
 #   redis           leader locks, heartbeats, admin commands, sessions, rate limits, cache
 #
-# Every ${VARIABLE} below is set in Coolify's Environment Variables tab (or in an .env file next to this file for
-# plain docker compose). Secrets (ADMIN_TOKEN, KEEPER_PRIVATE_KEY, database and Redis passwords, API keys) only reach the
-# containers that need them.
+# Only secrets, addresses and the operator's own choices are variables: set them in Coolify's Environment Variables tab, or in
+# an .env file next to this file for plain docker compose. Everything else is written here with its working value, so change it
+# here. Other tuning settings have built-in defaults: to change one, add it as a variable line to the service that reads it.
+# Each secret is listed only for the services that need it.
 
 # Every service: restart on any crash or reboot, a real init process (clean signals, no zombies), time to stop cleanly (a keeper hands
 # its leader lock back on SIGTERM), and log rotation so the disk never fills up (5 files of 10 MB per service).
@@ -31,25 +32,16 @@ x-restart: &restart
       max-size: "10m"
       max-file: "5"
 
-# What the three Bun services share. KEEPER_PRIVATE_KEY is NOT here: only keeper-worker gets it.
+# What the three Bun services share. KEEPER_PRIVATE_KEY_ARC is NOT here: only the keeper gets it.
 x-backend-env: &backend-env
   DATABASE_URL: postgres://${POSTGRES_USER:-tactora}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-tactora}
-  DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
   REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
-  REDIS_PREFIX: ${REDIS_PREFIX:-tactora}
-  # RPC (comma-separated list = failover in order). Empty uses the public RPC.
-  RPC_URL_Arc: ${RPC_URL_Arc:-}
-  # Optional paid endpoint (its URL carries the key, server side only), tried first by every process; the list above is its fallback.
+  # The public Arc endpoints (tried in order). A paid provider goes in RPC_PRIMARY_URL_Arc: its URL carries your key.
+  RPC_URL_Arc: https://rpc.mainnet.arc.io,https://rpc.blockdaemon.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io,https://rpc.quicknode.mainnet.arc.io
   RPC_PRIMARY_URL_Arc: ${RPC_PRIMARY_URL_Arc:-}
-  # The bridge's other chains: where the server checks that a burn it is asked to follow exists (M3-5). Empty uses the chain's public RPC.
-  CCTP_RPC_URL_ETHEREUM: ${CCTP_RPC_URL_ETHEREUM:-}
-  CCTP_RPC_URL_BASE: ${CCTP_RPC_URL_BASE:-}
-  CCTP_RPC_URL_ARBITRUM: ${CCTP_RPC_URL_ARBITRUM:-}
-  CCTP_RPC_URL_OPTIMISM: ${CCTP_RPC_URL_OPTIMISM:-}
-  CCTP_RPC_URL_POLYGON: ${CCTP_RPC_URL_POLYGON:-}
   # Set the contract pair after you deploy; until then the workers idle.
-  INDEXER_ENABLED: ${INDEXER_ENABLED:-true}
-  INDEXER_INTERVAL_MS: ${INDEXER_INTERVAL_MS:-10000}
+  INDEXER_ENABLED: "true"
+  INDEXER_INTERVAL_MS: "10000"
   VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}
   VITE_ORDERS_DEPLOY_TX_ARC_MAINNET: ${VITE_ORDERS_DEPLOY_TX_ARC_MAINNET:-}
   # The ArcForwarder the order contract trusts (gasless orders). Public; the relayer key is only on the api service below.
@@ -59,53 +51,26 @@ x-backend-env: &backend-env
   # Where the admin Bridge ledger starts reading the receiver's events.
   VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET: ${VITE_BRIDGE_RECEIVER_DEPLOY_TX_ARC_MAINNET:-}
   ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
-  ALERT_PREFIX: ${ALERT_PREFIX:-}
-  # A Redis command that takes longer than this counts as Redis not answering (a frozen Redis would otherwise hold every caller).
-  REDIS_COMMAND_TIMEOUT_MS: ${REDIS_COMMAND_TIMEOUT_MS:-3000}
-  # Quote providers (the keeper uses the ones whose router the orders contract allows)
-  GATEWAY_PROVIDERS: ${GATEWAY_PROVIDERS:-0x,kyber,openocean,lifi,sushi}
+  # Every quote provider is used (the keeper asks only the ones whose router the orders contract allows).
+  GATEWAY_PROVIDERS: "0x,kyber,openocean,lifi,sushi"
   ZEROEX_API_KEY: ${ZEROEX_API_KEY:-}
   # Optional. Without it LI.FI is asked only for swaps being made (about 75 quotes in two hours).
   LIFI_API_KEY: ${LIFI_API_KEY:-}
-  LIFI_INTEGRATOR: ${LIFI_INTEGRATOR:-}
 
-# The keeper's settings. Its private key is set only on the keeper service below, so no other container holds it.
+# The keeper's settings. Its private key is set only on the keeper service below, so no other container lists it.
 x-keeper-env: &keeper-env
   <<: *backend-env
   ROLE: keeper
   WORKER_HEALTH_PORT: "3002"
-  KEEPER_ENABLED: ${KEEPER_ENABLED:-true}
-  KEEPER_INTERVAL_MS: ${KEEPER_INTERVAL_MS:-5000}
-  KEEPER_MAX_ACTIONS_PER_TICK: ${KEEPER_MAX_ACTIONS_PER_TICK:-25}
-  KEEPER_MIN_BALANCE_USDC: ${KEEPER_MIN_BALANCE_USDC:-1}
+  KEEPER_ENABLED: "true"
+  KEEPER_INTERVAL_MS: "5000"
   # Empty = true: run only what pays for its gas. Set false when the keeper fee is very low and you accept paying the gas.
   KEEPER_REQUIRE_PROFIT: ${KEEPER_REQUIRE_PROFIT:-}
-  # The worker ends itself (and Docker restarts it) when no tick finishes for this long. Not-yet-started work is retried every
-  # WORKER_START_RETRY_MS, doubling up to 5 minutes.
-  WORKER_STALL_MS: ${WORKER_STALL_MS:-180000}
-  WORKER_START_RETRY_MS: ${WORKER_START_RETRY_MS:-15000}
-  KEEPER_BACKOFF_BASE_MS: ${KEEPER_BACKOFF_BASE_MS:-5000}
-  KEEPER_BACKOFF_MAX_MS: ${KEEPER_BACKOFF_MAX_MS:-60000}
-  # The leader saves its cursors and open ids to Redis so a restart or a takeover reads only what is new.
-  KEEPER_STATE_SNAPSHOT: ${KEEPER_STATE_SNAPSHOT:-true}
-  KEEPER_STATE_SAVE_MS: ${KEEPER_STATE_SAVE_MS:-30000}
-  KEEPER_HISTORY_CHECK_PER_TICK: ${KEEPER_HISTORY_CHECK_PER_TICK:-2}
-  # A transaction not mined within the wait is sent again with the same nonce and fees raised by this percent (0 = never).
-  # Read only orders near their trigger and plans that are due; a full pass every KEEPER_FULL_SCAN_MS. false reads everything every tick.
-  KEEPER_PREFILTER: ${KEEPER_PREFILTER:-true}
-  KEEPER_PREFILTER_BAND_BPS: ${KEEPER_PREFILTER_BAND_BPS:-50}
-  KEEPER_FULL_SCAN_MS: ${KEEPER_FULL_SCAN_MS:-300000}
-  KEEPER_CONFIRM_TIMEOUT_MS: ${KEEPER_CONFIRM_TIMEOUT_MS:-60000}
-  KEEPER_REPLACE_BUMP_PERCENT: ${KEEPER_REPLACE_BUMP_PERCENT:-25}
 
 x-indexer-env: &indexer-env
   <<: *backend-env
   ROLE: indexer
   WORKER_HEALTH_PORT: "3002"
-  # The indexer ends itself (and Docker restarts it) when it has neither finished a pass nor stored a batch for this long.
-  WORKER_STALL_MS: ${WORKER_STALL_MS:-180000}
-  # Blocks before the cursor that every pass reads again, so an event a lagging RPC node left out is found (0 = off).
-  INDEXER_RESCAN_BLOCKS: ${INDEXER_RESCAN_BLOCKS:-120}
 
 x-keeper: &keeper
   image: ghcr.io/yaminyann/tactora-api:${TACTORA_TAG:-latest}
@@ -116,7 +81,7 @@ x-keeper: &keeper
     redis:
       condition: service_healthy
   deploy:
-    replicas: ${KEEPER_REPLICAS:-1}
+    replicas: 1
   healthcheck:
     test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3002/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
     interval: 15s
@@ -133,7 +98,7 @@ x-indexer: &indexer
     redis:
       condition: service_healthy
   deploy:
-    replicas: ${INDEXER_REPLICAS:-1}
+    replicas: 1
   healthcheck:
     test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3002/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
     interval: 15s
@@ -162,7 +127,7 @@ services:
     <<: *restart
     image: redis:7-alpine
     # noeviction: locks, sessions and heartbeats must never be dropped to make room. Every key has a TTL.
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}", "--maxmemory", "${REDIS_MAXMEMORY:-256mb}", "--maxmemory-policy", "noeviction"]
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis-data:/data
     healthcheck:
@@ -191,63 +156,18 @@ services:
       # Operator break-glass key for /metrics and detailed /health. Required.
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN (long random string)}
       # nginx + Coolify's proxy sit in front: 2 hops. Behind Cloudflare keep 2: the visitor is read from CF-Connecting-IP.
-      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-2}
+      TRUSTED_PROXY_HOPS: "2"
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       # Wallets allowed into /admin (signature sign-in). Put the contract owner here too.
       PLATFORM_ADMIN_ADDRESSES: ${PLATFORM_ADMIN_ADDRESSES:-}
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
-      # Gasless relayer: its own wallet, separate from the keeper and the owner, holding only gas money.
+      # Gasless relayer: its own wallet, separate from the keeper and the owner, holding only gas money. Empty = gasless off.
       RELAYER_PRIVATE_KEY_ARC: ${RELAYER_PRIVATE_KEY_ARC:-}
-      RELAY_ENABLED: ${RELAY_ENABLED:-}
-      RELAY_DAILY_TX: ${RELAY_DAILY_TX:-}
-      RELAY_PER_WALLET_HOURLY: ${RELAY_PER_WALLET_HOURLY:-}
-      RELAY_PER_IP_DAILY: ${RELAY_PER_IP_DAILY:-}
-      # The watchdog: this process alerts for a worker that stopped, a relayer low on gas and more.
-      WATCHDOG_ENABLED: ${WATCHDOG_ENABLED:-}
-      WATCHDOG_INTERVAL_MS: ${WATCHDOG_INTERVAL_MS:-}
-      WATCHDOG_LAG_BLOCKS: ${WATCHDOG_LAG_BLOCKS:-}
-      WATCHDOG_ATTENTION_MIN: ${WATCHDOG_ATTENTION_MIN:-}
-      RELAYER_MIN_BALANCE_USDC: ${RELAYER_MIN_BALANCE_USDC:-}
-      # Agent chat model. The admin picks provider and model in the app; these only supply the keys.
+      # Agent chat model key. The admin picks provider and model in the app; other keys can be saved on the admin API keys tab.
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      AGENT_LLM_URL: ${AGENT_LLM_URL:-}
-      AGENT_LLM_MODEL: ${AGENT_LLM_MODEL:-}
-      AGENT_LLM_API_KEY: ${AGENT_LLM_API_KEY:-}
-      AGENT_LLM_DAILY_CALLS: ${AGENT_LLM_DAILY_CALLS:-2000}
-      # How often a replica looks for a key or model choice another replica saved on the admin page.
-      SHARED_SYNC_MS: ${SHARED_SYNC_MS:-10000}
-      # Agent voice (speech to text). Off while there is no key; GROQ_API_KEY can also be saved from the admin API keys tab.
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
-      AGENT_STT_PROVIDER: ${AGENT_STT_PROVIDER:-}
-      AGENT_STT_URL: ${AGENT_STT_URL:-}
-      AGENT_STT_MODEL: ${AGENT_STT_MODEL:-}
-      AGENT_STT_DAILY_CALLS: ${AGENT_STT_DAILY_CALLS:-500}
-      AGENT_STT_MAX_SECONDS: ${AGENT_STT_MAX_SECONDS:-60}
-      # How the daily model and voice caps are shared: one signed-in wallet, and all callers with no sign-in together (percent of the day).
-      AGENT_BUDGET_WALLET_PERCENT: ${AGENT_BUDGET_WALLET_PERCENT:-10}
-      AGENT_BUDGET_ANON_PERCENT: ${AGENT_BUDGET_ANON_PERCENT:-25}
-      # Market data needs no key: the chain is read first (every swap, over the RPC above; MARKET_TAPE=off turns it off), then
-      # DexScreener and GeckoTerminal. GeckoTerminal allows about 5 calls a minute without a key; the longer chart history, the
-      # Markets page lines the chain cannot say and the Trade chart share that budget, and the chart keeps part of it for itself.
-      MARKET_TAPE: ${MARKET_TAPE:-}
-      GECKO_CALLS_PER_MIN: ${GECKO_CALLS_PER_MIN:-5}
-      # Optional free CoinGecko Demo key: more chart requests (about 10,000 a month), capped per day below.
-      COINGECKO_API_KEY: ${COINGECKO_API_KEY:-}
-      COINGECKO_CALLS_PER_DAY: ${COINGECKO_CALLS_PER_DAY:-320}
-      # Agent sign-in lasts this many hours (empty = 168, seven days). Sessions are kept in the api-data volume.
-      USER_SESSION_TTL_HOURS: ${USER_SESSION_TTL_HOURS:-}
-      # Per-client rate limits are multiplied by this (2 doubles every limit). Long-lived streams close after this many idle seconds.
-      RATE_LIMIT_SCALE: ${RATE_LIMIT_SCALE:-1}
-      HTTP_IDLE_TIMEOUT_S: ${HTTP_IDLE_TIMEOUT_S:-90}
-      # Largest request body the API reads (a voice clip is the biggest real one).
-      MAX_REQUEST_BODY_BYTES: ${MAX_REQUEST_BODY_BYTES:-4194304}
       # Platform fee on browser market swaps (0 = off, max 100 = 1%). Needs a recipient address when > 0.
       PLATFORM_FEE_BPS: ${PLATFORM_FEE_BPS:-0}
       PLATFORM_FEE_RECIPIENT: ${PLATFORM_FEE_RECIPIENT:-}
-      # true: fee swaps use only routes that pay the whole fee (OpenOcean and SushiSwap keep 20% of it).
-      PLATFORM_FEE_FULL_SHARE_ONLY: ${PLATFORM_FEE_FULL_SHARE_ONLY:-false}
     volumes:
       # agent-llm.json and secrets.json (saved from the admin page) live here.
       - api-data:/app/data
@@ -264,7 +184,7 @@ services:
     environment:
       <<: *keeper-env
       KEEPER_PRIVATE_KEY_ARC: ${KEEPER_PRIVATE_KEY_ARC:-}
-      KEEPER_WS_URL_ARC: ${KEEPER_WS_URL_ARC:-}
+      KEEPER_WS_URL_ARC: wss://rpc.mainnet.arc.io
 
   indexer-mainnet:
     <<: [*restart, *indexer]
@@ -283,24 +203,14 @@ services:
     environment:
       # Coolify magic variable: gives this service a generated domain (edit it in the UI to use your own).
       SERVICE_FQDN_WEB_80: ""
-      VITE_RPC_URL_ARC: ${VITE_RPC_URL_ARC:-}
-      # Reads go through the API's read-only RPC proxy first (shared answers, keys stay on the server). false = providers only.
-      VITE_RPC_PROXY: ${VITE_RPC_PROXY:-}
+      # The browser reads chain data through the API's read-only proxy first; these public endpoints are its fallback.
+      VITE_RPC_URL_ARC: https://rpc.mainnet.arc.io,https://rpc.blockdaemon.mainnet.arc.io,https://rpc.drpc.mainnet.arc.io,https://rpc.quicknode.mainnet.arc.io
       VITE_ORDERS_ADDRESS_ARC_MAINNET: ${VITE_ORDERS_ADDRESS_ARC_MAINNET:-}
       VITE_ORDERS_DEPLOY_TX_ARC_MAINNET: ${VITE_ORDERS_DEPLOY_TX_ARC_MAINNET:-}
-      VITE_SWAP_TARGETS_ARC: ${VITE_SWAP_TARGETS_ARC:-}
       VITE_CIRCLE_CLIENT_KEY: ${VITE_CIRCLE_CLIENT_KEY:-}
-      VITE_CIRCLE_CLIENT_URL: ${VITE_CIRCLE_CLIENT_URL:-}
-      VITE_CIRCLE_SPONSOR_GAS: ${VITE_CIRCLE_SPONSOR_GAS:-}
       VITE_WALLETCONNECT_PROJECT_ID: ${VITE_WALLETCONNECT_PROJECT_ID:-}
       VITE_SOCIAL_X: ${VITE_SOCIAL_X:-}
-      VITE_SOCIAL_DISCORD: ${VITE_SOCIAL_DISCORD:-}
-      VITE_SOCIAL_TELEGRAM: ${VITE_SOCIAL_TELEGRAM:-}
       VITE_SOCIAL_GITHUB: ${VITE_SOCIAL_GITHUB:-}
-      VITE_DOCS_URL: ${VITE_DOCS_URL:-}
-      VITE_SUPPORT_URL: ${VITE_SUPPORT_URL:-}
-      VITE_TERMS_URL: ${VITE_TERMS_URL:-}
-      VITE_PRIVACY_URL: ${VITE_PRIVACY_URL:-}
       # Ownership tags for Google Search Console and Bing Webmaster Tools, added to the landing page at start (42-search-verification.sh).
       VITE_GSC_VERIFICATION: ${VITE_GSC_VERIFICATION:-}
       VITE_BING_VERIFICATION: ${VITE_BING_VERIFICATION:-}
