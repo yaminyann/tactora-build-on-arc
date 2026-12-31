@@ -62,8 +62,8 @@ export default defineConfig({
     },
   },
   server: {
-    allowedHosts: true,
-    cors: true,
+    // No allowedHosts or cors override: Vite's defaults answer only localhost and IP-address requests and allow only localhost origins,
+    // so another website open in the same browser cannot read the dev server (or the backend it proxies to).
     proxy: {
       // Only /api/... is the backend: the API reference page lives at /api-reference and must not be proxied.
       '^/api/': {

@@ -11,6 +11,7 @@
  * transactions through its own connection.
  */
 import { TtlCache } from './scale'
+import { redactSecrets } from './security'
 
 /** Methods the proxy forwards, and how long an answer is shared (ms). 0 = forwarded, never shared. */
 export const RPC_METHODS: Readonly<Record<string, number>> = {
@@ -168,7 +169,8 @@ export class RpcProxy {
     } catch (e) {
       const err = e as { code?: number; message?: string; data?: unknown }
       // An answer that is the caller's (a revert) keeps its code and data so the client can decode it.
-      return { jsonrpc: '2.0', id: r.id ?? null, error: { code: typeof err.code === 'number' ? err.code : -32603, message: (err.message ?? 'upstream error').split('\n')[0].slice(0, 300), ...(err.data !== undefined ? { data: err.data } : {}) } }
+      // A provider's own error text can name its URL, which carries the key of a paid endpoint.
+      return { jsonrpc: '2.0', id: r.id ?? null, error: { code: typeof err.code === 'number' ? err.code : -32603, message: redactSecrets((err.message ?? 'upstream error').split('\n')[0]).slice(0, 300), ...(err.data !== undefined ? { data: err.data } : {}) } }
     }
   }
 
